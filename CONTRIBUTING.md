@@ -18,6 +18,8 @@ Install Xcode with the macOS SDK, Python 3 and the Rust toolchain named in `rust
 ./script/build_and_run.sh --build-only
 ```
 
+Use the same script for the Codex Run action and local GUI debugging. It builds first, then requests a normal quit of the development app at the exact bundle path and waits for it to exit before launching. If it is still quitting, the script stops and reports it. Concurrent runs sharing a Cargo target directory are serialized. Use `--build-only` for compile checks while keeping the current window open. When comparing appearance settings or launch arguments, rerun the script so each check replaces the previous instance.
+
 The development bundle lives under Cargo's target directory at `debug/ArkeX.app`. Its bundle identifier is `com.arkex.app`, and its executable is `Contents/MacOS/arkex`. Settings use `~/Library/Application Support/ArkeX`, and caches use `~/Library/Caches/ArkeX`. Portable installation is Windows-only. This development build has been exercised on Apple Silicon.
 
 On macOS, GPUI needs both `font-kit` for text and `runtime_shaders` for runtime Metal shader compilation. The sidebar and toolbar use AppKit Liquid Glass on macOS 26 and later. Earlier systems use GPUI's blur. The Solid setting and the system's Reduce Transparency preference select an opaque frame. Inspect a real window for legible text, one set of native window controls and a sidebar that responds to the backdrop.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the development bundle and open a folder or pass other arguments to ArkeX.
+# Build and restart the project-local development app.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ "$(uname -s)" != Darwin ]]; then
@@ -8,13 +8,24 @@ if [[ "$(uname -s)" != Darwin ]]; then
 fi
 channel=$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)
 export CARGO_PROFILE_DEV_DEBUG=${CARGO_PROFILE_DEV_DEBUG:-0}
-cargo "+$channel" build --locked -p arke-app --bin arkex
 metadata=$(cargo "+$channel" metadata --locked --no-deps --format-version 1)
 target_dir=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' <<< "$metadata")
 version=$(python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "arke-app"))' <<< "$metadata")
+if [[ ${ARKEX_DEV_RUN_LOCK_HELD:-} != "$target_dir" ]]; then
+    mkdir -p "$target_dir"
+    export ARKEX_DEV_RUN_LOCK_HELD="$target_dir"
+    exec /usr/bin/lockf -k -t 60 "$target_dir/arkex-run.lock" /bin/bash ./script/build_and_run.sh "$@"
+fi
+cargo "+$channel" build --locked -p arke-app --bin arkex
 bundle="$target_dir/debug/ArkeX.app"
+if [[ ${1:-} != --build-only ]]; then
+    /usr/bin/osascript -l JavaScript ./script/quit_development_app.js "$bundle"
+fi
 mkdir -p "$bundle/Contents/MacOS"
-install -m 755 "$target_dir/debug/arkex" "$bundle/Contents/MacOS/arkex"
+staged_binary=$(mktemp "$bundle/Contents/MacOS/.arkex.XXXXXXXX")
+trap 'rm -f -- "$staged_binary"' EXIT
+install -m 755 "$target_dir/debug/arkex" "$staged_binary"
+mv -f "$staged_binary" "$bundle/Contents/MacOS/arkex"
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -30,4 +41,4 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint "$bundle/Contents/Info.plist"
 if [[ ${1:-} == --build-only ]]; then exit 0; fi
-open -n "$bundle" --args "$@"
+/usr/bin/open "$bundle" --args "$@"
