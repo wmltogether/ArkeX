@@ -496,6 +496,17 @@ name.bad_chars:
   ru: "Имя не может содержать ни один из следующих знаков: \\ / : * ? \" < > |"
   fr: "Un nom ne peut contenir aucun des caractères suivants : \\ / : * ? \" < > |"
   ko: "이름에 다음 문자를 사용할 수 없습니다: \\ / : * ? \" < > |"
+name.posix_component:
+  en: "Use a single name without / or NUL. The names . and .. are reserved."
+  zh-TW: "名稱不得包含 / 或 NUL，且不可使用 . 或 ..。"
+  zh-CN: "名称不得包含 / 或 NUL，且不可使用 . 或 ..。"
+  de: "Der Name darf weder / noch NUL enthalten. Die Namen . und .. sind reserviert."
+  es: "El nombre no puede contener / ni NUL. Los nombres . y .. están reservados."
+  pt-BR: "O nome não pode conter / nem NUL. Os nomes . e .. são reservados."
+  ja: "名前に / や NUL は使えません。. と .. は予約されています。"
+  ru: "Имя не может содержать / или NUL. Имена . и .. зарезервированы."
+  fr: "Le nom ne peut contenir ni / ni NUL. Les noms . et .. sont réservés."
+  ko: "이름에 / 또는 NUL을 사용할 수 없습니다. . 및 ..은 예약된 이름입니다."
 name.trailing:
   en: A name can't end with a period or a space
   zh-TW: 名稱結尾不能是句點或空白

@@ -2,6 +2,78 @@
 
 use super::*;
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_file_operations_finish_through_the_explorer(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().to_path_buf();
+    let dest = root.join("dest");
+    std::fs::create_dir(&dest).unwrap();
+    let services = Services {
+        fs: Arc::new(arke_core::RealFs),
+        shell: Arc::new(crate::platform::SystemShell),
+        remotes: crate::remote_shell::test_remotes(),
+    };
+    let (ws, cx) = setup_workspace_services(cx, services, root.clone());
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(
+        cx,
+        &view,
+        "native folder loaded",
+        loaded(root.to_str().unwrap()),
+    );
+    view.update(cx, |v, cx| {
+        v.run_op(
+            FileOp::NewFile {
+                parent: root.clone(),
+                name: "a.txt".into(),
+            },
+            Default::default(),
+            cx,
+        )
+    });
+    wait_until(cx, &view, "create finished", |v| v.running.count() == 0);
+    let source = root.join("a.txt");
+    assert!(source.is_file());
+    assert_eq!(
+        crate::explorer::commit_problem(Some(&root), "Rename?.txt"),
+        None
+    );
+    view.update(cx, |v, cx| {
+        v.run_op(
+            FileOp::Rename {
+                path: source,
+                new_name: "Rename?.txt".into(),
+            },
+            Default::default(),
+            cx,
+        )
+    });
+    wait_until(cx, &view, "rename finished", |v| v.running.count() == 0);
+    let renamed = root.join("Rename?.txt");
+    assert!(renamed.is_file());
+    view.update(cx, |v, cx| {
+        v.run_transfer(
+            vec![root.join("gone.txt"), renamed.clone()],
+            dest.clone(),
+            false,
+            cx,
+        )
+    });
+    wait_until(cx, &view, "partial copy finished", |v| {
+        v.running.count() == 0 && v.error.is_some()
+    });
+    assert!(dest.join("Rename?.txt").is_file());
+    let other_name = root.join("move.txt");
+    std::fs::write(&other_name, "fixture").unwrap();
+    view.update(cx, |v, cx| {
+        v.run_transfer(vec![other_name.clone()], dest.clone(), true, cx)
+    });
+    wait_until(cx, &view, "move finished", |v| v.running.count() == 0);
+    assert!(!other_name.exists());
+    assert_eq!(std::fs::read(dest.join("move.txt")).unwrap(), b"fixture");
+}
+
 /// Filtering drops the items it hides from the selection, so the selection bar counts only what's
 /// on screen and Delete can never reach an item the user can't see.
 #[gpui::test]

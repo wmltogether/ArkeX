@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 #[cfg(test)]
 mod bulk_dir;
+pub mod fileops;
 mod launch;
 mod search;
 

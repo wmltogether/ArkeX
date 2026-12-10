@@ -1,6 +1,18 @@
 _version: 2
 # macos.<key> overrides the shared translation when compiling the macOS app.
 
+macos.op.recycle:
+  en: "Move to Trash"
+  zh-TW: "移到垃圾桶"
+  zh-CN: "移到废纸篓"
+  de: "In den Papierkorb legen"
+  es: "Mover a la papelera"
+  pt-BR: "Mover para o Lixo"
+  ja: "ゴミ箱に入れる"
+  ru: "Переместить в корзину"
+  fr: "Placer dans la corbeille"
+  ko: "휴지통으로 이동"
+
 macos.menu.open_in_explorer:
   en: "Open in Finder"
   zh-TW: "在 Finder 中開啟"

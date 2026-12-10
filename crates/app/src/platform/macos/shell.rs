@@ -1,11 +1,28 @@
 use std::path::{Path, PathBuf};
 
-use crate::shell::{KnownFolder, Place, PlaceKind, ShellError};
+use crate::shell::{
+    KnownFolder, OpOutcome, OpProgress, Place, PlaceKind, SettledOp, ShellError, Undo,
+};
 
 #[derive(Default)]
 pub(crate) struct MacShell;
 
 impl MacShell {
+    pub(in crate::platform) fn perform_file_op(
+        op: &SettledOp,
+        progress: &OpProgress,
+    ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
+        let (result, undo) = arke_platform::macos::fileops::perform(op, progress);
+        (result.map_err(ShellError::from), undo)
+    }
+
+    pub(in crate::platform) fn restore_file_op(
+        undo: &Undo,
+        progress: &OpProgress,
+    ) -> Result<OpOutcome, ShellError> {
+        arke_platform::macos::fileops::restore(undo, progress).map_err(ShellError::from)
+    }
+
     pub(in crate::platform) fn open_file(path: &Path) -> Result<(), ShellError> {
         Ok(arke_platform::macos::open_file(path)?)
     }

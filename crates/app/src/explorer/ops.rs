@@ -263,8 +263,8 @@ pub(crate) struct Renaming {
 /// Problem to show while a name is being typed. Only what further typing can't fix: a name
 /// that ends in a period or space is normal halfway through "report.txt", so those wait for
 /// Enter (see [`commit_problem`]).
-pub(crate) fn typing_problem(text: &str) -> Option<NameError> {
-    match arke_core::path::validate_file_name(text.trim()) {
+pub(crate) fn typing_problem(directory: Option<&Path>, text: &str) -> Option<NameError> {
+    match arke_core::path::validate_file_name_at(directory, text.trim()) {
         Err(problem @ (NameError::BadChars | NameError::TooLong)) => Some(problem),
         _ => None,
     }
@@ -272,12 +272,12 @@ pub(crate) fn typing_problem(text: &str) -> Option<NameError> {
 
 /// Problem that blocks Enter. Leading and trailing spaces are dropped on commit, and an empty
 /// name just cancels, so neither counts.
-pub(crate) fn commit_problem(text: &str) -> Option<NameError> {
+pub(crate) fn commit_problem(directory: Option<&Path>, text: &str) -> Option<NameError> {
     let name = text.trim();
     if name.is_empty() {
         return None;
     }
-    arke_core::path::validate_file_name(name).err()
+    arke_core::path::validate_file_name_at(directory, name).err()
 }
 
 /// What to do after an operation finishes.
@@ -1993,14 +1993,14 @@ impl Explorer {
 
     /// Live check while typing: shows or clears the message under the box.
     fn rename_edited(&mut self, cx: &mut Context<Self>) {
+        let directory = self.current_path().map(Path::to_path_buf);
         let Some(renaming) = self.renaming.as_mut() else {
             return;
         };
-        let problem = typing_problem(&format!(
-            "{}{}",
-            renaming.input.read(cx).text(),
-            renaming.hidden_ext
-        ));
+        let problem = typing_problem(
+            directory.as_deref(),
+            &format!("{}{}", renaming.input.read(cx).text(), renaming.hidden_ext),
+        );
         if renaming.problem != problem {
             renaming.problem = problem;
             cx.notify();
@@ -2119,7 +2119,7 @@ impl Explorer {
             cx.notify();
             return true;
         }
-        if let Some(problem) = commit_problem(&typed) {
+        if let Some(problem) = commit_problem(self.current_path(), &typed) {
             // Invalid name: stay in edit mode so it can be fixed, with the reason next to the box
             // rather than in a toast across the window.
             renaming.problem = Some(problem);

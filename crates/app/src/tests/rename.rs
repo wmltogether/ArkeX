@@ -169,7 +169,8 @@ fn tab_in_the_rename_box_moves_to_the_next_item(cx: &mut TestAppContext) {
 /// What the rename box says while typing versus on Enter.
 #[test]
 fn rename_problems_while_typing_and_on_enter() {
-    use crate::explorer::{commit_problem, typing_problem};
+    let typing_problem = |name: &str| crate::explorer::typing_problem(None, name);
+    let commit_problem = |name: &str| crate::explorer::commit_problem(None, name);
     // Typing: only what more typing can't fix.
     assert_eq!(typing_problem("a:b"), Some(NameError::BadChars));
     assert_eq!(typing_problem("what?"), Some(NameError::BadChars));

@@ -35,7 +35,7 @@ impl Properties {
         if typed.is_empty() || typed == self.name {
             return;
         }
-        if let Some(problem) = crate::explorer::commit_problem(&typed) {
+        if let Some(problem) = crate::explorer::commit_problem(row.path.parent(), &typed) {
             self.name_error = Some(problem.to_string());
             cx.notify();
             return;

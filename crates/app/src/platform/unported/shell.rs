@@ -33,6 +33,17 @@ impl SystemShell {
     fn show_in_file_manager(_: &Path, _: bool) -> Result<(), ShellError> {
         Err(ShellError::Unsupported)
     }
+
+    fn perform_file_op(
+        _: &SettledOp,
+        _: &OpProgress,
+    ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
+        (Err(ShellError::Unsupported), None)
+    }
+
+    fn restore_file_op(_: &Undo, _: &OpProgress) -> Result<OpOutcome, ShellError> {
+        Err(ShellError::Unsupported)
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -55,17 +66,47 @@ impl Shell for SystemShell {
         utc_text(time)
     }
 
-    fn file_op(&self, _op: &FileOp, _owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
-        Err(ShellError::Unsupported)
+    fn file_op(&self, op: &FileOp, owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
+        self.file_op_undoable(op, owner).0
+    }
+
+    fn file_op_undoable(
+        &self,
+        op: &FileOp,
+        _owner: Option<WindowRef>,
+    ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
+        Self::perform_file_op(&SettledOp::unchecked(op.clone()), &OpProgress::default())
+    }
+
+    fn file_op_tracked(
+        &self,
+        op: &FileOp,
+        _owner: Option<WindowRef>,
+        progress: &Arc<OpProgress>,
+    ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
+        Self::perform_file_op(&SettledOp::unchecked(op.clone()), progress)
     }
 
     fn file_op_settled(
         &self,
-        _op: &SettledOp,
+        op: &SettledOp,
         _owner: Option<WindowRef>,
-        _progress: &Arc<OpProgress>,
+        progress: &Arc<OpProgress>,
     ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
-        (Err(ShellError::Unsupported), None)
+        Self::perform_file_op(op, progress)
+    }
+
+    fn undo(&self, undo: &Undo, _owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
+        Self::restore_file_op(undo, &OpProgress::default())
+    }
+
+    fn undo_tracked(
+        &self,
+        undo: &Undo,
+        _owner: Option<WindowRef>,
+        progress: &Arc<OpProgress>,
+    ) -> Result<OpOutcome, ShellError> {
+        Self::restore_file_op(undo, progress)
     }
 
     fn set_clipboard_files(&self, _files: &ClipboardFiles) -> Result<u32, ShellError> {

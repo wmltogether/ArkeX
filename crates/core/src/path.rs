@@ -458,7 +458,7 @@ pub fn apply_move(base: &Path, step: &PathMove) -> Option<PathBuf> {
     }
 }
 
-/// Why a file name is not valid on Windows. Display is the localized, user-facing message.
+/// Why a file name is invalid. Display is the localized, user-facing message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum NameError {
     /// Empty or only whitespace.
@@ -467,6 +467,9 @@ pub enum NameError {
     /// Contains `\ / : * ? " < > |` or a control character.
     #[error("{}", t!("name.bad_chars"))]
     BadChars,
+    /// A POSIX name containing a slash or NUL, or reserved as `.` or `..`.
+    #[error("{}", t!("name.posix_component"))]
+    PosixComponent,
     /// Ends with a period or a space.
     #[error("{}", t!("name.trailing"))]
     Trailing,
@@ -510,6 +513,27 @@ pub fn validate_file_name(name: &str) -> Result<(), NameError> {
         return Err(NameError::Reserved);
     }
     Ok(())
+}
+
+/// Checks the syntax of a single POSIX name. The destination volume enforces its own limits.
+pub fn validate_posix_file_name(name: &str) -> Result<(), NameError> {
+    if name.is_empty() {
+        return Err(NameError::Empty);
+    }
+    if matches!(name, "." | "..") || name.as_bytes().iter().any(|byte| matches!(byte, b'/' | 0)) {
+        return Err(NameError::PosixComponent);
+    }
+    Ok(())
+}
+
+/// Applies native POSIX syntax to local absolute Unix paths. Other locators retain their existing rules.
+pub fn validate_file_name_at(directory: Option<&Path>, name: &str) -> Result<(), NameError> {
+    if cfg!(unix)
+        && directory.is_some_and(|path| path.is_absolute() && !crate::remote::is_remote(path))
+    {
+        return validate_posix_file_name(name);
+    }
+    validate_file_name(name)
 }
 
 /// Unique name: `New folder`, `New folder (2)`, `New folder (3)`, ...
