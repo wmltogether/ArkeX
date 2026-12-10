@@ -1299,8 +1299,7 @@ pub fn set_glass_frame(enabled: bool) {
     }
 }
 
-/// Frame the sidebar and top bar are drawn on. Nearly transparent under Mica, with a slight scrim
-/// so text stays readable on bright wallpapers.
+/// The shared frame behind the sidebar and toolbar.
 pub fn frame() -> Rgba {
     if frame_is_paper() {
         return paper();
@@ -1308,7 +1307,7 @@ pub fn frame() -> Rgba {
     let base = mix(ground(), signal(), p().frame_tint);
     #[cfg(target_os = "macos")]
     if GLASS_FRAME.load(Ordering::Relaxed) {
-        return glass_frame(base, tinted());
+        return glass_frame(base, is_dark(), tinted());
     }
     if !mica() {
         return base;
@@ -1329,11 +1328,6 @@ pub fn frame() -> Rgba {
     )
 }
 
-#[cfg(target_os = "macos")]
-fn glass_frame(base: Rgba, tinted: bool) -> Rgba {
-    alpha(base, if tinted { 0.38 } else { 0.12 })
-}
-
 /// Whether the window frame shows glass through its paint.
 pub fn glass_frame_visible() -> bool {
     #[cfg(target_os = "macos")]
@@ -1346,20 +1340,11 @@ pub fn glass_frame_visible() -> bool {
     }
 }
 
-/// The translucent sidebar background over the glass frame.
-pub fn sidebar_scrim() -> Option<Rgba> {
-    #[cfg(target_os = "macos")]
-    if glass_frame_visible() {
-        return Some(glass_sidebar_scrim(ground(), is_dark()));
-    }
-    None
-}
-
 #[cfg(target_os = "macos")]
-fn glass_sidebar_scrim(ground: Rgba, dark: bool) -> Rgba {
+fn glass_frame(ground: Rgba, dark: bool, tinted: bool) -> Rgba {
     // AppKit's Dark Aqua window and Aqua under-page backgrounds anchor the neutral tint.
     let base = if dark { hex(0x1e1e1e) } else { hex(0xf6f6f6) };
-    alpha(mix(ground, base, 0.75), 0.84)
+    alpha(mix(ground, base, 0.73), if tinted { 0.90 } else { 0.86 })
 }
 
 /// The frame's color without Mica's transparency, for what is drawn over the content (the
@@ -2411,7 +2396,7 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn macos_glass_sidebar_preserves_label_contrast() {
+    fn macos_glass_frame_preserves_label_contrast() {
         for (dark, palette) in [(false, &LIGHT), (true, &DARK), (true, &GRAY)] {
             let backdrops = [hex(0x000000), hex(0x808080), hex(0xffffff)];
             let grounds = std::iter::once((palette.ground, false)).chain(
@@ -2420,11 +2405,9 @@ mod tests {
                     .map(|&(_, rgb)| (tint_for(hex(rgb), palette), true)),
             );
             for (ground, tinted) in grounds {
-                let frame = glass_frame(ground, tinted);
-                let scrim = glass_sidebar_scrim(ground, dark);
+                let frame = glass_frame(ground, dark, tinted);
                 for backdrop in backdrops {
-                    let base = mix(backdrop, frame, frame.a);
-                    let background = mix(base, scrim, scrim.a);
+                    let background = mix(backdrop, frame, frame.a);
                     for opacity in [1., palette.a_muted] {
                         let ratio = contrast(alpha(palette.ink, opacity), background);
                         assert!(

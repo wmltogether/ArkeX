@@ -38,14 +38,16 @@ impl Workspace {
         Self::horizontal_tabs(cx) && !Self::tabs_in_title(cx)
     }
 
+    pub(super) fn separate_traffic_light_row() -> bool {
+        cfg!(target_os = "macos") && (theme::sidebar_collapsed() || theme::sidebar_gone())
+    }
+
     /// How tall the rows above the panes (or the page) are: the title row, and the tab strip's
     /// own row under it.
     pub(super) fn top_rows_height(cx: &App) -> gpui::Pixels {
-        if Self::strip_own_row(cx) {
-            theme::h_bar() * 2.
-        } else {
-            theme::h_bar()
-        }
+        let rows =
+            1 + u8::from(Self::strip_own_row(cx)) + u8::from(Self::separate_traffic_light_row());
+        theme::h_bar() * f32::from(rows)
     }
 
     /// The window buttons at the end of a page's own title row; none with the tabs in the title

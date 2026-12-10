@@ -22,6 +22,18 @@ pub(crate) fn button_width() -> gpui::Pixels {
     }
 }
 
+pub(crate) fn leading_inset() -> Pixels {
+    if cfg!(target_os = "macos") {
+        px(88.)
+    } else {
+        Pixels::ZERO
+    }
+}
+
+pub(crate) fn traffic_light_position(height: Pixels) -> Option<gpui::Point<Pixels>> {
+    cfg!(target_os = "macos").then(|| point(px(12.), (height - px(14.)) / 2.))
+}
+
 /// The pointer is in Close's extra area (outside the button), so its icon turns light as on hover.
 static CLOSE_EDGE_HOVERED: AtomicBool = AtomicBool::new(false);
 

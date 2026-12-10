@@ -55,8 +55,10 @@ pub(crate) fn open(
             display_id: source.as_ref().and_then(|s| s.display),
             titlebar: Some(TitlebarOptions {
                 title: Some(title.into()),
-                appears_transparent: !cfg!(target_os = "macos"),
-                ..Default::default()
+                appears_transparent: true,
+                traffic_light_position: crate::caption::traffic_light_position(px(
+                    super::EST_TITLE,
+                )),
             }),
             focus: true,
             window_min_size: Some(size(px(sc(MIN_WIDTH)), px(sc(MIN_HEIGHT)))),

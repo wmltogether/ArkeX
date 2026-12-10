@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, DispatchPhase, ElementId, MouseButton, MouseDownEvent,
-    MouseExitEvent, MouseMoveEvent, Window, canvas, deferred, div, prelude::*, px, svg,
+    MouseExitEvent, MouseMoveEvent, Pixels, Window, canvas, deferred, div, prelude::*, px, svg,
 };
 use rust_i18n::t;
 
@@ -450,30 +450,69 @@ impl Sidebar {
                 el
             });
         }
-        Some(
+        Some(self.layout_brand_row(buttons))
+    }
+
+    fn layout_brand_row(&self, buttons: Vec<AnyElement>) -> gpui::Div {
+        let inset = if theme::sidebar_collapsed() {
+            Pixels::ZERO
+        } else {
+            crate::caption::leading_inset()
+        };
+        let below = inset > Pixels::ZERO
+            && (theme::h_ctl() + theme::s_2()) * buttons.len() as f32
+                > Self::brand_nav_room() - inset;
+        let (inline, overflow) = if below {
+            (Vec::new(), buttons)
+        } else {
+            (buttons, Vec::new())
+        };
+        let row = div()
+            .w(theme::sidebar_full_width())
+            .h(theme::h_bar())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(theme::s_2())
+            .pl(theme::s_12() + inset)
+            .child(crate::brand::sidebar_mark())
+            .children(inline)
+            .child(
+                super::drag_area_of("brand", self.workspace.clone())
+                    .h_full()
+                    .flex_1()
+                    .min_w_0(),
+            )
+            .child(
+                div()
+                    .pr(theme::s_8())
+                    .child(Workspace::sidebar_toggle(self.workspace.clone())),
+            );
+        if below {
             marks::mark(div(), Mark::SidebarTop)
                 .w(theme::sidebar_full_width())
-                .h(theme::h_bar())
                 .flex_none()
                 .flex()
-                .items_center()
-                .gap(theme::s_2())
-                // Same left edge as the sidebar items below.
-                .pl(theme::s_12())
-                .child(crate::brand::sidebar_mark())
-                .children(buttons)
-                .child(
-                    super::drag_area_of("brand", self.workspace.clone())
-                        .h_full()
-                        .flex_1()
-                        .min_w_0(),
-                )
+                .flex_col()
+                .child(row)
                 .child(
                     div()
-                        .pr(theme::s_8())
-                        .child(Workspace::sidebar_toggle(self.workspace.clone())),
-                ),
-        )
+                        .h(theme::h_ctl())
+                        .flex()
+                        .items_center()
+                        .gap(theme::s_2())
+                        .pl(theme::s_12())
+                        .children(overflow),
+                )
+        } else {
+            marks::mark(row, Mark::SidebarTop)
+        }
+    }
+
+    fn brand_nav_room() -> Pixels {
+        let mark = theme::s_4() + theme::icon() + theme::s_8() + theme::s_2();
+        let toggle = theme::s_2() + theme::h_ctl() + theme::s_8();
+        theme::sidebar_full_width() - theme::s_12() - mark - toggle
     }
 
     /// The buttons of the sidebar's top row a narrow sidebar has room for, beside the mark and the
@@ -481,9 +520,7 @@ impl Sidebar {
     /// first (it is in the menus too), then Refresh (F5), then Forward.
     fn fitting(mut here: Vec<(crate::layout::Item, bool)>) -> Vec<(crate::layout::Item, bool)> {
         use crate::layout::Item;
-        let mark = theme::s_4() + theme::icon() + theme::s_8() + theme::s_2();
-        let toggle = theme::s_2() + theme::h_ctl() + theme::s_8();
-        let room = theme::sidebar_full_width() - theme::s_12() - mark - toggle;
+        let room = Self::brand_nav_room();
         let button = theme::h_ctl() + theme::s_2();
         for item in [Item::EditLayout, Item::Refresh, Item::Forward] {
             if button * here.len() as f32 <= room {

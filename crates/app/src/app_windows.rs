@@ -368,8 +368,8 @@ fn open_workspace_window(
             window_bounds: Some(window_bounds),
             titlebar: Some(TitlebarOptions {
                 title: Some("ArkeX".into()),
-                appears_transparent: !cfg!(target_os = "macos"),
-                ..Default::default()
+                appears_transparent: true,
+                traffic_light_position: crate::caption::traffic_light_position(theme::h_bar()),
             }),
             focus: start.focus,
             display_id: start.display,

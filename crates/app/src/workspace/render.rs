@@ -256,6 +256,12 @@ impl Render for Workspace {
                     window.refresh();
                 }
             })
+            .children(Self::separate_traffic_light_row().then(|| {
+                drag_area("native-caption-row", cx)
+                    .w_full()
+                    .h(theme::h_bar())
+                    .flex_none()
+            }))
             .child(body)
             .child(Self::watch_pointer_exit(cx))
             .children(self.render_split_drop_zone(cx))
@@ -365,7 +371,6 @@ impl Workspace {
         let left = div()
             .id("sidebar-column")
             .debug_selector(|| "sidebar-column".to_owned())
-            .when_some(theme::sidebar_scrim(), |sidebar, scrim| sidebar.bg(scrim))
             .w(theme::sidebar_width())
             .flex_none()
             .h_full()

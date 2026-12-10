@@ -318,6 +318,7 @@ impl Properties {
                     .flex_1()
                     .h_full()
                     .px(theme::s_16())
+                    .pl(theme::s_16().max(crate::caption::leading_inset()))
                     .flex()
                     .items_center()
                     .gap(theme::s_8())

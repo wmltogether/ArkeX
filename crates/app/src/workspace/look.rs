@@ -119,6 +119,10 @@ impl Workspace {
         let look = theme::look();
         if look != self.look_seen {
             self.look_seen = look;
+            #[cfg(target_os = "macos")]
+            if let Some(position) = crate::caption::traffic_light_position(theme::h_bar()) {
+                window.set_traffic_light_position(position);
+            }
             window.refresh();
         }
     }
