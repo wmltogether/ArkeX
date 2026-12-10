@@ -12,9 +12,13 @@ pub const APP_DIR: &str = "ArkeX";
 /// The active user's home directory, when available.
 pub fn home_dir() -> Option<PathBuf> {
     #[cfg(windows)]
-    return std::env::var_os("USERPROFILE").map(PathBuf::from);
+    {
+        std::env::var_os("USERPROFILE").map(PathBuf::from)
+    }
     #[cfg(not(windows))]
-    std::env::home_dir().filter(|home| home.is_absolute())
+    {
+        std::env::home_dir().filter(|home| home.is_absolute())
+    }
 }
 
 /// `%APPDATA%` itself (the roaming profile), for what lives outside Arke's folder, like the
@@ -158,14 +162,18 @@ pub fn known_hosts_file() -> Option<PathBuf> {
 /// The application log.
 pub fn log_file() -> Option<PathBuf> {
     #[cfg(target_os = "linux")]
-    return xdg_root(
-        std::env::var_os("XDG_STATE_HOME"),
-        home_dir(),
-        ".local/state",
-    )
-    .map(|dir| dir.join(APP_DIR).join("arke.log"));
+    {
+        xdg_root(
+            std::env::var_os("XDG_STATE_HOME"),
+            home_dir(),
+            ".local/state",
+        )
+        .map(|dir| dir.join(APP_DIR).join("arke.log"))
+    }
     #[cfg(not(target_os = "linux"))]
-    local_file("arke.log")
+    {
+        local_file("arke.log")
+    }
 }
 
 /// The cache path for a persisted local search index.
@@ -216,17 +224,15 @@ mod tests {
         } else {
             assert_eq!(settings_file(), None);
         }
-        if let Some(dir) = local_dir() {
-            #[cfg(not(target_os = "linux"))]
-            assert_eq!(log_file(), Some(dir.join("arke.log")));
+        let local = local_dir();
+        #[cfg(not(target_os = "linux"))]
+        assert_eq!(log_file(), local.as_ref().map(|dir| dir.join("arke.log")));
+        if let Some(dir) = local {
             assert_eq!(index_cache_file(), Some(dir.join("index.bin")));
             assert_eq!(menu_icons_file(), Some(dir.join("menu-icons.bin")));
             assert_eq!(thumbs_dir(), Some(dir.join("thumbs")));
             assert_eq!(updates_dir(), Some(dir.join("updates")));
             assert_eq!(bin_usage_dir(), Some(dir.join("bin-usage")));
-        } else {
-            #[cfg(not(target_os = "linux"))]
-            assert_eq!(log_file(), None);
         }
     }
 

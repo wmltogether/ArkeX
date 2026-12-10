@@ -1042,6 +1042,19 @@ fn one_walk_per_share(
         .collect()
 }
 
+/// Whether the folder context menu can add or remove a folder from global search.
+pub(crate) fn folder_search_state(
+    st: &crate::settings::Settings,
+    path: &std::path::Path,
+    cx: &App,
+) -> Option<bool> {
+    if is_network_path(path) {
+        return Some(is_searched(st, path));
+    }
+    let index = GlobalSearch::local_service(cx);
+    local_search_state(st, path, index.as_deref())
+}
+
 /// Whether a local folder is in global search scope: `Some(true)` searched, `Some(false)` excluded
 /// itself. `None` when not applicable (network, global search off, or a parent or whole drive
 /// excluded; change it there or in settings). Reads in-memory state only.

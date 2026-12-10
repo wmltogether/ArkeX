@@ -177,7 +177,7 @@ mod tests {
             .collect();
         names.sort_unstable();
         assert_eq!(
-            names.iter().map(|name| name.as_ref()).collect::<Vec<_>>(),
+            names.iter().map(AsRef::as_ref).collect::<Vec<_>>(),
             ["linked", "visible"]
         );
         for path in [

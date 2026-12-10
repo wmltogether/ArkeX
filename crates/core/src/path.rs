@@ -1001,7 +1001,7 @@ fn posix_paths_keep_native_components() {
     );
     assert_eq!(
         resolve_input(base, r"\\nas\").as_deref(),
-        Some(base.join(r"\\nas\").as_path())
+        Some(Path::new(r"/Users/test/\\nas\"))
     );
     assert_eq!(
         breadcrumbs(Path::new(r"\\nas\"))

@@ -67,7 +67,7 @@ fn this_mac_indexes_visible_home_entries_only_after_opt_in(cx: &mut TestAppConte
         std::thread::sleep(Duration::from_millis(5));
     };
 
-    assert_eq!(service.roots(), [home.clone()]);
+    assert_eq!(service.roots(), std::slice::from_ref(&home));
     let result = service.search("needle", crate::platform::sys::clock(), 10, true);
     assert_eq!(
         result.into_iter().map(|hit| hit.path).collect::<Vec<_>>(),
