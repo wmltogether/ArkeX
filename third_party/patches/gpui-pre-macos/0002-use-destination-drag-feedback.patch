@@ -1,0 +1,180 @@
+Use the destination drop policy for the AppKit cursor on every hover event.
+
+diff --git a/src/file_drop.rs b/src/file_drop.rs
+index 6d78c1d2cec993343d3509d2259fe1755e73afac..613e9996b62a2914eed55c8734ce1aaecdaabf11 100644
+--- a/src/file_drop.rs
++++ b/src/file_drop.rs
+@@ -1,3 +1,4 @@
++use std::cell::Cell;
+ use std::ffi::{CStr, OsStr};
+ use std::os::unix::ffi::OsStrExt as _;
+ use std::path::{Component, Path, PathBuf};
+@@ -13,6 +14,41 @@ use objc2_app_kit::NSFilenamesPboardType;
+ use objc2_app_kit::{NSDragOperation, NSPasteboard, NSPasteboardTypeFileURL};
+ use objc2_foundation::{NSArray, NSString, NSURL};
+ 
++thread_local! {
++    static HOVER_ACCEPTANCE: Cell<Option<bool>> = const { Cell::new(None) };
++}
++
++/// Reports whether the current external file drag could be dropped at the pointer.
++/// Calls outside the synchronous drag hover callback have no effect.
++pub fn set_file_drop_acceptance(accepts: bool) {
++    HOVER_ACCEPTANCE.with(|answer| {
++        if answer.get().is_some() {
++            answer.set(Some(accepts));
++        }
++    });
++}
++
++pub(crate) fn hover_operation(
++    operation: NSDragOperation,
++    source_window: bool,
++    dispatch: impl FnOnce() -> bool,
++) -> NSDragOperation {
++    let accepted = if source_window {
++        dispatch()
++    } else {
++        HOVER_ACCEPTANCE.with(|answer| {
++            let previous = answer.replace(Some(false));
++            let dispatched = dispatch();
++            answer.replace(previous) == Some(true) && dispatched
++        })
++    };
++    if accepted {
++        operation
++    } else {
++        NSDragOperation::None
++    }
++}
++
+ #[expect(deprecated, reason = "Keep accepting legacy-only local file drags")]
+ pub(crate) fn types() -> Retained<NSArray<NSString>> {
+     // SAFETY: AppKit exports both immutable process-lifetime type strings.
+@@ -114,6 +150,34 @@ fn local_path(path: &Path) -> bool {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn hover_requires_a_fresh_answer_from_the_destination() {
++        let copy = NSDragOperation::Copy;
++        assert_eq!(hover_operation(copy, false, || true), NSDragOperation::None);
++        assert_eq!(
++            hover_operation(copy, false, || {
++                set_file_drop_acceptance(true);
++                assert_eq!(hover_operation(copy, false, || true), NSDragOperation::None);
++                true
++            }),
++            copy
++        );
++        set_file_drop_acceptance(true);
++        assert_eq!(hover_operation(copy, false, || true), NSDragOperation::None);
++        assert_eq!(
++            hover_operation(copy, false, || {
++                set_file_drop_acceptance(true);
++                set_file_drop_acceptance(false);
++                true
++            }),
++            NSDragOperation::None
++        );
++        assert_eq!(
++            hover_operation(NSDragOperation::Move, true, || true),
++            NSDragOperation::Move
++        );
++    }
++
+     #[test]
+     fn rejects_nonlocal_urls_and_keeps_native_filename_characters() {
+         objc2::rc::autoreleasepool(|_| {
+diff --git a/src/gpui_macos.rs b/src/gpui_macos.rs
+index 4bb2347c97a70e48d8e8dda8309df1463008e74f..ab9d4075a48f188ce57b210445a5deda05281c14 100644
+--- a/src/gpui_macos.rs
++++ b/src/gpui_macos.rs
+@@ -43,6 +43,7 @@ pub(crate) use keyboard::*;
+ pub(crate) use platform::*;
+ pub(crate) use window::*;
+ 
++pub use file_drop::set_file_drop_acceptance;
+ pub use platform::MacPlatform;
+ 
+ trait BoolExt {
+diff --git a/src/window.rs b/src/window.rs
+index 1bb4d3b81f4eea32e23e60b4e347dd5c270d4b4b..3c5c5be258a2161bb4d44376308380c244304972 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -3880,10 +3880,10 @@ fn is_drag_from_this_window(this: &AnyObject, dragging_info: *mut AnyObject) ->
+     std::ptr::eq(source as *const AnyObject, this as *const AnyObject)
+ }
+ 
+-fn incoming_operation(this: &AnyObject, dragging_info: *mut AnyObject) -> NSDragOperation {
++fn incoming_operation(source_window: bool, dragging_info: *mut AnyObject) -> NSDragOperation {
+     // SAFETY: AppKit supplies a live NSDraggingInfo for the destination callback.
+     let allowed: NSDragOperation = unsafe { msg_send![dragging_info, draggingSourceOperationMask] };
+-    crate::file_drop::operation(is_drag_from_this_window(this, dragging_info), allowed)
++    crate::file_drop::operation(source_window, allowed)
+ }
+ 
+ extern "C" fn dragging_entered(
+@@ -3891,10 +3891,8 @@ extern "C" fn dragging_entered(
+     _: Sel,
+     dragging_info: *mut AnyObject,
+ ) -> NSDragOperation {
+-    let operation = incoming_operation(this, dragging_info);
+-    if operation == NSDragOperation::None {
+-        return operation;
+-    }
++    let source_window = is_drag_from_this_window(this, dragging_info);
++    let operation = incoming_operation(source_window, dragging_info);
+     // SAFETY: AppKit supplies a live NSDraggingInfo for the destination callback.
+     let pasteboard: Option<Retained<NSPasteboard>> =
+         unsafe { msg_send![dragging_info, draggingPasteboard] };
+@@ -3903,11 +3901,9 @@ extern "C" fn dragging_entered(
+     };
+     let window_state = unsafe { get_window_state(this) };
+     let position = drag_event_position(&window_state, dragging_info);
+-    if send_file_drop_event(window_state, FileDropEvent::Entered { position, paths }) {
+-        operation
+-    } else {
+-        NSDragOperation::None
+-    }
++    crate::file_drop::hover_operation(operation, source_window, || {
++        send_file_drop_event(window_state, FileDropEvent::Entered { position, paths })
++    })
+ }
+ 
+ extern "C" fn dragging_updated(
+@@ -3915,17 +3911,16 @@ extern "C" fn dragging_updated(
+     _: Sel,
+     dragging_info: *mut AnyObject,
+ ) -> NSDragOperation {
+-    let operation = incoming_operation(this, dragging_info);
++    let source_window = is_drag_from_this_window(this, dragging_info);
++    let operation = incoming_operation(source_window, dragging_info);
+     let window_state = unsafe { get_window_state(this) };
+-    if operation == NSDragOperation::None || !window_state.lock().external_files_dragged {
++    if !window_state.lock().external_files_dragged {
+         return NSDragOperation::None;
+     }
+     let position = drag_event_position(&window_state, dragging_info);
+-    if send_file_drop_event(window_state, FileDropEvent::Pending { position }) {
+-        operation
+-    } else {
+-        NSDragOperation::None
+-    }
++    crate::file_drop::hover_operation(operation, source_window, || {
++        send_file_drop_event(window_state, FileDropEvent::Pending { position })
++    })
+ }
+ 
+ extern "C" fn dragging_exited(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+@@ -3942,7 +3937,9 @@ extern "C" fn perform_drag_operation(
+     if !window_state.lock().external_files_dragged {
+         return Bool::NO;
+     }
+-    if incoming_operation(this, dragging_info) == NSDragOperation::None {
++    if incoming_operation(is_drag_from_this_window(this, dragging_info), dragging_info)
++        == NSDragOperation::None
++    {
+         send_file_drop_event(window_state, FileDropEvent::Exited);
+         return Bool::NO;
+     }

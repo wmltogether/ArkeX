@@ -15,8 +15,10 @@ use arke_remote::mtp::{Device, NoDevices, Object, Portable};
 
 use super::VirtualDrop;
 use crate::instance::{Asked, Quit, Reply, Request, SendOutcome};
+use crate::platform::DriveEvent;
+#[cfg(not(target_os = "macos"))]
+use crate::platform::DropEffect;
 use crate::platform::error::PlatformError;
-use crate::platform::{DriveEvent, DropEffect};
 use crate::shell::{ShellError, WindowRef};
 
 // ─── The current user, the whole-computer search service and remote places
@@ -353,6 +355,7 @@ pub(crate) fn drop_allows(_effect: DropEffect) -> bool {
 }
 
 /// Shows what a drop where the cursor is would do: the cursor is the system's here.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn show_drop_effect(_effect: Option<DropEffect>) {}
 
 /// Whether the drag from another program is made with the right button: not told here.

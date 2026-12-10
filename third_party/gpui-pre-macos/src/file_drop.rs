@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::ffi::{CStr, OsStr};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
@@ -12,6 +13,41 @@ use objc2::rc::Retained;
 use objc2_app_kit::NSFilenamesPboardType;
 use objc2_app_kit::{NSDragOperation, NSPasteboard, NSPasteboardTypeFileURL};
 use objc2_foundation::{NSArray, NSString, NSURL};
+
+thread_local! {
+    static HOVER_ACCEPTANCE: Cell<Option<bool>> = const { Cell::new(None) };
+}
+
+/// Reports whether the current external file drag could be dropped at the pointer.
+/// Calls outside the synchronous drag hover callback have no effect.
+pub fn set_file_drop_acceptance(accepts: bool) {
+    HOVER_ACCEPTANCE.with(|answer| {
+        if answer.get().is_some() {
+            answer.set(Some(accepts));
+        }
+    });
+}
+
+pub(crate) fn hover_operation(
+    operation: NSDragOperation,
+    source_window: bool,
+    dispatch: impl FnOnce() -> bool,
+) -> NSDragOperation {
+    let accepted = if source_window {
+        dispatch()
+    } else {
+        HOVER_ACCEPTANCE.with(|answer| {
+            let previous = answer.replace(Some(false));
+            let dispatched = dispatch();
+            answer.replace(previous) == Some(true) && dispatched
+        })
+    };
+    if accepted {
+        operation
+    } else {
+        NSDragOperation::None
+    }
+}
 
 #[expect(deprecated, reason = "Keep accepting legacy-only local file drags")]
 pub(crate) fn types() -> Retained<NSArray<NSString>> {
@@ -113,6 +149,34 @@ fn local_path(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hover_requires_a_fresh_answer_from_the_destination() {
+        let copy = NSDragOperation::Copy;
+        assert_eq!(hover_operation(copy, false, || true), NSDragOperation::None);
+        assert_eq!(
+            hover_operation(copy, false, || {
+                set_file_drop_acceptance(true);
+                assert_eq!(hover_operation(copy, false, || true), NSDragOperation::None);
+                true
+            }),
+            copy
+        );
+        set_file_drop_acceptance(true);
+        assert_eq!(hover_operation(copy, false, || true), NSDragOperation::None);
+        assert_eq!(
+            hover_operation(copy, false, || {
+                set_file_drop_acceptance(true);
+                set_file_drop_acceptance(false);
+                true
+            }),
+            NSDragOperation::None
+        );
+        assert_eq!(
+            hover_operation(NSDragOperation::Move, true, || true),
+            NSDragOperation::Move
+        );
+    }
 
     #[test]
     fn rejects_nonlocal_urls_and_keeps_native_filename_characters() {

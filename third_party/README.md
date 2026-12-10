@@ -67,6 +67,8 @@ When gpui-pre is upgraded:
 - Run the backend tests with `cargo test --locked -p arke-app -p gpui-pre-macos --features
   gpui_platform/test-support --lib file_drop`. The ignored private pasteboard test requires a
   graphical session with access to the pasteboard server.
+- The patched destination uses the app's decision for each external drag hover. It returns no
+  operation over invalid targets, and cleans up on the native destination end callback.
 
 ## gpui-pre-windows 0.3.14
 

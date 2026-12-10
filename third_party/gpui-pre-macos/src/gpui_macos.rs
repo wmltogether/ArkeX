@@ -43,6 +43,7 @@ pub(crate) use keyboard::*;
 pub(crate) use platform::*;
 pub(crate) use window::*;
 
+pub use file_drop::set_file_drop_acceptance;
 pub use platform::MacPlatform;
 
 trait BoolExt {

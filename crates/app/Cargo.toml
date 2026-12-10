@@ -46,10 +46,14 @@ flate2.workspace = true
 foldhash = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+gpui_macos.workspace = true
 gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 
+block2 = "0.6"
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSGlassEffectView", "NSGraphics", "NSView", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-uniform-type-identifiers", "NSAccessibility", "NSApplication", "NSGlassEffectView", "NSGraphics", "NSOpenPanel", "NSSavePanel", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSString", "NSURL"] }
+objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTType"] }
 
 [target.'cfg(windows)'.dependencies]
 arke-indexd.workspace = true

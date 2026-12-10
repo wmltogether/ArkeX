@@ -26,3 +26,7 @@ pub(crate) fn file_drag_payload(
 pub(crate) const fn drop_allows(effect: DropEffect) -> bool {
     matches!(effect, DropEffect::Copy)
 }
+
+pub(crate) fn show_drop_effect(effect: Option<DropEffect>) {
+    gpui_macos::set_file_drop_acceptance(matches!(effect, Some(DropEffect::Copy)));
+}

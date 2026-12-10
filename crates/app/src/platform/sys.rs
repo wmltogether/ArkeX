@@ -160,11 +160,9 @@ pub(crate) use super::windows::{ask_for_clipboard_files, clipboard_thread, drop_
 // Drags from other programs: what a drop where the cursor is would do, shown on the cursor (while
 // a drag move is handled), and whether the drag's source allows an effect (true with no such drag)
 #[cfg(target_os = "macos")]
-pub(crate) use super::macos::drag::drop_allows;
+pub(crate) use super::macos::drag::{drop_allows, show_drop_effect};
 #[cfg(not(any(windows, target_os = "macos")))]
-pub(crate) use super::unported::sys::drop_allows;
-#[cfg(not(windows))]
-pub(crate) use super::unported::sys::show_drop_effect;
+pub(crate) use super::unported::sys::{drop_allows, show_drop_effect};
 #[cfg(windows)]
 pub(crate) use super::windows::{drop_allows, show_drop_effect};
 // Drags from other programs: whether the one under way is made with the right button, whose drop

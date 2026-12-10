@@ -467,8 +467,7 @@ impl Workspace {
         }
     }
 
-    /// Browse button: the Windows "Open" dialog (in its own process, owned by this window) on a
-    /// background thread; the chosen file is applied when it closes.
+    /// Opens the system file picker and applies the selection when it closes.
     pub(super) fn browse(&mut self, what: Browse, window: &mut Window, cx: &mut Context<Self>) {
         let settings = SettingsStore::global(cx).read(cx).settings.clone();
         let downloads = self
@@ -484,6 +483,21 @@ impl Workspace {
             })
             .map(|p| p.path.clone());
         let request = what.request(&settings, downloads);
+        #[cfg(all(target_os = "macos", not(test)))]
+        if what != Browse::OpenWithProgram {
+            let owner = window.window_handle();
+            cx.spawn(async move |this, cx| {
+                match crate::platform::pick_file(&request, owner, cx).await {
+                    Ok(Some(path)) => {
+                        let _ = this.update(cx, |this, cx| this.picked(what, path, cx));
+                    }
+                    Ok(None) => {}
+                    Err(err) => log::warn!("file dialog failed: {err}"),
+                }
+            })
+            .detach();
+            return;
+        }
         let shell = Arc::clone(&self.services.shell);
         let owner = crate::explorer::Explorer::owner_from(window);
         let (tx, rx) = flume::bounded(1);

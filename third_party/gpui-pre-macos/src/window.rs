@@ -480,7 +480,11 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
         );
         decl.add_method(
             sel!(draggingExited:),
-            dragging_exited as extern "C" fn(_, Sel, *mut AnyObject),
+            end_drag_at_destination as extern "C" fn(_, Sel, *mut AnyObject),
+        );
+        decl.add_method(
+            sel!(draggingEnded:),
+            end_drag_at_destination as extern "C" fn(_, Sel, *mut AnyObject),
         );
         decl.add_method(
             sel!(performDragOperation:),
@@ -488,7 +492,7 @@ unsafe fn build_window_class(name: &CStr, superclass: &AnyClass) -> *const AnyCl
         );
         decl.add_method(
             sel!(concludeDragOperation:),
-            conclude_drag_operation as extern "C" fn(_, Sel, *mut AnyObject),
+            end_drag_at_destination as extern "C" fn(_, Sel, *mut AnyObject),
         );
 
         decl.add_protocol(AnyProtocol::get(c"NSDraggingSource").unwrap());
@@ -3880,10 +3884,10 @@ fn is_drag_from_this_window(this: &AnyObject, dragging_info: *mut AnyObject) -> 
     std::ptr::eq(source as *const AnyObject, this as *const AnyObject)
 }
 
-fn incoming_operation(this: &AnyObject, dragging_info: *mut AnyObject) -> NSDragOperation {
+fn incoming_operation(source_window: bool, dragging_info: *mut AnyObject) -> NSDragOperation {
     // SAFETY: AppKit supplies a live NSDraggingInfo for the destination callback.
     let allowed: NSDragOperation = unsafe { msg_send![dragging_info, draggingSourceOperationMask] };
-    crate::file_drop::operation(is_drag_from_this_window(this, dragging_info), allowed)
+    crate::file_drop::operation(source_window, allowed)
 }
 
 extern "C" fn dragging_entered(
@@ -3891,10 +3895,8 @@ extern "C" fn dragging_entered(
     _: Sel,
     dragging_info: *mut AnyObject,
 ) -> NSDragOperation {
-    let operation = incoming_operation(this, dragging_info);
-    if operation == NSDragOperation::None {
-        return operation;
-    }
+    let source_window = is_drag_from_this_window(this, dragging_info);
+    let operation = incoming_operation(source_window, dragging_info);
     // SAFETY: AppKit supplies a live NSDraggingInfo for the destination callback.
     let pasteboard: Option<Retained<NSPasteboard>> =
         unsafe { msg_send![dragging_info, draggingPasteboard] };
@@ -3903,11 +3905,9 @@ extern "C" fn dragging_entered(
     };
     let window_state = unsafe { get_window_state(this) };
     let position = drag_event_position(&window_state, dragging_info);
-    if send_file_drop_event(window_state, FileDropEvent::Entered { position, paths }) {
-        operation
-    } else {
-        NSDragOperation::None
-    }
+    crate::file_drop::hover_operation(operation, source_window, || {
+        send_file_drop_event(window_state, FileDropEvent::Entered { position, paths })
+    })
 }
 
 extern "C" fn dragging_updated(
@@ -3915,22 +3915,24 @@ extern "C" fn dragging_updated(
     _: Sel,
     dragging_info: *mut AnyObject,
 ) -> NSDragOperation {
-    let operation = incoming_operation(this, dragging_info);
+    let source_window = is_drag_from_this_window(this, dragging_info);
+    let operation = incoming_operation(source_window, dragging_info);
     let window_state = unsafe { get_window_state(this) };
-    if operation == NSDragOperation::None || !window_state.lock().external_files_dragged {
+    if !window_state.lock().external_files_dragged {
         return NSDragOperation::None;
     }
     let position = drag_event_position(&window_state, dragging_info);
-    if send_file_drop_event(window_state, FileDropEvent::Pending { position }) {
-        operation
-    } else {
-        NSDragOperation::None
-    }
+    crate::file_drop::hover_operation(operation, source_window, || {
+        send_file_drop_event(window_state, FileDropEvent::Pending { position })
+    })
 }
 
-extern "C" fn dragging_exited(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+extern "C" fn end_drag_at_destination(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let window_state = unsafe { get_window_state(this) };
-    send_file_drop_event(window_state, FileDropEvent::Exited);
+    let active = window_state.lock().external_files_dragged;
+    if active {
+        send_file_drop_event(window_state, FileDropEvent::Exited);
+    }
 }
 
 extern "C" fn perform_drag_operation(
@@ -3942,17 +3944,14 @@ extern "C" fn perform_drag_operation(
     if !window_state.lock().external_files_dragged {
         return Bool::NO;
     }
-    if incoming_operation(this, dragging_info) == NSDragOperation::None {
+    if incoming_operation(is_drag_from_this_window(this, dragging_info), dragging_info)
+        == NSDragOperation::None
+    {
         send_file_drop_event(window_state, FileDropEvent::Exited);
         return Bool::NO;
     }
     let position = drag_event_position(&window_state, dragging_info);
     send_file_drop_event(window_state, FileDropEvent::Submit { position }).to_objc()
-}
-
-extern "C" fn conclude_drag_operation(this: &AnyObject, _: Sel, _: *mut AnyObject) {
-    let window_state = unsafe { get_window_state(this) };
-    send_file_drop_event(window_state, FileDropEvent::Exited);
 }
 
 extern "C" fn dragging_session_source_operation_mask(

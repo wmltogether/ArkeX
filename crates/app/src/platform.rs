@@ -43,6 +43,8 @@ pub(crate) use arke_platform::macos::{home_index_fs, home_index_includes_path};
 pub(crate) use macos::drag::file_drag_payload;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::material::{apply_window_material, has_liquid_glass};
+#[cfg(all(target_os = "macos", not(test)))]
+pub(crate) use macos::picker::pick_file;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{FileClipboardRevision, observe_clipboard};
 #[cfg(not(windows))]
