@@ -3,29 +3,86 @@
 use super::*;
 use crate::index_query::Clock;
 
+mod disk_bench;
+
 struct Trigrams<'a> {
     index: &'a Index,
-    postings: HashMap<u32, Vec<u32>>,
+    ids: Box<[u16]>,
+    postings: Vec<PostingList>,
     unindexed: Vec<u32>,
 }
 
-fn grams(text: &str) -> impl Iterator<Item = u32> + '_ {
-    text.as_bytes()
-        .windows(3)
-        .filter(|gram| gram.iter().all(u8::is_ascii_alphanumeric))
-        .map(|gram| {
-            u32::from_le_bytes([
-                gram[0].to_ascii_lowercase(),
-                gram[1].to_ascii_lowercase(),
-                gram[2].to_ascii_lowercase(),
-                0,
-            ])
+const GRAM_RADIX: usize = 36;
+const GRAM_TAIL: usize = GRAM_RADIX * GRAM_RADIX;
+const GRAM_COUNT: usize = GRAM_TAIL * GRAM_RADIX;
+
+#[derive(Default)]
+struct PostingList {
+    deltas: Vec<u8>,
+    last_slot: u32,
+    len: u32,
+}
+
+impl PostingList {
+    fn push(&mut self, offset: u32) {
+        // The name pool is four-byte aligned. Most adjacent postings then fit in one byte.
+        let slot = offset / 4;
+        if self.len != 0 && slot == self.last_slot {
+            return;
+        }
+        let mut delta = slot - self.last_slot;
+        while delta >= 128 {
+            self.deltas.push((delta as u8 & 127) | 128);
+            delta >>= 7;
+        }
+        self.deltas.push(delta as u8);
+        self.last_slot = slot;
+        self.len += 1;
+    }
+
+    fn offsets(&self) -> impl Iterator<Item = u32> + '_ {
+        let mut bytes = self.deltas.iter().copied();
+        let mut slot = 0;
+        std::iter::from_fn(move || {
+            let mut byte = bytes.next()?;
+            let mut delta = u32::from(byte & 127);
+            let mut shift = 7;
+            while byte & 128 != 0 {
+                byte = bytes.next().expect("posting delta ends in the same list");
+                delta |= u32::from(byte & 127) << shift;
+                shift += 7;
+            }
+            slot += delta;
+            Some(slot * 4)
         })
+    }
+}
+
+fn grams(text: &str) -> impl Iterator<Item = usize> + '_ {
+    text.as_bytes()
+        .iter()
+        .scan((0, 0), |(tail, run), byte| {
+            let digit = match byte.to_ascii_lowercase() {
+                b @ b'a'..=b'z' => usize::from(b - b'a'),
+                b @ b'0'..=b'9' => usize::from(b - b'0') + 26,
+                _ => {
+                    *tail = 0;
+                    *run = 0;
+                    return Some(None);
+                }
+            };
+            let gram = *tail * GRAM_RADIX + digit;
+            *tail = gram % GRAM_TAIL;
+            *run = (*run + 1).min(3);
+            Some((*run == 3).then_some(gram))
+        })
+        .flatten()
 }
 
 impl<'a> Trigrams<'a> {
     fn new(index: &'a Index) -> Self {
-        let mut postings: HashMap<u32, Vec<u32>> = HashMap::new();
+        let mut ids = vec![u16::MAX; GRAM_COUNT].into_boxed_slice();
+        let mut postings = Vec::new();
         let mut unindexed = Vec::new();
         let mut at = 0;
         while at < index.names.len() {
@@ -33,10 +90,13 @@ impl<'a> Trigrams<'a> {
             let offset = u32::try_from(at).expect("a name pool offset fits in a node");
             if entry.name.is_ascii() {
                 for gram in grams(entry.name) {
-                    let list = postings.entry(gram).or_default();
-                    if list.last() != Some(&offset) {
-                        list.push(offset);
+                    let id = &mut ids[gram];
+                    if *id == u16::MAX {
+                        *id = u16::try_from(postings.len())
+                            .expect("the ASCII gram table fits in u16");
+                        postings.push(PostingList::default());
                     }
+                    postings[usize::from(*id)].push(offset);
                 }
             } else {
                 unindexed.push(offset);
@@ -45,6 +105,7 @@ impl<'a> Trigrams<'a> {
         }
         Self {
             index,
+            ids,
             postings,
             unindexed,
         }
@@ -54,25 +115,25 @@ impl<'a> Trigrams<'a> {
         if literal.len() < 3 || !literal.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
             return None;
         }
-        let mut lists: Vec<_> = grams(literal)
-            .map(|gram| self.postings.get(&gram).map_or(&[][..], Vec::as_slice))
-            .collect();
-        lists.sort_unstable_by_key(|list| list.len());
-        let (smallest, rest) = lists.split_first().expect("an eligible literal has a gram");
-        if smallest.len() + self.unindexed.len() > self.index.name_count / 8 {
+        let empty = PostingList::default();
+        let smallest = grams(literal)
+            .map(|gram| {
+                self.postings
+                    .get(usize::from(self.ids[gram]))
+                    .unwrap_or(&empty)
+            })
+            .min_by_key(|list| list.len)
+            .expect("an eligible literal has a gram");
+        if smallest.len as usize + self.unindexed.len() > self.index.name_count / 8 {
             return None;
         }
         let mut offsets = self.unindexed.clone();
-        for chunk in smallest.chunks(1024) {
-            if cancelled() {
+        // One gram suffices as a necessary condition. The matcher verifies the full literal.
+        for (i, offset) in smallest.offsets().enumerate() {
+            if i.is_multiple_of(1024) && cancelled() {
                 return None;
             }
-            offsets.extend(
-                chunk
-                    .iter()
-                    .copied()
-                    .filter(|offset| rest.iter().all(|list| list.binary_search(offset).is_ok())),
-            );
+            offsets.push(offset);
         }
         offsets.sort_unstable();
         Some(offsets)
@@ -161,6 +222,31 @@ fn search_request(query: &Query) -> Search<'_> {
         collect_matched: true,
         cancel: None,
     }
+}
+
+fn percentiles(samples: &mut [f64]) -> (f64, f64) {
+    samples.sort_unstable_by(f64::total_cmp);
+    (
+        samples[samples.len() / 2],
+        samples[(samples.len() * 95).div_ceil(100) - 1],
+    )
+}
+
+#[test]
+fn macos_trigram_deltas_keep_sorted_offsets() {
+    let mut postings = PostingList::default();
+    for offset in [0, 12, 12, 524, 2_097_152, u32::MAX - 3] {
+        postings.push(offset);
+    }
+    assert_eq!(
+        postings.offsets().collect::<Vec<_>>(),
+        [0, 12, 524, 2_097_152, u32::MAX - 3]
+    );
+    assert_eq!(postings.len, 5);
+    assert_eq!(
+        grams("ABC-001").collect::<Vec<_>>(),
+        grams("abc").chain(grams("001")).collect::<Vec<_>>()
+    );
 }
 
 #[test]
@@ -261,14 +347,6 @@ fn macos_trigram_preserves_query_results() {
 fn macos_trigram_benchmark() {
     use std::time::Instant;
 
-    fn percentiles(samples: &mut [f64]) -> (f64, f64) {
-        samples.sort_unstable_by(f64::total_cmp);
-        (
-            samples[samples.len() / 2],
-            samples[(samples.len() * 95).div_ceil(100) - 1],
-        )
-    }
-
     for count in [100_000, 1_000_000] {
         let start = Instant::now();
         let index = fixture(count);
@@ -276,11 +354,14 @@ fn macos_trigram_benchmark() {
         let start = Instant::now();
         let trigrams = Trigrams::new(&index);
         let trigram_build = start.elapsed();
-        let posting_bytes = trigrams
-            .postings
-            .values()
-            .map(|list| list.capacity() * size_of::<u32>())
-            .sum::<usize>();
+        let posting_bytes = size_of_val(&*trigrams.ids)
+            + trigrams.postings.capacity() * size_of::<PostingList>()
+            + trigrams
+                .postings
+                .iter()
+                .map(|list| list.deltas.capacity())
+                .sum::<usize>()
+            + trigrams.unindexed.capacity() * size_of::<u32>();
         println!(
             "{count}: fixture {base_build:?}, postings {trigram_build:?}, postings storage {posting_bytes} bytes"
         );
