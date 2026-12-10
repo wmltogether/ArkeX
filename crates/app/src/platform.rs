@@ -40,6 +40,8 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use arke_platform::macos::{home_index_fs, home_index_includes_path};
 #[cfg(target_os = "macos")]
+pub(crate) use macos::drag::file_drag_payload;
+#[cfg(target_os = "macos")]
 pub(crate) use macos::material::{apply_window_material, has_liquid_glass};
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{FileClipboardRevision, observe_clipboard};

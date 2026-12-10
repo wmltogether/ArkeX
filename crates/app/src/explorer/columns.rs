@@ -33,10 +33,7 @@ use rust_i18n::t;
 
 use super::drop_policy::Role;
 use super::view::cells::listed_visual;
-use super::{
-    AppEvent, DragPreview, DraggedFiles, DropPlace, Explorer, Look, TakesDrops as _, ViewMode,
-    layout,
-};
+use super::{AppEvent, DraggedFiles, DropPlace, Explorer, Look, TakesDrops as _, ViewMode, layout};
 use crate::assets::Icon;
 use crate::media::MediaKey;
 use crate::prefs::ViewColumn;
@@ -412,17 +409,11 @@ impl Explorer {
                 let shown = super::view::cells::shown_name(entry, show_ext);
                 let cut = name_width(window, &shown) > width - parent_row_chrome(is_dir);
                 let drop_to = is_dir.then(|| path.clone());
-                div()
+                let row = div()
                     .id(("parent-col", ix))
-                    .debug_selector(move || format!("parent-row-{ix}"))
-                    // Its item drags like a list row's (#525).
-                    .on_drag(
-                        DraggedFiles::from_parent_column(me.downgrade(), ix),
-                        |dragged, grab, _, cx| {
-                            let preview = DragPreview::start(dragged, grab, cx);
-                            cx.new(|_| preview)
-                        },
-                    )
+                    .debug_selector(move || format!("parent-row-{ix}"));
+                DraggedFiles::from_parent_column(me.downgrade(), ix)
+                    .attach_to(row)
                     .when(cut, |d| {
                         d.tooltip(crate::workspace::tooltip(SharedString::from(&*entry.name)))
                     })

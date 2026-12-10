@@ -347,6 +347,7 @@ pub(crate) fn drop_thread() -> ThreadSetup {
 
 /// Whether the source of the drag from another program allows `effect`: true, as with no such
 /// drag (the source isn't asked here).
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn drop_allows(_effect: DropEffect) -> bool {
     true
 }

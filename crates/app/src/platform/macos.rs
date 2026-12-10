@@ -1,4 +1,5 @@
 mod clipboard;
+pub(super) mod drag;
 pub(super) mod material;
 mod shell;
 

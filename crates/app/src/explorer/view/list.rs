@@ -21,9 +21,7 @@ use gpui::{
 
 use super::super::drop_policy::Role;
 use super::super::layout;
-use super::super::{
-    DragPreview, DraggedFiles, DropPlace, ErrorAction, Explorer, GoUp, Look, ViewMode,
-};
+use super::super::{DraggedFiles, DropPlace, ErrorAction, Explorer, GoUp, Look, ViewMode};
 use super::accept_drops_into;
 use super::cells::{
     KnownHere, NamePress, cloud_badge, copy_flash, date_cell, entry_visual, folder_with_pictures,
@@ -348,15 +346,7 @@ impl Explorer {
         div()
             .id(ix)
             // Drag: the selected items (or just this one)
-            .when(drags, |d| {
-                d.on_drag(
-                    DraggedFiles::from_list(source, ix),
-                    |dragged, grab, _, cx| {
-                        let preview = DragPreview::start(dragged, grab, cx);
-                        cx.new(|_| preview)
-                    },
-                )
-            })
+            .when(drags, |d| DraggedFiles::from_list(source, ix).attach_to(d))
             // Click without drag: in a multi-selection, select only this item (with Ctrl, take it
             // out).
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {

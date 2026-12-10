@@ -36,10 +36,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arke_core::filetype::{FileKind, MAX_THUMBNAIL_SOURCE, can_thumbnail, wants_system_icon};
 use arke_core::thumbs::{THUMBNAIL_SIZE, Thumbnail, decode_thumbnail};
 use gpui::{
-    AnyElement, App, Bounds, Context, DispatchPhase, DragMoveEvent, Entity, ExternalPaths,
-    InteractiveElement, IntoElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, PlatformInput, Point, Render, RenderImage, SharedString,
-    StyleRefinement, Styled, WeakEntity, Window, canvas, div,
+    AnyElement, App, AppContext as _, Bounds, Context, DispatchPhase, DragMoveEvent, Entity,
+    ExternalPaths, InteractiveElement, IntoElement, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, PlatformInput, Point, Render, RenderImage,
+    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, WeakEntity, Window,
+    canvas, div,
 };
 use rust_i18n::t;
 
@@ -114,6 +115,40 @@ pub(crate) struct ShelfDrag {
 }
 
 impl DraggedFiles {
+    pub(crate) fn attach_to(self, element: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+        let element = element.on_drag(self, |dragged, grab, _, cx| {
+            let preview = DragPreview::start(dragged, grab, cx);
+            cx.new(|_| preview)
+        });
+        #[cfg(target_os = "macos")]
+        let element = element.external_drag_payload(|dragged: &Self, _, cx| {
+            crate::platform::file_drag_payload(dragged.outbound_items(cx), cx)
+        });
+        element
+    }
+
+    #[cfg(target_os = "macos")]
+    fn outbound_items(&self, cx: &App) -> Vec<(PathBuf, bool)> {
+        if self.recycled.is_some() {
+            return Vec::new();
+        }
+        if let Some(shelf) = &self.shelf {
+            let directories: std::collections::HashSet<_> =
+                crate::shelf::ShelfStore::global_ref(cx)
+                    .into_iter()
+                    .flat_map(|store| store.shelf().items())
+                    .filter(|item| item.is_dir)
+                    .map(|item| item.path.as_path())
+                    .collect();
+            return shelf
+                .paths
+                .iter()
+                .map(|path| (path.clone(), directories.contains(path.as_path())))
+                .collect();
+        }
+        self.start(cx).map_or_default(|start| start.items.clone())
+    }
+
     /// A drag from the list of `source`, starting on item `ix`.
     pub(crate) const fn from_list(source: WeakEntity<Explorer>, ix: usize) -> Self {
         Self {
@@ -374,6 +409,7 @@ pub(crate) fn end_list_drag(cx: &mut App) {
 /// Whether a list drag that is over still has what it carried recorded.
 pub(crate) fn list_drag_ended(cx: &App) -> bool {
     !cx.has_active_drag()
+        && (!cfg!(target_os = "macos") || !cx.has_platform_owned_drag())
         && (cx.has_global::<ListDragStart>() || cx.has_global::<RecycledDragStart>())
 }
 
@@ -453,6 +489,9 @@ impl DragPreview {
             grab,
             ..Self::new(dragged, cx)
         };
+        if cfg!(target_os = "macos") {
+            return preview;
+        }
         let paths = dragged.paths(cx);
         // An Esc from before this drag doesn't count (`render_drag_out`).
         if let Some(source) = dragged.source.upgrade() {
@@ -1167,6 +1206,11 @@ impl FileDrag {
                 here,
             }
         });
+        let keys = if cfg!(target_os = "macos") && self.source == Source::External {
+            Keys::default()
+        } else {
+            Keys::from(window.modifiers())
+        };
         policy::decide(&DropInput {
             source: self.source,
             payload: Payload {
@@ -1178,7 +1222,7 @@ impl FileDrag {
             target,
             zone,
             dest,
-            keys: Keys::from(window.modifiers()),
+            keys,
             button: drag_button(self.source, cx),
             drag_default: drag_default(cx),
         })

@@ -2501,6 +2501,7 @@ fn purge_job(cx: &mut VisualTestContext) -> Option<(crate::op_center::JobState, 
 }
 
 /// Waits for the background drag image.
+#[cfg(windows)]
 fn wait_for_drag_image(cx: &mut VisualTestContext) {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {

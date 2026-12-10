@@ -20,7 +20,7 @@ use super::Workspace;
 use super::sidebar::{Sidebar, SidebarAction, section_menu};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::explorer::{DragPreview, DraggedFiles, ShelfDrag, TakesDrops as _, kind_icon};
+use crate::explorer::{DraggedFiles, ShelfDrag, TakesDrops as _, kind_icon};
 use crate::settings::SidebarSection;
 use crate::shelf::{ShelfItem, ShelfStore};
 use crate::theme;
@@ -293,10 +293,7 @@ impl Sidebar {
                     paths: Arc::new(present),
                 },
             );
-            header = header.on_drag(dragged, |dragged, grab, _, cx| {
-                let preview = DragPreview::start(dragged, grab, cx);
-                cx.new(|_| preview)
-            });
+            header = dragged.attach_to(header);
         }
         let mut out = vec![header.into_any_element()];
         if !open {
@@ -461,11 +458,7 @@ impl Sidebar {
                 kind: item_kind(item),
             },
         );
-        row.on_drag(dragged, |dragged, grab, _, cx| {
-            let preview = DragPreview::start(dragged, grab, cx);
-            cx.new(|_| preview)
-        })
-        .into_any_element()
+        dragged.attach_to(row).into_any_element()
     }
 
     /// "Copy here", "Move here" and "Clear" under the items: small subtle buttons with icons in

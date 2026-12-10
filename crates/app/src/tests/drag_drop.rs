@@ -1,4 +1,4 @@
-//! GPUI tests: dragging and dropping, inside Arke and out to Windows.
+//! GPUI tests for internal file drags and platform handoff.
 
 use super::*;
 
@@ -7,6 +7,108 @@ use crate::explorer::drop_policy::{Allowed, Choice, Offers, Role, Target, Transf
 /// A folder row of the list, as a place to let go on.
 const ROW: Target = Target::Folder(Role::ListRow);
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_exports_the_original_file_selection_and_clears_it_when_the_drag_ends(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{ExternalPaths, FileDropEvent, Modifiers, MouseButton, point, px};
+
+    let fs = FakeFs::new();
+    fs.insert_dir("/source", vec![dir("Documents"), file("Report #1.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), "/source");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded("/source"));
+    cx.dispatch_action(crate::explorer::SelectAll);
+    cx.set_start_external_drag_result(true);
+
+    let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let start = point(bounds.left() + px(60.), bounds.top() + row * 1.5);
+    let modifiers = Modifiers::none();
+    cx.simulate_mouse_down(start, MouseButton::Left, modifiers);
+    cx.simulate_mouse_move(start + point(px(30.), px(4.)), MouseButton::Left, modifiers);
+    assert!(cx.external_drag_files().is_empty());
+    cx.simulate_mouse_move(point(px(-20.), start.y), MouseButton::Left, modifiers);
+    cx.run_until_parked();
+    let mut files = cx.external_drag_files();
+    files.sort();
+    assert_eq!(
+        files,
+        [
+            (PathBuf::from("/source/Documents"), true),
+            (PathBuf::from("/source/Report #1.txt"), false),
+        ]
+    );
+    assert!(shell.dragged_out.lock().is_empty());
+    cx.update(|_, cx| {
+        assert!(cx.has_platform_owned_drag());
+        assert!(!crate::explorer::list_drag_ended(cx));
+    });
+
+    cx.simulate_event(FileDropEvent::Entered {
+        position: start,
+        paths: ExternalPaths(files.into_iter().map(|(path, _)| path).collect()),
+    });
+    cx.update(|_, cx| {
+        assert!(cx.has_active_drag());
+        assert!(cx.has_global::<crate::explorer::ListDragStart>());
+    });
+    cx.simulate_event(FileDropEvent::Exited);
+    cx.simulate_event(FileDropEvent::Ended);
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        assert!(!cx.has_active_drag() && !cx.has_platform_owned_drag());
+        assert!(!cx.has_global::<crate::explorer::ListDragStart>());
+    });
+    assert!(shell.ops().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_external_file_drop_is_copied_and_exit_leaves_no_operation(cx: &mut TestAppContext) {
+    use gpui::{ExternalPaths, FileDropEvent, Modifiers, point, px};
+
+    let fs = FakeFs::new();
+    fs.insert_dir("/destination", vec![]);
+    fs.insert_dir("/source", vec![file("報告 #1.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), "/destination");
+    wait_until(cx, &view, "load", loaded("/destination"));
+    let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let position = point(bounds.left() + px(180.), bounds.top() + row * 4.);
+    let source = PathBuf::from("/source/報告 #1.txt");
+    let enter = FileDropEvent::Entered {
+        position,
+        paths: ExternalPaths(std::iter::once(source.clone()).collect()),
+    };
+
+    cx.simulate_event(enter.clone());
+    cx.simulate_event(FileDropEvent::Exited);
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(!cx.has_active_drag()));
+    assert!(shell.ops().is_empty());
+
+    cx.simulate_modifiers_change(Modifiers {
+        alt: true,
+        shift: true,
+        ..Modifiers::default()
+    });
+    cx.simulate_event(enter);
+    let position = position + point(px(1.), px(0.));
+    cx.simulate_event(FileDropEvent::Pending { position });
+    cx.simulate_event(FileDropEvent::Submit { position });
+    wait_shell_in(cx, "copy the incoming file", || !shell.ops().is_empty());
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Copy {
+            sources: vec![source],
+            dest: PathBuf::from("/destination"),
+        }]
+    );
+}
+
+#[cfg(windows)]
 #[gpui::test]
 fn dragging_files_out_of_the_window_hands_them_to_windows(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, point, px};
@@ -60,6 +162,7 @@ fn dragging_files_out_of_the_window_hands_them_to_windows(cx: &mut TestAppContex
 /// A drag over another program's window on top of Arke (a launcher toolbar, an always-on-top
 /// window) goes to Windows drag and drop even inside Arke's bounds, so the drop lands there
 /// instead of moving the files into the pane underneath (#128).
+#[cfg(windows)]
 #[gpui::test]
 fn dragging_over_a_window_on_top_of_arke_hands_off_to_windows(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, point, px};
@@ -102,6 +205,7 @@ fn dragging_over_a_window_on_top_of_arke_hands_off_to_windows(cx: &mut TestAppCo
 /// and drop, which goes on across the switch. It is marked as handed over after a lost press, so
 /// it drops only once Windows has seen the button down (Arke can't tell from the background).
 /// A press lost before any drag started hands nothing over.
+#[cfg(windows)]
 #[gpui::test]
 fn alt_tab_mid_drag_hands_the_files_to_windows(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, MouseUpEvent, point, px};
@@ -176,6 +280,7 @@ fn alt_tab_mid_drag_hands_the_files_to_windows(cx: &mut TestAppContext) {
 /// Dragging out and back in: Windows drag is cancelled and Arke's own drag resumes. Dropping on a
 /// folder still moves (not the copy GPUI always reports), and dragging out again hands off to
 /// Windows again.
+#[cfg(windows)]
 #[gpui::test]
 fn dragging_back_into_the_window_resumes_arkes_own_drag(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, point, px};
@@ -234,6 +339,7 @@ fn dragging_back_into_the_window_resumes_arkes_own_drag(cx: &mut TestAppContext)
     );
 }
 
+#[cfg(windows)]
 #[gpui::test]
 fn dragging_a_selection_out_carries_a_count(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, point, px};
@@ -927,6 +1033,7 @@ fn a_right_drag_into_another_tabs_folder_asks_in_that_tab(cx: &mut TestAppContex
 /// button held, so the program it is let go on, File Explorer, asks with its own menu), offering
 /// a copy, a move or shortcuts. Arke opens no menu of its own, and its right drag is over once
 /// Windows' is.
+#[cfg(windows)]
 #[gpui::test]
 fn a_right_drag_out_of_the_window_hands_the_files_to_windows(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, point, px};

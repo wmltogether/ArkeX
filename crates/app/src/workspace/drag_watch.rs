@@ -12,6 +12,9 @@ impl Workspace {
     /// When dragged files leave the window, hand off from Arke's drag to Windows drag and drop so they can
     /// land in browsers, mail, the desktop and so on. Mouse moves are only tracked while a drag is active.
     pub(super) fn render_drag_out_watch(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if cfg!(target_os = "macos") {
+            return None;
+        }
         use crate::explorer::PendingDragOut;
         if !cx.has_active_drag() {
             if cx.has_global::<PendingDragOut>() {
