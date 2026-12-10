@@ -1,11 +1,11 @@
 name: Bug report
-description: Something in Arke doesn't work as it should.
+description: Something in ArkeX doesn't work as it should.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        The quickest way to report a bug is from Arke itself: **Settings › About › Report a problem › Open an issue on GitHub**. It opens this form with your version, Windows build, settings and recent log already filled in, with your account, computer, server and file names taken out. Fill it in yourself if Arke won't start.
+        The quickest way to report a bug is from ArkeX itself: **Settings › About › Report a problem › Open an issue on GitHub**. It opens this form with your version, system information, settings and recent log already filled in, with your account, computer, server and file names taken out. Fill it in yourself if ArkeX won't start.
 
         **One problem per issue.** Unrelated problems go in separate issues, so each one can be fixed and closed on its own.
   - type: textarea
@@ -29,7 +29,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Arke version
+      label: ArkeX version
       description: Shown in Settings › About.
       placeholder: "0.1.0"
     validations:
@@ -37,8 +37,8 @@ body:
   - type: input
     id: windows
     attributes:
-      label: Windows version
-      description: Run `winver` to see it.
+      label: Operating system and version
+      description: Use About This Mac on macOS or winver on Windows.
       placeholder: "Windows 11 24H2 (26100.2033)"
     validations:
       required: true
@@ -55,7 +55,7 @@ body:
     id: log
     attributes:
       label: Log
-      description: Filled in when you report from Arke (Settings › About › Report a problem), with names taken out. Otherwise the last lines of `%LOCALAPPDATA%\Arke\arke.log`; check them for names you'd rather not share.
+      description: Filled in when you report from ArkeX (Settings › About › Report a problem), with names taken out. The log is under `~/Library/Caches/ArkeX` on macOS or `%LOCALAPPDATA%\ArkeX` on Windows; check them for names you'd rather not share.
       render: text
   - type: checkboxes
     id: searched

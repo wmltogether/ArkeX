@@ -1,6 +1,21 @@
 <p align="center"><img src="crates/app/assets/brand/arke.svg" width="96" alt="Arke 로고"></p>
 
-<h1 align="center">Arke</h1>
+<h1 align="center">ArkeX</h1>
+
+ArkeX is an independent fork of [Arke](https://github.com/Koimsurai/Arke) that brings the file explorer to macOS and maintains the Windows implementation.
+
+| Platform | Run ArkeX | Installation and data |
+| --- | --- | --- |
+| macOS development build | `./script/build_and_run.sh` builds and opens `ArkeX.app`. Pass a folder path to browse it. | Standard app bundle. Settings live in `~/Library/Application Support/ArkeX`. |
+| Windows | `cargo arkex` builds and starts `arkex.exe`. | Per-user or all-users installer. Portable mode is available only on Windows, with `arkex-data` beside the executable. |
+
+The macOS port currently targets browsing, paths and settings. See [build instructions and milestones](CONTRIBUTING.md#development) for prerequisites and acceptance tests. Report ArkeX issues in the [fork's issue tracker](https://github.com/wmltogether/ArkeX/issues).
+
+<details>
+<summary>Upstream Arke Windows manual, downloads and acknowledgements</summary>
+
+The following is the original Windows project's documentation. Its releases, benchmarks, distribution channels and platform FAQ refer to upstream Arke.
+
 
 <p align="center"><b>멈추지 않는 Windows용 파일 탐색기.</b><br>
 GPU 렌더링, Rust로 작성, 작은 exe 하나.</p>
@@ -236,3 +251,5 @@ Arke는 [阮一峰의 기술 주간지 #420](https://www.ruanyifeng.com/blog/202
 
 [AGPL-3.0](LICENSE). 서드파티 고지는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에, 의존성의
 라이선스 전문은 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)에 있습니다.
+
+</details>

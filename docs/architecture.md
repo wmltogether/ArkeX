@@ -30,7 +30,7 @@ copies with them ([third_party/README.md](../third_party/README.md)).
 ## The platform layer
 
 Everything that calls the operating system lives in `arke-platform`, one module per system
-(`arke_platform::windows`; Linux and macOS get theirs beside it). Its root modules (`types`,
+(`arke_platform::windows` and `arke_platform::macos`). Its root modules (`types`,
 `error`, `paths`, `http`, `takeover`, `tray`, `menu_handler`) hold the neutral types every
 system shares.
 
@@ -110,5 +110,5 @@ it can't be used; the others take `wash` under the pointer and `wash_strong` whi
 - **CI:** the portable crates (`arke-core`, `arke-formats`, `arke-notes`, `arke-remote`,
   `arke-platform`, and `arke-ui` with GPUI's Linux platform) and the app are also checked on
   Linux, so Windows-only code can't slip into shared code unnoticed. The app builds there on the
-  platform layer's stand-ins (`platform/unported.rs`), which answer "unsupported"; its build
-  script stops on other systems unless `ARKE_UNPORTED=1` is set.
+  platform layer's stand-ins (`platform/unported.rs`), which answer "unsupported"; Linux CI opts in with `ARKE_UNPORTED=1`.
+  The macOS workflow builds the native app bundle and runs the browsing, path and settings tests.

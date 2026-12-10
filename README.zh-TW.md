@@ -1,6 +1,21 @@
 <p align="center"><img src="crates/app/assets/brand/arke.svg" width="96" alt="Arke 標誌"></p>
 
-<h1 align="center">Arke</h1>
+<h1 align="center">ArkeX</h1>
+
+ArkeX is an independent fork of [Arke](https://github.com/Koimsurai/Arke) that brings the file explorer to macOS and maintains the Windows implementation.
+
+| Platform | Run ArkeX | Installation and data |
+| --- | --- | --- |
+| macOS development build | `./script/build_and_run.sh` builds and opens `ArkeX.app`. Pass a folder path to browse it. | Standard app bundle. Settings live in `~/Library/Application Support/ArkeX`. |
+| Windows | `cargo arkex` builds and starts `arkex.exe`. | Per-user or all-users installer. Portable mode is available only on Windows, with `arkex-data` beside the executable. |
+
+The macOS port currently targets browsing, paths and settings. See [build instructions and milestones](CONTRIBUTING.md#development) for prerequisites and acceptance tests. Report ArkeX issues in the [fork's issue tracker](https://github.com/wmltogether/ArkeX/issues).
+
+<details>
+<summary>Upstream Arke Windows manual, downloads and acknowledgements</summary>
+
+The following is the original Windows project's documentation. Its releases, benchmarks, distribution channels and platform FAQ refer to upstream Arke.
+
 
 <p align="center"><b>永遠不卡的 Windows 檔案總管。</b><br>
 GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
@@ -208,3 +223,5 @@ Arke 登上了[阮一峰《科技愛好者週刊》第 420 期](https://www.ruan
 
 [AGPL-3.0](LICENSE)。第三方授權聲明見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，相依套件的授權條款見
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
+
+</details>

@@ -1,10 +1,12 @@
 # Features
 
+This guide describes the upstream Windows feature set. The macOS milestones and their acceptance criteria are in [Contributing](../CONTRIBUTING.md#port-milestones-and-upstream-integration).
+
 What Arke does, in more detail than the [README](../README.md). What changed when is in the
 [changelog](../CHANGELOG.md), every shortcut in the [keyboard guide](keyboard.md).
 
 *Experimental* features are covered by automated tests and local test servers but not yet widely
-used. Feedback in [issues](https://github.com/Koimsurai/Arke/issues) is welcome.
+used. Feedback in [issues](https://github.com/wmltogether/ArkeX/issues) is welcome.
 
 ## Browse
 
@@ -127,5 +129,5 @@ who use a screen reader every day is very welcome, other screen readers included
 What works, from the keyboard and with a screen reader: the file list, the sidebar, tabs, the path
 bar, the toolbar, search, Settings, menus and the Properties window. F6 and Shift+F6 move between the
 areas. Some dialogs haven't been checked yet. If something can't be reached or isn't announced, please
-[open an issue](https://github.com/Koimsurai/Arke/issues) and mention your screen reader and its
+[open an issue](https://github.com/wmltogether/ArkeX/issues) and mention your screen reader and its
 version.

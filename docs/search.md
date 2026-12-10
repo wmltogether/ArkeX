@@ -1,5 +1,7 @@
 # Search syntax
 
+The query examples and indexing options below describe the Windows build. macOS search coverage is tracked in the [port milestones](../CONTRIBUTING.md#port-milestones-and-upstream-integration).
+
 Type in the search box (Ctrl+F). The panel below it picks the scope (this folder, subfolders or the
 whole computer) and the filters; Tab moves into it. This folder is filtered fuzzily, so `rprt` finds
 `report`. Subfolders and the whole computer list the names that contain the words as typed; names

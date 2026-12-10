@@ -1,6 +1,6 @@
 name: pull requests
 
-# Arke doesn't accept pull requests for now (see CONTRIBUTING.md): close them with a pointer to
+# ArkeX doesn't accept pull requests for now (see CONTRIBUTING.md): close them with a pointer to
 # issues. Nothing from the pull request is checked out or run.
 on:
   pull_request_target: # zizmor: ignore[dangerous-triggers] nothing from the PR is checked out or run; the URL goes through env
@@ -21,4 +21,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_URL: ${{ github.event.pull_request.html_url }}
         run: |
-          gh pr close "$PR_URL" --comment "Thanks for taking the time! Arke doesn't accept pull requests for now. Please open an issue to report a bug or suggest a change instead."
+          gh pr close "$PR_URL" --comment "Thanks for taking the time! ArkeX doesn't accept pull requests for now. Please open an issue to report a bug or suggest a change instead."

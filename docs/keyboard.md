@@ -1,5 +1,7 @@
 # Keyboard guide
 
+These shortcuts describe the Windows interface. macOS keyboard support is being validated separately.
+
 Everything in Arke can be reached from the keyboard. This page lists the default keys, grouped by
 the part of the window you are in. It is written to be read with a screen reader.
 
@@ -326,5 +328,5 @@ Esc cancels.
 ## Reporting a problem
 
 If something cannot be reached or is not announced, open an
-[issue](https://github.com/Koimsurai/Arke/issues) and say which screen reader and which version you
+[issue](https://github.com/wmltogether/ArkeX/issues) and say which screen reader and which version you
 use, what you pressed and what you expected.

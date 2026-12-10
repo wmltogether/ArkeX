@@ -1,5 +1,7 @@
 # What Arke won't do
 
+This page records upstream Arke design decisions. ArkeX maintains its own [platform roadmap](../CONTRIBUTING.md#port-milestones-and-upstream-integration).
+
 Some requests come up again and again, and the answer to them is settled. Here is what Arke won't do,
 why, and what to use instead, so you don't have to open an issue and wait for the same reply. Issues
 that ask for these are closed with a link to the [short list](../README.md#what-arke-wont-do).

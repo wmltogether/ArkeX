@@ -1,6 +1,21 @@
 <p align="center"><img src="crates/app/assets/brand/arke.svg" width="96" alt="Логотип Arke"></p>
 
-<h1 align="center">Arke</h1>
+<h1 align="center">ArkeX</h1>
+
+ArkeX is an independent fork of [Arke](https://github.com/Koimsurai/Arke) that brings the file explorer to macOS and maintains the Windows implementation.
+
+| Platform | Run ArkeX | Installation and data |
+| --- | --- | --- |
+| macOS development build | `./script/build_and_run.sh` builds and opens `ArkeX.app`. Pass a folder path to browse it. | Standard app bundle. Settings live in `~/Library/Application Support/ArkeX`. |
+| Windows | `cargo arkex` builds and starts `arkex.exe`. | Per-user or all-users installer. Portable mode is available only on Windows, with `arkex-data` beside the executable. |
+
+The macOS port currently targets browsing, paths and settings. See [build instructions and milestones](CONTRIBUTING.md#development) for prerequisites and acceptance tests. Report ArkeX issues in the [fork's issue tracker](https://github.com/wmltogether/ArkeX/issues).
+
+<details>
+<summary>Upstream Arke Windows manual, downloads and acknowledgements</summary>
+
+The following is the original Windows project's documentation. Its releases, benchmarks, distribution channels and platform FAQ refer to upstream Arke.
+
 
 <p align="center"><b>Проводник для Windows, который никогда не зависает.</b><br>
 Отрисовка на GPU, написан на Rust, один небольшой exe.</p>
@@ -247,3 +262,5 @@ Arke упомянут в [технической рассылке Жуаня И�
 [AGPL-3.0](LICENSE). Уведомления о сторонних компонентах находятся в
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), а тексты лицензий зависимостей — в
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+</details>
