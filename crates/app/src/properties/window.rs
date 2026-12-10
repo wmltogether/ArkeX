@@ -53,10 +53,9 @@ pub(crate) fn open(
             // The bounds are in that monitor's pixels (#466). Without it gpui reads them as the main
             // monitor's, and with another scale the window opens there or at a wrong size.
             display_id: source.as_ref().and_then(|s| s.display),
-            // Like the main window: the title bar is drawn by us.
             titlebar: Some(TitlebarOptions {
                 title: Some(title.into()),
-                appears_transparent: true,
+                appears_transparent: !cfg!(target_os = "macos"),
                 ..Default::default()
             }),
             focus: true,

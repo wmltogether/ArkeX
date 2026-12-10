@@ -52,28 +52,47 @@ pub(crate) fn apply_theme(window: &mut Window, cx: &mut App) {
             f32::from(look.background_opacity.clamp(5, 100)) / 100.,
         )
     }));
-    // Material follows the setting; machines without Mica always get solid (Acrylic included).
-    theme::set_mica(look.material != crate::settings::Material::Solid);
-    theme::set_acrylic(look.material == crate::settings::Material::Acrylic);
-    window.set_background_appearance(if theme::mica() {
-        match look.material {
-            crate::settings::Material::MicaAlt => gpui::WindowBackgroundAppearance::MicaAltBackdrop,
-            crate::settings::Material::Acrylic => gpui::WindowBackgroundAppearance::AcrylicBackdrop,
-            crate::settings::Material::Mica | crate::settings::Material::Solid => {
-                gpui::WindowBackgroundAppearance::MicaBackdrop
+    #[cfg(target_os = "macos")]
+    crate::platform::apply_window_material(
+        window,
+        look.material != crate::settings::Material::Solid,
+    );
+    #[cfg(not(target_os = "macos"))]
+    {
+        // Material follows the setting; machines without Mica always get solid (Acrylic included).
+        theme::set_mica(look.material != crate::settings::Material::Solid);
+        theme::set_acrylic(look.material == crate::settings::Material::Acrylic);
+        window.set_background_appearance(if theme::mica() {
+            match look.material {
+                crate::settings::Material::MicaAlt => {
+                    gpui::WindowBackgroundAppearance::MicaAltBackdrop
+                }
+                crate::settings::Material::Acrylic => {
+                    gpui::WindowBackgroundAppearance::AcrylicBackdrop
+                }
+                crate::settings::Material::Mica | crate::settings::Material::Solid => {
+                    gpui::WindowBackgroundAppearance::MicaBackdrop
+                }
             }
-        }
-    } else {
-        gpui::WindowBackgroundAppearance::Opaque
-    });
+        } else {
+            gpui::WindowBackgroundAppearance::Opaque
+        });
+    }
     let chosen = match SettingsStore::global(cx).read(cx).settings.theme {
         crate::settings::ThemeMode::Light => Some(false),
         crate::settings::ThemeMode::Dark => Some(true),
         crate::settings::ThemeMode::System => None,
     };
-    let dark = forced
-        .or(chosen)
-        .unwrap_or_else(|| is_dark(window.appearance()));
+    let preferred = forced.or(chosen);
+    #[cfg(target_os = "macos")]
+    cx.set_window_appearance(preferred.map(|dark| {
+        if dark {
+            WindowAppearance::Dark
+        } else {
+            WindowAppearance::Light
+        }
+    }));
+    let dark = preferred.unwrap_or_else(|| is_dark(window.appearance()));
     if dark != theme::is_dark() {
         theme::set_dark(dark);
         window.refresh();

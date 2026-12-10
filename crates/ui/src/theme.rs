@@ -22,6 +22,9 @@ use crate::assets::Icon;
 // --- Type ---
 
 /// Default UI font.
+#[cfg(target_os = "macos")]
+pub const DEFAULT_UI_FONT: &str = ".SystemUIFont";
+#[cfg(not(target_os = "macos"))]
 pub const DEFAULT_UI_FONT: &str = "Segoe UI Variable Text";
 
 /// User-selected UI font (`None` if unchanged).
@@ -113,6 +116,9 @@ pub const FW_STRONG: FontWeight = FontWeight::SEMIBOLD;
 /// Monospace text in the interface: a host key's fingerprint, a text file's preview, the log in
 /// a report. Windows Terminal and Visual Studio install it; DirectWrite falls back to another
 /// monospace font where it is missing.
+#[cfg(target_os = "macos")]
+pub const MONO_FONT: &str = "Menlo";
+#[cfg(not(target_os = "macos"))]
 pub const MONO_FONT: &str = "Cascadia Mono";
 
 // --- Interface scale ---
@@ -1283,6 +1289,16 @@ fn mix(base: Rgba, other: Rgba, t: f32) -> Rgba {
 
 // --- Semantic: surfaces ---
 
+#[cfg(target_os = "macos")]
+static GLASS_FRAME: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
+pub fn set_glass_frame(enabled: bool) {
+    if GLASS_FRAME.swap(enabled, Ordering::Relaxed) != enabled {
+        LOOK.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
 /// Frame the sidebar and top bar are drawn on. Nearly transparent under Mica, with a slight scrim
 /// so text stays readable on bright wallpapers.
 pub fn frame() -> Rgba {
@@ -1290,6 +1306,10 @@ pub fn frame() -> Rgba {
         return paper();
     }
     let base = mix(ground(), signal(), p().frame_tint);
+    #[cfg(target_os = "macos")]
+    if GLASS_FRAME.load(Ordering::Relaxed) {
+        return alpha(base, if tinted() { 0.38 } else { 0.12 });
+    }
     if !mica() {
         return base;
     }

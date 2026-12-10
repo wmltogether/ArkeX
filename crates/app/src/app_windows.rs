@@ -366,11 +366,9 @@ fn open_workspace_window(
     let opened = cx.open_window(
         WindowOptions {
             window_bounds: Some(window_bounds),
-            // The title bar is drawn by us (the frame's top bar); the system keeps only the border
-            // and snap layouts.
             titlebar: Some(TitlebarOptions {
                 title: Some("ArkeX".into()),
-                appears_transparent: true,
+                appears_transparent: !cfg!(target_os = "macos"),
                 ..Default::default()
             }),
             focus: start.focus,

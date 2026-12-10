@@ -14,6 +14,14 @@ use gpui::{
     WindowControlArea, canvas, fill, point, px,
 };
 
+pub(crate) fn button_width() -> gpui::Pixels {
+    if cfg!(target_os = "macos") {
+        gpui::Pixels::ZERO
+    } else {
+        crate::theme::h_ctl() * 3. + crate::theme::s_2() * 2.
+    }
+}
+
 /// The pointer is in Close's extra area (outside the button), so its icon turns light as on hover.
 static CLOSE_EDGE_HOVERED: AtomicBool = AtomicBool::new(false);
 

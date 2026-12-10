@@ -190,7 +190,7 @@ impl Workspace {
             .update(cx, |e, cx| e.render_title_ops(window, cx));
         // The window buttons and the space after them, which the bands above and below the
         // controls leave alone (maximized, the buttons reach up to the screen edge).
-        let caption_w = theme::h_ctl() * 3. + theme::s_2() * 2. + theme::s_8() * 2.;
+        let caption_w = crate::caption::button_width() + theme::s_8() * 2.;
         div()
             .id("title-row")
             .debug_selector(|| "title-row".to_owned())

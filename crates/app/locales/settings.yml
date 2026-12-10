@@ -301,6 +301,17 @@ settings.material_desc:
   ru: "Прозрачность боковой и верхней панелей"
   fr: "Transparence de la barre latérale et de la barre supérieure"
   ko: "사이드바와 위쪽 표시줄의 투명도"
+material.liquid_glass:
+  en: Liquid Glass
+  zh-TW: Liquid Glass
+  zh-CN: Liquid Glass
+  de: Liquid Glass
+  es: Liquid Glass
+  pt-BR: Liquid Glass
+  ja: Liquid Glass
+  ru: Liquid Glass
+  fr: Liquid Glass
+  ko: Liquid Glass
 material.mica:
   en: Mica
   zh-TW: Mica

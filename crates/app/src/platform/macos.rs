@@ -1,5 +1,7 @@
 //! The macOS shell shares the unsupported-operation defaults until each native operation lands.
 
+pub(super) mod material;
+
 use std::path::Path;
 
 use crate::shell::{KnownFolder, Place, PlaceKind};

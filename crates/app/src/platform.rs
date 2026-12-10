@@ -37,6 +37,8 @@ pub(crate) mod tray;
 pub(crate) use arke_platform::{disc, error, menu_handler, paths, shell_new, types};
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::material::{apply_window_material, has_liquid_glass};
 #[cfg(not(windows))]
 mod unported;
 #[cfg(windows)]

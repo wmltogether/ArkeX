@@ -87,6 +87,7 @@ pub(super) fn dark_style(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEle
 }
 
 /// The materials of the sidebar and the top bar (Windows 11 only).
+#[cfg(not(target_os = "macos"))]
 pub(super) fn material_options() -> [(Material, Cow<'static, str>); 4] {
     [
         (Material::Mica, t!("material.mica")),
@@ -96,9 +97,21 @@ pub(super) fn material_options() -> [(Material, Cow<'static, str>); 4] {
     ]
 }
 
-/// Whether the material is shown: on Windows 11 only. Without it the tint is the card's own row.
+#[cfg(target_os = "macos")]
+pub(super) fn material_options() -> [(Material, Cow<'static, str>); 2] {
+    let native = if crate::platform::has_liquid_glass() {
+        t!("material.liquid_glass")
+    } else {
+        t!("settings.theme_system")
+    };
+    [
+        (Material::Mica, native),
+        (Material::Solid, t!("material.solid")),
+    ]
+}
+
 pub(super) fn material_shown(_: &Page<'_>) -> bool {
-    theme::mica_available()
+    cfg!(target_os = "macos") || theme::mica_available()
 }
 
 /// The window background card: the material of the sidebar and the top bar, with the tint as the

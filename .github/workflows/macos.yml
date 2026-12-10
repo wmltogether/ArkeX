@@ -24,5 +24,11 @@ jobs:
         run: |
           ./script/build_and_run.sh --build-only
           test "$(plutil -extract CFBundleIdentifier raw target/debug/ArkeX.app/Contents/Info.plist)" = com.arkex.app
+      - name: Verify the macOS text and shader backends
+        run: |
+          features=$(cargo tree --locked -p arke-app -e normal -f '{p} {f}')
+          for feature in font-kit runtime_shaders; do
+            grep -E "^.*gpui-pre-macos v[^ ]+ .*\b${feature}\b" <<< "$features" >/dev/null
+          done
       - name: Check macOS paths, browsing and settings
         run: cargo test --locked -p arke-core -p arke-platform -p arke-app --lib macos_
