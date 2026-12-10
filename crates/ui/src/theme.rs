@@ -1308,7 +1308,7 @@ pub fn frame() -> Rgba {
     let base = mix(ground(), signal(), p().frame_tint);
     #[cfg(target_os = "macos")]
     if GLASS_FRAME.load(Ordering::Relaxed) {
-        return alpha(base, if tinted() { 0.38 } else { 0.12 });
+        return glass_frame(base, tinted());
     }
     if !mica() {
         return base;
@@ -1327,6 +1327,39 @@ pub fn frame() -> Rgba {
             ACRYLIC_FRAME_COVER,
         ),
     )
+}
+
+#[cfg(target_os = "macos")]
+fn glass_frame(base: Rgba, tinted: bool) -> Rgba {
+    alpha(base, if tinted { 0.38 } else { 0.12 })
+}
+
+/// Whether the window frame shows glass through its paint.
+pub fn glass_frame_visible() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        GLASS_FRAME.load(Ordering::Relaxed) && !frame_is_paper()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// The translucent sidebar background over the glass frame.
+pub fn sidebar_scrim() -> Option<Rgba> {
+    #[cfg(target_os = "macos")]
+    if glass_frame_visible() {
+        return Some(glass_sidebar_scrim(ground(), is_dark()));
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn glass_sidebar_scrim(ground: Rgba, dark: bool) -> Rgba {
+    // AppKit's Dark Aqua window and Aqua under-page backgrounds anchor the neutral tint.
+    let base = if dark { hex(0x1e1e1e) } else { hex(0xf6f6f6) };
+    alpha(mix(ground, base, 0.75), 0.84)
 }
 
 /// The frame's color without Mica's transparency, for what is drawn over the content (the
@@ -2371,6 +2404,34 @@ mod tests {
                         pack(signal),
                         contrast(signal, bg)
                     );
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_glass_sidebar_preserves_label_contrast() {
+        for (dark, palette) in [(false, &LIGHT), (true, &DARK), (true, &GRAY)] {
+            let backdrops = [hex(0x000000), hex(0x808080), hex(0xffffff)];
+            let grounds = std::iter::once((palette.ground, false)).chain(
+                ACCENT_PRESETS
+                    .iter()
+                    .map(|&(_, rgb)| (tint_for(hex(rgb), palette), true)),
+            );
+            for (ground, tinted) in grounds {
+                let frame = glass_frame(ground, tinted);
+                let scrim = glass_sidebar_scrim(ground, dark);
+                for backdrop in backdrops {
+                    let base = mix(backdrop, frame, frame.a);
+                    let background = mix(base, scrim, scrim.a);
+                    for opacity in [1., palette.a_muted] {
+                        let ratio = contrast(alpha(palette.ink, opacity), background);
+                        assert!(
+                            ratio >= 4.5,
+                            "glass dark={dark}, opacity={opacity}: {ratio:.2}"
+                        );
+                    }
                 }
             }
         }

@@ -365,6 +365,7 @@ impl Workspace {
         let left = div()
             .id("sidebar-column")
             .debug_selector(|| "sidebar-column".to_owned())
+            .when_some(theme::sidebar_scrim(), |sidebar, scrim| sidebar.bg(scrim))
             .w(theme::sidebar_width())
             .flex_none()
             .h_full()

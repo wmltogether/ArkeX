@@ -125,7 +125,11 @@ impl Explorer {
             .rounded(theme::r_8())
             .border_1()
             .map(|d| {
-                let (fill, line) = crate::components::search_field(focused, active);
+                let (fill, line) = if in_path {
+                    crate::components::search_field(focused, active)
+                } else {
+                    crate::components::toolbar_search_field(focused, active)
+                };
                 d.bg(fill).border_color(line)
             })
             .children(lead_chip)

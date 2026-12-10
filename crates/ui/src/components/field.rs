@@ -46,10 +46,18 @@ pub fn search_field(focused: bool, typed: bool) -> (Rgba, Rgba) {
     }
 }
 
+/// The search field for a title row, with a stable fill over glass.
+pub fn toolbar_search_field(focused: bool, typed: bool) -> (Rgba, Rgba) {
+    if !focused && theme::glass_frame_visible() {
+        return (theme::surface(), theme::line_strong());
+    }
+    search_field(focused, typed)
+}
+
 /// The frame of a search box (a magnifier, the input, and a small × [`super::IconButton`] once
-/// something is typed): a [`field_frame`] colored as [`search_field`].
+/// something is typed): a [`field_frame`] colored as [`toolbar_search_field`].
 pub fn search_frame(focused: bool, typed: bool) -> Div {
-    let (fill, line) = search_field(focused, typed);
+    let (fill, line) = toolbar_search_field(focused, typed);
     div()
         .h(theme::h_ctl())
         .pl(theme::s_12())
