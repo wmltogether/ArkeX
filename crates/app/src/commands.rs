@@ -805,6 +805,8 @@ pub(crate) fn bind_defaults(cx: &mut App) {
     crate::explorer::bind_keys(cx);
     crate::workspace::bind_keys(cx);
     crate::palette::bind_keys(cx);
+    #[cfg(target_os = "macos")]
+    crate::platform::bind_app_menu_keys(cx);
 }
 
 /// Whether `binding` is `chord` bound to `command`'s action.

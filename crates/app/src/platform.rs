@@ -40,6 +40,11 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use arke_platform::macos::{home_index_fs, home_index_includes_path};
 #[cfg(target_os = "macos")]
+pub(crate) use macos::app_menu::{
+    action_for_keystroke as app_menu_action_for_keystroke, bind_keys as bind_app_menu_keys,
+    init as init_app_menu, refresh as refresh_app_menu,
+};
+#[cfg(target_os = "macos")]
 pub(crate) use macos::drag::file_drag_payload;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::material::{apply_window_material, has_liquid_glass};

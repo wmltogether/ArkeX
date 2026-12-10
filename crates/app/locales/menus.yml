@@ -17,6 +17,29 @@ window.minimize:
   ru: "Свернуть"
   fr: "Réduire"
   ko: "최소화"
+# ─── Application menu bar (macOS)
+app_menu.hide:
+  en: Hide Arke
+  zh-TW: 隱藏 Arke
+  zh-CN: 隐藏 Arke
+  de: Arke ausblenden
+  es: Ocultar Arke
+  pt-BR: Ocultar Arke
+  ja: Arke を非表示
+  ru: "Скрыть Arke"
+  fr: "Masquer Arke"
+  ko: "Arke 가리기"
+app_menu.window:
+  en: Window
+  zh-TW: 視窗
+  zh-CN: 窗口
+  de: Fenster
+  es: Ventana
+  pt-BR: Janela
+  ja: ウインドウ
+  ru: "Окно"
+  fr: "Fenêtre"
+  ko: "윈도우"
 window.maximize:
   en: Maximize
   zh-TW: 最大化

@@ -1,3 +1,4 @@
+pub(super) mod app_menu;
 mod clipboard;
 pub(super) mod drag;
 pub(super) mod material;

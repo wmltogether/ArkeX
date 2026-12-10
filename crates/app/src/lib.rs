@@ -511,6 +511,8 @@ fn app_main(mut args: Args) {
             cx,
         );
         follow_language_setting(&store, cx);
+        #[cfg(target_os = "macos")]
+        platform::init_app_menu(cx);
         follow_update_route(&store, cx);
         let remotes = remote_shell::start(&store, cx);
         #[cfg(target_os = "macos")]

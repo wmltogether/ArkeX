@@ -1861,8 +1861,9 @@ impl Workspace {
         change(cx, |s| origin.restore(s));
     }
 
-    /// A key while the editor is open: it takes them all but the system's own (Alt+F4,
-    /// Alt+Space), so nothing of the window under it runs. Whether it took `keys`.
+    /// A key while the editor is open: it takes them all except Windows system keys
+    /// (Alt+F4, Alt+Space) and exact macOS app-menu lifecycle shortcuts (`Cmd+Q`/`H`/`M`),
+    /// so nothing of the window under it runs. Whether it took `keys`.
     pub(super) fn layout_editor_key(
         &mut self,
         keys: &Keystroke,
@@ -1876,6 +1877,11 @@ impl Workspace {
         let key = keys.key.as_str();
         if m.alt && !m.shift && !m.control && matches!(key, "f4" | "space") {
             return false;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(action) = crate::platform::app_menu_action_for_keystroke(keys) {
+            window.dispatch_action(action, cx);
+            return true;
         }
         if m.alt && m.shift && !m.control && !m.platform {
             let to = match key {
