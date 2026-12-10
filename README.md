@@ -6,7 +6,7 @@ ArkeX is an independent fork of [Arke](https://github.com/Koimsurai/Arke) that b
 
 | Platform | Run ArkeX | Installation and data |
 | --- | --- | --- |
-| macOS development build | `./script/build_and_run.sh` builds and opens `ArkeX.app`. Pass a folder path to browse it. | Standard app bundle. Settings live in `~/Library/Application Support/ArkeX`. |
+| macOS 13.0 or later (development build) | `./script/build_and_run.sh` builds and opens `ArkeX.app`. Pass a folder path to browse it. | Standard app bundle. Settings live in `~/Library/Application Support/ArkeX`. |
 | Windows | `cargo arkex` builds and starts `arkex.exe`. | Per-user or all-users installer. Portable mode is available only on Windows, with `arkex-data` beside the executable. |
 
 The macOS port currently targets browsing, paths and settings. See [build instructions and milestones](CONTRIBUTING.md#development) for prerequisites and acceptance tests. Report ArkeX issues in the [fork's issue tracker](https://github.com/wmltogether/ArkeX/issues).

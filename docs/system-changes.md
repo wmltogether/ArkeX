@@ -4,6 +4,14 @@
 
 The app bundle is `ArkeX.app` (`com.arkex.app`), with `arkex` as its main executable. Settings and saved state live in `~/Library/Application Support/ArkeX`; rebuildable data and the log live in `~/Library/Caches/ArkeX`. Moving the bundle leaves those files in place.
 
+### File and network access
+
+- macOS may ask for access when you browse Desktop, Documents, Downloads, removable drives or mounted network volumes. Review these decisions in System Settings › Privacy & Security › Files & Folders.
+- Connections to local SFTP or WebDAV servers can require Local Network permission on macOS 15 and later. Review access in System Settings › Privacy & Security › Local Network. Mounting a network volume and connecting to a server are separate permissions.
+- Full Disk Access is optional for folders that macOS otherwise protects, such as app data and some backups. To grant it, open System Settings › Privacy & Security › Full Disk Access, click **+**, select `ArkeX.app`, and reopen ArkeX. For the development build, select `target/debug/ArkeX.app` inside the checkout. To revoke access, turn ArkeX off in the same panel. [Apple’s file access guide](https://support.apple.com/guide/security/controlling-app-access-to-files-secddd1d86a6/web)
+
+macOS records and enforces your choices. Standard file ownership and system protections still apply.
+
 ## Windows
 
 The installer, portable mode, registry integration and service described below apply to Windows.

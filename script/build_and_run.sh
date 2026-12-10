@@ -16,29 +16,38 @@ if [[ ${ARKEX_DEV_RUN_LOCK_HELD:-} != "$target_dir" ]]; then
     export ARKEX_DEV_RUN_LOCK_HELD="$target_dir"
     exec /usr/bin/lockf -k -t 60 "$target_dir/arkex-run.lock" /bin/bash ./script/build_and_run.sh "$@"
 fi
+source_plist=script/macos/Info.plist
+deployment_target=$(plutil -extract LSMinimumSystemVersion raw "$source_plist")
+export MACOSX_DEPLOYMENT_TARGET="$deployment_target"
 cargo "+$channel" build --locked -p arke-app --bin arkex
 bundle="$target_dir/debug/ArkeX.app"
+stage=$(mktemp -d "$target_dir/debug/.arkex-bundle.XXXXXXXX")
+previous="$stage/previous.app"
+cleanup() {
+    if [[ -d "$previous" && ! -e "$bundle" ]]; then
+        mv "$previous" "$bundle" || return
+    fi
+    rm -rf -- "$stage"
+}
+trap cleanup EXIT
+staged_bundle="$stage/ArkeX.app"
+contents="$staged_bundle/Contents"
+plist="$contents/Info.plist"
+mkdir -p "$contents/MacOS" "$contents/Resources"
+install -m 755 "$target_dir/debug/arkex" "$contents/MacOS/arkex"
+install -m 644 "$source_plist" "$plist"
+plutil -insert CFBundleVersion -string "$version" "$plist"
+plutil -insert CFBundleShortVersionString -string "$version" "$plist"
+plutil -lint "$plist"
+icon=$(plutil -extract CFBundleIconFile raw "$plist")
+install -m 644 "crates/app/assets/brand/$icon" "$contents/Resources/$icon"
+/usr/bin/codesign --force --timestamp=none --sign "${ARKEX_MACOS_SIGN_IDENTITY:--}" "$staged_bundle"
 if [[ ${1:-} != --build-only ]]; then
     /usr/bin/osascript -l JavaScript ./script/quit_development_app.js "$bundle"
 fi
-mkdir -p "$bundle/Contents/MacOS"
-staged_binary=$(mktemp "$bundle/Contents/MacOS/.arkex.XXXXXXXX")
-trap 'rm -f -- "$staged_binary"' EXIT
-install -m 755 "$target_dir/debug/arkex" "$staged_binary"
-mv -f "$staged_binary" "$bundle/Contents/MacOS/arkex"
-cat > "$bundle/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>com.arkex.app</string>
-<key>CFBundleName</key><string>ArkeX</string>
-<key>CFBundleDisplayName</key><string>ArkeX</string>
-<key>CFBundleExecutable</key><string>arkex</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>$version</string>
-<key>CFBundleShortVersionString</key><string>$version</string>
-<key>NSPrincipalClass</key><string>NSApplication</string>
-</dict></plist>
-PLIST
-plutil -lint "$bundle/Contents/Info.plist"
+if [[ -d "$bundle" ]]; then
+    mv "$bundle" "$previous"
+fi
+mv "$staged_bundle" "$bundle"
 if [[ ${1:-} == --build-only ]]; then exit 0; fi
 /usr/bin/open "$bundle" --args "$@"

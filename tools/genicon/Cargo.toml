@@ -1,6 +1,6 @@
 [package]
 name = "genicon"
-description = "Renders the Arke logo SVGs to the Windows .ico and UI PNGs"
+description = "Renders the ArkeX logo SVGs for application icons and UI marks"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

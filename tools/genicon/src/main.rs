@@ -11,7 +11,8 @@
 //! - `installer/wizard-*.bmp`: the installer's images (`installer/arke.iss`) at 100%-200% scaling,
 //!   32-bit with transparency so the wizard's light and dark backgrounds show through
 //!
-//! The outputs are committed; rerun only after changing the SVGs.
+//! On macOS, `cargo run -p genicon -- macos-iconset target/ArkeX.iconset` renders the inputs to
+//! `iconutil -c icns`. The outputs used by the app are committed.
 
 #![expect(
     clippy::print_stdout,
@@ -60,10 +61,7 @@ fn main() {
         let tree = usvg::Tree::from_data(&svg, &usvg::Options::default()).expect("parse SVG");
         let out = Path::new(&args[2]);
         for size in [16, 24, 32, 48, 256] {
-            let pixmap = render(&tree, size);
-            let image = ico::IconImage::from_rgba_data(size, size, straight_rgba(&pixmap));
-            let file = std::fs::File::create(out.join(format!("{size}.png"))).expect("write PNG");
-            image.write_png(file).expect("write PNG");
+            write_png(&out.join(format!("{size}.png")), &tree, size);
         }
         return;
     }
@@ -74,6 +72,12 @@ fn main() {
     };
     let tree = load("arke.svg");
     let small = load("arke-small.svg");
+    if let [mode, path] = args.as_slice()
+        && mode == "macos-iconset"
+    {
+        macos_iconset(Path::new(path), &tree, &small);
+        return;
+    }
 
     let mut dir = ico::IconDir::new(ico::ResourceType::Icon);
     for size in ICO_SIZES {
@@ -87,13 +91,32 @@ fn main() {
     // In-app marks at 2x: the sidebar's 16 px mark uses the small design, the About page's 48 px
     // mark the detailed one.
     for (name, source, size) in [("arke-32.png", &small, 32), ("arke-96.png", &tree, 96)] {
-        let png = render(source, size);
-        let image = ico::IconImage::from_rgba_data(size, size, straight_rgba(&png));
-        let file = std::fs::File::create(root.join(name)).expect("write PNG");
-        image.write_png(file).expect("write PNG");
+        write_png(&root.join(name), source, size);
     }
     installer_images(&tree);
     println!("generated {}", root.display());
+}
+
+fn write_png(path: &Path, tree: &usvg::Tree, size: u32) {
+    let pixmap = render(tree, size);
+    let image = ico::IconImage::from_rgba_data(size, size, straight_rgba(&pixmap));
+    let file = std::fs::File::create(path).expect("create PNG");
+    image.write_png(file).expect("write PNG");
+}
+
+fn macos_iconset(path: &Path, detailed: &usvg::Tree, small: &usvg::Tree) {
+    std::fs::create_dir_all(path).expect("create iconset");
+    for points in [16, 32, 128, 256, 512] {
+        for (scale, suffix) in [(1, ""), (2, "@2x")] {
+            let size = points * scale;
+            let tree = if size <= SMALL_MAX { small } else { detailed };
+            write_png(
+                &path.join(format!("icon_{points}x{points}{suffix}.png")),
+                tree,
+                size,
+            );
+        }
+    }
 }
 
 /// Inno Setup's scaling steps; its images come in one file per step.

@@ -23,7 +23,18 @@ jobs:
       - name: Build the native bundle
         run: |
           ./script/build_and_run.sh --build-only
-          test "$(plutil -extract CFBundleIdentifier raw target/debug/ArkeX.app/Contents/Info.plist)" = com.arkex.app
+          contents=target/debug/ArkeX.app/Contents
+          test "$(plutil -extract CFBundleIdentifier raw "$contents/Info.plist")" = com.arkex.app
+          icon=$(plutil -extract CFBundleIconFile raw "$contents/Info.plist")
+          test -s "$contents/Resources/$icon"
+          minimum=$(plutil -extract LSMinimumSystemVersion raw "$contents/Info.plist")
+          test "$minimum" = 13.0
+          test "$(otool -l "$contents/MacOS/arkex" | awk '$1 == "minos" { print $2 }')" = "$minimum"
+          echo "MACOSX_DEPLOYMENT_TARGET=$minimum" >> "$GITHUB_ENV"
+          for key in NSDesktopFolderUsageDescription NSDocumentsFolderUsageDescription NSDownloadsFolderUsageDescription NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription NSLocalNetworkUsageDescription; do
+            test -n "$(plutil -extract "$key" raw "$contents/Info.plist")"
+          done
+          codesign --verify --strict "$contents/.."
       - name: Verify the macOS text and shader backends
         run: |
           features=$(cargo tree --locked -p arke-app -e normal -f '{p} {f}')

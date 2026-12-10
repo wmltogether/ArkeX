@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleDisplayName</key>
+    <string>ArkeX</string>
+    <key>CFBundleExecutable</key>
+    <string>arkex</string>
+    <key>CFBundleIconFile</key>
+    <string>ArkeX.icns</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.arkex.app</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>ArkeX</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>ArkeX shows and opens items when you browse your Desktop.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>ArkeX shows and opens items when you browse your Documents folder.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>ArkeX shows and opens items when you browse your Downloads folder.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>ArkeX connects to the file servers you choose on your local network.</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>ArkeX shows and opens items on the connected network volumes you browse.</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>ArkeX shows and opens items on the external drives you browse.</string>
+</dict>
+</plist>
