@@ -41,10 +41,10 @@ jobs:
       - name: test
         run: cargo nextest run --locked --workspace --profile ci
 
-  # The release has arke-<version>.exe (x64) and arke-<version>-arm64.exe, their installers
-  # arke-<version>[-arm64]-setup.exe, each with a .sha256 and a .minisig, and
+  # The release has arkex-<version>.exe (x64) and arkex-<version>-arm64.exe, their installers
+  # arkex-<version>[-arm64]-setup.exe, each with a .sha256 and a .minisig, and
   # THIRD_PARTY_LICENSES.md; a stable release also has the four under names without the version
-  # (arke.exe, arke-arm64.exe, arke-setup.exe, arke-arm64-setup.exe), which the README's
+  # (arkex.exe, arkex-arm64.exe, arkex-setup.exe, arkex-arm64-setup.exe), which the README's
   # /releases/latest/download/ links use, each with its own .sha256 and .minisig. Each
   # architecture builds in its own job, at the same time (fat LTO makes each one long); ARM64 is
   # cross-compiled (the runner image has the MSVC ARM64 build tools). Tests run on x64 only.
@@ -59,7 +59,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # The dependencies as compiled for the release build, saved from main by
-      # release-cache.yml: only Arke's own crates compile here. Restore only, like the test job.
+      # release-cache.yml: only ArkeX's own crates compile here. Restore only, like the test job.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: release-${{ matrix.arch }}
@@ -97,7 +97,7 @@ jobs:
         shell: bash
         run: |
           budget=$(grep -E '^[0-9]+$' .github/perf/exe-size-budget | head -n 1)
-          for exe in dist/arke-*.exe; do
+          for exe in dist/arkex-*.exe; do
             case "$exe" in *-setup.exe) continue ;; esac
             size=$(stat -c %s "$exe")
             echo "$exe: $size bytes, budget $budget"
@@ -148,7 +148,7 @@ jobs:
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: dist/*.exe
-      # Signs every file Arke downloads (update_sig.rs checks them): only this job sees the key.
+      # Signs every file ArkeX downloads (update_sig.rs checks them): only this job sees the key.
       - name: publish
         shell: bash
         env:

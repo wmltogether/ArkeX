@@ -1,4 +1,4 @@
-//! The command line: the flags `arke.exe` reads, and the folder argument as the shell
+//! The command line: the flags `arkex.exe` reads, and the folder argument as the shell
 //! passes it. `lib.rs` has the usage.
 
 use std::path::PathBuf;
@@ -112,7 +112,7 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
                 update::mark_just_updated();
             }
             Some(flag) if platform::takeover::is_server_start_arg(flag) => args.embedding = true,
-            // An empty argument (`arke.exe ""`, a shortcut with an empty %1) names no folder.
+            // An empty argument (`arkex.exe ""`, a shortcut with an empty %1) names no folder.
             _ if arg.is_empty() => {}
             _ => args.path = Some(path_arg(&arg)),
         }
@@ -125,7 +125,7 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
     args
 }
 
-/// A folder argument as the shell passes it. The registered command is `"arke.exe" "%1"`, and for a
+/// A folder argument as the shell passes it. The registered command is `"arkex.exe" "%1"`, and for a
 /// drive root `%1` ends in a backslash (`"C:\"`), which the command line rules read as an escaped
 /// quote: the argument arrives as `C:"`. The quote is the leftover of that, so it goes and the
 /// backslash comes back.
@@ -190,7 +190,8 @@ mod arg_tests {
         let mut wide: Vec<u16> = r"C:\a".encode_utf16().collect();
         wide.push(0xD800);
         let folder = crate::platform::sys::os_string_from_wide(&wide);
-        let flags = text_args_from(["arke.exe".into(), "--api".into(), folder.clone()].into_iter());
+        let flags =
+            text_args_from(["arkex.exe".into(), "--api".into(), folder.clone()].into_iter());
         assert_eq!(flags[1], "--api");
         assert_eq!(flags[2], "C:\\a\u{FFFD}");
         let args = parse_args_from([folder].into_iter());
@@ -200,7 +201,7 @@ mod arg_tests {
 
     #[test]
     fn the_shells_drive_root_argument_gets_its_backslash_back() {
-        // `"arke.exe" "C:\"` arrives as `C:"`.
+        // `"arkex.exe" "C:\"` arrives as `C:"`.
         assert_eq!(parse(&["C:\""]).path, Some(PathBuf::from(r"C:\")));
         assert_eq!(
             parse(&[r#"D:\my docs""#]).path,

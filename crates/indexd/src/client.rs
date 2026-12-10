@@ -226,14 +226,14 @@ fn connect(custom: Option<&str>) -> Result<OwnedHandle, ConnectError> {
                     if let Err(err) = unsafe { StartServiceW(*service.0, None) }
                         && err.code() != ERROR_SERVICE_ALREADY_RUNNING.to_hresult()
                     {
-                        log::warn!("could not start the Arke index service: {err}");
+                        log::warn!("could not start the ArkeX index service: {err}");
                         return Err(ConnectError::Failed);
                     }
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
             Err(err) => {
-                log::warn!("could not connect to the Arke index service: {err}");
+                log::warn!("could not connect to the ArkeX index service: {err}");
                 return Err(ConnectError::Failed);
             }
         }
@@ -247,7 +247,7 @@ fn connect(custom: Option<&str>) -> Result<OwnedHandle, ConnectError> {
         // SAFETY: pipe is a valid pipe handle; server is a valid out pointer.
         let ok = unsafe { GetNamedPipeServerProcessId(pipe.0, &raw mut server) }.is_ok();
         if !ok || service_pid(service) != Some(server) {
-            log::warn!("Arke index service pipe was not created by the service; not using it");
+            log::warn!("ArkeX index service pipe was not created by the service; not using it");
             return Err(ConnectError::Failed);
         }
     }
@@ -297,7 +297,7 @@ fn session(custom: Option<&str>) -> Option<OwnedHandle> {
     match receive(&pipe).ok()? {
         Reply::Hello { version } if version == VERSION => Some(pipe),
         other => {
-            log::warn!("Arke index service version mismatch: {other:?}");
+            log::warn!("ArkeX index service version mismatch: {other:?}");
             None
         }
     }
@@ -417,7 +417,7 @@ impl Journal for ServiceJournal {
             send(&pipe, &Request::List { root, background }).ok()?;
             Some(pipe)
         })?
-        .ok_or_else(|| io::Error::other("Arke index service unavailable"))?;
+        .ok_or_else(|| io::Error::other("ArkeX index service unavailable"))?;
         // Receive on another thread so a stuck service times out here (falling back to a walk)
         // instead of stalling the index build.
         let pipe = Arc::new(pipe);
@@ -494,7 +494,7 @@ impl Journal for ServiceJournal {
             send(&pipe, &Request::Follow { root, from }).ok()?;
             Some(pipe)
         })
-        .ok_or_else(|| io::Error::other("Arke index service unavailable"))?;
+        .ok_or_else(|| io::Error::other("ArkeX index service unavailable"))?;
         let follow = Arc::new(Follow {
             pipe,
             stopped: AtomicBool::new(false),
@@ -573,7 +573,7 @@ mod list_tests {
     /// not after the connect timeout.
     #[test]
     fn giving_up_while_connecting_ends_the_listing() {
-        let pipe = format!(r"\\.\pipe\arke-indexd-test.nobody.{}", std::process::id());
+        let pipe = format!(r"\\.\pipe\arkex-indexd-test.nobody.{}", std::process::id());
         let journal = ServiceJournal::at(&pipe);
         let started = Instant::now();
         let listed = journal.list(Path::new(r"C:\"), &mut |_| false);
@@ -601,6 +601,6 @@ mod version_tests {
             version.chars().next().is_some_and(|c| c.is_ascii_digit()),
             "{version}"
         );
-        assert_eq!(product_version(Path::new(r"C:\no\such\arke.exe")), None);
+        assert_eq!(product_version(Path::new(r"C:\no\such\arkex.exe")), None);
     }
 }

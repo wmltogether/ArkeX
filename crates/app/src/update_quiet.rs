@@ -583,7 +583,7 @@ pub(crate) fn on_quit(cx: &mut App) {
         return;
     }
     match host.apply(&file, Launch::Nothing) {
-        Ok(_) => log::info!("update: {} goes in as Arke quits", file.display()),
+        Ok(_) => log::info!("update: {} goes in as ArkeX quits", file.display()),
         Err(err) => log::warn!("update: couldn't put {} in place: {err}", file.display()),
     }
 }

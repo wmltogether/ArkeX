@@ -2,7 +2,7 @@
 //! Windows account, and undoes it exactly.
 //!
 //! The per-user way the Files app uses (`HKCU` only, nothing outside `Software\Classes`):
-//! - `Folder\shell\open\command` and `Folder\shell\explore\command` run `"<arke.exe>" "%1"`, with
+//! - `Folder\shell\open\command` and `Folder\shell\explore\command` run `"<arkex.exe>" "%1"`, with
 //!   `DelegateExecute` set to Arke's COM class once it was checked to work ([`VerbMode::Com`]), or
 //!   empty so the shell runs the command line instead of its stock handler ([`VerbMode::Command`]).
 //!   Every way the shell opens a folder, including `SHOpenFolderAndSelectItems` ("Show in folder" of
@@ -10,10 +10,10 @@
 //!   The COM class can be registered on its own first ([`register_com_class`]), so the verbs go
 //!   straight to COM mode without ever holding an empty `DelegateExecute` on the way (#540).
 //! - Win+E: `CLSID\{52205fd8-...}\shell\opennewwindow\command` with an empty `DelegateExecute`
-//!   runs `"<arke.exe>" --home`. Only on request ([`apply_scoped`]): File Explorer started from the
+//!   runs `"<arkex.exe>" --home`. Only on request ([`apply_scoped`]): File Explorer started from the
 //!   taskbar or Start runs the same verb, so this also replaces File Explorer started on purpose.
 //!
-//! `Folder` also covers Control Panel and other virtual folders, so `arke.exe` hands everything it
+//! `Folder` also covers Control Panel and other virtual folders, so `arkex.exe` hands everything it
 //! cannot show to `explorer.exe` (see `takeover::route_argument`).
 //!
 //! Everything goes through the [`Registry`] trait (the app implements it with the Win32 registry
@@ -40,10 +40,10 @@ pub const REG_SZ: u32 = 1;
 /// The Win+E handler's class id.
 const WIN_E_CLSID: &str = "{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
 /// Arke's own folder-open COM class: the folder verbs' `DelegateExecute` when it works (#340).
-/// The shell then calls the running Arke over COM, or COM starts `arke.exe -Embedding`, instead of
-/// the caller starting `arke.exe "%1"` itself, which some programs can't (they block every
+/// The shell then calls the running Arke over COM, or COM starts `arkex.exe -Embedding`, instead of
+/// the caller starting `arkex.exe "%1"` itself, which some programs can't (they block every
 /// program they would start).
-pub const ARKE_CLSID: &str = "{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}";
+pub const ARKE_CLSID: &str = "{CB343625-940D-4FF9-934E-BF699D729ED6}";
 /// Verbs of the `Folder` class that open a folder.
 const FOLDER_VERBS: [&str; 2] = ["open", "explore"];
 
@@ -183,7 +183,7 @@ pub trait BackupStore: Send + Sync {
 pub enum Pattern {
     /// Exactly this text.
     Literal(String),
-    /// `"<some arke.exe>"` followed by this suffix.
+    /// `"<some arkex.exe>"` followed by this suffix.
     Command(String),
     /// A folder verb's `DelegateExecute` as Arke writes it: empty (the shell runs the command) or
     /// Arke's class id (the shell calls Arke over COM). Both are Arke's, so switching between them
@@ -208,9 +208,9 @@ impl Pattern {
     }
 }
 
-/// Whether an exe is Arke by its file name: `arke.exe`, or a release download as it comes
-/// (`arke-0.1.1.exe`, `arke-0.1.1-arm64.exe`, which is also what winget installs). Only matching
-/// `arke.exe` made turning the setting off leave a release exe's values behind as "another
+/// Whether an exe is Arke by its file name: `arkex.exe`, or a release download as it comes
+/// (`arkex-0.1.1.exe`, `arkex-0.1.1-arm64.exe`, which is also what winget installs). Only matching
+/// `arkex.exe` made turning the setting off leave a release exe's values behind as "another
 /// program's", and made each update save the previous Arke's command as the value to put back.
 fn is_arke_exe(name: &str) -> bool {
     let path = Path::new(name);
@@ -220,7 +220,7 @@ fn is_arke_exe(name: &str) -> bool {
     let stem = path
         .file_stem()
         .map_or_default(|s| s.to_string_lossy().to_ascii_lowercase());
-    exe && (stem == "arke" || (stem.starts_with("arke-") && stem != "arke-indexd"))
+    exe && (stem == "arkex" || (stem.starts_with("arkex-") && stem != "arkex-indexd"))
 }
 
 /// The exe path inside `"<exe>"<suffix>`.
@@ -687,7 +687,7 @@ pub fn restore(reg: &dyn Registry, store: &dyn BackupStore) -> Result<Restored, 
         (b.entries, b.created_keys)
     } else {
         // No record of the originals: assume there were none.
-        let entries: Vec<BackupEntry> = specs(Path::new("arke.exe"), true, VerbMode::Command)
+        let entries: Vec<BackupEntry> = specs(Path::new("arkex.exe"), true, VerbMode::Command)
             .into_iter()
             .map(|s| BackupEntry {
                 key: s.key,
@@ -763,8 +763,8 @@ pub fn uses_com(reg: &dyn Registry) -> bool {
 }
 
 /// The same exe: the same path without case, or the same file through a link. Scoop registers
-/// `apps\arke\current\arke.exe` (a junction) but runs a manifest's uninstall script from the
-/// version folder (`apps\arke\0.8.0\arke.exe`), so "Remove Arke" didn't see the registration as
+/// `apps\arke\current\arkex.exe` (a junction) but runs a manifest's uninstall script from the
+/// version folder (`apps\arke\0.8.0\arkex.exe`), so "Remove Arke" didn't see the registration as
 /// its own and left folders pointing at the deleted exe.
 fn same_exe(a: &Path, b: &Path) -> bool {
     let text = |p: &Path| p.as_os_str().to_string_lossy().to_lowercase();
@@ -802,7 +802,7 @@ pub fn describe(reg: &dyn Registry, exe: &Path) -> Vec<String> {
                 command.as_deref().and_then(registered_exe),
             ) {
                 (None, _) => "not set (File Explorer)".to_string(),
-                (_, Some(path)) if path == exe => "this Arke".to_string(),
+                (_, Some(path)) if path == exe => "this ArkeX".to_string(),
                 (_, Some(path)) => format!(
                     "another exe ({})",
                     path.file_name()
@@ -814,7 +814,7 @@ pub fn describe(reg: &dyn Registry, exe: &Path) -> Vec<String> {
                 None => "no DelegateExecute",
                 Some("") => "DelegateExecute empty",
                 Some(id) if id.eq_ignore_ascii_case(ARKE_CLSID) => {
-                    "DelegateExecute Arke's COM class"
+                    "DelegateExecute ArkeX's COM class"
                 }
                 Some(_) => "DelegateExecute set (the shell's own handler runs)",
             };
@@ -828,7 +828,7 @@ pub fn describe(reg: &dyn Registry, exe: &Path) -> Vec<String> {
             let who = match server.as_deref().and_then(|text| command_exe(text, "")) {
                 None if server.is_none() => "not registered".to_string(),
                 None => "another program".to_string(),
-                Some(path) if path == exe => "this Arke".to_string(),
+                Some(path) if path == exe => "this ArkeX".to_string(),
                 Some(path) => format!(
                     "another exe ({})",
                     path.file_name()
@@ -1022,13 +1022,13 @@ impl BackupStore for FileBackup {
 mod tests {
     use super::*;
 
-    const EXE: &str = r"C:\Apps\Arke\arke.exe";
+    const EXE: &str = r"C:\Apps\ArkeX\arkex.exe";
     const OPEN_CMD: &str = r"Software\Classes\Folder\shell\open\command";
     const EXPLORE_CMD: &str = r"Software\Classes\Folder\shell\explore\command";
     const WIN_E_CMD: &str = r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command";
     const STOCK_DELEGATE: &str = "{11dbb47c-a525-400b-9e80-a54615a090c0}";
     const COM_SERVER: &str =
-        r"Software\Classes\CLSID\{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}\LocalServer32";
+        r"Software\Classes\CLSID\{CB343625-940D-4FF9-934E-BF699D729ED6}\LocalServer32";
 
     fn exe() -> &'static Path {
         Path::new(EXE)
@@ -1052,7 +1052,7 @@ mod tests {
         reg.put(
             EXPLORE_CMD,
             "",
-            r#""C:\Users\me\Downloads\arke-0.2.0.exe" "%1""#,
+            r#""C:\Users\me\Downloads\arkex-0.2.0.exe" "%1""#,
         );
         reg.put(EXPLORE_CMD, "DelegateExecute", STOCK_DELEGATE);
         reg.put(WIN_E_CMD, "", r#""C:\Files\Files.App.Launcher.exe""#);
@@ -1061,10 +1061,10 @@ mod tests {
         assert_eq!(
             describe(&reg, exe()),
             [
-                "- folder open: this Arke, DelegateExecute empty",
-                "- folder explore: another exe (arke-0.2.0.exe), DelegateExecute set (the shell's own handler runs)",
+                "- folder open: this ArkeX, DelegateExecute empty",
+                "- folder explore: another exe (arkex-0.2.0.exe), DelegateExecute set (the shell's own handler runs)",
                 "- Win+E: another program, DelegateExecute empty",
-                "- COM class: this Arke",
+                "- COM class: this ArkeX",
             ]
         );
     }
@@ -1090,7 +1090,7 @@ mod tests {
         assert_eq!(check(false), ComServer::This);
         assert!(asked.lock().is_empty(), "this exe needs no file check");
 
-        let other = r"D:\Tools\arke-0.11.0.exe";
+        let other = r"D:\Tools\arkex-0.11.0.exe";
         reg.put(COM_SERVER, "", &format!(r#""{other}""#));
         assert_eq!(check(true), ComServer::Other(PathBuf::from(other)));
         assert_eq!(check(false), ComServer::Gone(PathBuf::from(other)));
@@ -1114,13 +1114,13 @@ mod tests {
     fn repairs_a_broken_com_registration_without_backing_it_up() {
         let reg = MemoryRegistry::default();
         let backup = MemoryBackup::default();
-        apply(&reg, &backup, Path::new(r"D:\Gone\arke.exe")).unwrap();
+        apply(&reg, &backup, Path::new(r"D:\Gone\arkex.exe")).unwrap();
         reg.put_raw(
             COM_SERVER,
             "",
             RegValue {
                 kind: 2,
-                ..RegValue::sz(r"%LOCALAPPDATA%\Gone\arke.exe")
+                ..RegValue::sz(r"%LOCALAPPDATA%\Gone\arkex.exe")
             },
         );
         reg.put(COM_SERVER, "Leftover", "x");
@@ -1148,7 +1148,7 @@ mod tests {
         let reg = MemoryRegistry::default();
         assert!(!handled_by(&reg, exe()));
         // Another copy of Arke registered itself.
-        reg.put(OPEN_CMD, "", r#""C:\Users\me\Tools\arke.exe" "%1""#);
+        reg.put(OPEN_CMD, "", r#""C:\Users\me\Tools\arkex.exe" "%1""#);
         assert!(!handled_by(&reg, exe()));
         // Win+E alone is enough, and case doesn't matter.
         reg.put(WIN_E_CMD, "", &format!("\"{}\" --home", EXE.to_uppercase()));
@@ -1163,7 +1163,7 @@ mod tests {
         let base = tmp_dir.path().to_path_buf();
         let version = base.join("0.8.0");
         std::fs::create_dir_all(&version).unwrap();
-        std::fs::write(version.join("arke.exe"), b"x").unwrap();
+        std::fs::write(version.join("arkex.exe"), b"x").unwrap();
         let current = base.join("current");
         let linked = std::process::Command::new("cmd")
             .args(["/c", "mklink", "/J"])
@@ -1176,10 +1176,10 @@ mod tests {
         reg.put(
             OPEN_CMD,
             "",
-            &cmd(&current.join("arke.exe").display().to_string()),
+            &cmd(&current.join("arkex.exe").display().to_string()),
         );
-        let mine = handled_by(&reg, &version.join("arke.exe"));
-        let other = handled_by(&reg, &base.join("other").join("arke.exe"));
+        let mine = handled_by(&reg, &version.join("arkex.exe"));
+        let other = handled_by(&reg, &base.join("other").join("arkex.exe"));
         let _ = std::fs::remove_dir(&current);
         assert!(mine);
         assert!(!other);
@@ -1208,7 +1208,7 @@ mod tests {
         }
         assert_eq!(
             reg.text(WIN_E_CMD, "").as_deref(),
-            Some(r#""C:\Apps\Arke\arke.exe" --home"#)
+            Some(r#""C:\Apps\ArkeX\arkex.exe" --home"#)
         );
         assert_eq!(reg.text(WIN_E_CMD, "DelegateExecute").as_deref(), Some(""));
         for (key, _, _) in reg.snapshot() {
@@ -1245,7 +1245,7 @@ mod tests {
         apply_scoped(&reg, &backup, exe(), true).unwrap();
         assert_eq!(
             reg.text(WIN_E_CMD, "").as_deref(),
-            Some(r#""C:\Apps\Arke\arke.exe" --home"#)
+            Some(r#""C:\Apps\ArkeX\arkex.exe" --home"#)
         );
         let off = apply_scoped(&reg, &backup, exe(), false).unwrap();
         assert_eq!(off.written, 0);
@@ -1286,19 +1286,21 @@ mod tests {
     #[test]
     fn release_file_names_count_as_arke() {
         for name in [
-            "arke.exe",
-            "Arke.exe",
-            "arke-0.1.1.exe",
-            "arke-0.1.1-arm64.exe",
-            "arke-0.2.0-nightly.20261112.exe",
+            "arkex.exe",
+            "ArkeX.EXE",
+            "arkex-0.1.1.exe",
+            "arkex-0.1.1-arm64.exe",
+            "arkex-0.2.0-nightly.20261112.exe",
         ] {
             assert!(is_arke_exe(name), "{name}");
         }
         for name in [
             "fm.exe",
-            "arke-indexd.exe",
+            "arkex-indexd.exe",
             "arkeology.exe",
-            "arke-0.1.1.txt",
+            "arke.exe",
+            "arke-0.12.2.exe",
+            "arkex-0.1.1.txt",
         ] {
             assert!(!is_arke_exe(name), "{name}");
         }
@@ -1308,7 +1310,7 @@ mod tests {
     fn a_release_exe_is_undone_completely() {
         let reg = MemoryRegistry::default();
         let backup = MemoryBackup::default();
-        let release = Path::new(r"C:\Users\me\Downloads\arke-0.1.1.exe");
+        let release = Path::new(r"C:\Users\me\Downloads\arkex-0.1.1.exe");
         apply(&reg, &backup, release).unwrap();
         let done = restore(&reg, &backup).unwrap();
         assert_eq!(done.left_alone, 0, "nothing mistaken for another program's");
@@ -1320,7 +1322,7 @@ mod tests {
         let reg = MemoryRegistry::default();
         let backup = MemoryBackup::default();
         // What an older build left: its own command recorded as the value before Arke.
-        let old = r#""D:\dist\arke-0.2.0-nightly.20261112.exe" "%1""#;
+        let old = r#""D:\dist\arkex-0.2.0-nightly.20261112.exe" "%1""#;
         backup
             .save(&Backup {
                 version: 1,
@@ -1333,12 +1335,12 @@ mod tests {
                 created_keys: Vec::new(),
             })
             .unwrap();
-        reg.put(OPEN_CMD, "", &cmd(r"C:\Apps\arke-0.1.1.exe"));
+        reg.put(OPEN_CMD, "", &cmd(r"C:\Apps\arkex-0.1.1.exe"));
         restore(&reg, &backup).unwrap();
         assert_eq!(
             reg.text(OPEN_CMD, ""),
             None,
-            "neither Arke's command is left"
+            "neither ArkeX's command is left"
         );
     }
 
@@ -1370,7 +1372,7 @@ mod tests {
         assert_eq!(
             reg.text(OPEN_CMD, "DelegateExecute").as_deref(),
             Some(STOCK_DELEGATE),
-            "the value from before Arke is back"
+            "the value from before ArkeX is back"
         );
         assert_eq!(
             reg.text(r"Software\Classes\Folder\shell\open", "MultiSelectModel")
@@ -1449,7 +1451,7 @@ mod tests {
         let reg = MemoryRegistry::default();
         let backup = MemoryBackup::default();
         apply(&reg, &backup, exe()).unwrap();
-        let moved = Path::new(r"E:\Portable\arke.exe");
+        let moved = Path::new(r"E:\Portable\arkex.exe");
         let applied = apply(&reg, &backup, moved).unwrap();
         assert_eq!(
             applied,
@@ -1461,11 +1463,11 @@ mod tests {
         );
         assert_eq!(
             reg.text(EXPLORE_CMD, "").unwrap(),
-            cmd(r"E:\Portable\arke.exe")
+            cmd(r"E:\Portable\arkex.exe")
         );
         assert_eq!(
             reg.text(WIN_E_CMD, "").as_deref(),
-            Some(r#""E:\Portable\arke.exe" --home"#)
+            Some(r#""E:\Portable\arkex.exe" --home"#)
         );
         // The repair did not turn Arke's old command into the "original".
         restore(&reg, &backup).unwrap();
@@ -1620,13 +1622,13 @@ mod tests {
         let lines = describe(&reg, exe());
         assert_eq!(
             lines[0],
-            "- folder open: this Arke, DelegateExecute Arke's COM class"
+            "- folder open: this ArkeX, DelegateExecute ArkeX's COM class"
         );
-        assert_eq!(lines[3], "- COM class: this Arke");
-        reg.put(COM_SERVER, "", r#""D:\Old\arke.exe""#);
+        assert_eq!(lines[3], "- COM class: this ArkeX");
+        reg.put(COM_SERVER, "", r#""D:\Old\arkex.exe""#);
         assert_eq!(
             describe(&reg, exe())[3],
-            "- COM class: another exe (arke.exe)"
+            "- COM class: another exe (arkex.exe)"
         );
     }
 
@@ -1697,13 +1699,13 @@ mod tests {
     #[test]
     fn patterns_recognise_only_arke_commands() {
         let cmd_pattern = Pattern::Command(r#" "%1""#.into());
-        assert!(cmd_pattern.matches(&RegValue::sz(&cmd(r"C:\x y\Arke.EXE"))));
+        assert!(cmd_pattern.matches(&RegValue::sz(&cmd(r"C:\x y\arkex.EXE"))));
         assert!(!cmd_pattern.matches(&RegValue::sz(&cmd(r"C:\x\other.exe"))));
-        assert!(!cmd_pattern.matches(&RegValue::sz(r#""C:\x\arke.exe" --home"#)));
-        assert!(!cmd_pattern.matches(&RegValue::sz(r"C:\x\arke.exe %1")));
+        assert!(!cmd_pattern.matches(&RegValue::sz(r#""C:\x\arkex.exe" --home"#)));
+        assert!(!cmd_pattern.matches(&RegValue::sz(r"C:\x\arkex.exe %1")));
         assert_eq!(
-            registered_exe(r#""C:\a\arke.exe" --home"#),
-            Some(PathBuf::from(r"C:\a\arke.exe"))
+            registered_exe(r#""C:\a\arkex.exe" --home"#),
+            Some(PathBuf::from(r"C:\a\arkex.exe"))
         );
     }
 

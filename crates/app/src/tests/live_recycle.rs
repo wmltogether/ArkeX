@@ -3,7 +3,7 @@
 //! this test's own `arke-test-fastbin-*` temp folder is touched, and what it recycles comes
 //! back (an interrupted run's leftovers are purged on the next run).
 //!
-//! Run with `cargo test -p arke-app --bin arke live_recycle -- --ignored --test-threads 1`.
+//! Run with `cargo test -p arke-app --bin arkex live_recycle -- --ignored --test-threads 1`.
 
 use std::sync::atomic::Ordering;
 
@@ -94,7 +94,7 @@ fn delete_and_undo_through_arke_with_the_switch_on_and_off(cx: &mut TestAppConte
     cx.simulate_keystrokes("delete");
     settle(cx, &view, "big recycled", |v| names(v) == ["small"]);
     let took = started.elapsed();
-    eprintln!("{FILES} files to the Recycle Bin through Arke: {took:?}");
+    eprintln!("{FILES} files to the Recycle Bin through ArkeX: {took:?}");
     assert_eq!(
         TAKEN.load(Ordering::Relaxed),
         taken + 1,

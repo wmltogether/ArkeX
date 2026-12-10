@@ -142,12 +142,12 @@ fn start_menu_programs(appdata: &std::path::Path) -> PathBuf {
 pub(crate) fn autostart_shortcut(appdata: &std::path::Path) -> PathBuf {
     start_menu_programs(appdata)
         .join("Startup")
-        .join("Arke.lnk")
+        .join("ArkeX.lnk")
 }
 
 /// Path of Arke's Start menu shortcut.
 pub(crate) fn start_menu_shortcut(appdata: &std::path::Path) -> PathBuf {
-    start_menu_programs(appdata).join("Arke.lnk")
+    start_menu_programs(appdata).join("ArkeX.lnk")
 }
 
 fn appdata() -> Result<PathBuf, ShellError> {
@@ -291,7 +291,7 @@ pub(crate) fn take_taskbar_identity() {
     gpui_windows::set_destroy_handler(app_id::forget_window);
 }
 
-/// Marks `window` as Arke's on the taskbar, so that pinned it starts a plain `arke.exe` (#589),
+/// Marks `window` as Arke's on the taskbar, so that pinned it starts a plain `arkex.exe` (#589),
 /// whatever the process that opened it was started with (`--background`). UI thread, as the window
 /// opens. Not in tests, whose windows aren't the system's.
 pub(crate) fn label_app_window(window: WindowRef) {
@@ -461,7 +461,7 @@ pub(crate) fn ask_for_clipboard_files() -> Option<virtual_drop::AskedFiles> {
     virtual_drop::ask_for_files()
 }
 
-/// The one-shot helper commands of arke.exe that only Windows has, run before anything else:
+/// The one-shot helper commands of arkex.exe that only Windows has, run before anything else:
 /// `--pick-file`, a Browse button's file dialog in its own process (`picker.rs`), and
 /// `--com-check`, whether the shell reaches Arke's folder-open COM class (`folder_com.rs`), and
 /// `--register-elevated` / `--unregister-elevated`, the short elevated run that registers that
@@ -894,7 +894,7 @@ impl Shell for WinShell {
     }
 
     fn opens_with_arke(&self, path: &Path) -> bool {
-        // "Open with › Arke" (or "Always") makes the type's program `Applications\arke.exe`'s
+        // "Open with › Arke" (or "Always") makes the type's program `Applications\arkex.exe`'s
         // command; a type Windows opens with anything else names another program, or none. By
         // name: another copy of Arke (an older install, a portable one) hands the file to this
         // one all the same.
@@ -2316,7 +2316,7 @@ pub(crate) fn restore_window(window: WindowRef) {
 /// the shell can't read by its name, is given to `explorer.exe`. Should a target still come
 /// straight back to Arke (#913), the callers stop handing it over after a few rounds
 /// (`open_request::hand_back`). Runs before any other initialization (the folder handler path of
-/// `arke.exe`).
+/// `arkex.exe`).
 pub(crate) fn open_in_explorer(target: &str) -> bool {
     use windows::Win32::UI::Shell::SEE_MASK_FLAG_NO_UI;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -2608,9 +2608,9 @@ mod tests {
     #[test]
     fn arke_temp_copies_are_not_recorded_as_recent() {
         let temp = Path::new(r"C:\Users\u\AppData\Local\Temp");
-        assert!(in_arke_temp(&temp.join(r"Arke\remote\h\a.txt"), temp));
+        assert!(in_arke_temp(&temp.join(r"ArkeX\remote\h\a.txt"), temp));
         assert!(in_arke_temp(&temp.join(r"ARKE\Remote\a.txt"), temp));
-        assert!(in_arke_temp(&temp.join(r"Arke drops\1\a.txt"), temp));
+        assert!(in_arke_temp(&temp.join(r"ArkeX drops\1\a.txt"), temp));
         assert!(!in_arke_temp(&temp.join("a.txt"), temp));
         assert!(!in_arke_temp(&temp.join(r"Arkeology\a.txt"), temp));
         assert!(!in_arke_temp(Path::new(r"C:\Docs\a.txt"), temp));
@@ -2687,7 +2687,7 @@ fn records_as_recent(path: &Path) -> bool {
 /// Pure.
 fn in_arke_temp(path: &Path, temp: &Path) -> bool {
     let path = arke_core::path::key(path);
-    [crate::paths::APP_DIR, "Arke drops"].iter().any(|name| {
+    [crate::paths::APP_DIR, "ArkeX drops"].iter().any(|name| {
         let root = arke_core::path::key(&temp.join(name));
         path != root && arke_core::path::key_within(&path, &root)
     })

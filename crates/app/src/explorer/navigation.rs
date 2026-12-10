@@ -65,7 +65,7 @@ impl Explorer {
             Some(p) => crate::place_names::shown_name(&self.display.place_names, p)
                 .unwrap_or_else(|| tab_title_for(p))
                 .into(),
-            None => "Arke".into(),
+            None => "ArkeX".into(),
         }
     }
 

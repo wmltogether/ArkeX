@@ -647,7 +647,7 @@ impl Explorer {
                 return;
             }
             if shell.opens_with_arke(&path) {
-                log::info!("{} opens with Arke: not handed to Windows", path.display());
+                log::info!("{} opens with ArkeX: not handed to Windows", path.display());
                 let error = crate::shell::ShellError::OpensWithArke;
                 let _ = tx.send(AppEvent::OpenFailed { path, error });
                 return;

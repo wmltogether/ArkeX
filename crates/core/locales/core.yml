@@ -730,16 +730,16 @@ archive.wrong_password:
   fr: "Le mot de passe est incorrect"
   ko: "암호가 올바르지 않습니다"
 archive.unsupported_method:
-  en: "Compressed with %{method}, which Arke can't read"
-  zh-TW: "以 %{method} 壓縮，Arke 無法讀取"
-  zh-CN: "以 %{method} 压缩，Arke 无法读取"
-  de: "Mit %{method} komprimiert, das kann Arke nicht lesen"
-  es: Comprimido con %{method}, que Arke no puede leer
-  pt-BR: Compactado com %{method}, que o Arke não consegue ler
-  ja: "%{method} で圧縮されており、Arke では読み取れません"
-  ru: "Сжато методом %{method}, который Arke не может прочитать"
-  fr: "Compressé avec %{method}, qu'Arke ne peut pas lire"
-  ko: "%{method}(으)로 압축되어 있어 Arke에서 읽을 수 없습니다"
+  en: "Compressed with %{method}, which ArkeX can't read"
+  zh-TW: "以 %{method} 壓縮，ArkeX 無法讀取"
+  zh-CN: "以 %{method} 压缩，ArkeX 无法读取"
+  de: "Mit %{method} komprimiert, das kann ArkeX nicht lesen"
+  es: Comprimido con %{method}, que ArkeX no puede leer
+  pt-BR: Compactado com %{method}, que o ArkeX não consegue ler
+  ja: "%{method} で圧縮されており、ArkeX では読み取れません"
+  ru: "Сжато методом %{method}, который ArkeX не может прочитать"
+  fr: "Compressé avec %{method}, qu'ArkeX ne peut pas lire"
+  ko: "%{method}(으)로 압축되어 있어 ArkeX에서 읽을 수 없습니다"
 archive.system_missing:
   en: "Opening %{format} files needs Windows 11 version 23H2 or later"
   zh-TW: "開啟 %{format} 檔需要 Windows 11 23H2 以上版本"

@@ -383,9 +383,9 @@ pub fn raw_command_line() -> String {
 }
 
 /// The class of Arke's normal windows (`third_party/gpui-pre-windows`).
-const WINDOW_CLASS: &str = "ArkeWindow";
+const WINDOW_CLASS: &str = "ArkeXWindow";
 
-/// This process's `ArkeWindow`s (their HWNDs), front to back.
+/// This process's `ArkeXWindow`s (their HWNDs), front to back.
 pub fn windows_front_to_back() -> Vec<isize> {
     use windows::Win32::Foundation::{HWND, LPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{

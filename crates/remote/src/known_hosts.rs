@@ -201,7 +201,7 @@ other ecdsa-sha2-nistp256 KEY3
         let tmp_dir = tempfile::tempdir().unwrap();
         let dir = tmp_dir.path().to_path_buf();
         // The folder doesn't exist yet either.
-        let path = dir.join("Arke").join("known_hosts");
+        let path = dir.join("ArkeX").join("known_hosts");
         let hosts = KnownHosts::new(Some(path.clone()));
         let k = key("[127.0.0.1]:2222", "DATA");
         assert_eq!(hosts.verdict(&k), Verdict::Unknown);

@@ -122,7 +122,13 @@ fn pack_interface_texts(manifest: &Path) {
         let mut texts = keys
             .iter()
             .map(|key| texts.get(*key).map_or("\u{1}", String::as_str));
-        pack(&name, &joined(&mut texts));
+        // Apply fork branding only to catalog values, before interpolation of user paths.
+        let catalog = joined(&mut texts);
+        let branded = catalog
+            .replace("Arke", "ArkeX")
+            .replace("ArkeXX", "ArkeX")
+            .replace("arke.exe", "arkex.exe");
+        pack(&name, &branded);
         let _ = writeln!(
             code,
             "    ({language:?}, include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}\")) as &[u8]),"
@@ -200,7 +206,7 @@ fn whats_new_media(manifest: &Path, channel: &str) {
 }
 
 /// DLLs that only the window (graphics, text, accessibility, networking, devices) needs are
-/// loaded on first use instead of at start. A short-lived `arke.exe` that only hands a folder to
+/// loaded on first use instead of at start. A short-lived `arkex.exe` that only hands a folder to
 /// the running Arke (Win+E, opening a folder from another program, `--api`) then skips them.
 /// A delayed load that fails is an exception that ends the process, so what is here must be
 /// there or never called:
@@ -244,9 +250,9 @@ fn delay_load() {
         return;
     }
     for dll in DELAY_LOADED {
-        println!("cargo:rustc-link-arg-bin=arke=/DELAYLOAD:{dll}");
+        println!("cargo:rustc-link-arg-bin=arkex=/DELAYLOAD:{dll}");
     }
-    println!("cargo:rustc-link-arg-bin=arke=delayimp.lib");
+    println!("cargo:rustc-link-arg-bin=arkex=delayimp.lib");
 }
 
 /// The checkout's git directory: `.git` itself, or in a linked worktree the folder its `.git` file

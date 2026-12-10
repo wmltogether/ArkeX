@@ -23,7 +23,7 @@ fn a_long_error_gets_the_whole_width_and_a_short_notice_stays_on_one_line(cx: &m
     view.update(cx, |v, cx| {
         v.notice.text = Some("Copied".to_owned());
         v.error = Some(
-            "Couldn't extract wavpack.zip: Compressed with WavPack, which Arke can't read"
+            "Couldn't extract wavpack.zip: Compressed with WavPack, which ArkeX can't read"
                 .to_owned(),
         );
         v.error_action = Some(crate::explorer::ErrorAction::OpenDefault(PathBuf::from(

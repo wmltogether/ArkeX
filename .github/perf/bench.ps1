@@ -1,4 +1,4 @@
-# Runs the base and the PR build of arke.exe against each other on this machine and writes the
+# Runs the base and the PR build of arkex.exe against each other on this machine and writes the
 # comparison to the job summary. Called by .github/workflows/perf.yml.
 #
 #   bench.ps1 -Base <exe> -Head <exe> [-Runs 5] [-Fail]

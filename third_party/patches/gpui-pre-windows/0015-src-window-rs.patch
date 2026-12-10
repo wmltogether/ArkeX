@@ -812,11 +812,11 @@ index 5d8415af72d0a36a35606c6a5c65f1cc0f16751a..f7256ce2ba0f26d602f4ca93b74e6c1d
  
 -const WINDOW_CLASS_NAME: PCWSTR = w!("Zed::Window");
 +/// Arke: the class of normal windows, which other programs find Arke's windows by
-+/// (`ahk_class ArkeWindow`). Upstream registers every window as `Zed::Window`.
-+const WINDOW_CLASS_NAME: PCWSTR = w!("ArkeWindow");
++/// (`ahk_class ArkeXWindow`). Upstream registers every window as `Zed::Window`.
++const WINDOW_CLASS_NAME: PCWSTR = w!("ArkeXWindow");
 +/// Arke: the class of every other kind (menus, tooltips, dialogs), so a search for
-+/// `ArkeWindow` never lands on a popup.
-+const POPUP_CLASS_NAME: PCWSTR = w!("ArkeWindow.Popup");
++/// `ArkeXWindow` never lands on a popup.
++const POPUP_CLASS_NAME: PCWSTR = w!("ArkeXWindow.Popup");
 +
 +/// Arke: the class a window of `kind` is made with.
 +fn window_class_for(kind: &WindowKind) -> PCWSTR {

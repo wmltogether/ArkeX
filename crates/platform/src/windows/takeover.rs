@@ -4,7 +4,7 @@
 //! `explorer.exe /select,...` and any program that opens a File Explorer window directly. Folder
 //! opens through the shell (double click, Win+E, "Show in folder" of browsers and editors) go to Arke
 //! through the registration and never create an Explorer window. Windows that Arke itself sent to
-//! Explorer (`arke.exe` as the folder handler hands everything it can't show to `explorer.exe`) are
+//! Explorer (`arkex.exe` as the folder handler hands everything it can't show to `explorer.exe`) are
 //! never taken back: both sides decide with the same `core::takeover::classify`.
 //!
 //! No registry and no injection: documented shell automation, plus one out-of-context WinEvent hook
@@ -870,7 +870,7 @@ impl Watch {
                 }
                 Ok(false) | Err(flume::TryRecvError::Disconnected) => {
                     log::warn!(
-                        "takeover: Arke could not open the folder, leaving Explorer's window"
+                        "takeover: ArkeX could not open the folder, leaving Explorer's window"
                     );
                     // SAFETY: asynchronous post to a window handle.
                     let _ = unsafe { ShowWindowAsync(hwnd, SW_SHOWNA) };
@@ -917,14 +917,14 @@ impl Watch {
         }
         if above_us(hwnd) {
             log::info!(
-                "takeover: window above Arke's integrity level, leaving {parsing} to Explorer"
+                "takeover: window above ArkeX's integrity level, leaving {parsing} to Explorer"
             );
             return None;
         }
         if let Target::Folder(folder) = &target
             && BYPASS.lock().take(folder, Instant::now())
         {
-            log::info!("takeover: Arke asked for this window, leaving {parsing} to Explorer");
+            log::info!("takeover: ArkeX asked for this window, leaving {parsing} to Explorer");
             return None;
         }
         if let Target::Folder(folder) = &target
@@ -1351,11 +1351,11 @@ impl Early {
             return None;
         }
         if leaves_to_explorer(integrity_level(*process.0), self.ours) {
-            log::info!("takeover: early: launcher above Arke's integrity level, leaving it");
+            log::info!("takeover: early: launcher above ArkeX's integrity level, leaving it");
             return None;
         }
         let Some(launched) = takeover::launch_target(&launch, on_disk) else {
-            log::debug!("takeover: early: leaving explorer.exe {args} (not a folder Arke takes)");
+            log::debug!("takeover: early: leaving explorer.exe {args} (not a folder ArkeX takes)");
             return None;
         };
         let target = &launched.target;
@@ -1366,7 +1366,7 @@ impl Early {
         }
         // Before the parent check, so Arke's own launcher uses the mark up.
         if self.given_back.take(target) {
-            log::info!("takeover: early: Arke gave {target:?} back to File Explorer, leaving it");
+            log::info!("takeover: early: ArkeX gave {target:?} back to File Explorer, leaving it");
             return None;
         }
         // "Show in File Explorer": Arke started it.
@@ -1418,7 +1418,7 @@ impl Early {
             now_ticks.saturating_sub(created) / 10_000,
             select.len(),
             if unchecked {
-                ", on the network: Arke checks it first"
+                ", on the network: ArkeX checks it first"
             } else {
                 ""
             }
@@ -1468,7 +1468,7 @@ impl Early {
                     );
                     failed.push((p.target.clone(), p.select.clone()));
                 } else if !waiting {
-                    log::info!("takeover: early: no answer from Arke for {:?}", p.target);
+                    log::info!("takeover: early: no answer from ArkeX for {:?}", p.target);
                 }
                 waiting
             }
@@ -1510,7 +1510,7 @@ fn early_busy() -> bool {
 /// (`reveal_in_explorer` notes it for the watcher). A Recycle Bin window goes to the watcher, which
 /// asks Arke once more and shows the window if that fails too.
 fn reopen_in_explorer(target: &Target, select: &[String]) {
-    log::info!("takeover: early: Arke could not open {target:?}, opening it in File Explorer");
+    log::info!("takeover: early: ArkeX could not open {target:?}, opening it in File Explorer");
     let (path, select) = match target {
         Target::Folder(folder) => match select.first() {
             Some(name) => (folder.join(name), true),
@@ -2159,7 +2159,7 @@ mod tests {
         assert!(early.pending.is_empty());
         assert!(!early.given_back.take(&opened));
         assert!(!early.given_back.take(&silent));
-        assert!(early.given_back.take(&gone), "Arke dropped it: given back");
+        assert!(early.given_back.take(&gone), "ArkeX dropped it: given back");
     }
 
     /// #285: a network folder nobody looked at that Arke doesn't answer in time goes back to File
@@ -2182,7 +2182,7 @@ mod tests {
         assert!(early.pending.is_empty());
         assert!(early.given_back.take(&network), "given back");
         assert!(!early.given_back.take(&local), "only dropped");
-        assert!(network_reply.is_disconnected(), "Arke sees nobody waits");
+        assert!(network_reply.is_disconnected(), "ArkeX sees nobody waits");
         assert!(local_reply.is_disconnected());
     }
 

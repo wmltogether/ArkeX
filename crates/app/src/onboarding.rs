@@ -565,7 +565,7 @@ mod tests {
         assert_eq!(
             c.start_menu,
             Some(false),
-            "nothing outside Arke is proposed"
+            "nothing outside ArkeX is proposed"
         );
         assert!(!c.autostart);
         c.keep_running = false;

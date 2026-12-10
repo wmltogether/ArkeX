@@ -1,5 +1,5 @@
 # Keeps the release build's compiled dependencies in the Actions cache, one per architecture, so
-# a release compiles only Arke itself. A tag's own runs can't save a cache another run can use,
+# a release compiles only ArkeX itself. A tag's own runs can't save a cache another run can use,
 # so it is saved here, from main, where tags can read it. It is rebuilt when the dependencies
 # change (and only when the cache for them isn't there yet), and twice a week so it isn't
 # evicted after a week unused.
@@ -60,11 +60,11 @@ jobs:
           shared-key: release-${{ matrix.arch }}
           workspaces: ". -> target/dist"
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # The build `cargo xtask build` runs, without the version settings, which only Arke's own
+      # The build `cargo xtask build` runs, without the version settings, which only ArkeX's own
       # crate reads.
       - name: build
         if: steps.lookup.outputs.cache-hit != 'true'
         shell: bash
         env:
           CARGO_TARGET_DIR: target/dist
-        run: cargo build --locked --release -p arke-app --bin arke --target ${{ matrix.target }}
+        run: cargo build --locked --release -p arke-app --bin arkex --target ${{ matrix.target }}

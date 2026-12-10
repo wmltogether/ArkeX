@@ -1,5 +1,5 @@
-//! Command line for the background service: `arke-indexd.exe <command>`, or
-//! `arke.exe --indexd <command>` in the single-exe build. Reads the NTFS USN journal and hands
+//! Command line for the background service: `arkex-indexd.exe <command>`, or
+//! `arkex.exe --indexd <command>` in the single-exe build. Reads the NTFS USN journal and hands
 //! changes to Arke as paths. Installing it is opt-in.
 //!
 //! ```text
@@ -26,7 +26,7 @@ fn out(line: &str) {
 }
 
 fn fail(msg: &str) -> ExitCode {
-    let _ = writeln!(std::io::stderr(), "arke-indexd: {msg}");
+    let _ = writeln!(std::io::stderr(), "arkex-indexd: {msg}");
     log::error!("{msg}");
     ExitCode::FAILURE
 }
@@ -40,7 +40,7 @@ fn values<'a>(args: &'a [String], name: &str) -> Vec<&'a str> {
 }
 
 /// Arguments placed before the command in the service command line for the single-exe build
-/// (`arke.exe --indexd run ...`).
+/// (`arkex.exe --indexd run ...`).
 static PREFIX: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 
 pub(crate) fn prefix() -> Option<&'static str> {
@@ -48,14 +48,14 @@ pub(crate) fn prefix() -> Option<&'static str> {
 }
 
 /// Runs one command. `prefix` is `--indexd` for the single exe (written into the service command
-/// line on install), `None` for the standalone `arke-indexd.exe`.
+/// line on install), `None` for the standalone `arkex-indexd.exe`.
 pub fn run(args: Vec<String>, prefix: Option<&'static str>) -> ExitCode {
     if let Some(prefix) = prefix {
         let _ = PREFIX.set(prefix);
     }
     let Some(command) = args.first() else {
         return fail(
-            "usage: arke-indexd install --user <SID> | uninstall | console | probe <drive>",
+            "usage: arkex-indexd install --user <SID> | uninstall | console | probe <drive>",
         );
     };
     match command.as_str() {

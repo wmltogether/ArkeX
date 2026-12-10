@@ -2145,7 +2145,10 @@ pub(crate) mod tests {
         assert!(!old.exists(), "an old download goes");
         assert!(open.exists(), "a download open in a program stays");
         assert!(fresh.exists());
-        assert!(foreign.exists(), "folders Arke doesn't make are left alone");
+        assert!(
+            foreign.exists(),
+            "folders ArkeX doesn't make are left alone"
+        );
 
         drop(held);
         prune_cache(root, now + 2 * DAY);

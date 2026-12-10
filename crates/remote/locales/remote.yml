@@ -77,16 +77,16 @@ remote.host_unknown:
   fr: "Première connexion à ce serveur. Vérifiez que l'empreinte de sa clé est %{fingerprint}"
   ko: "이 서버에 처음 연결합니다. 키 지문이 %{fingerprint}인지 확인하세요"
 remote.host_changed:
-  en: "The key of %{host} has changed. Someone may be intercepting the connection; Arke did not connect"
-  zh-TW: "%{host} 的金鑰變了，可能有人在攔截連線，Arke 沒有連線"
-  zh-CN: "%{host} 的密钥变了，可能有人在拦截连接，Arke 没有连接"
-  de: Der Schlüssel von %{host} hat sich geändert. Möglicherweise fängt jemand die Verbindung ab; Arke hat keine Verbindung hergestellt
-  es: La clave de %{host} ha cambiado. Alguien puede estar interceptando la conexión; Arke no se conectó
-  pt-BR: A chave de %{host} mudou. Alguém pode estar interceptando a conexão; o Arke não se conectou
-  ja: "%{host} のキーが変更されました。接続が傍受されている可能性があるため、Arke は接続しませんでした"
-  ru: "Ключ %{host} изменился. Возможно, кто-то перехватывает подключение; Arke не подключился"
-  fr: "La clé de %{host} a changé. Quelqu'un intercepte peut-être la connexion ; Arke ne s'est pas connecté"
-  ko: "%{host}의 키가 변경되었습니다. 누군가 연결을 가로채고 있을 수 있으므로 Arke는 연결하지 않았습니다"
+  en: "The key of %{host} has changed. Someone may be intercepting the connection; ArkeX did not connect"
+  zh-TW: "%{host} 的金鑰變了，可能有人在攔截連線，ArkeX 沒有連線"
+  zh-CN: "%{host} 的密钥变了，可能有人在拦截连接，ArkeX 没有连接"
+  de: Der Schlüssel von %{host} hat sich geändert. Möglicherweise fängt jemand die Verbindung ab; ArkeX hat keine Verbindung hergestellt
+  es: La clave de %{host} ha cambiado. Alguien puede estar interceptando la conexión; ArkeX no se conectó
+  pt-BR: A chave de %{host} mudou. Alguém pode estar interceptando a conexão; o ArkeX não se conectou
+  ja: "%{host} のキーが変更されました。接続が傍受されている可能性があるため、ArkeX は接続しませんでした"
+  ru: "Ключ %{host} изменился. Возможно, кто-то перехватывает подключение; ArkeX не подключился"
+  fr: "La clé de %{host} a changé. Quelqu'un intercepte peut-être la connexion ; ArkeX ne s'est pas connecté"
+  ko: "%{host}의 키가 변경되었습니다. 누군가 연결을 가로채고 있을 수 있으므로 ArkeX는 연결하지 않았습니다"
 remote.insecure:
   en: "The password would go unencrypted over http; sign in to allow it"
   zh-TW: "密碼會以 http 明文傳送，登入時可選擇允許"
@@ -187,16 +187,16 @@ remote.cert:
   fr: "Le certificat du serveur n'est pas approuvé"
   ko: "서버의 인증서를 신뢰할 수 없습니다"
 remote.read_only:
-  en: Arke can only read from phones for now
-  zh-TW: Arke 目前只能讀取手機上的檔案
-  zh-CN: Arke 目前只能读取手机上的文件
-  de: Arke kann von Telefonen vorerst nur lesen
-  es: Por ahora Arke solo puede leer de los teléfonos
-  pt-BR: Por enquanto o Arke só consegue ler de celulares
-  ja: 現在、Arke はスマートフォンからの読み取りにのみ対応しています
-  ru: "Пока Arke может только читать данные с телефонов"
-  fr: "Arke ne peut que lire depuis les téléphones pour l'instant"
-  ko: "현재 Arke는 휴대폰에서 읽기만 지원합니다"
+  en: ArkeX can only read from phones for now
+  zh-TW: ArkeX 目前只能讀取手機上的檔案
+  zh-CN: ArkeX 目前只能读取手机上的文件
+  de: ArkeX kann von Telefonen vorerst nur lesen
+  es: Por ahora ArkeX solo puede leer de los teléfonos
+  pt-BR: Por enquanto o ArkeX só consegue ler de celulares
+  ja: 現在、ArkeX はスマートフォンからの読み取りにのみ対応しています
+  ru: "Пока ArkeX может только читать данные с телефонов"
+  fr: "ArkeX ne peut que lire depuis les téléphones pour l'instant"
+  ko: "현재 ArkeX는 휴대폰에서 읽기만 지원합니다"
 remote.locked:
   en: The phone denied access. Unlock it and choose File transfer on it
   zh-TW: 手機拒絕存取。請解鎖手機，並在手機上選擇「檔案傳輸」

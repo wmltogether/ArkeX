@@ -1,11 +1,11 @@
 //! Arke's folder-open COM class (#340): the folder verbs' `DelegateExecute` once it was checked to
 //! work (`arke_core::folder_handler::ARKE_CLSID`).
 //!
-//! With an empty `DelegateExecute` the shell starts `"arke.exe" "%1"` from the calling program's
+//! With an empty `DelegateExecute` the shell starts `"arkex.exe" "%1"` from the calling program's
 //! process. Programs that block their own child processes (an "Open file location" command in
 //! some office suites) then fail. With Arke's class id the shell asks COM for the class instead:
 //! the resident Arke has registered it ([`serve`]), so the call reaches it over RPC and no process
-//! is started; with no Arke running, COM starts `arke.exe -Embedding`, which becomes the resident
+//! is started; with no Arke running, COM starts `arkex.exe -Embedding`, which becomes the resident
 //! Arke.
 //!
 //! `Execute` runs on an MTA thread of COM's and only queues the folders; a worker thread routes
@@ -47,11 +47,11 @@ use arke_core::takeover::{Repeat, Route, Target};
 use crate::instance::{self, OpenRequest, Page, Request, SendOutcome};
 use crate::platform::windows::to_explorer::ItemId;
 
-/// `arke.exe --com-check`: asks COM for Arke's class and exits 0 when it got it ([`works`]).
+/// `arkex.exe --com-check`: asks COM for Arke's class and exits 0 when it got it ([`works`]).
 pub(crate) const CHECK_ARG: &str = "--com-check";
 
 /// The class id; the same as `arke_core::folder_handler::ARKE_CLSID`.
-const CLSID: GUID = GUID::from_u128(0x8F3B_6C21_4E7A_4D2B_9C5E_A1D0_4F7E_3340);
+const CLSID: GUID = GUID::from_u128(0xCB34_3625_940D_4FF9_934E_BF69_9D72_9ED6);
 
 /// How long [`works`] waits for the check: a working class answers in milliseconds; a refused one
 /// makes the caller wait about a minute.
@@ -268,7 +268,7 @@ pub(crate) fn forward_until_idle() {
         std::thread::sleep(Duration::from_millis(500));
         let last = Duration::from_millis(LAST_CALL_MS.load(Ordering::Relaxed));
         if START.elapsed().saturating_sub(last) >= IDLE_EXIT {
-            log::info!("folder COM: idle, the forwarding Arke exits");
+            log::info!("folder COM: idle, the forwarding ArkeX exits");
             return;
         }
     }
@@ -357,7 +357,7 @@ fn open(Asked { name, id }: Asked) {
     }
 }
 
-/// Whether the shell would reach Arke through COM: runs `arke.exe --com-check` and waits for it
+/// Whether the shell would reach Arke through COM: runs `arkex.exe --com-check` and waits for it
 /// for a few seconds at most. Blocking; call from a background thread.
 pub(crate) fn works() -> bool {
     use std::os::windows::process::CommandExt as _;
@@ -403,7 +403,7 @@ pub(crate) fn works() -> bool {
     passed
 }
 
-/// `arke.exe --com-check`: what the shell does, short of calling `Execute`.
+/// `arkex.exe --com-check`: what the shell does, short of calling `Execute`.
 pub(crate) fn check_cli() -> std::process::ExitCode {
     // Ignored: without COM the activation below fails, and the check says so.
     // SAFETY: first COM call of this short-lived process.

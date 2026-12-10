@@ -679,7 +679,7 @@ mod drag_tests {
         let data = drag_data_object(std::slice::from_ref(&file)).unwrap();
         add_hdrop(&data, std::slice::from_ref(&file)).unwrap();
         drop_on(&shortcut, &data);
-        let got = wait("Arke's drag");
+        let got = wait("ArkeX's drag");
         assert!(got.contains("dropped.txt"), "{got:?}");
     }
 
@@ -930,7 +930,11 @@ mod drag_tests {
             Answer::Cancel,
             "never seen down"
         );
-        assert_eq!(lost.answer(true, || true), Answer::Go, "over Arke: goes on");
+        assert_eq!(
+            lost.answer(true, || true),
+            Answer::Go,
+            "over ArkeX: goes on"
+        );
         assert_eq!(lost.answer(false, || false), Answer::Drop);
 
         let ordinary = ReturnAware::new(HWND::default(), false);

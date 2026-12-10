@@ -1031,7 +1031,7 @@ mod com {
         }
         fn Type(&self) -> Res<BSTR> {
             self.state.note_call("Browser.Type");
-            Ok(BSTR::from("Arke"))
+            Ok(BSTR::from("ArkeX"))
         }
         fn Left(&self) -> Res<i32> {
             self.state.note_call("Browser.Left");
@@ -1099,7 +1099,7 @@ mod com {
         }
         fn Name(&self) -> Res<BSTR> {
             self.state.note_call("Browser.Name");
-            Ok(BSTR::from("Arke"))
+            Ok(BSTR::from("ArkeX"))
         }
         fn HWND(&self) -> Res<SHANDLE_PTR> {
             self.state.note_call("Browser.HWND");
@@ -2037,7 +2037,7 @@ fn run(window: isize, visit: FolderVisit, running: &Arc<Running>) {
 
 /// The visit's message-only window.
 fn message_window() -> windows::core::Result<HWND> {
-    let class = windows::core::w!("ArkeFolderVisit");
+    let class = windows::core::w!("ArkeXFolderVisit");
     // SAFETY: the module handle of this executable; not freed.
     let instance = unsafe { GetModuleHandleW(None) }?;
     let wc = WNDCLASSW {

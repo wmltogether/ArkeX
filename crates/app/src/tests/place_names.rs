@@ -183,7 +183,7 @@ fn a_mapped_drive_is_renamed_in_the_sidebar(cx: &mut TestAppContext) {
     assert_eq!(
         names(cx),
         vec![("z:".to_owned(), "Backup".to_owned())],
-        "kept in Arke's settings"
+        "kept in ArkeX's settings"
     );
     assert!(ws.update(cx, |ws, cx| {
         ws.sidebar()
@@ -335,14 +335,14 @@ fn the_name_shows_wherever_the_drive_does(cx: &mut TestAppContext) {
         view.read_with(cx, |v, _| v.tab_title().to_string()),
         "Backup (Z:)"
     );
-    assert_eq!(cx.window_title().as_deref(), Some("Backup (Z:) - Arke"));
+    assert_eq!(cx.window_title().as_deref(), Some("Backup (Z:) - ArkeX"));
     let crumbs = super::path_bar::crumbs(cx);
     assert_eq!(crumbs, ["Backup (Z:)"]);
 
     // Back to the default everywhere.
     rename(&ws, cx, DRIVE, "Backup (Z:)", "");
     assert_eq!(view.read_with(cx, |v, _| v.tab_title().to_string()), r"Z:\");
-    assert_eq!(cx.window_title().as_deref(), Some(r"Z:\ - Arke"));
+    assert_eq!(cx.window_title().as_deref(), Some(r"Z:\ - ArkeX"));
     let crumbs = super::path_bar::crumbs(cx);
     assert_eq!(crumbs, ["Z:"]);
     view.update(cx, |v, cx| {

@@ -162,7 +162,7 @@ pub(crate) fn follow_pin_identity(
                 Ok(_) => {
                     let _ = tx.send(id);
                 }
-                Err(err) => log::warn!("taskbar pins not given Arke's ID: {err}"),
+                Err(err) => log::warn!("taskbar pins not given ArkeX's ID: {err}"),
             }
         });
     };

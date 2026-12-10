@@ -28,11 +28,11 @@ impl SecretStore for NoSecrets {
 
 /// Credential Manager target name.
 pub fn target_name(url: &RemoteUrl) -> String {
-    format!("Arke:{}", url.host)
+    format!("{TARGET_PREFIX}{}", url.host)
 }
 
 /// Prefix of every target name Arke writes (`Arke:<host>`).
-pub const TARGET_PREFIX: &str = "Arke:";
+pub const TARGET_PREFIX: &str = "ArkeX:";
 
 /// Whether a Credential Manager target name is one of Arke's (case as Windows compares them).
 #[must_use]
@@ -241,9 +241,10 @@ mod tests {
 
     #[test]
     fn only_arke_targets_are_forgotten() {
-        assert!(is_arke_target("Arke:nas.local"));
-        assert!(is_arke_target("arke:files.example.com"));
-        assert!(!is_arke_target("Arke:"));
+        assert!(is_arke_target("ArkeX:nas.local"));
+        assert!(is_arke_target("arkex:files.example.com"));
+        assert!(!is_arke_target("Arke:files.example.com"));
+        assert!(!is_arke_target("ArkeX:"));
         assert!(!is_arke_target("Arkey:host"));
         assert!(!is_arke_target("git:https://github.com"));
         assert!(!is_arke_target("Ark"));

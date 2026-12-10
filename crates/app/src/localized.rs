@@ -520,7 +520,7 @@ mod tests {
         assert_eq!(bare(-21779), Some(KnownFolder::Pictures));
         assert_eq!(bare(-21790), Some(KnownFolder::Music));
         assert_eq!(bare(-21791), Some(KnownFolder::Videos));
-        assert_eq!(bare(-21813), None, "no folder Arke draws");
+        assert_eq!(bare(-21813), None, "no folder ArkeX draws");
         assert_eq!(known_by_name("Downloads", expand, windows), None);
         assert_eq!(known_by_name("@imageres.dll,-21798", expand, windows), None);
         assert_eq!(known_by_name("@shell32.dll,x", expand, windows), None);

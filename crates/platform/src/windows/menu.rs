@@ -1,7 +1,7 @@
 //! "More options": reads the Windows context menu, including third-party shell extensions,
 //! so Arke can draw it itself.
 //!
-//! Runs only inside the menu host (`arke.exe --shell-host`, see `shell_host.rs`), because
+//! Runs only inside the menu host (`arkex.exe --shell-host`, see `shell_host.rs`), because
 //! reading the menu loads extensions that must stay out of Arke's process. The menu is built
 //! with `IContextMenu::QueryContextMenu` but never shown; each item's text, icon, submenu and
 //! state is read and sent back. A chosen item is run with `InvokeCommand` on the same
@@ -751,7 +751,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 
 /// Hidden zero-size owner window for extensions; only receives messages.
 fn create_owner_window() -> Option<HWND> {
-    let class = w!("ArkeShellMenuOwner");
+    let class = w!("ArkeXShellMenuOwner");
     let wc = WNDCLASSW {
         lpfnWndProc: Some(wndproc),
         lpszClassName: class,

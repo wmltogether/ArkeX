@@ -1,6 +1,6 @@
 [package]
 name = "arke-indexd"
-description = "Optional Arke background service: reads the NTFS MFT and USN journal for whole-computer search"
+description = "Optional ArkeX background service: reads the NTFS MFT and USN journal for whole-computer search"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,7 +11,7 @@ publish.workspace = true
 path = "src/lib.rs"
 
 [[bin]]
-name = "arke-indexd"
+name = "arkex-indexd"
 path = "src/main.rs"
 
 [dependencies]

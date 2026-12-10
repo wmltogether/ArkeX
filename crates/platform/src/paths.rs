@@ -1,53 +1,44 @@
-//! Where Arke keeps its files: the one place that reads `%APPDATA%`, `%LOCALAPPDATA%` and
-//! `%TEMP%` and adds the `Arke` folder.
-//!
-//! - **Roaming** (`%APPDATA%\Arke`): what the user would want on another PC: settings, saved
-//!   workspaces, the shelf, folder views, search history, trusted host keys.
-//! - **Local** (`%LOCALAPPDATA%\Arke`): what Arke rebuilds or that belongs to this PC: the log,
-//!   the search index cache, thumbnails, downloaded updates, recycle bin usage records.
-//! - **Temp** (`%TEMP%\Arke`): downloads from remote places.
-//!
-//! The variables are read on every call, never cached, so a process started with `APPDATA` and
-//! `LOCALAPPDATA` pointing at a temp profile (the live checks and the crash log test do this)
-//! keeps all of its files there. Every function gives `None` when the variable isn't set, and
-//! does no file system access after the first call (see below), so it is safe to call from any
-//! thread. Callers that must stay out of the real profile in tests (`cfg!(test)`) check that
-//! themselves.
-//!
-//! **Portable mode** (#345): when a file named `portable` or a folder named `data` sits next to
-//! `arke.exe`, every file above (the roaming and the local ones) goes in that `data` folder
-//! instead, side by side, and the variables are not looked at. That is found once per process (a
-//! look at two names in the exe's folder, on the first call), since the exe doesn't move while
-//! it runs. [`portable_dir`] says whether it is on; what else portable mode turns off is the
-//! app's to decide.
+//! ArkeX profile paths. Windows uses AppData or a portable directory beside the executable.
+//! macOS stores settings in Application Support and rebuildable files in Caches.
 
 use std::path::{Path, PathBuf};
+#[cfg(windows)]
 use std::sync::OnceLock;
 
 /// The folder name under each root.
-pub const APP_DIR: &str = "Arke";
+pub const APP_DIR: &str = "ArkeX";
 
 /// `%APPDATA%` itself (the roaming profile), for what lives outside Arke's folder, like the
 /// Start menu shortcuts.
+#[cfg(not(target_os = "macos"))]
 pub fn roaming_root() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(PathBuf::from)
 }
 
 /// `%LOCALAPPDATA%` itself, for what lives outside Arke's folder, like other programs'
 /// install folders.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn local_root() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
 }
 
-/// The folder next to `arke.exe` that holds everything in portable mode.
-pub const PORTABLE_DATA_DIR: &str = "data";
+#[cfg(target_os = "macos")]
+pub use crate::macos::application_support as roaming_root;
+#[cfg(target_os = "macos")]
+use crate::macos::caches as local_root;
 
-/// Names of the marker file that turns portable mode on without a `data` folder (the second for
+/// The folder next to `arkex.exe` that holds everything in portable mode.
+#[cfg(windows)]
+pub const PORTABLE_DATA_DIR: &str = "arkex-data";
+
+/// Names of the marker file that turns portable mode on without an `arkex-data` folder (the second for
 /// a file Explorer shows without its extension).
+#[cfg(windows)]
 const PORTABLE_MARKERS: [&str; 2] = ["portable", "portable.txt"];
 
-/// The `data` folder next to `arke.exe` when this copy is portable, `None` otherwise. Found on
+/// The `arkex-data` folder next to `arkex.exe` when this copy is portable, `None` otherwise. Found on
 /// the first call.
+#[cfg(windows)]
 pub fn portable_dir() -> Option<&'static Path> {
     static PORTABLE: OnceLock<Option<PathBuf>> = OnceLock::new();
     PORTABLE
@@ -58,24 +49,31 @@ pub fn portable_dir() -> Option<&'static Path> {
         .as_deref()
 }
 
+/// Portable installation is a Windows feature.
+#[cfg(not(windows))]
+pub fn portable_dir() -> Option<&'static Path> {
+    None
+}
+
 /// Whether this copy of Arke keeps its files next to its exe.
 pub fn is_portable() -> bool {
     portable_dir().is_some()
 }
 
-/// `exe_dir\data` when `exe_dir` has a `data` folder or a `portable` marker file.
+/// `exe_dir\arkex-data` when `exe_dir` has an `arkex-data` folder or a `portable` marker file.
+#[cfg(windows)]
 pub fn detect_portable(exe_dir: &Path) -> Option<PathBuf> {
     let data = exe_dir.join(PORTABLE_DATA_DIR);
     let marked = data.is_dir() || PORTABLE_MARKERS.iter().any(|m| exe_dir.join(m).is_file());
     marked.then_some(data)
 }
 
-/// `%APPDATA%\Arke`, or the portable `data` folder.
+/// `%APPDATA%\ArkeX`, or the portable `arkex-data` folder.
 pub(crate) fn roaming_dir() -> Option<PathBuf> {
     roaming_dir_in(portable_dir())
 }
 
-/// `%LOCALAPPDATA%\Arke`, or the portable `data` folder.
+/// `%LOCALAPPDATA%\ArkeX`, or the portable `arkex-data` folder.
 pub fn local_dir() -> Option<PathBuf> {
     local_dir_in(portable_dir())
 }
@@ -94,57 +92,57 @@ fn local_dir_in(portable: Option<&Path>) -> Option<PathBuf> {
     }
 }
 
-/// `%APPDATA%\Arke\<name>`: a file next to the settings.
+/// `%APPDATA%\ArkeX\<name>`: a file next to the settings.
 pub fn roaming_file(name: &str) -> Option<PathBuf> {
     roaming_dir().map(|dir| dir.join(name))
 }
 
-/// `%LOCALAPPDATA%\Arke\<name>`.
+/// `%LOCALAPPDATA%\ArkeX\<name>`.
 pub(crate) fn local_file(name: &str) -> Option<PathBuf> {
     local_dir().map(|dir| dir.join(name))
 }
 
-/// `%APPDATA%\Arke\settings.json`.
+/// `%APPDATA%\ArkeX\settings.json`.
 pub fn settings_file() -> Option<PathBuf> {
     roaming_file("settings.json")
 }
 
-/// `%APPDATA%\Arke\known_hosts`: the SFTP host keys the user trusted.
+/// `%APPDATA%\ArkeX\known_hosts`: the SFTP host keys the user trusted.
 pub fn known_hosts_file() -> Option<PathBuf> {
     roaming_file("known_hosts")
 }
 
-/// `%LOCALAPPDATA%\Arke\arke.log`.
+/// `%LOCALAPPDATA%\ArkeX\arke.log`.
 pub fn log_file() -> Option<PathBuf> {
     local_file("arke.log")
 }
 
-/// `%LOCALAPPDATA%\Arke\index.bin`: the search index kept between runs.
+/// `%LOCALAPPDATA%\ArkeX\index.bin`: the search index kept between runs.
 pub fn index_cache_file() -> Option<PathBuf> {
     local_file("index.bin")
 }
 
-/// `%LOCALAPPDATA%\Arke\menu-icons.bin`: the pinned menu commands' pictures.
+/// `%LOCALAPPDATA%\ArkeX\menu-icons.bin`: the pinned menu commands' pictures.
 pub fn menu_icons_file() -> Option<PathBuf> {
     local_file("menu-icons.bin")
 }
 
-/// `%LOCALAPPDATA%\Arke\thumbs`: the thumbnail disk cache.
+/// `%LOCALAPPDATA%\ArkeX\thumbs`: the thumbnail disk cache.
 pub fn thumbs_dir() -> Option<PathBuf> {
     local_file("thumbs")
 }
 
-/// `%LOCALAPPDATA%\Arke\updates`: downloaded updates.
+/// `%LOCALAPPDATA%\ArkeX\updates`: downloaded updates.
 pub fn updates_dir() -> Option<PathBuf> {
     local_file("updates")
 }
 
-/// `%LOCALAPPDATA%\Arke\bin-usage`: the recycle bin usage records.
+/// `%LOCALAPPDATA%\ArkeX\bin-usage`: the recycle bin usage records.
 pub(crate) fn bin_usage_dir() -> Option<PathBuf> {
     local_file("bin-usage")
 }
 
-/// `%TEMP%\Arke\remote`: where remote files are downloaded to. Always has a value (the temp
+/// `%TEMP%\ArkeX\remote`: where remote files are downloaded to. Always has a value (the temp
 /// folder falls back to the Windows folder).
 pub fn remote_cache_dir() -> PathBuf {
     std::env::temp_dir().join(APP_DIR).join("remote")
@@ -179,33 +177,40 @@ mod tests {
         }
     }
 
-    /// Portable mode is a `data` folder or a marker file next to the exe; nothing is created.
+    /// Portable mode is an `arkex-data` folder or a marker file next to the exe; nothing is created.
+    #[cfg(windows)]
     #[test]
     fn portable_is_a_data_folder_or_a_marker_next_to_the_exe() {
         let exe_dir = tempfile::tempdir().unwrap();
         let dir = exe_dir.path();
-        assert_eq!(detect_portable(dir), None, "a plain folder");
+        std::fs::create_dir(dir.join("data")).unwrap();
+        assert_eq!(
+            detect_portable(dir),
+            None,
+            "the upstream portable directory"
+        );
         // A marker file turns it on without the folder, which is not made here.
         std::fs::write(dir.join("portable"), "").unwrap();
-        assert_eq!(detect_portable(dir), Some(dir.join("data")));
-        assert!(!dir.join("data").exists());
+        assert_eq!(detect_portable(dir), Some(dir.join("arkex-data")));
+        assert!(!dir.join("arkex-data").exists());
         std::fs::remove_file(dir.join("portable")).unwrap();
         std::fs::write(dir.join("portable.txt"), "").unwrap();
-        assert_eq!(detect_portable(dir), Some(dir.join("data")));
+        assert_eq!(detect_portable(dir), Some(dir.join("arkex-data")));
         std::fs::remove_file(dir.join("portable.txt")).unwrap();
         // So does the folder; a file named like it does not.
-        std::fs::create_dir(dir.join("data")).unwrap();
-        assert_eq!(detect_portable(dir), Some(dir.join("data")));
+        std::fs::create_dir(dir.join("arkex-data")).unwrap();
+        assert_eq!(detect_portable(dir), Some(dir.join("arkex-data")));
         // A folder named like the marker is not the marker file.
         let other = tempfile::tempdir().unwrap();
         std::fs::create_dir(other.path().join("portable")).unwrap();
         assert_eq!(detect_portable(other.path()), None);
     }
 
-    /// Both roots become the one `data` folder, whatever the variables say.
+    /// Both roots become the one `arkex-data` folder, whatever the variables say.
+    #[cfg(windows)]
     #[test]
     fn portable_replaces_both_roots() {
-        let data = Path::new(r"D:\tool\data");
+        let data = Path::new(r"D:\tool\arkex-data");
         assert_eq!(roaming_dir_in(Some(data)), Some(data.to_path_buf()));
         assert_eq!(local_dir_in(Some(data)), Some(data.to_path_buf()));
         assert_eq!(
@@ -215,8 +220,20 @@ mod tests {
         assert_eq!(local_dir_in(None), local_root().map(|r| r.join(APP_DIR)));
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_uses_the_user_library() {
+        let library = std::env::home_dir().unwrap().join("Library");
+        assert_eq!(portable_dir(), None);
+        assert_eq!(
+            settings_file(),
+            Some(library.join("Application Support/ArkeX/settings.json"))
+        );
+        assert_eq!(local_dir(), Some(library.join("Caches/ArkeX")));
+    }
+
     #[test]
     fn remote_downloads_go_to_the_temp_folder() {
-        assert!(remote_cache_dir().ends_with(r"Arke\remote"));
+        assert!(remote_cache_dir().ends_with(Path::new(APP_DIR).join("remote")));
     }
 }

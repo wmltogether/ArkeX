@@ -514,7 +514,7 @@ impl Disk {
             .open(self.dir.join(LOCK_NAME))
             .ok()?;
         if lock.try_lock().is_err() {
-            log::info!("thumbnail cache in use by another Arke: thumbnails stay in memory");
+            log::info!("thumbnail cache in use by another ArkeX: thumbnails stay in memory");
             return None;
         }
         self.drop_old_layout();

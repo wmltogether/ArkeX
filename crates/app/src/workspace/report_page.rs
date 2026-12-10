@@ -29,7 +29,7 @@ use crate::theme;
 const LOG_BYTES: usize = 128 * 1024;
 
 /// Where a report can also be sent, for people without a GitHub account.
-const SUPPORT_EMAIL: &str = "service@koimsurai.com";
+const SUPPORT_EMAIL: Option<&str> = option_env!("ARKEX_SUPPORT_EMAIL");
 
 /// Result of the last action, shown in the card: a message or the error text.
 #[derive(Clone, Default)]
@@ -97,12 +97,22 @@ enum ReportError {
 
 impl gpui::Global for ReportNote {}
 
-/// Version, Windows build and language.
+fn system_description() -> String {
+    if cfg!(windows) {
+        crate::platform::sys::windows_version().map_or_else(
+            || "Windows".to_owned(),
+            |(a, b, c)| format!("Windows {a}.{b} (build {c})"),
+        )
+    } else {
+        std::env::consts::OS.to_owned()
+    }
+}
+
+/// Version, operating system and language.
 fn environment() -> String {
-    let windows = crate::platform::sys::windows_version()
-        .map_or_else(String::new, |(a, b, c)| format!("{a}.{b} (build {c})"));
+    let os = system_description();
     format!(
-        "- Arke: {}\n- Windows: {windows}\n- Locale: {}\n",
+        "- ArkeX: {}\n- OS: {os}\n- Locale: {}\n",
         build_info::describe(),
         &*rust_i18n::locale()
     )
@@ -152,7 +162,7 @@ fn settings_summary(s: &Settings) -> String {
 /// Win+E now (read only). `with_registry` is false on the UI thread (the issue URL).
 fn shell_integration(s: &Settings, with_registry: bool) -> String {
     let mut out = format!(
-        "- open folders in Arke {}, Win+E too {}, single window {}\n",
+        "- open folders in ArkeX {}, Win+E too {}, single window {}\n",
         s.open_folders_in_arke, s.win_e_opens_arke, s.single_window
     );
     if with_registry {
@@ -239,8 +249,7 @@ const MAX_URL: usize = 7_500;
 /// and in Log the report itself (already scrubbed) with as many of the latest log lines as the URL
 /// can hold. The whole report is on the clipboard as well.
 pub(super) fn issue_url(repo: &str, report: &str) -> String {
-    let windows = crate::platform::sys::windows_version()
-        .map_or_else(String::new, |(a, b, c)| format!("{a}.{b} (build {c})"));
+    let os = system_description();
     let arch = if cfg!(target_arch = "aarch64") {
         "ARM64"
     } else {
@@ -251,7 +260,7 @@ pub(super) fn issue_url(repo: &str, report: &str) -> String {
             "https://github.com/{repo}/issues/new?template=bug_report.yml&title={}&version={}&windows={}&arch={}&log={}",
             encode(&t!("report.default_title")),
             encode(build_info::VERSION),
-            encode(&windows),
+            encode(&os),
             arch,
             encode(log)
         )
@@ -333,7 +342,7 @@ pub(super) enum ReportAction {
     /// Copy the report; with a repository, also open a new issue there.
     Copy(Option<&'static str>),
     /// Copy the support address.
-    CopyEmail,
+    CopyEmail(&'static str),
     /// Save the report to Downloads.
     Save,
 }
@@ -343,7 +352,7 @@ impl Workspace {
     pub(super) fn report(&mut self, action: ReportAction, cx: &mut Context<Self>) {
         match action {
             ReportAction::Copy(repo) => self.copy_report(repo, cx),
-            ReportAction::CopyEmail => self.copy_support_email(cx),
+            ReportAction::CopyEmail(address) => self.copy_support_email(address, cx),
             ReportAction::Save => self.save_report(cx),
         }
     }
@@ -379,12 +388,12 @@ impl Workspace {
     }
 
     /// Copies [`SUPPORT_EMAIL`] to the clipboard.
-    fn copy_support_email(&mut self, cx: &mut Context<Self>) {
+    fn copy_support_email(&mut self, address: &'static str, cx: &mut Context<Self>) {
         let shell = Arc::clone(&self.active_view().read(cx).services.shell);
         let (tx, rx) = flume::bounded::<Result<String, ReportError>>(1);
         crate::explorer::spawn_thread("report-email", move || {
             let result = shell
-                .set_clipboard_text(SUPPORT_EMAIL)
+                .set_clipboard_text(address)
                 .map(|()| t!("report.email_copied").into_owned())
                 .map_err(ReportError::from);
             let _ = tx.send(result);
@@ -514,25 +523,27 @@ pub(super) fn report_card(
             }),
         ));
     }
-    let email = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(theme::s_8())
-        .child(
-            div()
-                .text_size(theme::fs_12())
-                .text_color(theme::text_subtle())
-                .child(t!("report.email", address = SUPPORT_EMAIL).into_owned()),
-        )
-        .child(button(
-            "report-email-copy",
-            t!("menu.copy"),
-            false,
-            cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
-                cx.emit(SettingsEvent::Report(ReportAction::CopyEmail));
-            }),
-        ));
+    let email = SUPPORT_EMAIL.map(|address| {
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(theme::s_8())
+            .child(
+                div()
+                    .text_size(theme::fs_12())
+                    .text_color(theme::text_subtle())
+                    .child(t!("report.email", address = address).into_owned()),
+            )
+            .child(button(
+                "report-email-copy",
+                t!("menu.copy"),
+                false,
+                cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                    cx.emit(SettingsEvent::Report(ReportAction::CopyEmail(address)));
+                }),
+            ))
+    });
     let d = draft(cx);
     // Prepared when the card is first opened; Refresh picks up newer log lines.
     if open && d.text.is_none() && !d.loading {
@@ -607,7 +618,7 @@ pub(super) fn report_card(
             Rc::clone(scrollbar),
         ))
         .child(actions)
-        .child(email)
+        .children(email)
         .children(note.map(|note| {
             let (icon, color, text) = match note {
                 Ok(text) => (Icon::Check, theme::signal(), text),
@@ -717,7 +728,7 @@ mod tests {
             .map(|i| format!("[2026-11-16T00:00:00Z INFO  arke] line number {i} with some words"))
             .collect();
         let report = format!(
-            "## Environment\n\n- Arke: x\n\n## {}\n\n```\n{}\n```\n",
+            "## Environment\n\n- ArkeX: x\n\n## {}\n\n```\n{}\n```\n",
             t!("report.log"),
             lines.join("\n")
         );
@@ -733,7 +744,7 @@ mod tests {
             .map(|i| format!("[2026-11-16T00:00:00Z INFO  arke] line number {i} with some words"))
             .collect();
         let report = format!(
-            "## Environment\n\n- Arke: x\n\n## {}\n\n```\n{}\n```\n",
+            "## Environment\n\n- ArkeX: x\n\n## {}\n\n```\n{}\n```\n",
             t!("report.log"),
             lines.join("\n")
         );

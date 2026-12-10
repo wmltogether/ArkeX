@@ -361,7 +361,7 @@ impl Open {
             unsafe { CoCreateInstance(&PortableDeviceValues, None, CLSCTX_INPROC_SERVER) }
                 .map_err(wpd_error)?;
         // SAFETY: a COM call on the WPD thread; the key and the string are static.
-        unsafe { client.SetStringValue(&WPD_CLIENT_NAME, windows::core::w!("Arke")) }
+        unsafe { client.SetStringValue(&WPD_CLIENT_NAME, windows::core::w!("ArkeX")) }
             .map_err(wpd_error)?;
         // SAFETY: a COM call on the WPD thread; id is NUL-terminated and outlives it.
         unsafe { device.Open(PCWSTR(id.as_ptr()), &client) }.map_err(wpd_error)?;

@@ -509,15 +509,16 @@ fn the_report_card_copies_the_support_address(cx: &mut TestAppContext) {
     // comes in.
     cx.update(|_, cx| Workspace::set_report_text_for_test("report".to_owned(), cx));
     expand_card(cx, &t!("report.title"));
+    let Some(address) = option_env!("ARKEX_SUPPORT_EMAIL") else {
+        assert!(cx.debug_bounds("report-email-copy").is_none());
+        return;
+    };
     let copy = cx
         .debug_bounds("report-email-copy")
         .expect("the address has a Copy button");
     cx.simulate_click(copy.center(), gpui::Modifiers::none());
     wait_shell_in(cx, "the copy", || shell.clipboard_text.lock().is_some());
-    assert_eq!(
-        shell.clipboard_text.lock().as_deref(),
-        Some("service@koimsurai.com")
-    );
+    assert_eq!(shell.clipboard_text.lock().as_deref(), Some(address));
 }
 
 /// Settings › About › Report a problem: the wheel over the report text scrolls the text, not the

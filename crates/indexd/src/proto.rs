@@ -17,9 +17,9 @@ use arke_core::journal::{Change, Cursor, Listed};
 /// Protocol version exchanged in [`Request::Hello`] / [`Reply::Hello`]; both sides must match.
 pub const VERSION: u32 = 1;
 /// Pipe the installed service listens on.
-pub const PIPE_NAME: &str = r"\\.\pipe\arke-indexd";
+pub const PIPE_NAME: &str = r"\\.\pipe\arkex-indexd";
 /// Windows service name (SCM).
-pub const SERVICE_NAME: &str = "ArkeIndex";
+pub const SERVICE_NAME: &str = "ArkeXIndex";
 /// Maximum message length.
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 

@@ -341,7 +341,7 @@ pub fn refresh(elevated: impl FnOnce() -> bool) {
         // SAFETY: plain Win32 call; reads the tick count.
         let seen = SEEN.describe(unsafe { GetTickCount() });
         log::info!(
-            "Win+E hook: {seen}; program in use before {} Arke's level",
+            "Win+E hook: {seen}; program in use before {} ArkeX's level",
             if elevated() { "above" } else { "not above" }
         );
         REFRESH_ASKED.store(true, Ordering::SeqCst);

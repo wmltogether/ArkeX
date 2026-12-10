@@ -1,4 +1,4 @@
-//! Videos playing in Quick Look (#37) are decoded in a separate process, `arke.exe --video-host`:
+//! Videos playing in Quick Look (#37) are decoded in a separate process, `arkex.exe --video-host`:
 //! the decoders Windows picks may be anyone's (Store codec extensions, codec packs), and they must
 //! never load into Arke. The host runs Media Foundation's media engine (`arke_platform`'s
 //! `windows/video.rs`), which decodes on the GPU and plays the sound; each new frame is copied into
@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::platform::sys::{VideoEvent, VideoOpenRequest, VideoOpened};
 
-/// Starts arke.exe as the video host only: no window, no tray, no settings.
+/// Starts arkex.exe as the video host only: no window, no tray, no settings.
 pub(crate) const HOST_ARG: &str = "--video-host";
 /// The host exits after this long without a video.
 #[cfg(not(test))]
@@ -250,7 +250,7 @@ impl HostPlayer for crate::platform::sys::VideoPlayer {
     }
 }
 
-/// Entry point of `arke.exe --video-host`: plays what Arke asks until Arke closes its input, or
+/// Entry point of `arkex.exe --video-host`: plays what Arke asks until Arke closes its input, or
 /// for [`IDLE`] nothing is open.
 pub(crate) fn run() {
     #[cfg(not(test))]
@@ -689,9 +689,9 @@ fn log_answer(d: &Drive, report: &Report) -> bool {
             let length =
                 duration.map_or_else(|| "length unknown".to_owned(), |s| format!("{s:.1} s"));
             let whose = if *adapter == d.adapter {
-                "Arke's"
+                "ArkeX's"
             } else {
-                "not Arke's"
+                "not ArkeX's"
             };
             log::info!(
                 "video {}: opened, {width} x {height}, {length}, sound: {has_audio}, adapter \

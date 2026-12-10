@@ -1,13 +1,13 @@
 [package]
 name = "arke-app"
-description = "Arke: a fast file explorer for Windows (GPUI app and Windows integration)"
+description = "ArkeX: a file explorer for Windows and macOS"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# The app is a library (`arke_app`) so tests and benchmarks can use it; `arke.exe` is a thin
+# The app is a library (`arke_app`) so tests and benchmarks can use it; `arkex.exe` is a thin
 # main around it. Doc comments here are prose, not examples: no doctests.
 [lib]
 name = "arke_app"
@@ -15,7 +15,7 @@ path = "src/lib.rs"
 doctest = false
 
 [[bin]]
-name = "arke"
+name = "arkex"
 path = "src/main.rs"
 
 [dependencies]
@@ -76,7 +76,7 @@ features = [
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_Pipes",
-    # The uninstaller finds Arke's other processes (EnumProcesses)
+    # The uninstaller finds ArkeX's other processes (EnumProcesses)
     "Win32_System_ProcessStatus",
     # The HKEY field in SHELLEXECUTEINFOW, and the folder handler registration (folder_handler.rs)
     "Win32_System_Registry",

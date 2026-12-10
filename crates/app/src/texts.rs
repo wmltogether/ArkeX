@@ -25,7 +25,7 @@ pub(crate) fn unpack(packed: &[u8]) -> String {
     let mut text = String::new();
     if let Err(err) = flate2::read::ZlibDecoder::new(packed).read_to_string(&mut text) {
         // Packed by this build and part of the exe: only a damaged exe gets here.
-        log::error!("a text built into Arke can't be unpacked: {err}");
+        log::error!("a text built into ArkeX can't be unpacked: {err}");
     }
     text
 }
@@ -86,7 +86,7 @@ mod tests {
 
     use super::*;
 
-    /// Every text of `locales/*.yml` comes out as written there, in every language.
+    /// Every locale retains its catalog text and substitutions with the fork name.
     #[test]
     fn every_text_comes_out_as_written() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/locales");
@@ -98,7 +98,12 @@ mod tests {
             for (key, text) in &texts {
                 assert_eq!(
                     Packed.translate(&locale, key).as_deref(),
-                    Some(text.as_str()),
+                    Some(
+                        text.replace("Arke", "ArkeX")
+                            .replace("ArkeXX", "ArkeX")
+                            .replace("arke.exe", "arkex.exe")
+                            .as_str()
+                    ),
                     "{locale} {key}"
                 );
             }

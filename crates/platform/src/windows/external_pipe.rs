@@ -70,7 +70,7 @@ mod tests {
     fn unique_pipe() -> String {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         format!(
-            r"\\.\pipe\arke-test-{}-{}",
+            r"\\.\pipe\arkex-test-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         )

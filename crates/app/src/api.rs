@@ -3,10 +3,10 @@
 //! documented in `docs/integration.md`; Arke has no code for any single tool.
 //!
 //! Two channels carry the same JSON:
-//! - A message sent to one of Arke's windows (Windows: `WM_COPYDATA` to an `ArkeWindow`, see
+//! - A message sent to one of Arke's windows (Windows: `WM_COPYDATA` to an `ArkeXWindow`, see
 //!   `platform::sys::serve_window_requests`). It is answered inside the window procedure, where
 //!   GPUI may be in the middle of anything.
-//! - `arke.exe --api <json>`, through the single instance pipe (`instance.rs`), answered on the
+//! - `arkex.exe --api <json>`, through the single instance pipe (`instance.rs`), answered on the
 //!   pipe thread.
 //!
 //! Neither may touch GPUI, so both answer from a snapshot each window keeps fresh as it renders
@@ -27,10 +27,10 @@ use serde_json::{Map, Value, json};
 use crate::explorer::Explorer;
 use crate::explorer::scope::Scope;
 
-/// `arke.exe --api <json>`.
+/// `arkex.exe --api <json>`.
 pub(crate) const ARG: &str = "--api";
 
-/// The request given as `arke.exe --api <json>`: the parsed argument `arg`, or, when that isn't
+/// The request given as `arkex.exe --api <json>`: the parsed argument `arg`, or, when that isn't
 /// JSON, what follows `--api` on the raw command line `raw` (`GetCommandLineW`).
 pub(crate) fn command_line_request(arg: &str, raw: &str) -> String {
     if serde_json::from_str::<serde_json::Value>(arg).is_ok() {
@@ -59,7 +59,7 @@ pub(crate) fn command_line_request(arg: &str, raw: &str) -> String {
     }
 }
 
-/// A request piped to `arke.exe --api -` as text: UTF-8 with or without a byte order mark, or
+/// A request piped to `arkex.exe --api -` as text: UTF-8 with or without a byte order mark, or
 /// UTF-16 with one (PowerShell pipes what its `$OutputEncoding` says, which varies).
 pub(crate) fn stdin_text(bytes: &[u8]) -> String {
     let utf16 = |bytes: &[u8], little: bool| {
@@ -141,7 +141,7 @@ pub(crate) enum ErrorCode {
     NotAllowed,
     /// `open` of a path that doesn't exist
     NotFound,
-    /// `arke.exe --api`: Arke is running but didn't answer in time, or isn't running for a
+    /// `arkex.exe --api`: Arke is running but didn't answer in time, or isn't running for a
     /// request that needs it (`search`); `search`: the computer index is off or not built yet
     Unavailable,
 }
@@ -363,7 +363,7 @@ fn ok_json() -> Value {
     json!({ "v": VERSION, "ok": true })
 }
 
-/// Whether a reply is an error reply (`arke.exe --api` exits with 1 then).
+/// Whether a reply is an error reply (`arkex.exe --api` exits with 1 then).
 pub(crate) fn is_error(reply: &[u8]) -> bool {
     serde_json::from_slice::<Value>(reply)
         .ok()
@@ -539,11 +539,11 @@ fn respond(
         Request::Commands => Ok((commands_json(), None)),
         Request::Search { query, limit } => {
             // A `WM_COPYDATA` is answered in the window procedure, on the UI thread, which a
-            // query must never hold: only the pipe (`arke.exe --api`) searches.
+            // query must never hold: only the pipe (`arkex.exe --api`) searches.
             if matches!(target, Target::Window(_)) {
                 return Err(ApiError::new(
                     ErrorCode::Unavailable,
-                    "search is not answered over WM_COPYDATA, use arke.exe --api or its pipe",
+                    "search is not answered over WM_COPYDATA, use arkex.exe --api or its pipe",
                 ));
             }
             Ok((search_json(&env.search(&query, limit)?), None))
@@ -658,7 +658,7 @@ impl Env for Live {
     }
 }
 
-/// No Arke is running (`arke.exe --api` answering by itself): no windows.
+/// No Arke is running (`arkex.exe --api` answering by itself): no windows.
 pub(crate) struct NotRunning;
 
 impl Env for NotRunning {
@@ -671,8 +671,11 @@ impl Env for NotRunning {
     }
 
     fn search(&self, _: &str, _: usize) -> Result<Vec<Hit>, ApiError> {
-        // The computer index lives in a running Arke (and `arke.exe --api` never reads it).
-        Err(ApiError::new(ErrorCode::Unavailable, "Arke is not running"))
+        // The computer index lives in a running Arke (and `arkex.exe --api` never reads it).
+        Err(ApiError::new(
+            ErrorCode::Unavailable,
+            "ArkeX is not running",
+        ))
     }
 }
 
@@ -682,7 +685,7 @@ pub(crate) fn serve(request: &[u8], target: Target, queue: &flume::Sender<Action
     if let Some(action) = answer.action
         && queue.send(action).is_err()
     {
-        return error_reply(&ApiError::new(ErrorCode::Unavailable, "Arke is quitting"));
+        return error_reply(&ApiError::new(ErrorCode::Unavailable, "ArkeX is quitting"));
     }
     answer.reply
 }
@@ -1122,18 +1125,18 @@ mod tests {
         let json = r#"{"v":1,"cmd":"state"}"#;
         assert_eq!(command_line_request(json, "ignored"), json);
         // Windows PowerShell 5.1: the quotes are gone from the argument, not from the line.
-        let raw = r#""C:\Program Files\Arke\arke.exe" --api {"v":1,"cmd":"state"}"#;
+        let raw = r#""C:\Program Files\ArkeX\arkex.exe" --api {"v":1,"cmd":"state"}"#;
         assert_eq!(command_line_request("{v:1,cmd:state}", raw), json);
         // ... and with a space in it, the whole request is wrapped in one more pair.
         let open = r#"{"v":1,"cmd":"open","path":"S:\\Studio\\Client work","new_tab":true}"#;
-        let raw = format!(r#"arke.exe --api "{open}""#);
+        let raw = format!(r#"arkex.exe --api "{open}""#);
         assert_eq!(command_line_request("{v:1,cmd:open,path:S:", &raw), open);
         // Not JSON either way: the argument as given, for the bad_request reply.
         assert_eq!(
-            command_line_request("state", "arke.exe --api state"),
+            command_line_request("state", "arkex.exe --api state"),
             "state"
         );
-        assert_eq!(command_line_request("", "arke.exe --api"), "");
+        assert_eq!(command_line_request("", "arkex.exe --api"), "");
     }
 
     #[test]
@@ -1678,7 +1681,7 @@ mod tests {
             assert_eq!(value["error"]["code"], "unavailable");
             assert_eq!(value["error"]["message"], why);
         }
-        // `arke.exe --api` with no Arke running: there is no index to ask.
+        // `arkex.exe --api` with no Arke running: there is no index to ask.
         let answer = answer(
             br#"{"v":1,"cmd":"search","query":"x"}"#,
             Target::LastUsed,

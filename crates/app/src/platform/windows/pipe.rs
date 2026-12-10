@@ -47,7 +47,7 @@ fn pipe_name() -> Vec<u16> {
         let key = dir.to_string_lossy().to_lowercase();
         format!("-p{:016x}", arke_core::hash::fnv1a(key.as_bytes()))
     });
-    let name = format!(r"\\.\pipe\arke{profile}{portable}.{session}.{user}");
+    let name = format!(r"\\.\pipe\arkex{profile}{portable}.{session}.{user}");
     arke_core::wide(name)
 }
 
@@ -312,7 +312,7 @@ fn talk_for_status(pipe: &Pipe, message: &[u8]) -> Option<u8> {
     (ok.is_ok() && read == 1).then_some(reply[0])
 }
 
-/// Sends an integration API request (`arke.exe --api <json>`) to the resident process and waits
+/// Sends an integration API request (`arkex.exe --api <json>`) to the resident process and waits
 /// at most `timeout` for its reply, on a helper thread like [`send`].
 pub(crate) fn ask(json: &str, timeout: Duration) -> Asked {
     ask_at(pipe_name(), json, timeout)
@@ -495,7 +495,7 @@ mod tests {
 
     /// Each test uses its own pipe name so it never touches a running Arke.
     fn test_pipe(tag: &str) -> Vec<u16> {
-        arke_core::wide(format!(r"\\.\pipe\arke-test.{tag}.{}", std::process::id()))
+        arke_core::wide(format!(r"\\.\pipe\arkex-test.{tag}.{}", std::process::id()))
     }
 
     fn open_req(ms: u64) -> Request {
@@ -551,7 +551,7 @@ mod tests {
         });
         // The resident process is this test binary.
         let me = std::env::current_exe().unwrap();
-        let other = Path::new(r"C:\Program Files\Arke\arke.exe");
+        let other = Path::new(r"C:\Program Files\ArkeX\arkex.exe");
         match quit_at(&name, other, Duration::from_millis(100)) {
             Quit::OtherCopy(exe) => assert!(same_file(&exe, &me), "{}", exe.display()),
             outcome => panic!("expected another copy, got {outcome:?}"),
@@ -660,7 +660,7 @@ mod tests {
         assert_eq!(
             quit_at(
                 &name,
-                Path::new(r"C:\x\arke.exe"),
+                Path::new(r"C:\x\arkex.exe"),
                 Duration::from_millis(10)
             ),
             Quit::Gone,

@@ -30,7 +30,7 @@ use parking_lot::Mutex;
 use crate::settings::Settings;
 
 /// Temp folder name prefix; the process id follows so concurrent runs don't collide.
-const TEMP_PREFIX: &str = "arke-bench-index-";
+const TEMP_PREFIX: &str = "arkex-bench-index-";
 
 /// Why the benchmark could not run.
 #[derive(Debug, thiserror::Error)]
@@ -161,7 +161,7 @@ fn measure() -> Result<Report, BenchError> {
     })
 }
 
-/// `<base>\arke-bench-index-<pid>`.
+/// `<base>\arkex-bench-index-<pid>`.
 fn temp_dir_in(base: &Path, pid: u32) -> PathBuf {
     base.join(format!("{TEMP_PREFIX}{pid}"))
 }
@@ -361,7 +361,7 @@ struct Report {
 }
 
 fn header(version: &str) -> String {
-    format!("Arke {version} index benchmark\n")
+    format!("ArkeX {version} index benchmark\n")
 }
 
 impl Report {
@@ -497,7 +497,7 @@ mod tests {
         };
         assert_eq!(
             format!("{}{}", header("0.1.0"), report.body()),
-            "Arke 0.1.0 index benchmark\n\
+            "ArkeX 0.1.0 index benchmark\n\
              \x20 C:\\  NTFS master file table (search service)\n\
              \x20 D:\\  directory walk (not NTFS, or the search service didn't answer)\n\
              \x20 items      3,992,215\n\
@@ -540,12 +540,12 @@ mod tests {
     fn temp_folders_are_per_process_and_recognized_later() {
         let base = Path::new(r"C:\Users\me\AppData\Local\Temp");
         let dir = temp_dir_in(base, 4242);
-        assert_eq!(dir, base.join("arke-bench-index-4242"));
+        assert_eq!(dir, base.join("arkex-bench-index-4242"));
         let name = dir.file_name().and_then(|n| n.to_str()).unwrap();
         assert_eq!(leftover_pid(name), Some(4242));
-        assert_eq!(leftover_pid("arke-bench-index-"), None);
-        assert_eq!(leftover_pid("arke-bench-index-x1"), None);
-        assert_eq!(leftover_pid("Arke"), None);
+        assert_eq!(leftover_pid("arkex-bench-index-"), None);
+        assert_eq!(leftover_pid("arkex-bench-index-x1"), None);
+        assert_eq!(leftover_pid("ArkeX"), None);
     }
 
     #[test]

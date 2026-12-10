@@ -1,11 +1,12 @@
-# Static CRT so arke.exe runs without the VC++ redistributable. Windows (MSVC) only: on other
+# Static CRT so arkex.exe runs without the VC++ redistributable. Windows (MSVC) only: on other
 # targets it stops proc-macros from building (#57).
 [target.'cfg(all(windows, target_env = "msvc"))']
 rustflags = ["-C", "target-feature=+crt-static"]
 
 [alias]
 # The workspace has two binaries (arke, arke-indexd)
-arke = "run --bin arke"
+arkex = "run --bin arkex"
+arke = "run --bin arkex"
 lint = "clippy --workspace --all-targets -- -D warnings"
 # Release tooling: changesets, versioning, packaging, publishing (see CONTRIBUTING.md)
 xtask = "run -q -p xtask --"

@@ -40,7 +40,7 @@ pub const HIDDEN: &str = "***";
 const KNOWN: &[&str] = &[
     "3D Objects",
     "AppData",
-    "Arke",
+    "ArkeX",
     "Contacts",
     "Desktop",
     "Documents",
@@ -71,7 +71,7 @@ const KNOWN: &[&str] = &[
     "shims",
     "updates",
     // Arke's own files
-    "arke.exe",
+    "arkex.exe",
     "arke.log",
     "arke.old.log",
     "folder_views.json",
@@ -481,11 +481,11 @@ mod tests {
         );
         assert_eq!(
             scrub(
-                r"C:\Users\alice\AppData\Roaming\Arke\settings.json",
+                r"C:\Users\alice\AppData\Roaming\ArkeX\settings.json",
                 &who,
                 true
             ),
-            r"%USERPROFILE%\AppData\Roaming\Arke\settings.json"
+            r"%USERPROFILE%\AppData\Roaming\ArkeX\settings.json"
         );
         // A path at the end of a sentence: the words after `name.ext` stay.
         assert_eq!(
@@ -533,8 +533,8 @@ mod tests {
         );
         // Device paths and pipes are not servers.
         assert_eq!(
-            scrub(r"\\.\pipe\arke.1.x", &who, false),
-            r"\\.\pipe\arke.1.x"
+            scrub(r"\\.\pipe\arkex.1.x", &who, false),
+            r"\\.\pipe\arkex.1.x"
         );
         assert_eq!(scrub(r"\\?\C:\x", &who, false), r"\\?\C:\x");
     }

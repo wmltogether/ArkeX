@@ -1,14 +1,14 @@
 //! Arke's identity on the taskbar: its AppUserModelID, and what a pinned window starts (#589).
 //!
 //! Without one, Windows groups and pins a window by the process it belongs to and pins that
-//! process's command line. Windows opened later by the resident Arke belong to `arke.exe
+//! process's command line. Windows opened later by the resident Arke belong to `arkex.exe
 //! --background`, so a pin made from one of them started Arke in the background: no window, and
 //! nothing seemed to happen. Each window now names Arke's ID and the relaunch command, a plain
-//! `arke.exe`; Windows only uses a window's relaunch command when the window has an ID of its own.
+//! `arkex.exe`; Windows only uses a window's relaunch command when the window has an ID of its own.
 //! The process takes the same ID (its jump list is the one shown on that taskbar button), and so do
 //! the shortcuts Arke and its installer make, so a pin from the Start menu groups with the windows.
 //!
-//! The installed copy (the installer's) is `Koimsurai.Arke`; any other copy (portable, winget's,
+//! The installed copy (the installer's) is `wmltogether.ArkeX`; any other copy (portable, winget's,
 //! a build) gets an ID of its own from where its exe is, so two copies don't share a taskbar
 //! button or a jump list, as before when Windows derived the ID from the exe path.
 //!
@@ -40,10 +40,10 @@ use windows::core::PCWSTR;
 use crate::types::WindowRef;
 
 /// The installed copy's ID (the installer's shortcuts carry it too, `installer/arke.iss`).
-pub const INSTALLED: &str = "Koimsurai.Arke";
+pub const INSTALLED: &str = "wmltogether.ArkeX";
 
 /// What a relaunch shows: Arke's name.
-const DISPLAY_NAME: &str = "Arke";
+const DISPLAY_NAME: &str = "ArkeX";
 
 /// The window properties Arke sets, the ID first.
 const KEYS: [PROPERTYKEY; 4] = [
@@ -116,7 +116,7 @@ fn store_of(hwnd: isize) -> Option<IPropertyStore> {
 }
 
 /// Gives `window`, one of Arke's live windows, the ID `id` and the relaunch command of the exe at
-/// `exe`: pinned, it starts a plain `arke.exe` with its icon. UI thread.
+/// `exe`: pinned, it starts a plain `arkex.exe` with its icon. UI thread.
 pub fn label_window(window: WindowRef, id: &str, exe: &Path) {
     let hwnd = window.raw();
     let Some(store) = store_of(hwnd) else {
@@ -368,19 +368,19 @@ mod tests {
 
     #[test]
     fn only_this_exe_counts() {
-        let exe = Path::new(r"C:\Program Files\Arke\arke.exe");
+        let exe = Path::new(r"C:\Program Files\ArkeX\arkex.exe");
         for same in [
-            r"C:\Program Files\Arke\arke.exe",
-            r"c:\program files\arke\ARKE.EXE",
-            r"C:/Program Files/Arke/arke.exe",
-            r"\\?\C:\Program Files\Arke\arke.exe",
+            r"C:\Program Files\ArkeX\arkex.exe",
+            r"c:\program files\arkex\ARKEX.EXE",
+            r"C:/Program Files/ArkeX/arkex.exe",
+            r"\\?\C:\Program Files\ArkeX\arkex.exe",
         ] {
             assert!(starts_exe(Path::new(same), exe), "{same}");
         }
         for other in [
-            r"C:\Program Files\Arke\unins000.exe",
-            r"D:\Tools\Arke\arke.exe",
-            r"C:\Program Files\Arke\arke.exe.bak",
+            r"C:\Program Files\ArkeX\unins000.exe",
+            r"D:\Tools\ArkeX\arkex.exe",
+            r"C:\Program Files\ArkeX\arkex.exe.bak",
             r"C:\Windows\explorer.exe",
             "",
         ] {
@@ -404,7 +404,7 @@ mod tests {
         std::fs::create_dir_all(taskbar.join("sub")).unwrap();
         std::fs::create_dir_all(implicit.join("abc").join("deeper").join("too deep")).unwrap();
         for file in [
-            taskbar.join("Arke.lnk"),
+            taskbar.join("ArkeX.lnk"),
             taskbar.join("notes.txt"),
             taskbar.join("sub").join("Nested.lnk"),
             implicit.join("abc").join("Program.LNK"),
@@ -417,7 +417,7 @@ mod tests {
         ] {
             std::fs::write(&file, b"").unwrap();
         }
-        assert_eq!(shortcuts_in(&taskbar, false), [taskbar.join("Arke.lnk")]);
+        assert_eq!(shortcuts_in(&taskbar, false), [taskbar.join("ArkeX.lnk")]);
         assert_eq!(
             shortcuts_in(&implicit, true),
             [
@@ -487,7 +487,7 @@ mod tests {
         std::fs::write(&other, b"").unwrap();
         let link = |name: &str| root.join(name);
         make_link(&link("plain.lnk"), &exe, "", None);
-        make_link(&link("old.lnk"), &exe, "", Some("Koimsurai.Arke.old"));
+        make_link(&link("old.lnk"), &exe, "", Some("wmltogether.ArkeX.old"));
         make_link(&link("background.lnk"), &exe, "--background", None);
         make_link(&link("folder.lnk"), &exe, r#""C:\Work""#, None);
         make_link(&link("current.lnk"), &exe, "", Some(INSTALLED));
@@ -521,7 +521,7 @@ mod tests {
         assert_eq!(
             read_link(&link("background.lnk")),
             (INSTALLED.to_owned(), String::new()),
-            "a pin that started Arke with no window starts a plain one"
+            "a pin that started ArkeX with no window starts a plain one"
         );
         assert_eq!(
             read_link(&link("folder.lnk")),
@@ -546,24 +546,24 @@ mod tests {
     #[test]
     fn the_installed_copy_has_the_installers_id() {
         assert_eq!(
-            for_exe(Path::new(r"C:\Program Files\Arke\arke.exe"), true),
-            "Koimsurai.Arke"
+            for_exe(Path::new(r"C:\Program Files\ArkeX\arkex.exe"), true),
+            "wmltogether.ArkeX"
         );
     }
 
     #[test]
     fn another_copy_has_an_id_of_its_own_from_its_path() {
-        let portable = for_exe(Path::new(r"D:\Tools\Arke\arke.exe"), false);
-        assert!(portable.starts_with("Koimsurai.Arke."), "{portable}");
+        let portable = for_exe(Path::new(r"D:\Tools\ArkeX\arkex.exe"), false);
+        assert!(portable.starts_with("wmltogether.ArkeX."), "{portable}");
         assert_ne!(portable, INSTALLED);
         assert_eq!(
             portable,
-            for_exe(Path::new(r"d:\tools\ARKE\Arke.exe"), false),
+            for_exe(Path::new(r"d:\tools\ARKEX\arkex.exe"), false),
             "the same exe however it is spelled"
         );
         assert_ne!(
             portable,
-            for_exe(Path::new(r"D:\Build\target\debug\arke.exe"), false),
+            for_exe(Path::new(r"D:\Build\target\debug\arkex.exe"), false),
             "a build elsewhere is another copy"
         );
         // Windows takes at most 128 characters, without spaces.
@@ -584,12 +584,15 @@ mod tests {
 
     #[test]
     fn a_pin_starts_the_exe_alone() {
-        let exe = Path::new(r"C:\Program Files\Arke\arke.exe");
-        assert_eq!(relaunch_command(exe), r#""C:\Program Files\Arke\arke.exe""#);
+        let exe = Path::new(r"C:\Program Files\ArkeX\arkex.exe");
+        assert_eq!(
+            relaunch_command(exe),
+            r#""C:\Program Files\ArkeX\arkex.exe""#
+        );
         assert!(
             !relaunch_command(exe).contains("--"),
             "never the resident process's flags"
         );
-        assert_eq!(icon_resource(exe), r"C:\Program Files\Arke\arke.exe,0");
+        assert_eq!(icon_resource(exe), r"C:\Program Files\ArkeX\arkex.exe,0");
     }
 }

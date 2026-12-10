@@ -419,7 +419,7 @@ const SURFACES: &[Surface] = &[
         sources: &["dialog:workspaces-panel"],
     },
     Surface {
-        name: "remove Arke",
+        name: "remove ArkeX",
         kind: Kind::Dialog,
         open: |_, cx| {
             cx.dispatch_action(crate::workspace::OpenSettings);
@@ -1189,7 +1189,7 @@ keyboard_reach_tests! {
     archive_password_by_keyboard => "archive password",
     empty_bin_by_keyboard => "empty the Recycle Bin",
     workspaces_by_keyboard => "workspaces",
-    remove_arke_by_keyboard => "remove Arke",
+    remove_arke_by_keyboard => "remove ArkeX",
     reset_settings_by_keyboard => "reset settings",
     command_palette_by_keyboard => "command palette",
     quick_look_by_keyboard => "Quick look",

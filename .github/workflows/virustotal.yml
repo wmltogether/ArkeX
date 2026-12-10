@@ -38,7 +38,7 @@ jobs:
           # A stable release also has these files under names without the version (the README's
           # download links, each with its own .sha256 and .minisig): the same bytes, scanned once
           # under their own names.
-          rm -f dist/arke.exe dist/arke-arm64.exe dist/arke-setup.exe dist/arke-arm64-setup.exe
+          rm -f dist/arkex.exe dist/arkex-arm64.exe dist/arkex-setup.exe dist/arkex-arm64-setup.exe
       # Files under 32 MB go to /files; larger ones (the x64 exe) need a one-time upload URL.
       # Links point at the file's SHA-256 page, which shows the result once the engines finish.
       - name: upload to VirusTotal
@@ -71,7 +71,7 @@ jobs:
               if [ "$i" -lt "$last" ]; then echo "${links[$i]} ·"; else echo "${links[$i]}"; fi
             done
           } > vt-links.md
-      # Then which file to download. Both go after the changes: Arke shows the notes in its update
+      # Then which file to download. Both go after the changes: ArkeX shows the notes in its update
       # notice and stops reading at the VirusTotal line, so neither shows up in the app.
       - name: add the links and the download guide to the release notes
         run: |
@@ -88,11 +88,11 @@ jobs:
             v="${TAG#v}"
             cat >> notes.md <<EOF
 
-          **Which file?** Both are the same Arke: same features, same updates, settings in \`%APPDATA%\Arke\`.
+          **Which file?** Both are the same ArkeX: same features, same updates, settings in \`%APPDATA%\ArkeX\`.
 
-          - \`arke-$v.exe\`: portable. One exe that runs from any folder; nothing is installed, so it isn't in the Start menu or in Settings › Apps. To remove it: Settings › About › Remove Arke from this PC.
-          - \`arke-$v-setup.exe\`: installer. Installs for your account (no administrator approval) or for all users in Program Files, and adds Arke to the Start menu and to Settings › Apps, where you can uninstall it.
-          - \`-arm64\` in the name: the same for ARM64 PCs. \`.sha256\`: each file's checksum; \`.minisig\`: its signature. \`arke.exe\`, \`arke-setup.exe\` and their \`-arm64\` versions are the same files without the version in the name, with their own \`.sha256\` and \`.minisig\`.
+          - \`arkex-$v.exe\`: portable. One exe that runs from any folder; nothing is installed, so it isn't in the Start menu or in Settings › Apps. To remove it: Settings › About › Remove ArkeX from this PC.
+          - \`arkex-$v-setup.exe\`: installer. Installs for your account (no administrator approval) or for all users in Program Files, and adds ArkeX to the Start menu and to Settings › Apps, where you can uninstall it.
+          - \`-arm64\` in the name: the same for ARM64 PCs. \`.sha256\`: each file's checksum; \`.minisig\`: its signature. \`arkex.exe\`, \`arkex-setup.exe\` and their \`-arm64\` versions are the same files without the version in the name, with their own \`.sha256\` and \`.minisig\`.
           EOF
           fi
           if cmp -s notes.md before.md; then exit 0; fi

@@ -20,7 +20,7 @@ pub(crate) const BEHIND_SETTLE: Duration = Duration::from_millis(250);
 
 /// Opens the other windows of the last session behind `front` (the window that took the one used
 /// last, or the window something was asked for in), each where it was, a turn apart: the request
-/// that started the session, a second `arke.exe` waiting for its answer (`instance.rs`), is
+/// that started the session, a second `arkex.exe` waiting for its answer (`instance.rs`), is
 /// answered once `front` is up. Then `front` comes forward again, ahead of any of them that
 /// Windows activated on showing it.
 pub(crate) fn open_session_windows(
@@ -151,7 +151,7 @@ pub(crate) fn open_in_front(
 }
 
 /// What a window is opened for: a folder (from the command line, another program or a second
-/// `arke.exe`), Home or the Recycle Bin, with the items to select in it.
+/// `arkex.exe`), Home or the Recycle Bin, with the items to select in it.
 pub(crate) struct Asked {
     pub(crate) target: Target,
     pub(crate) select: Vec<Arc<str>>,
@@ -364,7 +364,7 @@ fn open_workspace_window(
             // The title bar is drawn by us (the frame's top bar); the system keeps only the border
             // and snap layouts.
             titlebar: Some(TitlebarOptions {
-                title: Some("Arke".into()),
+                title: Some("ArkeX".into()),
                 appears_transparent: true,
                 ..Default::default()
             }),
