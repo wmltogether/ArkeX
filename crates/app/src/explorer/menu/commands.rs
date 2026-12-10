@@ -191,6 +191,9 @@ impl Explorer {
                     .nth(ix)
                     .map(|a| a.exe);
                 if let (Some((path, _)), Some(app)) = (targets.first().cloned(), app) {
+                    #[cfg(all(target_os = "macos", not(test)))]
+                    self.open_with_application(path, app);
+                    #[cfg(any(not(target_os = "macos"), test))]
                     crate::explorer::spawn_thread("open-with", move || {
                         if let Err(err) = std::process::Command::new(&app).arg(&path).spawn() {
                             log::warn!(
@@ -202,7 +205,6 @@ impl Explorer {
                     });
                 }
             }
-            // An app Windows offers for the file's type, from its "Open with" submenu (#821).
             C::OpenWithType(ix) => {
                 if let (Some((path, false)), Some(app)) =
                     (targets.first().cloned(), menu.type_apps.get(ix))
@@ -220,10 +222,9 @@ impl Explorer {
                 }
                 self.open_properties(targets, cx);
             }
-            // Windows' "Choose another app" dialog, with "Always", as Explorer opens it.
             C::ChooseApp => {
                 if let Some((path, false)) = targets.first().cloned() {
-                    self.choose_app(path, window);
+                    self.choose_app(path, window, cx);
                 }
             }
             C::ToggleSearchNetwork => {
@@ -484,7 +485,8 @@ impl Explorer {
     }
 
     /// Windows' own "Open with" dialog for `path`, owned by this window.
-    pub(crate) fn choose_app(&self, path: PathBuf, window: &Window) {
+    #[cfg(any(not(target_os = "macos"), test))]
+    pub(crate) fn choose_app(&self, path: PathBuf, window: &Window, _: &mut Context<Self>) {
         let shell = Arc::clone(&self.services.shell);
         let owner = Self::owner_from(window);
         let tx = self.events_tx.clone();

@@ -1379,16 +1379,15 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = (path, owner);
         Err(ShellError::Unsupported)
     }
-    /// The apps Windows offers for `path`'s type in its "Open with" submenu (#821), in its order,
-    /// with icons `icon_px` pixels wide. Empty when there are none or they can't be read.
+    /// Applications the system offers for `path` in its "Open with" menu, in system order.
+    /// Supplied icons are `icon_px` pixels wide. Empty when none are available.
     /// Background thread.
     fn type_apps(&self, path: &Path, icon_px: u32) -> Vec<TypeApp> {
         let _ = (path, icon_px);
         Vec::new()
     }
-    /// Opens `path` with the app Windows names `id` (a [`TypeApp::id`] from [`Self::type_apps`]),
-    /// as File Explorer's "Open with" submenu does. `Ok(false)` when Windows no longer offers
-    /// that app for the type. Background thread.
+    /// Opens `path` with a [`TypeApp::id`] from [`Self::type_apps`]. Windows returns `Ok(false)`
+    /// when it no longer offers that app for the type. Background thread.
     fn open_with_type_app(&self, path: &Path, id: &str) -> Result<bool, ShellError> {
         let _ = (path, id);
         Err(ShellError::Unsupported)
@@ -1416,9 +1415,8 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = (program, args);
         Err(ShellError::Unsupported)
     }
-    /// Starts `program` (a program, a batch script or a shortcut to one) with `files` as its
-    /// arguments, as File Explorer does for files dropped on it (#458). Returns once it has
-    /// started. Background thread.
+    /// Opens `files` using `program`. Windows also accepts a batch script or a program shortcut
+    /// for files dropped on it. Returns once the system accepts the launch. Background thread.
     fn run_with_files(&self, program: &Path, files: &[PathBuf]) -> Result<(), ShellError> {
         let _ = (program, files);
         Err(ShellError::Unsupported)
@@ -1496,6 +1494,7 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// Windows "Open" dialog for one existing file, owned by `owner`; `None` on cancel. Shown in
     /// a separate process so its shell extensions never load into Arke (`platform/src/windows/picker.rs`).
     /// Blocks until the dialog closes; background thread.
+    #[cfg(any(not(target_os = "macos"), test))]
     fn pick_file(
         &self,
         request: &PickRequest,

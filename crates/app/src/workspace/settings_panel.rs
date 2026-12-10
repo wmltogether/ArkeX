@@ -268,6 +268,13 @@ impl Browse {
                     .and_then(std::path::Path::parent)
                     .map(PathBuf::from),
             ),
+            #[cfg(all(target_os = "macos", not(test)))]
+            Self::OpenWithProgram => {
+                return crate::platform::application_request(
+                    t!("openwith.pick_title").into_owned(),
+                );
+            }
+            #[cfg(any(not(target_os = "macos"), test))]
             Self::OpenWithProgram => (
                 t!("openwith.pick_title"),
                 t!("openwith.filter"),
@@ -484,7 +491,7 @@ impl Workspace {
             .map(|p| p.path.clone());
         let request = what.request(&settings, downloads);
         #[cfg(all(target_os = "macos", not(test)))]
-        if what != Browse::OpenWithProgram {
+        {
             let owner = window.window_handle();
             cx.spawn(async move |this, cx| {
                 match crate::platform::pick_file(&request, owner, cx).await {
@@ -496,22 +503,24 @@ impl Workspace {
                 }
             })
             .detach();
-            return;
         }
-        let shell = Arc::clone(&self.services.shell);
-        let owner = crate::explorer::Explorer::owner_from(window);
-        let (tx, rx) = flume::bounded(1);
-        crate::explorer::spawn_thread("pick-file", move || {
-            let _ = tx.send(shell.pick_file(&request, owner));
-        });
-        cx.spawn(async move |this, cx| match rx.recv_async().await {
-            Ok(Ok(Some(path))) => {
-                let _ = this.update(cx, |this, cx| this.picked(what, path, cx));
-            }
-            Ok(Err(err)) => log::warn!("file dialog failed: {err}"),
-            _ => {}
-        })
-        .detach();
+        #[cfg(any(not(target_os = "macos"), test))]
+        {
+            let shell = Arc::clone(&self.services.shell);
+            let owner = crate::explorer::Explorer::owner_from(window);
+            let (tx, rx) = flume::bounded(1);
+            crate::explorer::spawn_thread("pick-file", move || {
+                let _ = tx.send(shell.pick_file(&request, owner));
+            });
+            cx.spawn(async move |this, cx| match rx.recv_async().await {
+                Ok(Ok(Some(path))) => {
+                    let _ = this.update(cx, |this, cx| this.picked(what, path, cx));
+                }
+                Ok(Err(err)) => log::warn!("file dialog failed: {err}"),
+                _ => {}
+            })
+            .detach();
+        }
     }
 
     fn picked(&self, what: Browse, path: PathBuf, cx: &mut Context<Self>) {

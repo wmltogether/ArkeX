@@ -526,7 +526,7 @@ impl Explorer {
                     self.open_file(path.clone(), cx);
                 }
             }
-            PreviewEvent::OpenWith(path) => self.choose_app(path.clone(), window),
+            PreviewEvent::OpenWith(path) => self.choose_app(path.clone(), window, cx),
             PreviewEvent::CopyPath { path, is_dir } => {
                 self.copy_paths(&[(path.clone(), *is_dir)]);
             }

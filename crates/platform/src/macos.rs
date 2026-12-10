@@ -9,7 +9,7 @@ pub mod fileops;
 mod launch;
 mod search;
 
-pub use launch::{open_file, show_in_finder};
+pub use launch::{associated_apps, open_file, open_with_application, show_in_finder};
 pub use search::{home_index_fs, home_index_includes_path};
 
 /// Root for user settings and saved application state.

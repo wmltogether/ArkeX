@@ -1,6 +1,5 @@
-//! A file's "Open with", as in File Explorer (#821): a submenu opening to the right with the apps
-//! Windows offers for the file's type, the apps added in Settings › Context menu, and "Choose
-//! another app" (Windows' dialog, with "Always"). Its row keeps the access key "Open with…" had.
+//! "Open with" lists the system's apps for the file type, the apps added in Settings, and a
+//! chooser for another application.
 //!
 //! The menu doesn't wait for the apps: they are read when the submenu first opens (after the
 //! hover delay, or at once by a click or the keyboard), on a thread of their own
@@ -69,8 +68,7 @@ pub(super) fn open_with_submenu(apps: &[OpenWithApp]) -> MenuEntry {
     }
 }
 
-/// The row of the `ix`th app Windows offers: its name, with its icon (Arke's "Open with" icon
-/// for a packaged app, whose icon isn't in a file).
+/// The system application row, with a generic glyph when no icon is supplied.
 fn type_app_row(ix: usize, app: &TypeApp) -> MenuEntry {
     let icon = app
         .icon
@@ -98,20 +96,24 @@ fn is_open_with(entry: &MenuEntry) -> bool {
     )
 }
 
-/// The apps Windows offers that aren't among the ones added in Settings (`added`, their
-/// programs): one added there shows once, as added.
+/// Keep a single row for an application that also appears in Settings.
 fn not_added(apps: Vec<TypeApp>, added: &[PathBuf]) -> Vec<TypeApp> {
     apps.into_iter()
         .filter(|app| {
-            !added
-                .iter()
-                .any(|exe| exe.as_os_str().eq_ignore_ascii_case(&app.id))
+            !added.iter().any(|exe| {
+                let path = std::path::Path::new(&app.id);
+                if cfg!(unix) && path.is_absolute() {
+                    exe == path
+                } else {
+                    exe.as_os_str().eq_ignore_ascii_case(&app.id)
+                }
+            })
         })
         .collect()
 }
 
 impl Explorer {
-    /// Row `ix` at `level` is opening: when it is a file's "Open with", reads the apps Windows
+    /// Row `ix` at `level` is opening: when it is a file's "Open with", reads the apps the system
     /// offers for the file's type, once per menu, off the UI thread.
     pub(super) fn read_type_apps(&mut self, level: usize, ix: usize) {
         let Some(menu) = self.context_menu.open.as_mut() else {
@@ -201,8 +203,7 @@ impl Explorer {
         cx.notify();
     }
 
-    /// Opens `path` with the app Windows names `id` (its "Open with" submenu's row). Should
-    /// Windows no longer offer it for the type, its "Choose another app" dialog opens instead.
+    /// Opens `path` with a system app from "Open with". Windows may fall back to its chooser.
     pub(super) fn open_with_type_app(&self, path: PathBuf, id: String, owner: Option<WindowRef>) {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
@@ -231,6 +232,53 @@ impl Explorer {
             }
         });
     }
+
+    #[cfg(all(target_os = "macos", not(test)))]
+    pub(crate) fn choose_app(&self, path: PathBuf, window: &gpui::Window, cx: &mut Context<Self>) {
+        let tx = self.events_tx.clone();
+        if arke_core::remote::is_remote(&path) {
+            let _ = tx.send(open_with_failure(
+                &path,
+                crate::shell::ShellError::NotOnRemote,
+            ));
+            return;
+        }
+        let request = crate::platform::application_request(t!("openwith.pick_title").into_owned());
+        let owner = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            match crate::platform::pick_file(&request, owner, cx).await {
+                Ok(Some(app)) => {
+                    let _ = this.update(cx, |this, _| this.open_with_application(path, app));
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    let _ = tx.send(open_with_failure(&path, err));
+                }
+            }
+        })
+        .detach();
+    }
+
+    #[cfg(all(target_os = "macos", not(test)))]
+    pub(super) fn open_with_application(&self, path: PathBuf, app: PathBuf) {
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.events_tx.clone();
+        spawn_thread("open-with", move || {
+            if let Err(err) = shell.run_with_files(&app, std::slice::from_ref(&path)) {
+                let _ = tx.send(open_with_failure(&path, err));
+            }
+        });
+    }
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+fn open_with_failure(path: &std::path::Path, error: impl std::fmt::Display) -> AppEvent {
+    let name = path
+        .file_name()
+        .map_or_default(|name| name.to_string_lossy());
+    AppEvent::Notice(Err(
+        t!("error.open_failed", name = name, error = error).into_owned()
+    ))
 }
 
 #[cfg(test)]
@@ -257,5 +305,17 @@ mod tests {
         ];
         let kept: Vec<String> = not_added(apps, &added).into_iter().map(|a| a.id).collect();
         assert_eq!(kept, [r"C:\Windows\notepad.exe"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saved_posix_app_paths_keep_case_distinct_bundles() {
+        let saved = [PathBuf::from("/Applications/Editor.app")];
+        let apps = vec![
+            app("/Applications/Editor.app/"),
+            app("/Applications/editor.app"),
+        ];
+        let retained = not_added(apps, &saved);
+        assert_eq!(retained, [app("/Applications/editor.app")]);
     }
 }

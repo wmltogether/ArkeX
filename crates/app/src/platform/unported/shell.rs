@@ -80,6 +80,22 @@ impl Shell for SystemShell {
         Self::open_file(path)
     }
 
+    #[cfg(target_os = "macos")]
+    fn type_apps(&self, path: &Path, _icon_px: u32) -> Vec<crate::shell::TypeApp> {
+        arke_platform::macos::associated_apps(path)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn open_with_type_app(&self, path: &Path, id: &str) -> Result<bool, ShellError> {
+        self.run_with_files(Path::new(id), &[path.to_path_buf()])?;
+        Ok(true)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn run_with_files(&self, program: &Path, files: &[PathBuf]) -> Result<(), ShellError> {
+        Ok(arke_platform::macos::open_with_application(program, files)?)
+    }
+
     fn expand_env(&self, input: &str) -> String {
         Self::expand_path(input)
     }

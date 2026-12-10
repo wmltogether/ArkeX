@@ -28,7 +28,7 @@ use rust_i18n::t;
 use crate::shell::WindowRef;
 use crate::shell::{
     ClipboardFiles, CloudPin, CloudScan, DragImage, DragImageRequest, DragOutEnd, FileOp, Found,
-    ItemFailure, Landing, NetConnect, OpOutcome, OpProgress, PdfRender, PickRequest, Place, Placed,
+    ItemFailure, Landing, NetConnect, OpOutcome, OpProgress, PdfRender, Place, Placed,
     RecycledItem, Seen, SettledOp, Shell, ShellError, ShellMenu, Undo,
 };
 
@@ -1753,9 +1753,10 @@ impl Shell for RemoteShell {
     fn disconnect_drive_dialog(&self, owner: Option<WindowRef>) -> Result<bool, ShellError> {
         self.inner.disconnect_drive_dialog(owner)
     }
+    #[cfg(any(not(target_os = "macos"), test))]
     fn pick_file(
         &self,
-        request: &PickRequest,
+        request: &crate::shell::PickRequest,
         owner: Option<WindowRef>,
     ) -> Result<Option<PathBuf>, ShellError> {
         self.inner.pick_file(request, owner)

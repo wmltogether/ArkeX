@@ -825,14 +825,12 @@ pub struct AssocApp {
     pub icon: Option<(String, i32)>,
 }
 
-/// An app Windows offers for a file's type under "Open with" (#821), as File Explorer's submenu
-/// lists it, with its icon read.
+/// An application the operating system offers for a file's type under "Open with".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeApp {
-    /// What Windows names it by (its program's path, or a packaged app's id): the file is opened
-    /// with the app of this name.
+    /// The platform's application identifier, such as a program path or a Windows package ID.
     pub id: String,
-    /// Its name as Windows shows it ("Notepad").
+    /// The system display name.
     pub name: String,
     /// Its icon, when it is in a file (a packaged app's comes from its package: none here).
     pub icon: Option<arke_core::thumbs::Thumbnail>,

@@ -1,22 +1,35 @@
 use std::io;
 use std::path::PathBuf;
 
+use objc2::{Message as _, rc::Retained};
 use objc2_app_kit::{NSModalResponse, NSModalResponseCancel, NSModalResponseOK};
+use objc2_foundation::NSString;
+use objc2_uniform_type_identifiers::{UTType, UTTypeApplicationBundle};
+
+use crate::shell::PickRequest;
 
 #[cfg(not(test))]
 use {
     block2::RcBlock,
     gpui::{AnyWindowHandle, AsyncApp, Window},
-    objc2::{MainThreadMarker, class, msg_send, rc::Retained},
+    objc2::{MainThreadMarker, class, msg_send},
     objc2_app_kit::{NSOpenPanel, NSView, NSWindow},
-    objc2_foundation::{NSArray, NSString, NSURL},
-    objc2_uniform_type_identifiers::UTType,
+    objc2_foundation::{NSArray, NSURL},
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
 };
 
+pub(crate) fn application_request(title: String) -> PickRequest {
+    PickRequest {
+        title,
+        filter_name: String::new(),
+        patterns: "*.app".to_owned(),
+        folder: Some(PathBuf::from("/Applications")),
+    }
+}
+
 #[cfg(not(test))]
 pub(crate) async fn pick_file(
-    request: &crate::shell::PickRequest,
+    request: &PickRequest,
     owner: AnyWindowHandle,
     cx: &mut AsyncApp,
 ) -> io::Result<Option<PathBuf>> {
@@ -47,10 +60,10 @@ fn native_window(window: &Window) -> Option<Retained<NSWindow>> {
 #[cfg(not(test))]
 fn begin_sheet(
     owner: &NSWindow,
-    request: &crate::shell::PickRequest,
+    request: &PickRequest,
 ) -> io::Result<flume::Receiver<io::Result<Option<PathBuf>>>> {
     let types: Vec<_> = extensions(&request.patterns)
-        .map(|ext| UTType::typeWithFilenameExtension(&NSString::from_str(ext)))
+        .map(content_type)
         .collect::<Option<_>>()
         .filter(|types: &Vec<_>| !types.is_empty())
         .ok_or_else(|| io::Error::other("The file picker has no supported content types"))?;
@@ -60,6 +73,7 @@ fn begin_sheet(
     panel.setMessage(Some(&NSString::from_str(&request.title)));
     panel.setCanChooseFiles(true);
     panel.setCanChooseDirectories(false);
+    panel.setTreatsFilePackagesAsDirectories(false);
     panel.setAllowsMultipleSelection(false);
     panel.setCanCreateDirectories(false);
     panel.setAllowedContentTypes(&NSArray::from_retained_slice(&types));
@@ -81,6 +95,16 @@ fn extensions(patterns: &str) -> impl Iterator<Item = &str> {
     patterns
         .split(';')
         .filter_map(|pattern| pattern.strip_prefix("*."))
+}
+
+fn content_type(extension: &str) -> Option<Retained<UTType>> {
+    if extension == "app" {
+        // SAFETY: Uniform Type Identifiers exports this immutable process-lifetime type.
+        let bundle = unsafe { UTTypeApplicationBundle };
+        Some(bundle.retain())
+    } else {
+        UTType::typeWithFilenameExtension(&NSString::from_str(extension))
+    }
 }
 
 fn completed_path(
@@ -107,6 +131,26 @@ fn completed_path(
 mod tests {
     use super::*;
     use objc2_app_kit::NSModalResponseAbort;
+
+    #[test]
+    fn the_app_filter_matches_application_bundles() {
+        let content_type = content_type("app").unwrap();
+        assert_eq!(
+            content_type.identifier().to_string(),
+            "com.apple.application-bundle"
+        );
+    }
+
+    #[test]
+    fn application_picker_starts_in_applications_and_limits_selection_to_bundles() {
+        let pick = application_request("Choose a program".to_owned());
+        assert_eq!(pick.title, "Choose a program");
+        assert_eq!(
+            pick.folder.as_deref(),
+            Some(std::path::Path::new("/Applications"))
+        );
+        assert_eq!(extensions(&pick.patterns).collect::<Vec<_>>(), ["app"]);
+    }
 
     #[test]
     fn settings_picker_keeps_the_requested_image_and_json_types() {
