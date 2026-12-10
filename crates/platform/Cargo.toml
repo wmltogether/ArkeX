@@ -129,6 +129,9 @@ tempfile.workspace = true
 # The Recycle Bin usage tests read a fake file system (FakeFs)
 arke-core = { workspace = true, features = ["test-support"] }
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+libc = "0.2"
+
 # Tests that list a process's threads (the menu host's leftover threads)
 [target.'cfg(windows)'.dev-dependencies.windows]
 workspace = true

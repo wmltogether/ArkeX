@@ -403,6 +403,7 @@ dependencies = [
  "arke-remote",
  "flume",
  "image",
+ "libc",
  "log",
  "parking_lot",
  "quick-xml 0.42.0",

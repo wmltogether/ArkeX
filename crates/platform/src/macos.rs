@@ -2,6 +2,9 @@
 
 use std::path::PathBuf;
 
+#[cfg(test)]
+mod bulk_dir;
+
 /// Root for user settings and saved application state.
 pub fn application_support() -> Option<PathBuf> {
     std::env::home_dir().map(|home| home.join("Library/Application Support"))
