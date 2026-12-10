@@ -438,7 +438,7 @@ impl Explorer {
         controls.extend(cx.has_global::<AdminAlone>().then(admin_mark));
         // The window buttons and the space after them, which the bands above and below the
         // controls leave alone (maximized, the buttons reach up to the screen edge).
-        let caption_w = crate::caption::button_width() + theme::s_8();
+        let caption_w = crate::caption::toolbar_end_width() + theme::s_8();
         let mut bar = div()
             .id("title-row")
             .debug_selector(|| "title-row".to_owned())
@@ -460,7 +460,7 @@ impl Explorer {
                 .debug_selector(|| "caption-lead".to_owned())
                 .w(theme::s_8()),
         )
-        .child(super::view::buttons::caption_group(window))
+        .child(super::view::buttons::toolbar_end_group(window))
         .child(Self::title_drag("title-end", cx).w(theme::s_8()))
         .into_any_element()
     }

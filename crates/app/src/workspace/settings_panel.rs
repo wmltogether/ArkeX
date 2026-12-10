@@ -1050,7 +1050,7 @@ impl SettingsPanel {
                 d.child(Workspace::window_lead_of(self.workspace.clone()))
             })
             .children(middle)
-            .child(crate::explorer::caption_buttons(window))
+            .child(crate::explorer::toolbar_end(window))
     }
 
     /// The category list on the left of the paper.

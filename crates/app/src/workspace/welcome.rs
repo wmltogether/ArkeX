@@ -1604,7 +1604,10 @@ impl Workspace {
                     ),
             )
             .child(super::drag_area("welcome-drag", cx).flex_1().h_full())
-            .child(crate::explorer::caption_buttons(window));
+            .when(
+                !cfg!(target_os = "macos") || !Self::tabs_in_title(cx),
+                |d| d.child(crate::explorer::toolbar_end(window)),
+            );
         Some(
             div()
                 .id("welcome-tab")

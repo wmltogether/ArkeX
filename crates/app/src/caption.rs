@@ -14,9 +14,9 @@ use gpui::{
     WindowControlArea, canvas, fill, point, px,
 };
 
-pub(crate) fn button_width() -> gpui::Pixels {
+pub(crate) fn toolbar_end_width() -> gpui::Pixels {
     if cfg!(target_os = "macos") {
-        gpui::Pixels::ZERO
+        crate::theme::icon()
     } else {
         crate::theme::h_ctl() * 3. + crate::theme::s_2() * 2.
     }

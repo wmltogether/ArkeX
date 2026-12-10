@@ -1,11 +1,14 @@
-//! Arke's mark in the UI: 16 px at the top of the sidebar and a larger one on the About page.
+//! ArkeX marks for the window chrome and About page.
 //!
 //! The mark is multi-color, so it is a PNG (`cargo run -p genicon` renders it from the SVGs at 2x)
 //! rather than an SVG drawn as a one-color mask like the UI icons.
 
 use std::sync::{Arc, LazyLock};
 
-use gpui::{AnyElement, Image, ImageFormat, IntoElement, ParentElement, Styled, div, img};
+use gpui::{
+    AnyElement, Image, ImageFormat, InteractiveElement as _, IntoElement, ParentElement, Styled,
+    div, img,
+};
 
 use crate::theme;
 
@@ -25,6 +28,14 @@ pub(crate) fn sidebar_mark() -> impl IntoElement {
         .flex_none()
         .ml(theme::s_4())
         .mr(theme::s_8())
+        .child(img(SMALL.clone()).size(theme::icon()))
+}
+
+/// The mark at the trailing edge of the macOS toolbar.
+pub(crate) fn toolbar_mark() -> gpui::Div {
+    div()
+        .debug_selector(|| "toolbar-app-mark".to_owned())
+        .flex_none()
         .child(img(SMALL.clone()).size(theme::icon()))
 }
 

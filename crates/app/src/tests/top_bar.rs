@@ -1567,3 +1567,38 @@ fn macos_sidebar_toggle_stays_beside_window_controls(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("sidebar-rail").is_none());
     assert_eq!(bounds(cx, "sidebar-toggle"), toggle);
 }
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_toolbar_mark_stays_at_the_trailing_edge(cx: &mut TestAppContext) {
+    use crate::settings::{SettingsStore, TabLayout, TabStripPlace};
+
+    let fs = FakeFs::new();
+    fs.insert_many("/fixture", 1);
+    let (_workspace, cx) = setup_workspace(cx, fs, "/fixture");
+    cx.simulate_resize(size(px(820.), px(650.)));
+    settle(cx);
+
+    let check_position = |cx: &mut VisualTestContext| {
+        let mark = bounds(cx, "toolbar-app-mark");
+        let title = bounds(cx, "title-row");
+        assert!(near(title.right() - mark.right(), theme::s_8(), 1.));
+        assert!(near(mark.center().y, title.center().y, 1.));
+    };
+
+    check_position(cx);
+    assert!(bounds(cx, "filter-box").right() < bounds(cx, "toolbar-app-mark").left());
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    settings.tab_layout = TabLayout::Horizontal;
+                    settings.tab_strip_place = TabStripPlace::TitleBar;
+                },
+                cx,
+            );
+        });
+    });
+    settle(cx);
+    check_position(cx);
+}
