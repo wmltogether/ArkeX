@@ -25,6 +25,14 @@ impl SystemShell {
     fn expand_path(input: &str) -> String {
         input.to_owned()
     }
+
+    fn open_file(_: &Path) -> Result<(), ShellError> {
+        Err(ShellError::Unsupported)
+    }
+
+    fn show_in_file_manager(_: &Path, _: bool) -> Result<(), ShellError> {
+        Err(ShellError::Unsupported)
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -35,8 +43,8 @@ impl Shell for SystemShell {
         Self::places()
     }
 
-    fn open(&self, _path: &Path, _sort: Option<arke_core::SortSpec>) -> Result<(), ShellError> {
-        Err(ShellError::Unsupported)
+    fn open(&self, path: &Path, _sort: Option<arke_core::SortSpec>) -> Result<(), ShellError> {
+        Self::open_file(path)
     }
 
     fn expand_env(&self, input: &str) -> String {
@@ -117,8 +125,8 @@ impl Shell for SystemShell {
         Err(ShellError::Unsupported)
     }
 
-    fn reveal_in_explorer(&self, _path: &Path, _select: bool) -> Result<(), ShellError> {
-        Err(ShellError::Unsupported)
+    fn reveal_in_explorer(&self, path: &Path, select: bool) -> Result<(), ShellError> {
+        Self::show_in_file_manager(path, select)
     }
 
     /// No ANSI code page here: the bytes are read as UTF-8.

@@ -1,6 +1,42 @@
 _version: 2
 # macos.<key> overrides the shared translation when compiling the macOS app.
 
+macos.menu.open_in_explorer:
+  en: "Open in Finder"
+  zh-TW: "在 Finder 中開啟"
+  zh-CN: "在 Finder 中打开"
+  de: "Im Finder öffnen"
+  es: "Abrir en Finder"
+  pt-BR: "Abrir no Finder"
+  ja: "Finderで開く"
+  ru: "Открыть в Finder"
+  fr: "Ouvrir dans le Finder"
+  ko: "Finder에서 열기"
+
+macos.menu.reveal_in_explorer:
+  en: "Show in Finder"
+  zh-TW: "在 Finder 中顯示"
+  zh-CN: "在 Finder 中显示"
+  de: "Im Finder anzeigen"
+  es: "Mostrar en Finder"
+  pt-BR: "Mostrar no Finder"
+  ja: "Finderで表示"
+  ru: "Показать в Finder"
+  fr: "Afficher dans le Finder"
+  ko: "Finder에서 보기"
+
+macos.error.reveal_failed:
+  en: "Couldn't open Finder: %{error}"
+  zh-TW: "無法開啟 Finder：%{error}"
+  zh-CN: "无法打开 Finder：%{error}"
+  de: "Finder konnte nicht geöffnet werden: %{error}"
+  es: "No se pudo abrir Finder: %{error}"
+  pt-BR: "Não foi possível abrir o Finder: %{error}"
+  ja: "Finderを開けませんでした: %{error}"
+  ru: "Не удалось открыть Finder: %{error}"
+  fr: "Impossible d'ouvrir le Finder : %{error}"
+  ko: "Finder를 열 수 없습니다: %{error}"
+
 macos.filter.computer_placeholder:
   en: "Search this Mac"
   zh-TW: "搜尋這台 Mac"

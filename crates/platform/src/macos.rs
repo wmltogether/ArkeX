@@ -4,8 +4,10 @@ use std::path::PathBuf;
 
 #[cfg(test)]
 mod bulk_dir;
+mod launch;
 mod search;
 
+pub use launch::{open_file, show_in_finder};
 pub use search::{home_index_fs, home_index_includes_path};
 
 /// Root for user settings and saved application state.
