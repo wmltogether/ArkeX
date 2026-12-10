@@ -1355,7 +1355,7 @@ impl Shell for RemoteShell {
     fn clipboard_files(&self) -> Result<Option<(ClipboardFiles, u32)>, ShellError> {
         let record = self.clip.lock().clone();
         if let Some(record) = record
-            && (self.inner.clipboard_seq() == record.seq
+            && (self.inner.clipboard_matches_sequence(record.seq)
                 || self.inner.clipboard_is_remote(record.seq))
         {
             let files = ClipboardFiles {

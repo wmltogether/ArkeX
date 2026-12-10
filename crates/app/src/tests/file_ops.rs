@@ -4,6 +4,62 @@ use super::*;
 
 #[cfg(target_os = "macos")]
 #[gpui::test]
+fn macos_command_clipboard_shortcuts_copy_and_move_native_paths(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/source", vec![file("a.txt", 1), file("b.txt", 1)]);
+    fs.insert_dir("/target", vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), "/source");
+    wait_until(cx, &view, "source loaded", loaded("/source"));
+    cx.simulate_keystrokes("down cmd-c");
+    wait_shell("file copied to clipboard", || shell.clipboard().is_some());
+    assert_eq!(
+        shell.clipboard().unwrap().paths,
+        [PathBuf::from("/source/a.txt")]
+    );
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from("/target"), NavKind::New, cx)
+    });
+    wait_until(cx, &view, "target loaded", loaded("/target"));
+    cx.simulate_keystrokes("cmd-v");
+    wait_until(cx, &view, "copy finished", |v| {
+        v.running.count() == 0 && shell.ops().len() == 1
+    });
+    assert_eq!(
+        shell.ops()[0],
+        FileOp::Copy {
+            sources: vec!["/source/a.txt".into()],
+            dest: "/target".into()
+        }
+    );
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from("/source"), NavKind::New, cx)
+    });
+    wait_until(cx, &view, "source reopened", loaded("/source"));
+    cx.simulate_keystrokes("end cmd-x");
+    wait_shell("file cut to clipboard", || {
+        shell.clipboard().is_some_and(|files| files.cut)
+    });
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from("/target"), NavKind::New, cx)
+    });
+    wait_until(cx, &view, "target reopened", loaded("/target"));
+    cx.simulate_keystrokes("cmd-v");
+    wait_until(cx, &view, "move finished", |v| {
+        v.running.count() == 0 && shell.ops().len() == 2
+    });
+    assert_eq!(
+        shell.ops()[1],
+        FileOp::Move {
+            sources: vec!["/source/b.txt".into()],
+            dest: "/target".into()
+        }
+    );
+    assert!(shell.clipboard().is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
 fn macos_file_operations_finish_through_the_explorer(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().to_path_buf();

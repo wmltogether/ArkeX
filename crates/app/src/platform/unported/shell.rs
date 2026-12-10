@@ -44,6 +44,28 @@ impl SystemShell {
     fn restore_file_op(_: &Undo, _: &OpProgress) -> Result<OpOutcome, ShellError> {
         Err(ShellError::Unsupported)
     }
+
+    fn write_file_clipboard(_: &ClipboardFiles) -> Result<u32, ShellError> {
+        Err(ShellError::Unsupported)
+    }
+
+    fn read_file_clipboard() -> Result<Option<(ClipboardFiles, u32)>, ShellError> {
+        Ok(None)
+    }
+
+    fn consume_file_clipboard_cut(_: u32) {}
+
+    const fn file_clipboard_sequence() -> u32 {
+        0
+    }
+
+    fn file_clipboard_matches_sequence(seq: u32) -> bool {
+        Self::file_clipboard_sequence() == seq
+    }
+
+    const fn file_clipboard_available() -> bool {
+        false
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -109,22 +131,28 @@ impl Shell for SystemShell {
         Self::restore_file_op(undo, progress)
     }
 
-    fn set_clipboard_files(&self, _files: &ClipboardFiles) -> Result<u32, ShellError> {
-        Err(ShellError::Unsupported)
+    fn set_clipboard_files(&self, files: &ClipboardFiles) -> Result<u32, ShellError> {
+        Self::write_file_clipboard(files)
     }
 
     fn clipboard_files(&self) -> Result<Option<(ClipboardFiles, u32)>, ShellError> {
-        Ok(None)
+        Self::read_file_clipboard()
     }
 
-    fn clear_clipboard_if(&self, _seq: u32) {}
+    fn clear_clipboard_if(&self, seq: u32) {
+        Self::consume_file_clipboard_cut(seq);
+    }
 
     fn clipboard_seq(&self) -> u32 {
-        0
+        Self::file_clipboard_sequence()
+    }
+
+    fn clipboard_matches_sequence(&self, seq: u32) -> bool {
+        Self::file_clipboard_matches_sequence(seq)
     }
 
     fn clipboard_has_files(&self) -> bool {
-        false
+        Self::file_clipboard_available()
     }
 
     /// Not told here, so no path counts as a local disk (the cautious answer).

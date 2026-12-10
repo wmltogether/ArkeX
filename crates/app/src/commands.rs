@@ -45,8 +45,29 @@ const TAB_STOPS: &[&str] = &[
 /// Command palette rows for recently run commands.
 const RECENT_MAX: usize = 8;
 
-/// The system the keys are spelled for (Arke runs on Windows only).
+/// The spelling used for persisted shortcut overrides.
 const OS: OperatingSystem = OperatingSystem::Windows;
+
+pub(crate) const FILE_COPY_KEYS: &[&str] = if cfg!(target_os = "macos") {
+    &["win-c", "ctrl-c"]
+} else {
+    &["ctrl-c"]
+};
+pub(crate) const FILE_CUT_KEYS: &[&str] = if cfg!(target_os = "macos") {
+    &["win-x", "ctrl-x"]
+} else {
+    &["ctrl-x"]
+};
+pub(crate) const FILE_PASTE_KEYS: &[&str] = if cfg!(target_os = "macos") {
+    &["win-v", "ctrl-v"]
+} else {
+    &["ctrl-v"]
+};
+pub(crate) const FILE_UNDO_KEYS: &[&str] = if cfg!(target_os = "macos") {
+    &["win-z", "ctrl-z"]
+} else {
+    &["ctrl-z"]
+};
 
 pub(crate) struct Command {
     /// Stable name, stored in settings.
@@ -91,13 +112,13 @@ impl Command {
 }
 
 macro_rules! command {
-    (@make $files:expr, $id:literal, $contexts:expr, [$($key:literal),*], also [$($also:literal),*], $action:expr) => {
+    (@make $files:expr, $id:literal, $contexts:expr, $keys:expr, also [$($also:literal),*], $action:expr) => {
         Command {
             id: $id,
             // Braces: the locale key check reads `t!(` at the end of `concat!(` as a lookup.
             name: concat! { "cmd.", $id },
             contexts: $contexts,
-            keys: &[$($key),*],
+            keys: $keys,
             also: &[$($also),*],
             changes_files: $files,
             global: false,
@@ -106,13 +127,13 @@ macro_rules! command {
     };
     // A command that changes files (`Command::changes_files`).
     (files $id:literal, $contexts:expr, [$($key:literal),*], $action:expr) => {
-        command!(@make true, $id, $contexts, [$($key),*], also [], $action)
+        command!(@make true, $id, $contexts, &[$($key),*], also [], $action)
     };
     ($id:literal, $contexts:expr, [$($key:literal),*], also [$($also:literal),*], $action:expr) => {
-        command!(@make false, $id, $contexts, [$($key),*], also [$($also),*], $action)
+        command!(@make false, $id, $contexts, &[$($key),*], also [$($also),*], $action)
     };
     ($id:literal, $contexts:expr, [$($key:literal),*], $action:expr) => {
-        command!(@make false, $id, $contexts, [$($key),*], also [], $action)
+        command!(@make false, $id, $contexts, &[$($key),*], also [], $action)
     };
 }
 
@@ -325,17 +346,17 @@ pub(crate) static COMMANDS: &[Command] = &[
         ["ctrl-shift-a"],
         crate::explorer::AddToShelf
     ),
-    command!(
+    command!(@make false,
         "copy",
         EXPLORER,
-        ["ctrl-c"],
+        FILE_COPY_KEYS, also [],
         crate::explorer::ops::CopyFiles
     ),
-    command!("cut", EXPLORER, ["ctrl-x"], crate::explorer::ops::CutFiles),
-    command!(
-        files "paste",
+    command!(@make false, "cut", EXPLORER, FILE_CUT_KEYS, also [], crate::explorer::ops::CutFiles),
+    command!(@make true,
+        "paste",
         EXPLORER,
-        ["ctrl-v"],
+        FILE_PASTE_KEYS, also [],
         crate::explorer::ops::PasteFiles
     ),
     command!(
@@ -358,10 +379,10 @@ pub(crate) static COMMANDS: &[Command] = &[
         ["ctrl-shift-n"],
         crate::explorer::ops::NewFolder
     ),
-    command!(
-        files "undo",
+    command!(@make true,
+        "undo",
         EXPLORER,
-        ["ctrl-z"],
+        FILE_UNDO_KEYS, also [],
         crate::explorer::ops::UndoFileOp
     ),
     command!(
@@ -532,7 +553,14 @@ fn display_with(chord: &str, map: impl FnOnce(Keystroke) -> KeybindingKeystroke)
     for (on, name) in [
         (m.control, "Ctrl+"),
         (m.alt, "Alt+"),
-        (m.platform, "Win+"),
+        (
+            m.platform,
+            if cfg!(target_os = "macos") {
+                "Cmd+"
+            } else {
+                "Win+"
+            },
+        ),
         (m.shift, "Shift+"),
     ] {
         if on {

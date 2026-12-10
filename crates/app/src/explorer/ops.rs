@@ -50,16 +50,32 @@ pub(crate) fn bind_keys(cx: &mut App) {
     // Bound at the Explorer level so text inputs (filter, path bar) handle their own Ctrl+C/V and
     // Delete first; deeper contexts take precedence.
     let root = Some("Explorer");
+    cx.bind_keys(
+        crate::commands::FILE_COPY_KEYS
+            .iter()
+            .map(|key| KeyBinding::new(key, CopyFiles, root)),
+    );
+    cx.bind_keys(
+        crate::commands::FILE_CUT_KEYS
+            .iter()
+            .map(|key| KeyBinding::new(key, CutFiles, root)),
+    );
+    cx.bind_keys(
+        crate::commands::FILE_PASTE_KEYS
+            .iter()
+            .map(|key| KeyBinding::new(key, PasteFiles, root)),
+    );
+    cx.bind_keys(
+        crate::commands::FILE_UNDO_KEYS
+            .iter()
+            .map(|key| KeyBinding::new(key, UndoFileOp, root)),
+    );
     cx.bind_keys([
-        KeyBinding::new("ctrl-c", CopyFiles, root),
-        KeyBinding::new("ctrl-x", CutFiles, root),
-        KeyBinding::new("ctrl-v", PasteFiles, root),
         KeyBinding::new("delete", DeleteFiles, root),
         KeyBinding::new("ctrl-d", DeleteFiles, root),
         KeyBinding::new("shift-delete", DeletePermanently, root),
         KeyBinding::new("f2", RenameFile, root),
         KeyBinding::new("ctrl-shift-n", NewFolder, root),
-        KeyBinding::new("ctrl-z", UndoFileOp, root),
         KeyBinding::new("ctrl-y", RedoFileOp, root),
         KeyBinding::new("ctrl-shift-z", RedoFileOp, root),
         // Ctrl+Z inside a text input undoes the typing (`text_input.rs`), not a file operation; Ctrl+Y

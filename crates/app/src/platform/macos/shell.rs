@@ -1,13 +1,43 @@
 use std::path::{Path, PathBuf};
 
+use arke_platform::macos::clipboard;
+
 use crate::shell::{
-    KnownFolder, OpOutcome, OpProgress, Place, PlaceKind, SettledOp, ShellError, Undo,
+    ClipboardFiles, KnownFolder, OpOutcome, OpProgress, Place, PlaceKind, SettledOp, ShellError,
+    Undo,
 };
 
 #[derive(Default)]
 pub(crate) struct MacShell;
 
 impl MacShell {
+    pub(in crate::platform) fn write_file_clipboard(
+        files: &ClipboardFiles,
+    ) -> Result<u32, ShellError> {
+        clipboard::general().write(files).map_err(ShellError::from)
+    }
+
+    pub(in crate::platform) fn read_file_clipboard()
+    -> Result<Option<(ClipboardFiles, u32)>, ShellError> {
+        clipboard::general().read().map_err(ShellError::from)
+    }
+
+    pub(in crate::platform) fn consume_file_clipboard_cut(seq: u32) {
+        clipboard::general().consume_cut(seq);
+    }
+
+    pub(in crate::platform) fn file_clipboard_sequence() -> u32 {
+        clipboard::general().sequence()
+    }
+
+    pub(in crate::platform) fn file_clipboard_matches_sequence(seq: u32) -> bool {
+        clipboard::general().matches_sequence(seq)
+    }
+
+    pub(in crate::platform) fn file_clipboard_available() -> bool {
+        clipboard::general().has_files()
+    }
+
     pub(in crate::platform) fn perform_file_op(
         op: &SettledOp,
         progress: &OpProgress,

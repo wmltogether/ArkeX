@@ -513,6 +513,10 @@ fn app_main(mut args: Args) {
         follow_language_setting(&store, cx);
         follow_update_route(&store, cx);
         let remotes = remote_shell::start(&store, cx);
+        #[cfg(target_os = "macos")]
+        if bench.is_none() {
+            platform::observe_clipboard(cx);
+        }
         let services = Services {
             fs: Arc::new(arke_remote::RoutingFs::new(
                 Arc::new(RealFs),

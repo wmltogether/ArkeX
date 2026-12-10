@@ -1048,6 +1048,10 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn clear_clipboard_if(&self, seq: u32);
     /// Clipboard sequence number; changes on every content change. Does not open the clipboard or block; UI thread safe.
     fn clipboard_seq(&self) -> u32;
+    /// Rechecks clipboard ownership before resolving a paste. Background thread.
+    fn clipboard_matches_sequence(&self, seq: u32) -> bool {
+        self.clipboard_seq() == seq
+    }
     /// Whether the clipboard has files, virtual ones included (format check only, clipboard not opened). UI thread safe.
     fn clipboard_has_files(&self) -> bool;
     /// Whether the clipboard has a picture or text, which Paste makes a new file of when there

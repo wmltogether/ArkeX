@@ -109,6 +109,9 @@ pub(crate) fn follow<V: 'static>(stores: Stores, cx: &mut Context<V>) -> Vec<Sub
     }
     if stores.has(Stores::CUT) {
         watch.push(cx.observe_global::<crate::explorer::ops::CutMarks>(|_, cx| cx.notify()));
+        #[cfg(target_os = "macos")]
+        watch
+            .push(cx.observe_global::<crate::platform::FileClipboardRevision>(|_, cx| cx.notify()));
     }
     if stores.has(Stores::UPDATE) {
         watch.push(cx.observe_global::<crate::update::UpdateState>(|_, cx| cx.notify()));
