@@ -326,20 +326,25 @@ pub(super) fn list_blocking(
 
 /// Split input into the folder to list and the name prefix. `C:\Users\Pu` -> (`C:\Users\`, `Pu`).
 fn split_input(base: &Path, text: &str) -> Option<(PathBuf, String)> {
-    let text = text.trim().trim_matches('"').replace('/', "\\");
+    let text = text.trim().trim_matches('"');
     if text.is_empty() {
         return None;
     }
     // Drive letter only: list the drive root.
-    if text.len() == 2 && text.ends_with(':') {
+    if cfg!(windows) && text.len() == 2 && text.ends_with(':') {
         return Some((PathBuf::from(format!("{text}\\")), String::new()));
     }
-    match text.rfind('\\') {
+    let last_separator = if cfg!(windows) {
+        text.rfind(['\\', '/'])
+    } else {
+        text.rfind('/')
+    };
+    match last_separator {
         Some(i) => {
             let dir = arke_core::path::resolve_input(base, &text[..=i])?;
             Some((dir, text[i + 1..].to_owned()))
         }
-        None => Some((base.to_path_buf(), text)),
+        None => Some((base.to_path_buf(), text.to_owned())),
     }
 }
 
@@ -356,7 +361,7 @@ fn matching<'a>(names: impl IntoIterator<Item = (&'a str, bool)>, prefix: &str) 
     let mut contains: Vec<&str> = Vec::new();
     for (name, concealed) in names {
         let n = name.to_lowercase();
-        if n == lower {
+        if name == prefix || (cfg!(windows) && n == lower) {
             continue;
         }
         if concealed {
@@ -718,10 +723,7 @@ impl Explorer {
     pub(super) fn refresh_suggestions(&mut self, cx: &mut Context<Self>) {
         let text = self.path_bar.input.read(cx).text().to_owned();
         let expanded = self.services.shell.expand_env(&text);
-        let base = self
-            .display_path()
-            .map_or_else(|| PathBuf::from("C:\\"), Path::to_path_buf);
-        let Some((dir, prefix)) = split_input(&base, &expanded) else {
+        let Some((dir, prefix)) = split_input(self.path_input_base(), &expanded) else {
             self.path_bar.suggest.items.clear();
             self.path_bar.suggest.highlighted = None;
             cx.notify();
@@ -2074,6 +2076,7 @@ mod tests {
         assert!(recent_locations(&[]).is_empty());
     }
 
+    #[cfg(windows)]
     #[test]
     fn splits_typed_paths() {
         let base = Path::new(r"C:\home");
@@ -2090,6 +2093,24 @@ mod tests {
             Some((PathBuf::from(r"C:\home"), "docs".to_owned()))
         );
         assert_eq!(split_input(base, "  "), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn posix_completion_preserves_slashes_and_literal_backslashes() {
+        let base = Path::new("/home");
+        assert_eq!(
+            split_input(base, r"../資料/folder\na"),
+            Some((PathBuf::from("/資料"), r"folder\na".to_owned()))
+        );
+        assert_eq!(
+            split_input(base, "/tmp/"),
+            Some((PathBuf::from("/tmp"), String::new()))
+        );
+        assert_eq!(
+            matching([("Docs", false), ("docs", false)], "docs"),
+            ["Docs"]
+        );
     }
 
     #[test]

@@ -160,7 +160,9 @@ impl Explorer {
         }
         // Not a path (cmd, powershell, wt, `code .`, ...): run it in the current folder, like
         // Explorer.
-        if let Some(command) = self.command_in_path_bar(&text) {
+        if cfg!(windows)
+            && let Some(command) = self.command_in_path_bar(&text)
+        {
             // `Control Panel\Network and Internet`: the first word has no path character, but
             // the text may be a place of the shell's own, which only the shell can tell (#504).
             if command.contains('\\') && !self.path_bar.on_home() {
@@ -172,24 +174,23 @@ impl Explorer {
         }
         let expanded = self.services.shell.expand_env(&text);
         // `shell:...` and `::{CLSID}`: Explorer's places Arke can't list (#504).
-        if let Some(arg) = namespace_argument(&expanded) {
+        if cfg!(windows)
+            && let Some(arg) = namespace_argument(&expanded)
+        {
             self.open_namespace(arg, cx);
             return;
         }
-        let base = self
-            .display_path()
-            .map_or_else(|| PathBuf::from("C:\\"), Path::to_path_buf);
-        if let Some(target) = arke_core::path::resolve_input(&base, &expanded) {
+        if let Some(target) = arke_core::path::resolve_input(self.path_input_base(), &expanded) {
             // A relative path that starts with no name in this folder may be a Control Panel page
             // typed as Explorer shows it (`Control Panel\Network and Internet`): the shell says,
             // off the UI thread, and Explorer opens it (#504). Typing a name that is here, or
             // anything absolute, never asks.
-            if self.may_be_namespace_path(&expanded, &target) {
+            if cfg!(windows) && self.may_be_namespace_path(&expanded, &target) {
                 self.open_namespace_or_folder(expanded, target, cx);
                 return;
             }
             // A network location removed from the sidebar comes back when typed (#250).
-            if arke_core::net::server_of(&target).is_some() {
+            if cfg!(windows) && arke_core::net::server_of(&target).is_some() {
                 crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
                     s.update(|st| st.unforget_share(&target), cx);
                 });
@@ -201,6 +202,16 @@ impl Explorer {
                 self.open_from_path_bar(target, cx);
             }
         }
+    }
+
+    pub(super) fn path_input_base(&self) -> &Path {
+        self.display_path().unwrap_or_else(|| {
+            if cfg!(windows) {
+                Path::new(r"C:\")
+            } else {
+                Path::new("/")
+            }
+        })
     }
 
     /// Whether `typed` (what the path bar held, variables expanded) is a relative path that starts

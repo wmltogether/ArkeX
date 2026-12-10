@@ -399,7 +399,7 @@ impl Index {
                 pending -= 1;
                 let entries = match listed {
                     Listing::Complete(entries) => entries,
-                    Listing::Incomplete(_) | Listing::Failed if cfg!(target_os = "macos") => {
+                    Listing::Incomplete(_) | Listing::Failed if cfg!(unix) => {
                         let node = &mut index.nodes.owned()[parent as usize];
                         if node.parent() == NO_PARENT {
                             progress.failed_roots.fetch_add(1, Ordering::Relaxed);

@@ -13,7 +13,11 @@ const BENCH_MODE: &str = "ARKEX_TRIGRAM_BENCH_MODE";
 const BENCH_SOURCE: &str = "ARKEX_TRIGRAM_BENCH_SOURCE";
 const DIRECTORIES: usize = 100;
 const FILES_PER_DIRECTORY: usize = 1000;
-const EXTRA_FILES: [&str; 3] = ["rarefile.txt", "rarefílè.txt", "季報告.pdf"];
+const EXTRA_FILES: [&str; 3] = [
+    "rarefile.txt",
+    "rarefílè.txt",
+    "\u{5b63}\u{5831}\u{544a}.pdf",
+];
 const EXPECTED_ITEMS: usize = 1 + DIRECTORIES * (1 + FILES_PER_DIRECTORY) + EXTRA_FILES.len();
 
 fn build_index(root: &Path) -> Index {

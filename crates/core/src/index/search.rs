@@ -849,9 +849,14 @@ impl ExactMatch {
     }
 }
 
-/// `docs\report` -> (Some("docs"), "report"); without a separator the whole string is the name.
+/// Split a local path query on the last separator for this platform.
 pub(crate) fn split_query(query: &str) -> (Option<&str>, &str) {
-    match query.rfind(['\\', '/']) {
+    let last_separator = if cfg!(windows) {
+        query.rfind(['\\', '/'])
+    } else {
+        query.rfind('/')
+    };
+    match last_separator {
         Some(at) => {
             let dir = query[..at].trim();
             ((!dir.is_empty()).then_some(dir), query[at + 1..].trim())

@@ -5,9 +5,9 @@ use std::sync::atomic::Ordering;
 use super::*;
 use crate::fake::FakeFs;
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 #[test]
-fn macos_index_matches_native_traversal() {
+fn posix_index_matches_native_traversal() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let folder = root.join("資料");
@@ -53,11 +53,15 @@ fn macos_index_matches_native_traversal() {
     assert_eq!(actual, expected);
     assert!(uncovered.is_empty());
     assert_eq!(find(&index, "notes", 10, false)[0].path, file);
+    assert_eq!(
+        super::super::search::split_query(r"資料/café\notes"),
+        (Some("資料"), r"café\notes")
+    );
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 #[test]
-fn macos_index_preserves_case_and_reports_unlisted_folders() {
+fn posix_index_preserves_case_and_reports_unlisted_folders() {
     let fs = FakeFs::new();
     let root = Path::new("/fixture");
     fs.insert_dir(root, vec![dir("unlisted")]);

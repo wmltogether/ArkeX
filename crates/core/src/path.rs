@@ -21,12 +21,12 @@ pub fn resolve_input(current: &Path, input: &str) -> Option<PathBuf> {
     Some(resolve_local(current, trimmed))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(windows))]
 fn resolve_local(current: &Path, trimmed: &str) -> PathBuf {
     normalize(&current.join(trimmed))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn resolve_local(current: &Path, trimmed: &str) -> PathBuf {
     let mut s = trimmed.replace('/', "\\");
     // "C:" -> "C:\"; bare "C:" means the drive's current directory, which is surprising.
@@ -49,7 +49,9 @@ pub fn normalize(path: &Path) -> PathBuf {
     }
     // `\\server` has no prefix in `std::path`, so rebuilding it from components would drop a
     // backslash.
-    if let Some(server) = crate::net::bare_server(path) {
+    if cfg!(windows)
+        && let Some(server) = crate::net::bare_server(path)
+    {
         return PathBuf::from(format!(r"\\{server}"));
     }
     let mut out = PathBuf::new();
@@ -74,7 +76,7 @@ pub fn parent(path: &Path) -> Option<PathBuf> {
     if let Some(url) = crate::remote::RemoteUrl::from_path(path) {
         return url.parent().map(|u| u.to_path());
     }
-    if crate::net::bare_server(path).is_some() {
+    if cfg!(windows) && crate::net::bare_server(path).is_some() {
         return None;
     }
     if let Some(parent) = path.parent() {
@@ -125,7 +127,9 @@ pub fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
     if let Some(url) = crate::remote::RemoteUrl::from_path(path) {
         return url.breadcrumbs();
     }
-    if let Some(server) = crate::net::bare_server(path) {
+    if cfg!(windows)
+        && let Some(server) = crate::net::bare_server(path)
+    {
         return vec![(server.to_string(), normalize(path))];
     }
     let mut out = Vec::new();
@@ -281,7 +285,8 @@ const SEP: char = '/';
 /// - On Windows: lowercase (non-ASCII letters too, as NTFS compares them), `/` taken as `\`, no
 ///   `\\?\` or `\\?\UNC\` prefix, no trailing separator except a root's (`c:\`, since `c:` alone
 ///   is the current folder on C:, not its root).
-/// - Elsewhere: as written (paths are case-sensitive), no trailing `/` except the root's.
+/// - POSIX: preserve spelling, with no trailing `/` except the root's. Volume-specific aliases
+///   and case folding require a filesystem lookup.
 ///
 /// Saved as the key of settings maps (custom place names and favorite names, with a drive root
 /// written `c:` as older versions read it; `place_names::key` in the app): a change to its output
@@ -387,15 +392,19 @@ pub enum PathMove {
     Up(usize),
 }
 
-/// The components of `path` after normalizing, as lowercase strings for comparing (Windows
-/// paths are case-insensitive) next to the original components.
-fn parts(path: &Path) -> Vec<(String, std::ffi::OsString)> {
+/// Each normalized component's comparison key and original spelling.
+fn parts(path: &Path) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
     normalize(path)
         .components()
         .filter(|c| !matches!(c, Component::RootDir))
         .map(|c| {
             let os = c.as_os_str().to_os_string();
-            (os.to_string_lossy().to_lowercase(), os)
+            let key = if cfg!(windows) {
+                os.to_string_lossy().to_lowercase().into()
+            } else {
+                os.clone()
+            };
+            (key, os)
         })
         .collect()
 }
@@ -975,9 +984,9 @@ mod tests {
     }
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, unix))]
 #[test]
-fn macos_paths_keep_native_components() {
+fn posix_paths_keep_native_components() {
     let base = Path::new("/Users/test");
     let folder = Path::new("/Users/test/資料");
     assert_eq!(resolve_input(base, "資料").as_deref(), Some(folder));
@@ -990,4 +999,15 @@ fn macos_paths_keep_native_components() {
         breadcrumbs(folder).last().map(|(_, p)| p.as_path()),
         Some(folder)
     );
+    assert_eq!(
+        resolve_input(base, r"\\nas\").as_deref(),
+        Some(base.join(r"\\nas\").as_path())
+    );
+    assert_eq!(
+        breadcrumbs(Path::new(r"\\nas\"))
+            .first()
+            .map(|(label, _)| label.as_str()),
+        Some(r"\\nas\")
+    );
+    assert!(path_move(Path::new("/volume/Docs"), Path::new("/volume/docs/sub")).is_none());
 }

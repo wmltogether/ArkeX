@@ -202,7 +202,7 @@ fn fixture(count: u32) -> Index {
         "RAREFILE.pdf",
         "rare-filename.txt",
         "rarefílè.txt",
-        "季報告.pdf",
+        "\u{5b63}\u{5831}\u{544a}.pdf",
         "baogao.txt",
         "🥾rarefile.txt",
     ] {
@@ -264,7 +264,7 @@ fn macos_trigram_preserves_query_results() {
         "baogao",
         "rpt",
         "rarefílè",
-        "季報",
+        "\u{5b63}\u{5831}",
         "/fixture/rarefile",
         "ext:pdf",
         "!rarefile",
