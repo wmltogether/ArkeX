@@ -126,6 +126,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("up", MenuUp, ctx),
         KeyBinding::new("down", MenuDown, ctx),
     ]);
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([
+        KeyBinding::new("cmd-a", SelectAll, ctx),
+        KeyBinding::new("cmd-c", Copy, ctx),
+        KeyBinding::new("cmd-v", Paste, ctx),
+        KeyBinding::new("cmd-x", Cut, ctx),
+        KeyBinding::new("cmd-z", Undo, ctx),
+    ]);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1888,29 +1896,34 @@ impl TextInput {
         reason = "one table of rows and the one way each is drawn; split up they'd scatter"
     )]
     fn menu_panel(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let [undo, cut, copy, paste, select_all] = if cfg!(target_os = "macos") {
+            ["Cmd+Z", "Cmd+X", "Cmd+C", "Cmd+V", "Cmd+A"]
+        } else {
+            ["Ctrl+Z", "Ctrl+X", "Ctrl+C", "Ctrl+V", "Ctrl+A"]
+        };
         let rows = [
             (
                 EditCommand::Undo,
                 edit_label(EditCommand::Undo),
-                "Ctrl+Z",
+                undo,
                 Some(Icon::Undo),
             ),
             (
                 EditCommand::Cut,
                 edit_label(EditCommand::Cut),
-                "Ctrl+X",
+                cut,
                 Some(Icon::Cut),
             ),
             (
                 EditCommand::Copy,
                 edit_label(EditCommand::Copy),
-                "Ctrl+C",
+                copy,
                 Some(Icon::Copy),
             ),
             (
                 EditCommand::Paste,
                 edit_label(EditCommand::Paste),
-                "Ctrl+V",
+                paste,
                 Some(Icon::Paste),
             ),
             (
@@ -1922,7 +1935,7 @@ impl TextInput {
             (
                 EditCommand::SelectAll,
                 edit_label(EditCommand::SelectAll),
-                "Ctrl+A",
+                select_all,
                 None,
             ),
         ];
@@ -2144,6 +2157,28 @@ mod max_len_tests {
         assert_eq!(fit_utf16("ab😀", 4), "ab😀");
         assert_eq!(fit_utf16("", 0), "");
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[gpui::test]
+fn text_field_accepts_command_editing_shortcuts(cx: &mut gpui::TestAppContext) {
+    cx.update(bind_keys);
+    let (input, cx) = cx.add_window_view(|_, cx| {
+        let mut input = TextInput::new("", cx);
+        input.set_text("fixture", cx);
+        input
+    });
+    cx.update(|window, cx| window.focus(&input.read(cx).focus_handle(cx), cx));
+    cx.simulate_keystrokes("cmd-a cmd-c end cmd-v");
+    assert_eq!(
+        input.read_with(cx, |input, _| input.text().to_owned()),
+        "fixturefixture"
+    );
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(
+        input.read_with(cx, |input, _| input.text().to_owned()),
+        "fixture"
+    );
 }
 
 #[cfg(test)]
