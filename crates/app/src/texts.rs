@@ -86,7 +86,7 @@ mod tests {
 
     use super::*;
 
-    /// Every locale retains its catalog text and substitutions with the fork name.
+    /// Every locale retains its catalog text, including target-specific overrides.
     #[test]
     fn every_text_comes_out_as_written() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/locales");
@@ -96,6 +96,8 @@ mod tests {
         for (locale, texts) in written {
             assert!(texts.len() > 1000, "{locale} has {} texts", texts.len());
             for (key, text) in &texts {
+                #[cfg(target_os = "macos")]
+                let text = texts.get(&format!("macos.{key}")).unwrap_or(text);
                 assert_eq!(
                     Packed.translate(&locale, key).as_deref(),
                     Some(

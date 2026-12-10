@@ -101,6 +101,7 @@ fn pack_interface_texts(manifest: &Path) {
     let dir = manifest.join("locales");
     println!("cargo:rerun-if-changed={}", dir.display());
     let languages = rust_i18n_support::load_locales(&dir.display().to_string(), |_| false);
+    let macos = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos");
     let keys: std::collections::BTreeSet<&str> = languages
         .values()
         .flat_map(|texts| texts.keys().map(String::as_str))
@@ -119,9 +120,16 @@ fn pack_interface_texts(manifest: &Path) {
     let mut code = String::from("&[\n");
     for (language, texts) in &languages {
         let name = format!("{language}.z");
-        let mut texts = keys
-            .iter()
-            .map(|key| texts.get(*key).map_or("\u{1}", String::as_str));
+        let mut texts = keys.iter().map(|key| {
+            let platform_text = if macos {
+                texts.get(&format!("macos.{key}"))
+            } else {
+                None
+            };
+            platform_text
+                .or_else(|| texts.get(*key))
+                .map_or("\u{1}", String::as_str)
+        });
         // Apply fork branding only to catalog values, before interpolation of user paths.
         let catalog = joined(&mut texts);
         let branded = catalog

@@ -1399,7 +1399,17 @@ fn tooltips_clear_the_pointer(cx: &mut TestAppContext) {
 fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
     use crate::explorer::scope::Scope;
     rust_i18n::set_locale("en");
-    let (_ws, view, cx) = open_deep(cx, 1600.);
+    let folder = if cfg!(windows) {
+        DEEP
+    } else {
+        "/fixture/reports"
+    };
+    let fs = FakeFs::new();
+    fs.insert_many(folder, 1);
+    let (ws, cx) = setup_workspace(cx, fs, folder);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(folder));
+    cx.simulate_resize(size(px(1600.), px(650.)));
     // A screen reader names the box by the placeholder it shows.
     let shown = |cx: &mut VisualTestContext| {
         settle(cx);
@@ -1409,7 +1419,12 @@ fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
     view.update(cx, |v, cx| v.set_scope(Scope::Subfolders, cx));
     assert_eq!(shown(cx), "Search subfolders of reports");
     view.update(cx, |v, cx| v.set_scope(Scope::Computer, cx));
-    assert_eq!(shown(cx), "Search this PC");
+    let computer = if cfg!(target_os = "macos") {
+        ["Search this Mac", "搜尋這台 Mac", "搜索这台 Mac"]
+    } else {
+        ["Search this PC", "搜尋整台電腦", "搜索整台电脑"]
+    };
+    assert_eq!(shown(cx), computer[0]);
     view.update(cx, |v, cx| v.set_scope(Scope::Here, cx));
     assert_eq!(shown(cx), "Search reports (Ctrl+F)");
 
@@ -1425,9 +1440,9 @@ fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
         in_zh(cx, Scope::Subfolders, "zh-TW"),
         "搜尋「reports」的子資料夾"
     );
-    assert_eq!(in_zh(cx, Scope::Computer, "zh-TW"), "搜尋整台電腦");
+    assert_eq!(in_zh(cx, Scope::Computer, "zh-TW"), computer[1]);
     assert_eq!(in_zh(cx, Scope::Here, "zh-CN"), "搜索“reports”（Ctrl+F）");
-    assert_eq!(in_zh(cx, Scope::Computer, "zh-CN"), "搜索整台电脑");
+    assert_eq!(in_zh(cx, Scope::Computer, "zh-CN"), computer[2]);
 }
 
 // Dragging the search box moves the window, like the rest of the title bar.
