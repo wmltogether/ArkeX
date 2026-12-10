@@ -47,14 +47,18 @@ fn file(name: &str) -> Entry {
 }
 
 fn sample() -> Index {
+    sample_at(Path::new(r"C:\"))
+}
+
+fn sample_at(root: &Path) -> Index {
     let fs = FakeFs::new();
     fs.insert_dir(
-        r"C:\",
+        root,
         vec![dir("Users"), dir("$Recycle.Bin"), file("pagefile.sys")],
     );
-    fs.insert_dir(r"C:\Users", vec![dir("me")]);
+    fs.insert_dir(root.join("Users"), vec![dir("me")]);
     fs.insert_dir(
-        r"C:\Users\me",
+        root.join("Users").join("me"),
         vec![
             dir("Documents"),
             dir("Pictures"),
@@ -64,16 +68,22 @@ fn sample() -> Index {
         ],
     );
     fs.insert_dir(
-        r"C:\Users\me\Documents",
+        root.join("Users").join("me").join("Documents"),
         vec![file("季報告.pdf"), file("report.docx")],
     );
-    fs.insert_dir(r"C:\Users\me\Pictures", vec![file("report-cover.png")]);
-    fs.insert_dir(r"C:\$Recycle.Bin", vec![file("deleted-report.txt")]);
-    fs.insert_dir(r"C:\Users\me\link", vec![file("inside-link.txt")]);
+    fs.insert_dir(
+        root.join("Users").join("me").join("Pictures"),
+        vec![file("report-cover.png")],
+    );
+    fs.insert_dir(root.join("$Recycle.Bin"), vec![file("deleted-report.txt")]);
+    fs.insert_dir(
+        root.join("Users").join("me").join("link"),
+        vec![file("inside-link.txt")],
+    );
     let progress = BuildProgress::default();
     Index::build(
         fs.as_ref(),
-        &[PathBuf::from(r"C:\")],
+        &[root.to_path_buf()],
         4,
         &AtomicBool::new(false),
         &progress,

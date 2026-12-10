@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use super::storage::{Column, Names, push_name};
 use super::{
     BuildRules, FLAG_CLOUD, FLAG_DIR, FLAG_HIDDEN, FLAG_LINK, FLAG_PRUNED, Index, NAME_MAX,
-    NO_PARENT, Node, Overlay, SKIPPED_WORDS, Seen, is_named_build_dir, is_skipped_dir,
-    rel_components,
+    NO_PARENT, Node, Overlay, SKIPPED_WORDS, Seen, index_name_key, is_named_build_dir,
+    is_skipped_dir, rel_components,
 };
 
 /// Output of [`Index::merged`].
@@ -255,7 +255,7 @@ impl MergeTrie {
             };
             let mut cur = 0;
             for part in rel {
-                let key = part.to_lowercase();
+                let key = index_name_key(&part).into_owned();
                 cur = if let Some(&next) = trie.nodes[cur].children.get(&key) {
                     next
                 } else {
@@ -289,7 +289,7 @@ impl MergeTrie {
         if children.is_empty() {
             return None;
         }
-        children.get(&name.to_lowercase()).copied()
+        children.get(index_name_key(name).as_ref()).copied()
     }
 
     /// Whether a folder above node `c` was removed (and not added back).

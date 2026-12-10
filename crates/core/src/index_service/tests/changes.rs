@@ -3,6 +3,39 @@
 use super::*;
 use crate::fs::WatchEvent;
 
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires delivery from the native macOS event stream"]
+fn macos_index_service_follows_native_renames() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let initial = root.join("original-record.txt");
+    let renamed = root.join("updated-record.txt");
+    std::fs::write(&initial, b"fixture").unwrap();
+    let opts = IndexOptions {
+        roots: vec![root],
+        refresh_after: Duration::from_hours(24),
+        ..opts(None)
+    };
+    let service = IndexService::start(Arc::new(crate::fs::RealFs), opts, || {});
+    wait("native index built", || ready(&service));
+    assert_eq!(
+        found(&service, "original-record"),
+        [initial.to_str().unwrap()]
+    );
+
+    std::fs::rename(&initial, &renamed).unwrap();
+    wait("rename incorporated by the native watcher", || {
+        found(&service, "updated-record") == [renamed.to_str().unwrap()]
+            && found(&service, "original-record").is_empty()
+    });
+
+    std::fs::remove_file(&renamed).unwrap();
+    wait("removal incorporated by the native watcher", || {
+        found(&service, "updated-record").is_empty()
+    });
+}
+
 #[test]
 fn builds_in_background_then_follows_changes() {
     let fs = FakeFs::new();

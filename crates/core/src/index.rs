@@ -31,6 +31,7 @@
 //!
 //! Background threads only.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -793,27 +794,50 @@ pub struct Overlay {
     seq: u64,
 }
 
-/// Letter-case-insensitive name comparison (NTFS names are case-insensitive).
-fn eq_ignore_case(a: &str, b: &str) -> bool {
-    a.eq_ignore_ascii_case(b) || (!a.is_ascii() && a.to_lowercase() == b.to_lowercase())
+fn same_index_name(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b) || (!a.is_ascii() && a.to_lowercase() == b.to_lowercase())
+    } else {
+        a == b
+    }
 }
 
-/// Components of `path` below `base` (any letter case), `None` if it isn't below it.
-fn rel_components(path: &Path, base: &Path) -> Option<Vec<String>> {
-    let mut path = path.components();
-    for part in base.components() {
-        let other = path.next()?;
-        if !eq_ignore_case(
-            &part.as_os_str().to_string_lossy(),
-            &other.as_os_str().to_string_lossy(),
-        ) {
-            return None;
-        }
+pub(crate) fn index_name_key(name: &str) -> Cow<'_, str> {
+    if cfg!(windows) {
+        Cow::Owned(name.to_lowercase())
+    } else {
+        Cow::Borrowed(name)
     }
-    Some(
-        path.map(|c| c.as_os_str().to_string_lossy().into_owned())
-            .collect(),
-    )
+}
+
+/// Components of `path` below `base`, using the index's path identity rules.
+fn rel_components(path: &Path, base: &Path) -> Option<Vec<String>> {
+    #[cfg(not(windows))]
+    {
+        path.strip_prefix(base)
+            .ok()?
+            .components()
+            .map(|c| c.as_os_str().to_str().map(str::to_owned))
+            .collect()
+    }
+
+    #[cfg(windows)]
+    {
+        let mut path = path.components();
+        for part in base.components() {
+            let other = path.next()?;
+            if !same_index_name(
+                &part.as_os_str().to_string_lossy(),
+                &other.as_os_str().to_string_lossy(),
+            ) {
+                return None;
+            }
+        }
+        Some(
+            path.map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect(),
+        )
+    }
 }
 
 /// Roots for log lines (`C:\, D:\`).

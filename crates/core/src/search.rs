@@ -736,12 +736,7 @@ fn gather(
     };
     match from_index(source, spec, cancel, progress, found) {
         FromIndex::Covered(tree) => {
-            let rest: Vec<PathBuf> = tree
-                .unindexed
-                .iter()
-                .map(String::as_str)
-                .map(rel_path)
-                .collect();
+            let rest: Vec<PathBuf> = tree.unindexed.iter().map(PathBuf::from).collect();
             if !rest.is_empty() {
                 walk_items(fs, spec, rest, threads, cancel, progress, found);
             }
@@ -749,11 +744,6 @@ fn gather(
         FromIndex::Stopped => {}
         FromIndex::Uncovered => walk_items(fs, spec, root, threads, cancel, progress, found),
     }
-}
-
-/// An index's relative `a\b` as a path relative to the root.
-fn rel_path(key: &str) -> PathBuf {
-    key.split('\\').filter(|part| !part.is_empty()).collect()
 }
 
 /// What the index made of a search's root.

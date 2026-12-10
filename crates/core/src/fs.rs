@@ -241,10 +241,23 @@ impl Fs for RealFs {
         // On Windows std::fs::read_dir uses FindFirstFileExW and DirEntry::metadata() reuses
         // the find data, so there is no extra syscall.
         let rd = std::fs::read_dir(path)?;
-        Ok(Box::new(rd.filter_map(|item| match item {
-            Ok(de) => Entry::from_dir_entry(&de).map(Ok),
-            Err(err) => Some(Err(err)),
-        })))
+        #[cfg(target_os = "macos")]
+        {
+            Ok(Box::new(rd.map(|item| {
+                let entry = item?;
+                let name = entry.file_name();
+                let name = name.to_str().ok_or(io::ErrorKind::InvalidData)?;
+                Ok(Entry::from_metadata(name, &entry.metadata()?))
+            })))
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            Ok(Box::new(rd.filter_map(|item| match item {
+                Ok(de) => Entry::from_dir_entry(&de).map(Ok),
+                Err(err) => Some(Err(err)),
+            })))
+        }
     }
 
     fn read_link(&self, path: &Path) -> io::Result<PathBuf> {

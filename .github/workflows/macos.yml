@@ -43,3 +43,7 @@ jobs:
           done
       - name: Check macOS paths, browsing, settings and appearance
         run: cargo test --locked -p arke-core -p arke-platform -p arke-app -p arke-ui --lib macos_
+      - name: Check matching and ranking on native paths
+        run: cargo test --locked -p arke-core --lib index::tests::search
+      - name: Check native filesystem events
+        run: cargo test --locked -p arke-core --lib macos_index_service_follows_native_renames -- --ignored

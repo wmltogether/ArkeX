@@ -13,7 +13,7 @@ use super::{
     RELIST_WAIT_MAX, RESCAN_MIN_GAP, Rebuild, SETTLE, Shared, spawn,
 };
 use crate::fs::WatchEvent;
-use crate::index::{Seen, descends_into, is_indexable};
+use crate::index::{Seen, descends_into, index_name_key, is_indexable};
 
 impl Shared {
     /// Watches the roots that don't use the journal.
@@ -212,7 +212,7 @@ impl Shared {
             // For the index status: changes per folder, once per batch under one lock. Only
             // what got here counts, so folders the index skips (exclusions) never do.
             self.count_changes(&paths);
-            // What the folders walked just now hold (lowercase names), so they aren't listed again.
+            // Names in folders already walked in this batch.
             let mut listed: HashMap<PathBuf, HashSet<String>> = HashMap::new();
             for (path, moved_in) in paths {
                 if self.stopped.load(Ordering::Relaxed) {
@@ -299,7 +299,10 @@ impl Shared {
             .map(|(dir, names)| {
                 (
                     dir,
-                    names.into_iter().map(|(n, _)| n.to_lowercase()).collect(),
+                    names
+                        .into_iter()
+                        .map(|(n, _)| index_name_key(&n).into_owned())
+                        .collect(),
                 )
             })
             .collect();
@@ -312,9 +315,9 @@ impl Shared {
                 let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
                     return false;
                 };
-                !indexed
-                    .get(dir)
-                    .is_some_and(|names| names.contains(&name.to_string_lossy().to_lowercase()))
+                !indexed.get(dir).is_some_and(|names| {
+                    names.contains(index_name_key(&name.to_string_lossy()).as_ref())
+                })
             })
             .collect();
         let mut overlay = self.overlay.lock();
@@ -343,7 +346,7 @@ impl Shared {
             };
             let names = listed.entry(dir.clone()).or_default();
             for entry in iter.filter_map(Result::ok) {
-                names.insert(entry.name.to_lowercase());
+                names.insert(index_name_key(&entry.name).into_owned());
                 if self.stopped.load(Ordering::Relaxed) {
                     return true;
                 }
@@ -488,7 +491,7 @@ impl Shared {
                 };
                 let here = iter
                     .filter_map(Result::ok)
-                    .map(|e| e.name.to_lowercase())
+                    .map(|e| index_name_key(&e.name).into_owned())
                     .collect();
                 let wait = start.elapsed().saturating_mul(RELIST_COST_FACTOR);
                 let now = Instant::now();
@@ -502,7 +505,7 @@ impl Shared {
             };
             let mut overlay = self.overlay.lock();
             for name in names {
-                if !here.contains(&name.to_lowercase()) {
+                if !here.contains(index_name_key(&name).as_ref()) {
                     overlay.record(dir.join(name), None);
                 }
             }

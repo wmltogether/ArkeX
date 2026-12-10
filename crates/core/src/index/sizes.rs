@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{
     FLAG_DIR, FLAG_LINK, FLAG_PRUNED, Index, NO_PARENT, Overlay, SKIPPED_UNKNOWN, SKIPPED_WORDS,
-    eq_ignore_case, is_cloud_file, rel_components,
+    index_name_key, is_cloud_file, rel_components, same_index_name,
 };
 
 /// One subfolder's size from [`Index::child_dir_sizes`].
@@ -213,16 +213,16 @@ impl Overlay {
                 }
                 continue;
             }
-            let slot = if let Some(slot) = out.iter().position(|c| eq_ignore_case(&c.name, &rel[0]))
-            {
-                slot
-            } else {
-                out.push(IndexedDirSize {
-                    name: rel[0].clone(),
-                    ..IndexedDirSize::default()
-                });
-                out.len() - 1
-            };
+            let slot =
+                if let Some(slot) = out.iter().position(|c| same_index_name(&c.name, &rel[0])) {
+                    slot
+                } else {
+                    out.push(IndexedDirSize {
+                        name: rel[0].clone(),
+                        ..IndexedDirSize::default()
+                    });
+                    out.len() - 1
+                };
             let child = &mut out[slot];
             if child.unindexed.iter().any(|u| path.starts_with(u))
                 || child.skipped.iter().any(|(u, _)| path.starts_with(u))
@@ -260,7 +260,7 @@ fn count_indexed(
     usage.categories[crate::dirsize::Category::of_extension(ext).index()] += size;
 }
 
-/// Overlay paths below one folder as a tree of lowercase names, to match index nodes while
+/// Overlay paths below one folder as a tree of index name keys, to match index nodes while
 /// walking the node list.
 struct OverlayTrie {
     nodes: Vec<TrieNode>,
@@ -288,7 +288,7 @@ impl OverlayTrie {
             };
             let mut cur = 0;
             for part in rel {
-                let key = part.to_lowercase();
+                let key = index_name_key(&part).into_owned();
                 cur = if let Some(&next) = trie.nodes[cur].children.get(&key) {
                     next
                 } else {
@@ -313,6 +313,6 @@ impl OverlayTrie {
         if children.is_empty() {
             return None;
         }
-        children.get(&name.to_lowercase()).copied()
+        children.get(index_name_key(name).as_ref()).copied()
     }
 }

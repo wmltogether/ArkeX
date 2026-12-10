@@ -399,6 +399,14 @@ impl Index {
                 pending -= 1;
                 let entries = match listed {
                     Listing::Complete(entries) => entries,
+                    Listing::Incomplete(_) | Listing::Failed if cfg!(target_os = "macos") => {
+                        let node = &mut index.nodes.owned()[parent as usize];
+                        if node.parent() == NO_PARENT {
+                            progress.failed_roots.fetch_add(1, Ordering::Relaxed);
+                        }
+                        node.add_flags(FLAG_PRUNED);
+                        continue;
+                    }
                     Listing::Incomplete(entries) => {
                         // Not all of it: never trust this folder's time to skip it next time.
                         index.mtimes.owned()[parent as usize] = 0;

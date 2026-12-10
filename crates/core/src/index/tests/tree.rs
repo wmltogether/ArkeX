@@ -5,6 +5,118 @@ use std::sync::atomic::Ordering;
 use super::*;
 use crate::fake::FakeFs;
 
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_index_matches_native_traversal() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let folder = root.join("資料");
+    std::fs::create_dir(&folder).unwrap();
+    let file = folder.join(r"café\notes.txt");
+    std::fs::write(&file, b"metadata fixture").unwrap();
+    std::fs::hard_link(&file, root.join("hard-link.txt")).unwrap();
+    std::os::unix::fs::symlink(&folder, root.join("directory-link")).unwrap();
+
+    let mut pending = vec![root.to_path_buf()];
+    let mut expected = Vec::new();
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let entry = entry.unwrap();
+            let meta = entry.metadata().unwrap();
+            let path = entry.path();
+            let rel = path.strip_prefix(root).unwrap().to_str().unwrap();
+            expected.push((rel.to_owned(), meta.is_file().then_some(meta.len())));
+            if meta.is_dir() {
+                pending.push(path);
+            }
+        }
+    }
+    expected.sort_unstable();
+    let cancel = AtomicBool::new(false);
+    let mut index = Index::build(
+        &crate::fs::RealFs,
+        &[root.to_path_buf()],
+        2,
+        &cancel,
+        &BuildProgress::default(),
+        &|| {},
+        false,
+    );
+    index.index_children();
+    let (items, uncovered) =
+        collect_under(&index, root, &Overlay::default(), true, &cancel).unwrap();
+    let mut actual: Vec<_> = items
+        .into_iter()
+        .map(|(rel, entry)| (rel, (entry.kind == EntryKind::File).then_some(entry.size)))
+        .collect();
+    actual.sort_unstable();
+    assert_eq!(actual, expected);
+    assert!(uncovered.is_empty());
+    assert_eq!(find(&index, "notes", 10, false)[0].path, file);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_index_preserves_case_and_reports_unlisted_folders() {
+    let fs = FakeFs::new();
+    let root = Path::new("/fixture");
+    fs.insert_dir(root, vec![dir("unlisted")]);
+    fs.insert_dir(
+        root.join("Docs"),
+        vec![file("Report.txt"), file("report.txt")],
+    );
+    fs.insert_dir(root.join("docs"), vec![file("other.txt")]);
+    let cancel = AtomicBool::new(false);
+    let mut index = Index::build(
+        fs.as_ref(),
+        &[root.to_path_buf()],
+        2,
+        &cancel,
+        &BuildProgress::default(),
+        &|| {},
+        false,
+    );
+    index.index_children();
+    let mut overlay = Overlay::default();
+    overlay.record(root.join("Docs/Report.txt"), None);
+    overlay.record(
+        root.join("docs/report.txt"),
+        Some(Seen::of(&Entry::new(
+            "report.txt",
+            EntryKind::File,
+            2,
+            None,
+            0,
+        ))),
+    );
+    let collect = |index: &Index, overlay: &Overlay| {
+        let (items, uncovered) = collect_under(index, root, overlay, false, &cancel).unwrap();
+        assert_eq!(uncovered, ["unlisted"]);
+        let mut files: Vec<_> = items
+            .into_iter()
+            .filter(|(_, entry)| entry.kind == EntryKind::File)
+            .map(|(rel, entry)| (rel, entry.size))
+            .collect();
+        files.sort_unstable();
+        files
+    };
+    let live = collect(&index, &overlay);
+    assert_eq!(
+        live,
+        [
+            ("Docs/report.txt".into(), 1),
+            ("docs/other.txt".into(), 1),
+            ("docs/report.txt".into(), 2)
+        ]
+    );
+    let merged = index
+        .merged(&overlay, &BuildRules::default(), &cancel)
+        .unwrap();
+    assert_eq!(collect(&merged.index, &Overlay::default()), live);
+    assert!(collect_under(&index, &root.join("DOCS"), &overlay, false, &cancel).is_none());
+    assert!(collect_under(&index, &root.join("unlisted"), &overlay, false, &cancel).is_none());
+}
+
 /// The items below a folder come with the changes seen since the build, and without hidden
 /// ones (or what's inside hidden folders) unless asked for.
 #[test]

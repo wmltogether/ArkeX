@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::{
     ATTR_HIDDEN, ATTR_RECALL_ON_DATA_ACCESS, FLAG_DIR, FLAG_HIDDEN, FLAG_LINK, FLAG_PRUNED, Index,
-    IndexedTree, ItemSink, NO_PARENT, Node, Overlay, Seen, attrs_of, eq_ignore_case, is_cloud_file,
-    is_skipped_dir, rel_components, to_system_time,
+    IndexedTree, ItemSink, NO_PARENT, Node, Overlay, Seen, attrs_of, index_name_key, is_cloud_file,
+    is_skipped_dir, rel_components, same_index_name, to_system_time,
 };
 use crate::entry::{Entry, EntryKind};
 
@@ -148,13 +148,14 @@ impl Below {
         let mut removed: HashSet<String> = HashSet::new();
         for (path, (seen, _)) in &overlay.added {
             if let Some(rel) = rel_components(path, dir).filter(|r| !r.is_empty()) {
-                let rel = rel.join("\\");
-                added.insert(rel.to_lowercase(), (rel, *seen));
+                let rel = rel.join(std::path::MAIN_SEPARATOR_STR);
+                added.insert(index_name_key(&rel).into_owned(), (rel, *seen));
             }
         }
         for path in overlay.removed.keys() {
             if let Some(rel) = rel_components(path, dir) {
-                removed.insert(rel.join("\\").to_lowercase());
+                let rel = rel.join(std::path::MAIN_SEPARATOR_STR);
+                removed.insert(index_name_key(&rel).into_owned());
             }
         }
         let track_hidden = !show_hidden && !added.is_empty();
@@ -184,16 +185,16 @@ impl Below {
         rel.clear();
         if !parent_rel.is_empty() {
             rel.push_str(parent_rel);
-            rel.push('\\');
+            rel.push(std::path::MAIN_SEPARATOR);
         }
         rel.push_str(name);
-        // Lowercase only when there are changes to look up (a path per item otherwise).
-        let lower = if self.added.is_empty() && self.removed.is_empty() {
-            String::new()
+        // Avoid allocating Windows lookup keys when there are no changes to apply.
+        let key = if self.added.is_empty() && self.removed.is_empty() {
+            std::borrow::Cow::Borrowed("")
         } else {
-            rel.to_lowercase()
+            index_name_key(rel)
         };
-        if self.removed.contains(&lower) {
+        if self.removed.contains(key.as_ref()) {
             return Visited::Item;
         }
         let indexed_dir = node.flags() & FLAG_DIR != 0;
@@ -209,7 +210,7 @@ impl Below {
         let changed = if self.added.is_empty() {
             None
         } else {
-            self.added.remove(&lower)
+            self.added.remove(key.as_ref())
         };
         let (size, mtime, hidden, cloud, attrs) = match changed {
             Some((_, seen)) => {
@@ -239,7 +240,7 @@ impl Below {
         };
         if hidden && !self.show_hidden {
             if self.track_hidden && kind != EntryKind::File {
-                self.hidden_folders.insert(rel.to_lowercase());
+                self.hidden_folders.insert(index_name_key(rel).into_owned());
             }
             return Visited::Item;
         }
@@ -266,7 +267,6 @@ impl Below {
     /// Hands over what was recorded since the build and isn't in the index (new items), and
     /// returns the folders the index doesn't enter.
     fn fresh(mut self, cancel: &AtomicBool, found: &mut ItemSink<'_>) -> Option<IndexedTree> {
-        let key = |rel: &str| rel.to_lowercase();
         let mut fresh: Vec<(String, Seen)> =
             std::mem::take(&mut self.added).into_values().collect();
         fresh.sort_by(|a, b| a.0.cmp(&b.0));
@@ -275,12 +275,14 @@ impl Below {
                 return None;
             }
             let gone_or_hidden = Path::new(&rel).ancestors().skip(1).any(|a| {
-                let a = key(&a.to_string_lossy());
-                self.removed.contains(&a) || self.hidden_folders.contains(&a)
+                let path = a.to_string_lossy();
+                let key = index_name_key(&path);
+                self.removed.contains(key.as_ref()) || self.hidden_folders.contains(key.as_ref())
             });
             if (seen.hidden && !self.show_hidden) || gone_or_hidden {
                 if seen.is_dir && seen.hidden && self.track_hidden {
-                    self.hidden_folders.insert(key(&rel));
+                    self.hidden_folders
+                        .insert(index_name_key(&rel).into_owned());
                 }
                 continue;
             }
@@ -409,7 +411,7 @@ impl Index {
         below.fresh(cancel, found)
     }
 
-    /// Node of `dir` (any letter case), if the index has its contents. With the children table it
+    /// Node of `dir`, if the index has its contents. With the children table it
     /// goes down from the root by name; without, one pass over the nodes up to `dir`'s.
     pub(super) fn resolve(&self, dir: &Path, cancel: &AtomicBool) -> Option<u32> {
         let (root, rel) = self
@@ -429,7 +431,7 @@ impl Index {
                 cur = *children
                     .of_folder(cur)
                     .iter()
-                    .find(|&&id| eq_ignore_case(name_of(id), part))?;
+                    .find(|&&id| same_index_name(name_of(id), part))?;
             }
             return entered(&self.nodes[cur as usize]).then_some(cur);
         }
@@ -444,7 +446,7 @@ impl Index {
             } else {
                 node.parent() == cur
                     && depth < rel.len()
-                    && eq_ignore_case(self.name(node), &rel[depth])
+                    && same_index_name(self.name(node), &rel[depth])
             };
             if hit {
                 if cur != NO_PARENT {
