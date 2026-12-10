@@ -12,21 +12,35 @@ use crate::shell::{
 };
 
 /// The operating system's shell, where Arke has none yet.
+#[cfg(not(target_os = "macos"))]
 #[derive(Default)]
 pub(crate) struct SystemShell;
 
+#[cfg(not(target_os = "macos"))]
+impl SystemShell {
+    fn places() -> Vec<Place> {
+        Vec::new()
+    }
+
+    fn expand_path(input: &str) -> String {
+        input.to_owned()
+    }
+}
+
+#[cfg(target_os = "macos")]
+use crate::platform::macos::MacShell as SystemShell;
+
 impl Shell for SystemShell {
     fn load_places(&self) -> Vec<Place> {
-        Vec::new()
+        Self::places()
     }
 
     fn open(&self, _path: &Path, _sort: Option<arke_core::SortSpec>) -> Result<(), ShellError> {
         Err(ShellError::Unsupported)
     }
 
-    /// Environment variables aren't expanded here: the text stays as written.
     fn expand_env(&self, input: &str) -> String {
-        input.to_owned()
+        Self::expand_path(input)
     }
 
     fn format_time(&self, time: SystemTime) -> String {

@@ -20,7 +20,7 @@
 //! User-Agent, translated labels, settings read on demand, GPUI's drag and drop hooks). The
 //! user-facing text for the crate's errors and failures is in `shell.rs`.
 //!
-//! Only Windows is implemented. Modules that exist only there (the uninstaller, the legacy tools)
+//! Windows provides the full shell. macOS currently provides browsing. Modules that exist only there (the uninstaller, the legacy tools)
 //! are declared on Windows alone and call `crate::platform::windows` directly. On other systems
 //! the facades take stand-ins by the same names from `unported.rs`, which find nothing, do
 //! nothing or fail as unsupported, so the app builds there.
@@ -35,14 +35,18 @@ pub(crate) mod takeover;
 pub(crate) mod tray;
 // The neutral parts, from the arke-platform crate.
 pub(crate) use arke_platform::{disc, error, menu_handler, paths, shell_new, types};
+#[cfg(target_os = "macos")]
+mod macos;
 #[cfg(not(windows))]
 mod unported;
 #[cfg(windows)]
 pub(crate) mod windows;
 
 /// The operating system's [`crate::shell::Shell`].
-#[cfg(not(windows))]
-pub(crate) use unported::SystemShell;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::MacShell as SystemShell;
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(crate) use unported::shell::SystemShell;
 #[cfg(windows)]
 pub(crate) use windows::WinShell as SystemShell;
 

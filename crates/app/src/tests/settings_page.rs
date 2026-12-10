@@ -388,6 +388,7 @@ fn a_folder_to_exclude_is_found_by_name(cx: &mut TestAppContext) {
 /// administrator still open File Explorer, the setting's row says so with "Fix", which asks for
 /// approval again (#451, #629). Not while the setting is off, not once they reach Arke, and "Fix"
 /// can't be pressed while a prompt is up.
+#[cfg(windows)]
 #[gpui::test]
 fn admin_programs_line_offers_a_fix_while_the_setting_is_on(cx: &mut TestAppContext) {
     use crate::platform::takeover::{

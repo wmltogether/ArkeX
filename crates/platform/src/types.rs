@@ -948,12 +948,13 @@ mod tests {
     /// duplicate, and a move into its own folder has nothing to do.
     #[test]
     fn an_unchecked_operation_lands_every_item_under_its_own_name() {
-        let op = copy(&["C:/s/a.txt", "C:/pf/b.txt"], "C:/PF");
+        let dest = if cfg!(windows) { "C:/PF" } else { "C:/pf" };
+        let op = copy(&["C:/s/a.txt", "C:/pf/b.txt"], dest);
         assert_eq!(
             SettledOp::unchecked(op).items,
             [
-                placed("C:/s/a.txt", "C:/PF", Landing::Free),
-                placed("C:/pf/b.txt", "C:/PF", Landing::Duplicate),
+                placed("C:/s/a.txt", dest, Landing::Free),
+                placed("C:/pf/b.txt", dest, Landing::Duplicate),
             ]
         );
         let moved = FileOp::Move {
@@ -998,7 +999,7 @@ mod tests {
         assert!(SettledOp::may_write(&replaced, Some(source), target, None));
         assert!(
             !SettledOp::may_write(&replaced, Some(source), target, Some(&file(10, then))),
-            "taken after Arke looked"
+            "taken after ArkeX looked"
         );
         assert!(!SettledOp::may_write(
             &[],
@@ -1006,7 +1007,11 @@ mod tests {
             target,
             Some(&Found::UNKNOWN)
         ));
-        let chosen = Path::new("C:/PF/Data/A.txt");
+        let chosen = Path::new(if cfg!(windows) {
+            "C:/PF/Data/A.txt"
+        } else {
+            "C:/pf/data/a.txt"
+        });
         assert!(
             SettledOp::may_write(&replaced, None, chosen, Some(&file(10, then))),
             "the file the user chose to replace"
@@ -1050,13 +1055,14 @@ mod tests {
             ),
             "only that file, nothing inside a folder of that name"
         );
-        assert!(
+        assert_eq!(
             SettledOp::may_write(
                 &[],
                 Some(Path::new("C:/pf/a.txt")),
                 Path::new("C:/pf/A.txt"),
                 Some(&file(1, then))
             ),
+            cfg!(windows),
             "a rename that only changes case"
         );
     }

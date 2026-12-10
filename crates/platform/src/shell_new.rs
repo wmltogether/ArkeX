@@ -534,7 +534,9 @@ mod tests {
                 (
                     ".docx",
                     "Microsoft Word Document",
-                    &NewFill::Template(PathBuf::from(r"C:\Windows\ShellNew\winword12.docx"))
+                    &NewFill::Template(
+                        PathBuf::from(r"C:\Windows\ShellNew").join("winword12.docx")
+                    )
                 ),
                 (
                     ".rtf",

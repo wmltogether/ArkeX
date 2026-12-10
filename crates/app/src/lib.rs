@@ -165,7 +165,9 @@ use crate::follow_settings::{
     follow_pin_identity, follow_start_menu_setting, follow_takeover_setting, follow_update_route,
     follow_win_e_hook, start_type_names,
 };
-use crate::instance::{OpenRequest, Page, Request};
+#[cfg(windows)]
+use crate::instance::Page;
+use crate::instance::{OpenRequest, Request};
 use crate::open_request::{
     bring_forward_to_search, open_target, search_computer, shell_window, unix_ms_now,
 };
@@ -173,14 +175,15 @@ use crate::platform::SystemShell;
 use crate::resident_service::{HandOff, hand_off, quit_with_last_window, start_resident_service};
 use crate::tray::install_tray;
 use crate::window_place::use_mica;
+#[cfg(windows)]
 use arke_core::takeover::Target;
 
-/// Single binary: `arke.exe --indexd <command>` is the background service (arke-indexd) and opens
+/// Single binary: `arkex.exe --indexd <command>` is the background service (arke-indexd) and opens
 /// no window.
 #[cfg(windows)]
 const INDEXD_ARG: &str = "--indexd";
 
-/// Runs Arke with this process's command line: what `arke.exe` does (its `main` only calls
+/// Runs Arke with this process's command line: what `arkex.exe` does (its `main` only calls
 /// this). Returns the process's exit code.
 pub fn run() -> std::process::ExitCode {
     text_input::set_edit_labels(edit_label);
@@ -219,9 +222,12 @@ pub fn run() -> std::process::ExitCode {
     if let Some(code) = platform::sys::run_helper(&args) {
         return code;
     }
-    let mut args = parse_args();
+    let args = parse_args();
+    #[cfg(windows)]
+    let mut args = args;
     // As the folder handler the shell hands over every folder, virtual ones included: what Arke
     // can't show goes to Explorer right away, before anything is initialized.
+    #[cfg(windows)]
     if let Some(target) = args.path.as_deref().and_then(Path::to_str) {
         match arke_core::takeover::route_argument(target) {
             arke_core::takeover::Route::Explorer(target) => {
@@ -266,9 +272,10 @@ pub fn run() -> std::process::ExitCode {
     std::process::ExitCode::SUCCESS
 }
 
-/// The folder handler's `arke.exe` hands what Arke doesn't show to File Explorer, unless it keeps
+/// The folder handler's `arkex.exe` hands what Arke doesn't show to File Explorer, unless it keeps
 /// coming back ([`open_request::hand_back`], #913): then nothing more is started, and that is
 /// logged once.
+#[cfg(windows)]
 fn hand_to_explorer(target: &str) {
     match open_request::hand_back(target) {
         arke_core::takeover::Repeat::Go => {

@@ -1,6 +1,6 @@
 //! User settings: pins, favorite tiles, recent folders, tab layout, density, and the Settings page toggles.
 //!
-//! Stored in `%APPDATA%\Arke\settings.json`, never the registry. Reads and writes happen on background
+//! Stored in the per-user settings file selected by `arke_platform::paths`. Reads and writes happen on background
 //! threads. Startup renders with defaults and updates once the file is read. Writes are debounced to
 //! coalesce bursts, and go to a temp file that is then renamed so a crash cannot leave a broken file.
 //!
@@ -2348,6 +2348,20 @@ mod tests {
         );
         s.search_network_auto = false;
         assert_eq!(s.searched_network(&[p(r"X:\")]), [p(r"\\nas\manual")]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_reopens_saved_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("Application Support/ArkeX/settings.json");
+        let (mut settings, first_run) = read_at_start(&path);
+        assert!(first_run);
+        settings.show_hidden = true;
+        save(&path, &settings).unwrap();
+        let (saved, first_run) = read_at_start(&path);
+        assert!(!first_run);
+        assert!(saved.show_hidden);
     }
 
     /// A UTF-8 BOM from Notepad or PowerShell still loads instead of falling back to defaults,

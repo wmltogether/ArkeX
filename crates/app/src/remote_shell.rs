@@ -2096,12 +2096,14 @@ pub(crate) mod tests {
     }
 
     /// Sets all of a file's times to `when`.
+    #[cfg(windows)]
     fn age(path: &Path, when: SystemTime) {
         crate::platform::sys::set_file_times(path, when).unwrap();
     }
 
     /// At start, old staging folders and old downloads go; recent ones, a download open in a
     /// program and folders Arke doesn't make stay (#529).
+    #[cfg(windows)]
     #[test]
     fn old_copies_are_pruned_and_recent_or_open_ones_kept() {
         let dir = tempfile::Builder::new()

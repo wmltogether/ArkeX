@@ -401,3 +401,37 @@ fn ctrl_double_click_opens_a_folder_in_a_new_tab(cx: &mut TestAppContext) {
         );
     });
 }
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_browses_native_paths_and_switches_tabs(cx: &mut TestAppContext) {
+    let root = "/fixture";
+    let child = "/fixture/資料";
+    let fs = FakeFs::new();
+    fs.insert_dir(root, vec![dir("資料")]);
+    fs.insert_many(child, 2);
+    let (ws, cx) = setup_workspace(cx, fs, root);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "initial directory", loaded(root));
+    cx.dispatch_action(FocusPathBar);
+    cx.simulate_input(child);
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "typed native path", loaded(child));
+    cx.dispatch_action(FocusPathBar);
+    cx.simulate_input("..");
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "parent directory", loaded(root));
+    view.update(cx, |_, cx| {
+        cx.emit(ExplorerEvent::OpenInNewTab {
+            path: child.into(),
+            activate: true,
+        });
+    });
+    cx.run_until_parked();
+    ws.update(cx, |ws, cx| {
+        assert_eq!(ws.active, 1);
+        assert_eq!(tab_paths(ws, cx), [Some(root.into()), Some(child.into())]);
+    });
+    cx.simulate_keystrokes("ctrl-1");
+    assert_eq!(ws.update(cx, |ws, _| ws.active), 0);
+}

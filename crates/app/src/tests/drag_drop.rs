@@ -1156,6 +1156,7 @@ fn a_drop_into_a_folder_a_tab_shows_takes_the_dragged_file(cx: &mut TestAppConte
 /// Drops `paths` from another program on the list's blank area with `modifiers` held, as
 /// Windows hands them over: the drag's keys first, then the drag. Returns what the cursor showed
 /// over the list.
+#[cfg(windows)]
 #[expect(
     clippy::option_option,
     reason = "not told yet, or told that a drop does nothing"
@@ -1188,6 +1189,7 @@ fn drop_from_another_program(
 /// as in File Explorer (#609): Shift moves them from another drive, Ctrl copies them on the same
 /// drive, Ctrl+Shift makes shortcuts; with no key, the same drive moves and another copies. The
 /// cursor shows the same.
+#[cfg(windows)]
 #[gpui::test]
 fn keys_held_while_dragging_from_another_program_decide_the_drop(cx: &mut TestAppContext) {
     use crate::platform::DropEffect;
@@ -1249,6 +1251,7 @@ fn keys_held_while_dragging_from_another_program_decide_the_drop(cx: &mut TestAp
 /// keyboard while it drags. The drop follows the keys Windows reports with the drag, so with no
 /// Alt there it moves or copies at once and the copy/move menu doesn't open; a drag that does
 /// have Alt held still asks.
+#[cfg(windows)]
 #[gpui::test]
 fn a_stale_alt_does_not_open_the_menu_for_a_drop_from_another_program(cx: &mut TestAppContext) {
     use crate::platform::DropEffect;
@@ -1299,6 +1302,7 @@ fn a_stale_alt_does_not_open_the_menu_for_a_drop_from_another_program(cx: &mut T
 /// A right-button drag from File Explorer or another program asks on the drop what to do, as an
 /// internal right drag does and as File Explorer does (#667); Windows reports the button with the
 /// drag. Without the right button the same drop moves at once.
+#[cfg(windows)]
 #[gpui::test]
 fn a_right_button_drag_from_another_program_asks_what_to_do(cx: &mut TestAppContext) {
     use crate::platform::DropEffect;
@@ -1328,6 +1332,7 @@ fn a_right_button_drag_from_another_program_asks_what_to_do(cx: &mut TestAppCont
 
 /// With "always copy" as the drag default (the Total / Double Commander preset), a plain drag on
 /// one drive copies, and the cursor says so; Shift still moves.
+#[cfg(windows)]
 #[gpui::test]
 fn the_copy_drag_default_copies_on_the_same_drive(cx: &mut TestAppContext) {
     use crate::explorer::drop_policy::DragDefault;

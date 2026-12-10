@@ -18,6 +18,16 @@ pub fn resolve_input(current: &Path, input: &str) -> Option<PathBuf> {
     if let Some(here) = crate::remote::RemoteUrl::from_path(current) {
         return Some(here.join(trimmed).to_path());
     }
+    Some(resolve_local(current, trimmed))
+}
+
+#[cfg(target_os = "macos")]
+fn resolve_local(current: &Path, trimmed: &str) -> PathBuf {
+    normalize(&current.join(trimmed))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn resolve_local(current: &Path, trimmed: &str) -> PathBuf {
     let mut s = trimmed.replace('/', "\\");
     // "C:" -> "C:\"; bare "C:" means the drive's current directory, which is surprising.
     if s.len() == 2 && s.ends_with(':') {
@@ -29,7 +39,7 @@ pub fn resolve_input(current: &Path, input: &str) -> Option<PathBuf> {
     } else {
         current.join(p)
     };
-    Some(normalize(&joined))
+    normalize(&joined)
 }
 
 /// Removes `.` and resolves `..` without following symlinks.
@@ -146,11 +156,11 @@ pub fn breadcrumbs(path: &Path) -> Vec<(String, PathBuf)> {
                 out.push((label, acc.clone()));
             }
             Component::RootDir => {
-                acc.push("\\");
+                acc.push(comp.as_os_str());
                 if let Some(last) = out.last_mut() {
                     last.1.clone_from(&acc);
                 } else {
-                    out.push(("\\".into(), acc.clone()));
+                    out.push((comp.as_os_str().to_string_lossy().into_owned(), acc.clone()));
                 }
             }
             Component::Normal(name) => {
@@ -963,4 +973,21 @@ mod tests {
             assert!(!shell_unsafe_name(name), "{name}");
         }
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn macos_paths_keep_native_components() {
+    let base = Path::new("/Users/test");
+    let folder = Path::new("/Users/test/資料");
+    assert_eq!(resolve_input(base, "資料").as_deref(), Some(folder));
+    assert_eq!(
+        resolve_input(folder, "/tmp").as_deref(),
+        Some(Path::new("/tmp"))
+    );
+    assert_eq!(resolve_input(folder, "..").as_deref(), Some(base));
+    assert_eq!(
+        breadcrumbs(folder).last().map(|(_, p)| p.as_path()),
+        Some(folder)
+    );
 }

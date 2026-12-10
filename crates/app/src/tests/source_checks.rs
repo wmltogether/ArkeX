@@ -241,8 +241,12 @@ fn code_stays_in_its_layer() {
             if shared_app && names_windows_crate(code) {
                 problem("the windows crate outside platform/: call arke-platform");
             }
-            if shared_app && code.contains("platform::windows::") {
-                problem("platform::windows outside platform/: add a neutral facade");
+            if shared_app
+                && ["platform::windows::", "platform::macos::"]
+                    .iter()
+                    .any(|path| code.contains(path))
+            {
+                problem("native platform module outside platform/: add a neutral facade");
             }
             if code.trim_start().starts_with("#[path") {
                 problem("#[path]: name the file after its module");

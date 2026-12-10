@@ -45,8 +45,10 @@ thiserror.workspace = true
 flate2.workspace = true
 foldhash = "0.2"
 
-# Arke is Windows-only for now; on other targets build.rs stops with a clear message instead of
-# these failing to build (#57).
+# Compile Metal shaders through GPUI at runtime on macOS.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { workspace = true, features = ["runtime_shaders"] }
+
 [target.'cfg(windows)'.dependencies]
 arke-indexd.workspace = true
 gpui_windows.workspace = true
