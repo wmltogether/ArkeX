@@ -910,22 +910,101 @@ fn the_recycle_bin_selects_with_a_marquee(cx: &mut TestAppContext) {
     // A press on empty space clears the selection.
     cx.simulate_click(start, none);
     assert!(bin_selected(cx).is_empty());
-    // With Ctrl the selection stays and the rectangle adds to it.
+    // With the secondary modifier (Cmd on macOS, Ctrl elsewhere) the selection stays and the
+    // rectangle adds to it.
     let lower = point(x, top + row * 3.5);
     cx.simulate_mouse_down(start, MouseButton::Left, none);
     cx.simulate_mouse_move(lower, Some(MouseButton::Left), none);
     cx.simulate_mouse_up(lower, MouseButton::Left, none);
     assert_eq!(bin_selected(cx), ["f2.txt", "f1.txt"]);
-    let ctrl = Modifiers::control();
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
     let to = point(x, top + row * 2.5);
-    cx.simulate_mouse_down(start, MouseButton::Left, ctrl);
-    assert_eq!(bin_selected(cx).len(), 2, "Ctrl keeps the selection");
-    cx.simulate_mouse_move(to, Some(MouseButton::Left), ctrl);
-    cx.simulate_mouse_up(to, MouseButton::Left, ctrl);
+    cx.simulate_mouse_down(start, MouseButton::Left, secondary);
+    assert_eq!(
+        bin_selected(cx).len(),
+        2,
+        "secondary modifier keeps the selection"
+    );
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), secondary);
+    cx.simulate_mouse_up(to, MouseButton::Left, secondary);
     assert_eq!(bin_selected(cx).len(), 3, "row 3 added");
     // A press on a row is a click, not a rectangle.
     cx.simulate_click(point(x, top + row * 0.5), none);
     assert_eq!(bin_selected(cx), ["f5.txt"]);
+}
+
+/// Modifier clicks in the Recycle Bin / Trash follow the platform secondary modifier (Cmd on macOS,
+/// Ctrl elsewhere): toggle unselected/selected rows, anchored Shift range, additive
+/// secondary+Shift ranges, and empty-space clear.
+#[gpui::test]
+fn recycle_bin_modifier_clicks_follow_platform_secondary(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, point};
+    let shell = Arc::new(FakeShell::default());
+    *shell.recycled.lock() = (1..=5u64)
+        .map(|n| crate::shell::RecycledItem {
+            now: format!(r"C:\$Recycle.Bin\S-1\$R{n}"),
+            name: format!("f{n}.txt"),
+            from: PathBuf::from(r"C:\o"),
+            deleted: Some(std::time::UNIX_EPOCH + Duration::from_secs(n)),
+            size: n,
+            is_dir: false,
+        })
+        .collect();
+    let (_page, cx) = open_bin_page(cx, &shell);
+    let want = ["f5.txt", "f4.txt", "f3.txt", "f2.txt", "f1.txt"];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while bin_rows(cx) != want {
+        cx.run_until_parked();
+        assert!(Instant::now() < deadline, "{:?}", bin_rows(cx));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let list = cx.debug_bounds("recycle-list").expect("the list is drawn");
+    let row = crate::theme::h_row();
+    let top = list.top() + crate::theme::s_4();
+    let x = list.center().x;
+    let at = |ix: f32| point(x, top + row * (ix + 0.5));
+    let empty = point(x, top + row * 7.5);
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    let secondary_shift = Modifiers {
+        shift: true,
+        ..secondary
+    };
+
+    // Anchor with a regular click, then Shift+click extends the range.
+    cx.simulate_click(at(1.), Modifiers::none());
+    assert_eq!(bin_selected(cx), ["f4.txt"]);
+    cx.simulate_click(at(3.), Modifiers::shift());
+    assert_eq!(bin_selected(cx), ["f4.txt", "f3.txt", "f2.txt"]);
+
+    // Secondary+click toggles unselected rows in and selected rows out.
+    cx.simulate_click(at(0.), secondary);
+    assert_eq!(bin_selected(cx), ["f5.txt", "f4.txt", "f3.txt", "f2.txt"]);
+    cx.simulate_click(at(2.), secondary);
+    assert_eq!(bin_selected(cx), ["f5.txt", "f4.txt", "f2.txt"]);
+
+    // Secondary+Shift extends additively from the last toggled anchor (row 2 = f3.txt) to row 4.
+    cx.simulate_click(at(4.), secondary_shift);
+    assert_eq!(
+        bin_selected(cx),
+        ["f5.txt", "f4.txt", "f3.txt", "f2.txt", "f1.txt"]
+    );
+
+    // On macOS, Control does not toggle or keep selection on empty space.
+    #[cfg(target_os = "macos")]
+    {
+        cx.simulate_click(at(0.), Modifiers::control());
+        assert_eq!(bin_selected(cx), ["f5.txt"]);
+        cx.simulate_click(at(2.), Modifiers::control());
+        assert_eq!(bin_selected(cx), ["f3.txt"]);
+        cx.simulate_click(empty, Modifiers::control());
+        assert!(bin_selected(cx).is_empty());
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        cx.simulate_click(empty, Modifiers::none());
+        assert!(bin_selected(cx).is_empty());
+    }
 }
 
 /// #795: Home, End, Page Up and Page Down move the cursor over the bin's items as in the file

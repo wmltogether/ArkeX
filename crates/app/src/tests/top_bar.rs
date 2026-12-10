@@ -1417,9 +1417,9 @@ fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
     };
     let here = if cfg!(target_os = "macos") {
         [
-            "Search reports (Cmd+F)",
-            "搜尋「reports」（Cmd+F）",
-            "搜索“reports”（Cmd+F）",
+            "Search reports (⌘F)",
+            "搜尋「reports」（⌘F）",
+            "搜索“reports”（⌘F）",
         ]
     } else {
         [

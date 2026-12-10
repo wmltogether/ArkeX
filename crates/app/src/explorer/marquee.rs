@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Bounds, Context, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent,
+    AnyElement, App, Bounds, Context, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, UniformListScrollHandle, Window, canvas, div, point, prelude::*,
     px,
 };
@@ -85,7 +85,7 @@ impl Explorer {
         if self.columns_active() && event.position.x < self.marquee_origin().x {
             return;
         }
-        let additive = event.modifiers.control;
+        let additive = event.modifiers.secondary(cx);
         // Click on empty space clears the selection, like Explorer.
         let base = if self.search.mode {
             self.search_marquee_base(additive)
@@ -109,14 +109,16 @@ impl Explorer {
 
     /// A left press on item `ix`'s row (`on_name`: on its name). When it lands on the row's blank
     /// space, returns the selection a marquee drawn from there starts from, as one from empty
-    /// space does: the selection before the press with Ctrl, nothing without. `None`: the press
-    /// is on the item (its icon or a text) or the item was selected already, and may drag it.
+    /// space does: the selection before the press with the secondary modifier (Cmd on macOS, Ctrl
+    /// elsewhere), nothing without. `None`: the press is on the item (its icon or a text) or the
+    /// item was selected already, and may drag it.
     pub(super) fn blank_press_base(
         &self,
         ix: usize,
         on_name: bool,
         event: &MouseDownEvent,
         window: &Window,
+        cx: &App,
     ) -> Option<Vec<Arc<str>>> {
         let selected = self
             .view()
@@ -129,7 +131,7 @@ impl Explorer {
         {
             return None;
         }
-        Some(if event.modifiers.control {
+        Some(if event.modifiers.secondary(cx) {
             self.selection.names().cloned().collect()
         } else {
             Vec::new()

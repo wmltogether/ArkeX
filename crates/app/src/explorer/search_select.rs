@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use arke_core::{Entry, NavKind, SearchHit, SearchResults, Selection};
-use gpui::{Bounds, Context, Modifiers, Pixels, ScrollStrategy};
+use gpui::{App, Bounds, Context, Modifiers, Pixels, ScrollStrategy};
 
 use super::Explorer;
 use super::similar::hit_at_row;
@@ -154,7 +154,7 @@ impl Explorer {
 
     /// Left press on hit `ix`, as in a folder's list (`press_selection` in
     /// `explorer/selection.rs`).
-    pub(super) fn search_press(&mut self, ix: usize, m: Modifiers, click_count: usize) {
+    pub(super) fn search_press(&mut self, ix: usize, m: Modifiers, click_count: usize, cx: &App) {
         self.similar.unfocus();
         self.press.on_release = None;
         let Some(keys) = self.search_keys() else {
@@ -167,6 +167,7 @@ impl Explorer {
             ix,
             m,
             click_count,
+            cx,
         )
         .map(|what| (ix, what));
         self.search.cursor = Some(ix);

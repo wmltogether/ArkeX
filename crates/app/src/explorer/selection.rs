@@ -24,27 +24,31 @@ use crate::theme;
 pub(super) enum OnRelease {
     /// Only the item stays selected (a plain click inside a multi-selection).
     Narrow,
-    /// The item leaves the selection (Ctrl+click).
+    /// The item leaves the selection (Cmd+click on macOS, Ctrl+click elsewhere).
     Unselect,
 }
 
 /// What a left press on item `ix` of `list` does to `selection`, the same in a folder's list
-/// and in search results: Shift selects a range (keeping the rest with Ctrl), Ctrl toggles,
-/// a plain press selects only the item. A press on a selected item keeps the selection, as in
-/// File Explorer, since it may be dragged (copied, with Ctrl): returns what the release does.
+/// and in search results: Shift selects a range (keeping the rest with the secondary modifier),
+/// the secondary modifier (Cmd on macOS, Ctrl elsewhere) toggles, a plain press selects only the
+/// item. A press on a selected item keeps the selection, as in File Explorer and Finder, since it
+/// may be dragged: returns what the release does.
 pub(super) fn press_selection(
     selection: &mut Selection,
     list: &[Entry],
     ix: usize,
     m: gpui::Modifiers,
     click_count: usize,
+    cx: &App,
 ) -> Option<OnRelease> {
     let in_selection = list.get(ix).is_some_and(|e| selection.contains(&e.name));
+    let secondary = m.secondary(cx);
     if m.shift {
-        selection.extend_to(list, ix, m.control);
-    } else if m.control {
-        // Ctrl+double-click opens a folder in a new tab: its second click leaves the item
-        // selected, whether the first one selected it or (already selected) unselected it.
+        selection.extend_to(list, ix, secondary);
+    } else if secondary {
+        // Secondary+double-click (Cmd on macOS, Ctrl elsewhere) opens a folder in a new tab: its
+        // second click leaves the item selected, whether the first one selected it or (already
+        // selected) unselected it.
         if !in_selection {
             selection.toggle(list, ix);
         } else if !is_double_click(click_count) {
@@ -716,8 +720,8 @@ impl Explorer {
         let on_location = self.take_location_press(ix);
         // On the row's blank space, not its icon or a text: dragged, it draws a marquee, as in
         // File Explorer (#917). Decided before this press changes the selection, which a marquee
-        // with Ctrl keeps.
-        let marquee_base = self.blank_press_base(ix, on_name, event, window);
+        // with the secondary modifier keeps.
+        let marquee_base = self.blank_press_base(ix, on_name, event, window, cx);
         self.press.after_marquee = false;
         window.focus(&self.list_focus, cx);
         self.press.row = true;
@@ -745,10 +749,10 @@ impl Explorer {
             self.press.rename = Some(entry.name);
         }
         if self.search.mode {
-            self.search_press(ix, m, event.click_count);
+            self.search_press(ix, m, event.click_count, cx);
         } else if let Some(view) = self.view() {
             self.press.on_release =
-                press_selection(&mut self.selection, &view, ix, m, event.click_count)
+                press_selection(&mut self.selection, &view, ix, m, event.click_count, cx)
                     .map(|what| (ix, what));
             if m.shift {
                 self.drop_hidden_selection();
@@ -756,11 +760,12 @@ impl Explorer {
             self.cursor = Some(ix);
             self.scroll_to_cursor = None;
         }
+        let secondary = m.secondary(cx);
         // Double-click opens. In single-click mode, opening happens on release (`on_row_click`), so
         // don't open again here: the second click would land on whatever is under the cursor in
         // the new folder. Only the even clicks of a quick run are double-clicks.
         if is_double_click(event.click_count)
-            && !m.control
+            && !secondary
             && !m.shift
             && !crate::prefs::single_click()
         {
@@ -777,10 +782,11 @@ impl Explorer {
                 self.open_index(ix, cx);
             }
         }
-        // Ctrl+double-click on a folder: a new tab, in the background; with Shift too, in front, as
-        // Ctrl+click on a link in a browser (#291). Ctrl+click alone selects, as in File Explorer.
+        // Secondary+double-click (Cmd on macOS, Ctrl elsewhere) on a folder: a new tab, in the
+        // background; with Shift too, in front, as Ctrl+click on a link in a browser (#291).
+        // Secondary+click alone selects, as in File Explorer and Finder.
         if is_double_click(event.click_count)
-            && m.control
+            && secondary
             && let Some((path, true)) = self.path_at(ix)
         {
             cx.emit(ExplorerEvent::OpenInNewTab {
@@ -947,10 +953,16 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> bool {
         let m = event.modifiers();
+        // GPUI's ClickEvent::modifiers() reflects mouse-up modifiers; on macOS, also guard against
+        // releasing Command between press and release so a Cmd+click selection does not open.
+        let down_cmd = cx.platform_info().is_mac()
+            && matches!(event, gpui::ClickEvent::Mouse(mouse) if mouse.down.modifiers.platform);
+        let secondary = m.secondary(cx) || down_cmd;
         let previous = self.press.last_open.take();
         if crate::prefs::single_click()
             && m.alt
             && !m.control
+            && !secondary
             && !m.shift
             && self.renaming.is_none()
         {
@@ -964,7 +976,12 @@ impl Explorer {
             }
             return true;
         }
-        if !crate::prefs::single_click() || m.control || m.shift || m.alt || self.renaming.is_some()
+        if !crate::prefs::single_click()
+            || m.control
+            || secondary
+            || m.shift
+            || m.alt
+            || self.renaming.is_some()
         {
             return false;
         }
@@ -1094,5 +1111,150 @@ impl Explorer {
             self.select_index(ix, cx);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use arke_core::EntryKind;
+    use gpui::{Modifiers, OperatingSystem, PlatformInfo, PlatformTarget, TestAppContext};
+
+    use super::*;
+
+    fn entries(names: &[&str]) -> Vec<Entry> {
+        names
+            .iter()
+            .map(|n| Entry::new(*n, EntryKind::File, 0, None, 0))
+            .collect()
+    }
+
+    fn selected<'a>(sel: &Selection, list: &'a [Entry]) -> Vec<&'a str> {
+        list.iter()
+            .filter(|e| sel.contains(&e.name))
+            .map(|e| &*e.name)
+            .collect()
+    }
+
+    fn set_os(cx: &mut TestAppContext, os: OperatingSystem) {
+        cx.set_platform_info(PlatformInfo {
+            os,
+            target: PlatformTarget::Native,
+        });
+    }
+
+    #[gpui::test]
+    fn press_selection_uses_command_on_macos_and_ignores_control(cx: &mut TestAppContext) {
+        set_os(cx, OperatingSystem::Mac);
+        let list = entries(&["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]);
+        let cmd = Modifiers::command();
+        let cmd_shift = Modifiers {
+            platform: true,
+            shift: true,
+            ..Modifiers::none()
+        };
+        let ctrl_shift = Modifiers {
+            control: true,
+            shift: true,
+            ..Modifiers::none()
+        };
+
+        cx.update(|cx| {
+            let mut sel = Selection::default();
+            // Empty start: Shift selects and anchors, next Shift extends.
+            assert_eq!(
+                press_selection(&mut sel, &list, 1, Modifiers::shift(), 1, cx),
+                None
+            );
+            assert_eq!(selected(&sel, &list), ["b.txt"]);
+            assert_eq!(
+                press_selection(&mut sel, &list, 3, Modifiers::shift(), 1, cx),
+                None
+            );
+            assert_eq!(selected(&sel, &list), ["b.txt", "c.txt", "d.txt"]);
+
+            // Command+click toggles unselected items in immediately.
+            assert_eq!(press_selection(&mut sel, &list, 0, cmd, 1, cx), None);
+            assert_eq!(selected(&sel, &list), ["a.txt", "b.txt", "c.txt", "d.txt"]);
+
+            // Command+click on a selected item defers unselect to release, while
+            // Command+double-click keeps it selected for opening a folder in a new tab.
+            assert_eq!(
+                press_selection(&mut sel, &list, 1, cmd, 1, cx),
+                Some(OnRelease::Unselect)
+            );
+            assert_eq!(press_selection(&mut sel, &list, 1, cmd, 2, cx), None);
+            assert_eq!(selected(&sel, &list), ["a.txt", "b.txt", "c.txt", "d.txt"]);
+
+            // Simulate release unselect on index 1, which also moves the anchor to 1.
+            sel.toggle(&list, 1);
+            assert_eq!(selected(&sel, &list), ["a.txt", "c.txt", "d.txt"]);
+
+            // Command+Shift adds the range to the existing selection.
+            assert_eq!(press_selection(&mut sel, &list, 4, cmd_shift, 1, cx), None);
+            assert_eq!(
+                selected(&sel, &list),
+                ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]
+            );
+
+            // Control does not act as the macOS selection toggle or additive range modifier.
+            assert_eq!(
+                press_selection(&mut sel, &list, 2, Modifiers::control(), 1, cx),
+                Some(OnRelease::Narrow)
+            );
+            assert_eq!(press_selection(&mut sel, &list, 3, ctrl_shift, 1, cx), None);
+            assert_eq!(selected(&sel, &list), ["b.txt", "c.txt", "d.txt"]);
+            assert_eq!(
+                press_selection(&mut sel, &list, 0, Modifiers::control(), 1, cx),
+                None
+            );
+            assert_eq!(selected(&sel, &list), ["a.txt"]);
+        });
+    }
+
+    #[gpui::test]
+    fn press_selection_keeps_ctrl_and_double_click_behavior_on_windows(cx: &mut TestAppContext) {
+        set_os(cx, OperatingSystem::Windows);
+        let list = entries(&["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]);
+        let ctrl = Modifiers::control();
+        let ctrl_shift = Modifiers {
+            control: true,
+            shift: true,
+            ..Modifiers::none()
+        };
+        let cmd_shift = Modifiers {
+            platform: true,
+            shift: true,
+            ..Modifiers::none()
+        };
+
+        cx.update(|cx| {
+            let mut sel = Selection::default();
+            assert_eq!(
+                press_selection(&mut sel, &list, 0, Modifiers::none(), 1, cx),
+                None
+            );
+            assert_eq!(press_selection(&mut sel, &list, 2, ctrl, 1, cx), None);
+            assert_eq!(selected(&sel, &list), ["a.txt", "c.txt"]);
+
+            // Ctrl+click on selected item unselects on release, while Ctrl+double-click keeps it
+            // selected so opening a folder in a new tab does not clear it.
+            assert_eq!(
+                press_selection(&mut sel, &list, 2, ctrl, 1, cx),
+                Some(OnRelease::Unselect)
+            );
+            assert_eq!(press_selection(&mut sel, &list, 2, ctrl, 2, cx), None);
+
+            // Ctrl+Shift preserves existing selection while adding the range.
+            assert_eq!(press_selection(&mut sel, &list, 4, ctrl_shift, 1, cx), None);
+            assert_eq!(selected(&sel, &list), ["a.txt", "c.txt", "d.txt", "e.txt"]);
+
+            // Platform/Windows key is not a selection toggle or additive range modifier on Windows.
+            assert_eq!(
+                press_selection(&mut sel, &list, 3, Modifiers::command(), 1, cx),
+                Some(OnRelease::Narrow)
+            );
+            assert_eq!(press_selection(&mut sel, &list, 1, cmd_shift, 1, cx), None);
+            assert_eq!(selected(&sel, &list), ["b.txt", "c.txt"]);
+        });
     }
 }

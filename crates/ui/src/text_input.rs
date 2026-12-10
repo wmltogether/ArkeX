@@ -1897,7 +1897,7 @@ impl TextInput {
     )]
     fn menu_panel(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let [undo, cut, copy, paste, select_all] = if cfg!(target_os = "macos") {
-            ["Cmd+Z", "Cmd+X", "Cmd+C", "Cmd+V", "Cmd+A"]
+            ["⌘Z", "⌘X", "⌘C", "⌘V", "⌘A"]
         } else {
             ["Ctrl+Z", "Ctrl+X", "Ctrl+C", "Ctrl+V", "Ctrl+A"]
         };

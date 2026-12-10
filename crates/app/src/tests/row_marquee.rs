@@ -172,39 +172,43 @@ fn a_selected_row_drags_from_its_blank_space(cx: &mut TestAppContext) {
     assert_marquee(&view, cx, first, "the blank of another row");
 }
 
-/// Ctrl pressed before dragging selected files copies all of them, as in File Explorer: the press
-/// unselects none, and a Ctrl+click without a drag takes the item out on release.
+/// The secondary modifier held before dragging selected files keeps all of them selected: the
+/// press unselects none, and a modifier+click without a drag takes the item out on release.
 #[gpui::test]
 fn a_ctrl_drag_takes_the_whole_selection(cx: &mut TestAppContext) {
     let (view, cx) = open_rows(cx);
     let names = |cx: &mut VisualTestContext| view.update(cx, |v, _| selected_names(v));
-    let ctrl = Modifiers::control();
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
     let first = drawn(cx, "name:a.txt").center();
     let second = drawn(cx, "name:b.txt").center();
     let third = drawn(cx, "name:c.txt").center();
     cx.simulate_click(first, Modifiers::none());
-    cx.simulate_click(second, ctrl);
-    cx.simulate_click(third, ctrl);
+    cx.simulate_click(second, secondary);
+    cx.simulate_click(third, secondary);
     assert_eq!(names(cx), ["a.txt", "b.txt", "c.txt"]);
 
     // From the name, and from the row's blank space.
     for from in [second, point(second.x + px(80.), second.y)] {
         let to = from + point(px(30.), px(4.));
-        cx.simulate_mouse_down(from, MouseButton::Left, ctrl);
-        cx.simulate_mouse_move(from + point(px(8.), px(2.)), Some(MouseButton::Left), ctrl);
-        cx.simulate_mouse_move(to, Some(MouseButton::Left), ctrl);
+        cx.simulate_mouse_down(from, MouseButton::Left, secondary);
+        cx.simulate_mouse_move(
+            from + point(px(8.), px(2.)),
+            Some(MouseButton::Left),
+            secondary,
+        );
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), secondary);
         cx.run_until_parked();
         assert!(cx.update(|_, cx| cx.has_active_drag()), "the files drag");
         assert_eq!(view.update(cx, |v, _| v.dragged(1, false).paths.len()), 3);
         cx.simulate_keystrokes("escape");
-        cx.simulate_mouse_up(to, MouseButton::Left, ctrl);
+        cx.simulate_mouse_up(to, MouseButton::Left, secondary);
         cx.run_until_parked();
         assert_eq!(names(cx), ["a.txt", "b.txt", "c.txt"], "still selected");
     }
 
-    cx.simulate_mouse_down(second, MouseButton::Left, ctrl);
+    cx.simulate_mouse_down(second, MouseButton::Left, secondary);
     assert_eq!(names(cx).len(), 3, "not before the release");
-    cx.simulate_mouse_up(second, MouseButton::Left, ctrl);
+    cx.simulate_mouse_up(second, MouseButton::Left, secondary);
     assert_eq!(names(cx), ["a.txt", "c.txt"]);
 }
 
@@ -254,4 +258,204 @@ fn the_column_view_draws_a_marquee_from_beside_a_name(cx: &mut TestAppContext) {
     );
     let name = drawn(cx, "name:b.txt");
     assert_drags(&view, cx, name.center(), "the name");
+}
+
+/// Secondary+click, Shift+click, secondary+Shift+click, additive marquee starts, and single-click
+/// mode follow the platform secondary modifier (Cmd on macOS, Ctrl elsewhere) without opening
+/// items on secondary clicks.
+#[gpui::test]
+fn secondary_modifier_click_and_marquee_selection_in_folder_list(cx: &mut TestAppContext) {
+    use gpui::{MouseDownEvent, MouseUpEvent};
+    let root = if cfg!(windows) { r"C:\m" } else { "/m" };
+    let sub = std::path::Path::new(root).join("dir_a");
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        root,
+        vec![
+            dir("dir_a"),
+            file("b.txt", 1),
+            file("c.txt", 1),
+            file("d.txt", 1),
+        ],
+    );
+    fs.insert_many(sub.to_str().expect("utf-8 path"), 1);
+    let (ws, cx) = setup_workspace(cx, fs, root);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(root));
+    cx.run_until_parked();
+
+    let names = |cx: &mut VisualTestContext| view.update(cx, |v, _| selected_names(v));
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    let secondary_shift = Modifiers {
+        shift: true,
+        ..secondary
+    };
+    let row0 = drawn(cx, "name:dir_a").center();
+    let row1 = drawn(cx, "name:b.txt").center();
+    let row2 = drawn(cx, "name:c.txt").center();
+    let row3 = drawn(cx, "name:d.txt").center();
+
+    // Empty start: Shift+click selects and anchors, then Shift+click extends.
+    let (bounds, row_h) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let empty = point(bounds.left() + px(200.), bounds.top() + row_h * 6.5);
+    cx.simulate_click(empty, Modifiers::none());
+    assert!(names(cx).is_empty());
+
+    cx.simulate_click(row1, Modifiers::shift());
+    assert_eq!(names(cx), ["b.txt"]);
+    cx.simulate_click(row3, Modifiers::shift());
+    assert_eq!(names(cx), ["b.txt", "c.txt", "d.txt"]);
+
+    // Secondary+click toggles unselected row in and selected row out on release.
+    cx.simulate_click(row0, secondary);
+    assert_eq!(names(cx), ["dir_a", "b.txt", "c.txt", "d.txt"]);
+    cx.simulate_click(row2, secondary);
+    assert_eq!(names(cx), ["dir_a", "b.txt", "d.txt"]);
+
+    // Secondary+Shift extends additively from the anchor (c.txt) to d.txt, keeping dir_a and b.txt.
+    cx.simulate_click(row3, secondary_shift);
+    assert_eq!(names(cx), ["dir_a", "b.txt", "c.txt", "d.txt"]);
+
+    // Cmd+double-click on macOS opens a single new background directory tab, keeps the current
+    // tab and selection intact, and is not treated as a plain/single-click open.
+    #[cfg(target_os = "macos")]
+    {
+        cx.simulate_click(row1, Modifiers::none());
+        assert_eq!(names(cx), ["b.txt"]);
+        for click_count in [1, 2] {
+            cx.simulate_event(MouseDownEvent {
+                button: MouseButton::Left,
+                position: row0,
+                modifiers: secondary,
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(MouseUpEvent {
+                button: MouseButton::Left,
+                position: row0,
+                modifiers: secondary,
+                click_count,
+            });
+        }
+        cx.run_until_parked();
+        assert!(
+            view.update(cx, |v, _| loaded(root)(v)),
+            "Cmd+double-click must keep the current tab in the original folder"
+        );
+        ws.update(cx, |ws, cx| {
+            assert_eq!(
+                tab_paths(ws, cx),
+                [Some(PathBuf::from(root)), Some(sub.clone())],
+                "Cmd+double-click opens exactly one background directory tab"
+            );
+            assert_eq!(ws.active, 0, "new tab opens in the background");
+        });
+        assert_eq!(
+            names(cx),
+            ["dir_a", "b.txt"],
+            "Cmd+double-click keeps the clicked folder selected"
+        );
+    }
+
+    // Additive marquee from blank space of an unselected row keeps the existing selection.
+    cx.simulate_click(row0, Modifiers::none());
+    assert_eq!(names(cx), ["dir_a"]);
+    let blank_x = drawn(cx, "name:b.txt").right() + px(40.);
+    let from = on_row(&view, cx, blank_x, 2.);
+    let to = on_row(&view, cx, blank_x + px(20.), 3.);
+    cx.simulate_mouse_down(from, MouseButton::Left, secondary);
+    cx.simulate_mouse_move(
+        from + point(px(8.), px(2.)),
+        Some(MouseButton::Left),
+        secondary,
+    );
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), secondary);
+    cx.simulate_mouse_up(to, MouseButton::Left, secondary);
+    cx.run_until_parked();
+    assert_eq!(names(cx), ["dir_a", "c.txt", "d.txt"]);
+
+    // Additive marquee from empty space preserves existing selection; on macOS, Control does not.
+    cx.simulate_click(row0, Modifiers::none());
+    cx.simulate_mouse_down(empty, MouseButton::Left, secondary);
+    cx.simulate_mouse_move(
+        point(empty.x + px(20.), row3.y),
+        Some(MouseButton::Left),
+        secondary,
+    );
+    cx.simulate_mouse_up(
+        point(empty.x + px(20.), row3.y),
+        MouseButton::Left,
+        secondary,
+    );
+    cx.run_until_parked();
+    assert_eq!(names(cx), ["dir_a", "d.txt"]);
+
+    #[cfg(target_os = "macos")]
+    {
+        cx.simulate_click(empty, Modifiers::control());
+        assert!(
+            names(cx).is_empty(),
+            "Control+click on empty space does not preserve macOS selection"
+        );
+    }
+
+    // Single-click mode: secondary+click selects/toggles without entering the folder, even if
+    // Command is released between press and release on macOS; a plain click still opens it.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.single_click = true, cx));
+        crate::prefs::apply(
+            &crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .clone(),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    cx.simulate_click(row0, secondary);
+    assert!(
+        view.update(cx, |v, _| loaded(root)(v)),
+        "secondary+click in single-click mode must not open the folder"
+    );
+    assert_eq!(names(cx), ["dir_a"]);
+    cx.simulate_click(row0, secondary);
+    assert!(names(cx).is_empty(), "second secondary+click unselects");
+    #[cfg(target_os = "macos")]
+    {
+        cx.simulate_mouse_down(row0, MouseButton::Left, secondary);
+        cx.simulate_mouse_up(row0, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            view.update(cx, |v, _| loaded(root)(v)),
+            "releasing Cmd before mouse-up must not open in single-click mode"
+        );
+        assert_eq!(names(cx), ["dir_a"]);
+        cx.simulate_mouse_down(row0, MouseButton::Left, secondary);
+        cx.simulate_mouse_up(row0, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            view.update(cx, |v, _| loaded(root)(v)),
+            "releasing Cmd before mouse-up on a selected row must not open"
+        );
+        assert!(names(cx).is_empty(), "release still unselects dir_a");
+    }
+    cx.simulate_click(row0, Modifiers::none());
+    wait_until(
+        cx,
+        &view,
+        "plain click opens folder in single-click mode",
+        loaded(sub.to_str().expect("utf-8 path")),
+    );
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.single_click = false, cx));
+        crate::prefs::apply(
+            &crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .clone(),
+            cx,
+        );
+    });
 }

@@ -315,7 +315,17 @@ fn a_recorded_key_is_stored_and_works_at_once(cx: &mut TestAppContext) {
     cx.simulate_input("up one level");
     cx.run_until_parked();
     let shown = palette(&ws, cx).update(cx, |p, _| p.row_shortcuts());
-    assert_eq!(shown.first(), Some(&Some("Ctrl+Shift+U".to_owned())));
+    assert_eq!(
+        shown.first(),
+        Some(&Some(
+            if cfg!(target_os = "macos") {
+                "⌃⇧U"
+            } else {
+                "Ctrl+Shift+U"
+            }
+            .to_owned()
+        ))
+    );
 }
 
 /// Waits for the folder to be `path` (folders load on their own thread).
@@ -362,7 +372,14 @@ fn a_recorded_shifted_letter_is_unchanged(cx: &mut TestAppContext) {
         Overrides::from([("go_up".to_owned(), vec!["ctrl-shift-u".to_owned()])])
     );
     let shown = cx.update(|_, cx| crate::commands::display("ctrl-shift-u", cx));
-    assert_eq!(shown, "Ctrl+Shift+U");
+    assert_eq!(
+        shown,
+        if cfg!(target_os = "macos") {
+            "⌃⇧U"
+        } else {
+            "Ctrl+Shift+U"
+        }
+    );
 }
 
 /// #883: a key saved before the fix, `ctrl-_`, is read as it was and still fires.
@@ -1117,7 +1134,7 @@ fn focus_shortcuts_overrides_unbind_collision_and_hints(cx: &mut TestAppContext)
     let (ws, cx) = start_native(cx);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     let (default_path_hint, default_search_hint) = if cfg!(target_os = "macos") {
-        ("Cmd+L", "Cmd+F")
+        ("⌘L", "⌘F")
     } else {
         ("Ctrl+L", "Ctrl+F")
     };
@@ -1177,6 +1194,23 @@ fn focus_shortcuts_overrides_unbind_collision_and_hints(cx: &mut TestAppContext)
             .as_deref(),
         Some(default_search_hint)
     );
+    if cfg!(target_os = "macos") {
+        assert_eq!(
+            cx.update(|_, cx| crate::commands::hint("toggle_hidden", cx))
+                .as_deref(),
+            Some("⇧⌘.")
+        );
+        assert_eq!(
+            cx.update(|_, cx| crate::commands::hint("copy_as_path", cx))
+                .as_deref(),
+            Some("⌥⌘C")
+        );
+        assert_eq!(
+            cx.update(|_, cx| crate::commands::hint("focus_search", cx))
+                .as_deref(),
+            Some("⇧⌘F")
+        );
+    }
     assert_eq!(path_menu_hint(cx).as_deref(), Some(default_path_hint));
     assert_eq!(magnifier_shortcut(cx).as_deref(), Some(default_search_hint));
 
@@ -1240,8 +1274,22 @@ fn focus_shortcuts_overrides_unbind_collision_and_hints(cx: &mut TestAppContext)
         s.insert("focus_path_bar".to_owned(), vec!["ctrl-shift-u".to_owned()]);
         s.insert("focus_filter".to_owned(), vec!["ctrl-f".to_owned()]);
     });
-    assert_eq!(path_menu_hint(cx).as_deref(), Some("Ctrl+Shift+U"));
-    assert_eq!(magnifier_shortcut(cx).as_deref(), Some("Ctrl+F"));
+    assert_eq!(
+        path_menu_hint(cx).as_deref(),
+        Some(if cfg!(target_os = "macos") {
+            "⌃⇧U"
+        } else {
+            "Ctrl+Shift+U"
+        })
+    );
+    assert_eq!(
+        magnifier_shortcut(cx).as_deref(),
+        Some(if cfg!(target_os = "macos") {
+            "⌃F"
+        } else {
+            "Ctrl+F"
+        })
+    );
     cx.simulate_keystrokes("cmd-l");
     cx.simulate_keystrokes("cmd-f");
     cx.run_until_parked();

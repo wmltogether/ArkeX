@@ -106,10 +106,11 @@ fn click(cx: &mut VisualTestContext, selector: &'static str, m: Modifiers) {
     cx.simulate_click(at, m);
 }
 
-/// Selects both `report.txt` of [`same_names`] by their Location: a click, then Ctrl+click.
+/// Selects both `report.txt` of [`same_names`] by their Location: a click, then secondary+click.
 fn select_both_reports(view: &Entity<Explorer>, cx: &mut VisualTestContext) {
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
     click(cx, r"location:docs\report.txt", Modifiers::none());
-    click(cx, r"location:notes\report.txt", Modifiers::control());
+    click(cx, r"location:notes\report.txt", secondary);
     assert_eq!(
         selected(view, cx),
         [r"docs\report.txt", r"notes\report.txt"]
@@ -137,7 +138,8 @@ fn ctrl_a_selects_every_result(cx: &mut TestAppContext) {
     assert_eq!(selected(&view, cx), rest);
 }
 
-/// Clicks with Ctrl and Shift, and Shift with the arrow keys, select as in a folder's list.
+/// Clicks with the secondary modifier (Cmd on macOS, Ctrl elsewhere) and Shift, and Shift with
+/// the arrow keys, select as in a folder's list.
 #[gpui::test]
 fn ctrl_and_shift_clicks_select_results(cx: &mut TestAppContext) {
     let (view, cx) = search(cx, four_hits(), Arc::default(), "_x", 4);
@@ -145,24 +147,34 @@ fn ctrl_and_shift_clicks_select_results(cx: &mut TestAppContext) {
         view.update(cx, |v, _| final_hits(v)),
         [ALPHA, BETA, DELTA, GAMMA]
     );
-    let ctrl_shift = Modifiers {
-        control: true,
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    let secondary_shift = Modifiers {
         shift: true,
-        ..Modifiers::default()
+        ..secondary
     };
 
     click(cx, "name:beta_x.txt", Modifiers::none());
     assert_eq!(selected(&view, cx), [BETA]);
-    click(cx, "name:gamma_x.txt", Modifiers::control());
+    click(cx, "name:gamma_x.txt", secondary);
     assert_eq!(selected(&view, cx), [BETA, GAMMA]);
-    // Ctrl+click on a selected hit takes it out, and starts the next range there.
-    click(cx, "name:beta_x.txt", Modifiers::control());
+    // Secondary+click on a selected hit takes it out, and starts the next range there.
+    click(cx, "name:beta_x.txt", secondary);
     assert_eq!(selected(&view, cx), [GAMMA]);
     click(cx, "name:alpha_x.txt", Modifiers::shift());
     assert_eq!(selected(&view, cx), [ALPHA, BETA]);
-    // Ctrl+Shift adds the range to what is selected.
-    click(cx, "name:gamma_x.txt", ctrl_shift);
+    // Secondary+Shift adds the range to what is selected.
+    click(cx, "name:gamma_x.txt", secondary_shift);
     assert_eq!(selected(&view, cx), [ALPHA, BETA, DELTA, GAMMA]);
+    // On macOS, Control does not toggle search results.
+    #[cfg(target_os = "macos")]
+    {
+        click(cx, "name:beta_x.txt", Modifiers::control());
+        assert_eq!(selected(&view, cx), [BETA]);
+        click(cx, "name:gamma_x.txt", Modifiers::control());
+        assert_eq!(selected(&view, cx), [GAMMA]);
+        click(cx, "name:alpha_x.txt", secondary);
+        assert_eq!(selected(&view, cx), [ALPHA, GAMMA]);
+    }
     // A plain click inside the selection keeps it until the release, then selects only that hit.
     click(cx, "name:delta_x.txt", Modifiers::none());
     assert_eq!(selected(&view, cx), [DELTA]);
@@ -196,8 +208,9 @@ fn marquee_selects_results(cx: &mut TestAppContext) {
     drag_to(cx, "name:beta_x.txt", Modifiers::none());
     assert_eq!(selected(&view, cx), [BETA, DELTA, GAMMA]);
 
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
     click(cx, "name:alpha_x.txt", Modifiers::none());
-    drag_to(cx, "name:delta_x.txt", Modifiers::control());
+    drag_to(cx, "name:delta_x.txt", secondary);
     assert_eq!(selected(&view, cx), [ALPHA, DELTA, GAMMA]);
 
     cx.simulate_click(start, Modifiers::none());
@@ -537,4 +550,82 @@ fn open_file_location_in_new_tab_stops_at_the_limit(cx: &mut TestAppContext) {
     run_command(&view, cx, MenuCommand::OpenHitLocationInNewTab);
     let tabs = ws.update(cx, |ws, _| ws.tab_views().count());
     assert_eq!(tabs, 1 + crate::explorer::search_select::MAX_LOCATION_TABS);
+}
+
+/// Finder-style modifier-click and marquee selection in search results on macOS native paths.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_search_modifier_clicks_and_marquee_select_results(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        "/s",
+        vec![
+            dir("a"),
+            dir("b"),
+            file("gamma_x.txt", 1),
+            file("other.txt", 1),
+        ],
+    );
+    fs.insert_dir("/s/a", vec![file("alpha_x.txt", 1)]);
+    fs.insert_dir("/s/b", vec![dir("deep"), file("beta_x.txt", 1)]);
+    fs.insert_dir("/s/b/deep", vec![file("delta_x.txt", 1)]);
+
+    let (view, cx) = setup(cx, fs, Arc::default(), "/s");
+    wait_until(cx, &view, "load", loaded("/s"));
+    cx.dispatch_action(FocusSearch);
+    cx.simulate_input("_x");
+    wait_until(cx, &view, "search results", |v| final_hits(v).len() == 4);
+    view.update(cx, |v, cx| {
+        v.click_search_header(arke_core::SearchColumn::Name, cx);
+    });
+    cx.run_until_parked();
+
+    let alpha = "a/alpha_x.txt";
+    let beta = "b/beta_x.txt";
+    let delta = "b/deep/delta_x.txt";
+    let gamma = "gamma_x.txt";
+    assert_eq!(
+        view.update(cx, |v, _| final_hits(v)),
+        [alpha, beta, delta, gamma]
+    );
+
+    let cmd = Modifiers::command();
+    let cmd_shift = Modifiers {
+        platform: true,
+        shift: true,
+        ..Modifiers::none()
+    };
+
+    // Command+click toggles unselected/selected hits; Shift extends; Command+Shift extends additively.
+    click(cx, "name:beta_x.txt", Modifiers::none());
+    assert_eq!(selected(&view, cx), [beta]);
+    click(cx, "name:gamma_x.txt", cmd);
+    assert_eq!(selected(&view, cx), [beta, gamma]);
+    click(cx, "name:beta_x.txt", cmd);
+    assert_eq!(selected(&view, cx), [gamma]);
+    click(cx, "name:alpha_x.txt", Modifiers::shift());
+    assert_eq!(selected(&view, cx), [alpha, beta]);
+    click(cx, "name:gamma_x.txt", cmd_shift);
+    assert_eq!(selected(&view, cx), [alpha, beta, delta, gamma]);
+
+    // Control does not toggle search hits on macOS.
+    click(cx, "name:beta_x.txt", Modifiers::control());
+    assert_eq!(selected(&view, cx), [beta]);
+    click(cx, "name:gamma_x.txt", Modifiers::control());
+    assert_eq!(selected(&view, cx), [gamma]);
+
+    // Command+marquee from empty space preserves selection, while Control+click clears it.
+    let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let last = cx.debug_bounds("name:gamma_x.txt").expect("drawn");
+    let start = point(bounds.left() + px(200.), last.bottom() + row * 2.5);
+    assert!(start.y < bounds.bottom(), "need empty space below the hits");
+    click(cx, "name:alpha_x.txt", Modifiers::none());
+    let end = point(start.x + px(40.), name_at(cx, "name:delta_x.txt").y);
+    cx.simulate_mouse_down(start, MouseButton::Left, cmd);
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), cmd);
+    cx.simulate_mouse_up(end, MouseButton::Left, cmd);
+    assert_eq!(selected(&view, cx), [alpha, delta, gamma]);
+
+    cx.simulate_click(start, Modifiers::control());
+    assert!(selected(&view, cx).is_empty());
 }

@@ -587,7 +587,7 @@ pub(crate) fn keys_of(command: &Command, overrides: &Overrides) -> Vec<String> {
 pub(crate) fn shown_key(command: &Command, overrides: &Overrides, cx: &App) -> Option<String> {
     let key = keys_of(command, overrides).into_iter().next()?;
     if cfg!(target_os = "macos") && command.id == "toggle_hidden" && key == "win->" {
-        Some("Cmd+Shift+.".to_owned())
+        Some("⇧⌘.".to_owned())
     } else {
         Some(display(&key, cx))
     }
@@ -622,21 +622,27 @@ fn display_with(chord: &str, map: impl FnOnce(Keystroke) -> KeybindingKeystroke)
     let key = map(key);
     let m = *key.modifiers();
     let mut out = String::new();
-    for (on, name) in [
-        (m.control, "Ctrl+"),
-        (m.alt, "Alt+"),
-        (
-            m.platform,
-            if cfg!(target_os = "macos") {
-                "Cmd+"
-            } else {
-                "Win+"
-            },
-        ),
-        (m.shift, "Shift+"),
-    ] {
-        if on {
-            out.push_str(name);
+    if cfg!(target_os = "macos") {
+        for (on, glyph) in [
+            (m.control, "⌃"),
+            (m.alt, "⌥"),
+            (m.shift, "⇧"),
+            (m.platform, "⌘"),
+        ] {
+            if on {
+                out.push_str(glyph);
+            }
+        }
+    } else {
+        for (on, name) in [
+            (m.control, "Ctrl+"),
+            (m.alt, "Alt+"),
+            (m.platform, "Win+"),
+            (m.shift, "Shift+"),
+        ] {
+            if on {
+                out.push_str(name);
+            }
         }
     }
     let mut chars = key.key().chars();
@@ -945,11 +951,35 @@ mod focus_tests {
             assert_eq!(filter.default_keys(), &["win-f"]);
             assert_eq!(
                 display_with("win-l", KeybindingKeystroke::from_keystroke),
-                "Cmd+L"
+                "⌘L"
             );
             assert_eq!(
                 display_with("win-f", KeybindingKeystroke::from_keystroke),
-                "Cmd+F"
+                "⌘F"
+            );
+            assert_eq!(
+                display_with("win-shift-f", KeybindingKeystroke::from_keystroke),
+                "⇧⌘F"
+            );
+            assert_eq!(
+                display_with("alt-win-c", KeybindingKeystroke::from_keystroke),
+                "⌥⌘C"
+            );
+            assert_eq!(
+                display_with("ctrl-alt-shift-win-x", KeybindingKeystroke::from_keystroke),
+                "⌃⌥⇧⌘X"
+            );
+            assert_eq!(
+                display_with("ctrl-shift-u", KeybindingKeystroke::from_keystroke),
+                "⌃⇧U"
+            );
+            assert_eq!(
+                display_with("alt-up", KeybindingKeystroke::from_keystroke),
+                "⌥Up"
+            );
+            assert_eq!(
+                display_with("shift-tab", KeybindingKeystroke::from_keystroke),
+                "⇧Tab"
             );
             assert_eq!(
                 holder("win-l", "refresh", &Overrides::new()).map(|c| c.id),
@@ -971,6 +1001,14 @@ mod focus_tests {
                 "Win+F"
             );
             assert_eq!(
+                display_with("win-shift-f", KeybindingKeystroke::from_keystroke),
+                "Win+Shift+F"
+            );
+            assert_eq!(
+                display_with("alt-win-c", KeybindingKeystroke::from_keystroke),
+                "Alt+Win+C"
+            );
+            assert_eq!(
                 holder("win-l", "refresh", &Overrides::new()).map(|c| c.id),
                 None
             );
@@ -980,9 +1018,12 @@ mod focus_tests {
             );
         }
 
-        // Canonical persisted spelling stays Windows-pinned (`win-*`), never rewritten to `cmd-*`.
+        // Canonical persisted spelling stays Windows-pinned (`win-*`), never rewritten to `cmd-*`
+        // or display glyphs.
         assert_eq!(canonical("cmd-l").as_deref(), Some("win-l"));
         assert_eq!(canonical("cmd-f").as_deref(), Some("win-f"));
+        assert_eq!(canonical("cmd-shift-f").as_deref(), Some("win-shift-f"));
+        assert_eq!(canonical("alt-cmd-c").as_deref(), Some("alt-win-c"));
         assert_eq!(
             chord_of(&Keystroke::parse("cmd-l").unwrap()).as_deref(),
             Some("win-l")

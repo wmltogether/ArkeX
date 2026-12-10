@@ -824,17 +824,18 @@ impl RecycleBin {
 
     fn click_row(&mut self, ix: usize, event: &ClickEvent, cx: &mut Context<Self>) {
         let m = event.modifiers();
+        let secondary = m.secondary(cx);
         if m.shift {
             // Over the rows shown: items filtered out between the two stay out.
             let to = self.row_of(ix).unwrap_or(0);
             let from = self.cursor.and_then(|c| self.row_of(c)).unwrap_or(to);
             let (lo, hi) = (from.min(to), from.max(to));
-            if !m.control {
+            if !secondary {
                 self.selected.clear();
             }
             let range: Vec<usize> = (lo..=hi).filter_map(|row| self.item_at(row)).collect();
             self.selected.extend(range);
-        } else if m.control {
+        } else if secondary {
             if !self.selected.remove(&ix) {
                 self.selected.insert(ix);
             }
@@ -1117,12 +1118,12 @@ impl RecycleBin {
     }
 
     /// A left press on the list: a row took it (and handles it as a click), or it is empty space,
-    /// which clears the selection (unless Ctrl) and starts a rectangle.
+    /// which clears the selection (unless the secondary modifier is held) and starts a rectangle.
     fn list_pressed(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.row_pressed) || self.ask.is_some() || self.menu.is_some() {
             return;
         }
-        if !event.modifiers.control {
+        if !event.modifiers.secondary(cx) {
             self.selected.clear();
             self.cursor = None;
         }
