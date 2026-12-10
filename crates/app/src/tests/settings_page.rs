@@ -99,6 +99,11 @@ fn settings_export_import_and_undo(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", |v| {
         loaded(r"C:\b")(v) && v.places.len() > 1
     });
+    #[cfg(target_os = "macos")]
+    cx.update(|_, cx| {
+        let path = sandbox.join(format!("{}.json", t!("backup.file_stem")));
+        Workspace::set_export_save_picker_for_test(vec![Ok(Some(path))], cx);
+    });
     let density = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.density)
     };
@@ -139,6 +144,9 @@ fn settings_export_import_and_undo(cx: &mut TestAppContext) {
     cx.run_until_parked();
     settings_category(cx, &t!("settings.page_general"));
     expand_card(cx, &t!("backup.title"));
+    #[cfg(target_os = "macos")]
+    press_as(cx, "Button", &t!("macos.backup.export"));
+    #[cfg(not(target_os = "macos"))]
     press_as(cx, "Button", &t!("backup.export"));
     wait_note(cx, "export", &|n| n.starts_with(exported_prefix.as_str()));
     let exported: Vec<PathBuf> = std::fs::read_dir(&sandbox)
@@ -183,6 +191,239 @@ fn browse_to_import(cx: &mut VisualTestContext, shell: &FakeShell, path: PathBuf
     shell.picks.lock().push(Some(path));
     press_as(cx, "Button", &t!("settings.browse"));
     wait_shell_in(cx, "the file dialog", || shell.picks.lock().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+fn live_notes(cx: &mut VisualTestContext) -> Vec<String> {
+    screen::connect(cx);
+    let screen = screen::Screen::read(cx);
+    screen
+        .nodes()
+        .filter(|n| matches!(n.role(), "Status" | "Alert"))
+        .map(|n| n.label().to_owned())
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn wait_live_note(cx: &mut VisualTestContext, what: &str, pred: &dyn Fn(&str) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        cx.run_until_parked();
+        if live_notes(cx).iter().any(|n| pred(n.as_str())) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for: {what} {:?}",
+            live_notes(cx)
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// On macOS, cancelling the Save sheet writes nothing, leaves no backup note, and passes the
+/// initiating window handle, Downloads initial directory, and `.json` filename to the sheet.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_settings_export_cancel_writes_nothing_and_uses_window_owned_downloads_sheet(
+    cx: &mut TestAppContext,
+) {
+    let home_dir = tempfile::tempdir().unwrap();
+    let downloads = home_dir.path().join("Downloads");
+    std::fs::create_dir(&downloads).unwrap();
+    let fs = FakeFs::new();
+    fs.insert_dir("/b", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    *shell.clock.lock() = Some([2026, 12, 10, 9, 30, 0]);
+    shell.extra_places.lock().push(Place {
+        label: "Home".into(),
+        path: home_dir.path().to_path_buf(),
+        kind: PlaceKind::Folder(KnownFolder::Profile),
+    });
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), "/b");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", |v| loaded("/b")(v) && v.places.len() > 1);
+    let requests =
+        cx.update(|_, cx| Workspace::set_export_save_picker_for_test(vec![Ok(None)], cx));
+    let expected_owner = cx.update(|window, _| window.window_handle());
+
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.page_general"));
+    expand_card(cx, &t!("backup.title"));
+    press_as(cx, "Button", &t!("macos.backup.export"));
+    wait_shell_in(cx, "the save sheet", || !requests.lock().is_empty());
+    cx.run_until_parked();
+
+    let recorded = requests.lock().clone();
+    assert_eq!(recorded.len(), 1);
+    let (request, owner) = &recorded[0];
+    assert_eq!(*owner, expected_owner);
+    assert_eq!(request.title, t!("backup.title"));
+    assert_eq!(request.prompt.as_deref(), Some(&*t!("backup.export_title")));
+    assert_eq!(request.extension, "json");
+    assert_eq!(
+        request.suggested_name,
+        format!("{}.json", t!("backup.file_stem_dated", date = "2026-12-10"))
+    );
+    assert_eq!(request.folder.as_deref(), Some(downloads.as_path()));
+    assert_eq!(
+        std::fs::read_dir(&downloads).unwrap().count(),
+        0,
+        "cancelling the save sheet must not write any file"
+    );
+    assert!(
+        live_notes(cx).is_empty(),
+        "cancelling must not report an export or failure: {:?}",
+        live_notes(cx)
+    );
+}
+
+/// On macOS, confirming the Save sheet atomically writes and replaces the selected `.json` file,
+/// supports importing it back, and surfaces Save-sheet or write errors in the Backup card.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_settings_export_saves_replaces_imports_and_surfaces_errors(cx: &mut TestAppContext) {
+    use crate::settings::{Density, SettingsStore};
+
+    let dir = tempfile::tempdir().unwrap();
+    let chosen = dir.path().join("custom-backup.json");
+    let unwritable_dir = dir.path().join("as-dir");
+    std::fs::create_dir(&unwritable_dir).unwrap();
+
+    let fs = FakeFs::new();
+    fs.insert_dir("/b", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), "/b");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded("/b"));
+    let requests = cx.update(|_, cx| {
+        Workspace::set_export_save_picker_for_test(
+            vec![
+                Ok(Some(chosen.clone())),
+                Ok(Some(chosen.clone())),
+                Err(std::io::Error::other("sheet failed")),
+                Ok(Some(unwritable_dir.clone())),
+            ],
+            cx,
+        )
+    });
+    let set_density = |cx: &mut VisualTestContext, d: Density| {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.density = d, cx));
+        });
+    };
+    let density = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.density)
+    };
+
+    let exported_prefix = before_mark(&t!("backup.exported", path = MARK));
+    let imported_prefix = before_mark(&t!("backup.imported", name = MARK));
+    let failed_prefix = before_mark(&t!("backup.export_failed", error = MARK));
+
+    set_density(cx, Density::Compact);
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.page_general"));
+    expand_card(cx, &t!("backup.title"));
+
+    // First export creates the chosen file.
+    press_as(cx, "Button", &t!("macos.backup.export"));
+    wait_live_note(cx, "first export", &|n| {
+        n.starts_with(exported_prefix.as_str())
+    });
+    let first = crate::settings::parse_export(&std::fs::read(&chosen).unwrap()).unwrap();
+    assert_eq!(first.density, Density::Compact);
+
+    // Exporting again to the same path replaces it atomically and imports back cleanly.
+    set_density(cx, Density::Comfortable);
+    press_as(cx, "Button", &t!("macos.backup.export"));
+    wait_shell_in(cx, "second save sheet", || requests.lock().len() == 2);
+    wait_live_note(cx, "second export", &|n| {
+        n.contains(&chosen.display().to_string())
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while crate::settings::parse_export(&std::fs::read(&chosen).unwrap())
+        .unwrap()
+        .density
+        != Density::Comfortable
+    {
+        assert!(Instant::now() < deadline, "replacement write never landed");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    set_density(cx, Density::Compact);
+    browse_to_import(cx, &shell, chosen);
+    wait_live_note(cx, "import", &|n| n.starts_with(imported_prefix.as_str()));
+    assert_eq!(density(cx), Density::Comfortable);
+
+    // Save-sheet error surfaces in the Backup card.
+    press_as(cx, "Button", &t!("macos.backup.export"));
+    wait_live_note(cx, "sheet error", &|n| {
+        n.starts_with(failed_prefix.as_str()) && n.contains("sheet failed")
+    });
+
+    // Write error surfaces in the Backup card and leaves no temp files behind.
+    press_as(cx, "Button", &t!("macos.backup.export"));
+    wait_shell_in(cx, "fourth save sheet", || requests.lock().len() == 4);
+    wait_live_note(cx, "write error", &|n| {
+        n.starts_with(failed_prefix.as_str()) && !n.contains("sheet failed")
+    });
+    let entries: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        entries
+            .iter()
+            .all(|name| !name.starts_with(".arkex-export-")),
+        "unexpected temp files left behind: {entries:?}"
+    );
+}
+
+/// On macOS, "Export a backup first" in the Reset confirmation dialog closes the dialog and
+/// routes through the same window-owned Save sheet.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_reset_export_first_uses_window_owned_save_sheet(cx: &mut TestAppContext) {
+    use crate::settings::SettingsStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let chosen = dir.path().join("before-reset.json");
+    let fs = FakeFs::new();
+    fs.insert_dir("/r", vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, "/r");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded("/r"));
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(2400.)));
+    let requests = cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.show_hidden = true, cx));
+        Workspace::set_export_save_picker_for_test(vec![Ok(None), Ok(Some(chosen.clone()))], cx)
+    });
+    let expected_owner = cx.update(|window, _| window.window_handle());
+
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+
+    // First attempt: cancel writes nothing.
+    click_drawn(cx, "settings-reset-all");
+    click_drawn(cx, "settings-reset-export");
+    wait_shell_in(cx, "reset export cancel", || requests.lock().len() == 1);
+    cx.run_until_parked();
+    assert_eq!(requests.lock()[0].1, expected_owner);
+    assert!(!chosen.exists());
+
+    // Second attempt: selecting a destination writes the backup.
+    click_drawn(cx, "settings-reset-all");
+    click_drawn(cx, "settings-reset-export");
+    wait_shell_in(cx, "reset export save", || requests.lock().len() == 2);
+    let exported_prefix = before_mark(&t!("backup.exported", path = MARK));
+    wait_live_note(cx, "reset export done", &|n| {
+        n.starts_with(exported_prefix.as_str())
+    });
+    assert_eq!(requests.lock()[1].1, expected_owner);
+    let parsed = crate::settings::parse_export(&std::fs::read(&chosen).unwrap()).unwrap();
+    assert!(parsed.show_hidden);
 }
 
 /// Settings › Search: while "Search this PC" is off, the settings that depend on it are covered

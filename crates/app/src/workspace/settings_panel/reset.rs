@@ -412,8 +412,7 @@ impl SettingsPanel {
         }
     }
 
-    /// "Export a backup first": the export goes to Downloads (General › Settings data says where)
-    /// and the confirmation closes, to be asked again once the backup is there.
+    /// Closes the reset confirmation before starting the backup flow.
     fn export_before_reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_reset(&CancelReset, window, cx);
         cx.emit(SettingsEvent::Export);

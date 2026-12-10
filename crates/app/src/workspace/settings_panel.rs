@@ -118,6 +118,8 @@ pub(super) struct SettingsPage {
     pub(super) focus: FocusHandle,
     /// What the panel asks of the window.
     _events: Subscription,
+    #[cfg(target_os = "macos")]
+    export_pending: bool,
 }
 
 /// What the Settings page asks of the window it is in: what touches tabs, panes or the window's
@@ -445,6 +447,8 @@ impl Workspace {
             panel,
             focus,
             _events: events,
+            #[cfg(target_os = "macos")]
+            export_pending: false,
         });
         cx.notify();
     }
@@ -462,7 +466,7 @@ impl Workspace {
             SettingsEvent::Reveal(path) => self.reveal_in_tab(path, window, cx),
             SettingsEvent::Browse(what) => self.browse(*what, window, cx),
             SettingsEvent::WhatsNew(mode) => self.open_whats_new(mode.clone(), window, cx),
-            SettingsEvent::Export => self.export_settings(cx),
+            SettingsEvent::Export => self.export_settings(window, cx),
             SettingsEvent::Report(action) => self.report(*action, cx),
             SettingsEvent::EditLayout => {
                 // Left as Esc leaves it; the editor needs the pane bar drawn to find its places.

@@ -1679,6 +1679,10 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         REACHES,
     ),
     (
+        "app/workspace/settings_panel/backup.rs set_export_save_picker_for_test",
+        OUTSIDE,
+    ),
+    (
         "app/workspace/settings_panel/search.rs search_target_for_test",
         DRAWN,
     ),

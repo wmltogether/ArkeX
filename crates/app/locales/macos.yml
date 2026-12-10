@@ -252,3 +252,15 @@ macos.cmd.global_search:
   ru: "Вывести Arke на передний план и искать на этом Mac"
   fr: "Mettre Arke au premier plan et rechercher dans ce Mac"
   ko: "Arke를 앞으로 가져와 이 Mac 검색"
+
+macos.backup.export:
+  en: "Export…"
+  zh-TW: "匯出…"
+  zh-CN: "导出…"
+  de: "Exportieren…"
+  es: "Exportar…"
+  pt-BR: "Exportar…"
+  ja: "エクスポート…"
+  ru: "Экспортировать…"
+  fr: "Exporter…"
+  ko: "내보내기…"
