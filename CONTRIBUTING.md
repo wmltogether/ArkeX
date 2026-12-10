@@ -63,6 +63,8 @@ Commit messages follow [Conventional Commits](https://www.conventionalcommits.or
 72 characters; use the body, if needed, for why. To check them locally, run
 `git config core.hooksPath .githooks` once.
 
+End each Git commit created by Codex with the exact trailer `Co-Authored-By:codex` in its own paragraph.
+
 Ground rules for the code:
 
 - Nothing slow on the UI thread: file system, shell and network calls run on background
