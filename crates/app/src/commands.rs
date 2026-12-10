@@ -68,6 +68,16 @@ pub(crate) const FILE_UNDO_KEYS: &[&str] = if cfg!(target_os = "macos") {
 } else {
     &["ctrl-z"]
 };
+pub(crate) const FOCUS_PATH_BAR_KEYS: &[&str] = if cfg!(target_os = "macos") {
+    &["win-l", "ctrl-l", "alt-d"]
+} else {
+    &["ctrl-l", "alt-d"]
+};
+pub(crate) const FOCUS_FILTER_KEYS: &[&str] = if cfg!(target_os = "macos") {
+    &["win-f", "ctrl-f"]
+} else {
+    &["ctrl-f"]
+};
 
 pub(crate) struct Command {
     /// Stable name, stored in settings.
@@ -266,16 +276,16 @@ pub(crate) static COMMANDS: &[Command] = &[
         also["forward"],
         crate::explorer::GoForward
     ),
-    command!(
+    command!(@make false,
         "focus_path_bar",
         EXPLORER_PAGES,
-        ["ctrl-l", "alt-d"],
+        FOCUS_PATH_BAR_KEYS, also [],
         crate::explorer::FocusPathBar
     ),
-    command!(
+    command!(@make false,
         "focus_filter",
         EXPLORER_PAGES,
-        ["ctrl-f"],
+        FOCUS_FILTER_KEYS, also [],
         crate::explorer::FocusFilter
     ),
     command!(
@@ -518,17 +528,67 @@ pub(crate) fn runnable() -> impl Iterator<Item = &'static Command> {
 /// Stored shortcut changes: command id to keys.
 pub(crate) type Overrides = BTreeMap<String, Vec<String>>;
 
+/// New macOS Command defaults that yield when a persisted override already assigns that chord to a
+/// different command, so deeper Explorer/page contexts do not shadow an existing Workspace override.
+fn macos_yielding_default(command: &Command) -> Option<&'static str> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    match command.id {
+        "focus_path_bar" => Some("win-l"),
+        "focus_filter" => Some("win-f"),
+        _ => None,
+    }
+}
+
+/// Default chord of `command` that yields to another command's persisted override.
+fn yielded_default(command: &Command, overrides: &Overrides) -> Option<&'static str> {
+    if overrides.contains_key(command.id) {
+        return None;
+    }
+    let reserved = macos_yielding_default(command)?;
+    overrides
+        .iter()
+        .any(|(other_id, keys)| {
+            other_id != command.id
+                && find(other_id).is_some()
+                && keys
+                    .iter()
+                    .any(|k| canonical(k).as_deref() == Some(reserved))
+        })
+        .then_some(reserved)
+}
+
 /// The keys of `command`, as changed in `overrides` or else its defaults.
 pub(crate) fn keys_of(command: &Command, overrides: &Overrides) -> Vec<String> {
     match overrides.get(command.id) {
         Some(keys) => keys.clone(),
-        None => command.keys.iter().map(|k| (*k).to_owned()).collect(),
+        None => {
+            let yielded = yielded_default(command, overrides);
+            command
+                .keys
+                .iter()
+                .copied()
+                .filter(|k| yielded != Some(*k))
+                .map(str::to_owned)
+                .collect()
+        }
     }
 }
 
 /// The key shown for `command`: its first one.
 pub(crate) fn shown_key(command: &Command, overrides: &Overrides, cx: &App) -> Option<String> {
     keys_of(command, overrides).first().map(|k| display(k, cx))
+}
+
+/// The key shown for command `id` under the current shortcut overrides.
+pub(crate) fn hint(id: &str, cx: &App) -> Option<String> {
+    let command = find(id)?;
+    if let Some(store) = SettingsStore::try_global(cx) {
+        shown_key(command, &store.read(cx).settings.shortcuts, cx)
+    } else {
+        shown_key(command, &Overrides::new(), cx)
+    }
 }
 
 /// `ctrl-shift-p` as `Ctrl+Shift+P`. A key Windows reports as the shifted symbol (`ctrl-_`, which
@@ -693,16 +753,21 @@ pub(crate) fn bind_defaults(cx: &mut App) {
     crate::palette::bind_keys(cx);
 }
 
-/// Whether `binding` is one of the default keys of `command`, which new keys replace.
-fn replaces(command: &Command, binding: &KeyBinding) -> bool {
+/// Whether `binding` is `chord` bound to `command`'s action.
+fn matches_binding(command: &Command, chord: &str, binding: &KeyBinding) -> bool {
     let [key] = binding.keystrokes() else {
         return false;
     };
     binding.action().partial_eq(&*command.action())
-        && command
-            .keys
-            .iter()
-            .any(|k| canonical(k).is_some_and(|k| k == key.unparse(OS)))
+        && canonical(chord).is_some_and(|k| k == key.unparse(OS))
+}
+
+/// Whether `binding` is one of the default keys of `command`, which new keys replace.
+fn replaces(command: &Command, binding: &KeyBinding) -> bool {
+    command
+        .keys
+        .iter()
+        .any(|k| matches_binding(command, k, binding))
 }
 
 /// The key map with `overrides` applied: bindings of changed commands are replaced.
@@ -716,11 +781,18 @@ fn rebuild(overrides: &Overrides, cx: &mut App) {
         .iter()
         .filter(|c| overrides.contains_key(c.id))
         .collect();
+    let yielded: Vec<(&Command, &str)> = COMMANDS
+        .iter()
+        .filter_map(|c| yielded_default(c, overrides).map(|k| (c, k)))
+        .collect();
     let map = cx.key_bindings();
     let kept: Vec<KeyBinding> = map
         .borrow()
         .bindings()
-        .filter(|b| !changed.iter().any(|c| replaces(c, b)))
+        .filter(|b| {
+            !changed.iter().any(|c| replaces(c, b))
+                && !yielded.iter().any(|(c, k)| matches_binding(c, k, b))
+        })
         .cloned()
         .collect();
     let mut bindings = Vec::new();
@@ -787,6 +859,93 @@ mod focus_tests {
         assert!(!moves_focus("refresh"));
         assert!(!moves_focus("copy_as_path"));
         assert!(!moves_focus("toggle_hidden"));
+    }
+
+    #[test]
+    fn focus_command_defaults_and_override_precedence_match_platform() {
+        let path_bar = find("focus_path_bar").unwrap();
+        let filter = find("focus_filter").unwrap();
+        if cfg!(target_os = "macos") {
+            assert_eq!(path_bar.default_keys(), &["win-l", "ctrl-l", "alt-d"]);
+            assert_eq!(filter.default_keys(), &["win-f", "ctrl-f"]);
+            assert_eq!(
+                display_with("win-l", KeybindingKeystroke::from_keystroke),
+                "Cmd+L"
+            );
+            assert_eq!(
+                display_with("win-f", KeybindingKeystroke::from_keystroke),
+                "Cmd+F"
+            );
+            assert_eq!(
+                holder("win-l", "refresh", &Overrides::new()).map(|c| c.id),
+                Some("focus_path_bar")
+            );
+            assert_eq!(
+                holder("win-f", "refresh", &Overrides::new()).map(|c| c.id),
+                Some("focus_filter")
+            );
+        } else {
+            assert_eq!(path_bar.default_keys(), &["ctrl-l", "alt-d"]);
+            assert_eq!(filter.default_keys(), &["ctrl-f"]);
+            assert_eq!(
+                display_with("win-l", KeybindingKeystroke::from_keystroke),
+                "Win+L"
+            );
+            assert_eq!(
+                display_with("win-f", KeybindingKeystroke::from_keystroke),
+                "Win+F"
+            );
+            assert_eq!(
+                holder("win-l", "refresh", &Overrides::new()).map(|c| c.id),
+                None
+            );
+            assert_eq!(
+                holder("win-f", "refresh", &Overrides::new()).map(|c| c.id),
+                None
+            );
+        }
+
+        // Canonical persisted spelling stays Windows-pinned (`win-*`), never rewritten to `cmd-*`.
+        assert_eq!(canonical("cmd-l").as_deref(), Some("win-l"));
+        assert_eq!(canonical("cmd-f").as_deref(), Some("win-f"));
+        assert_eq!(
+            chord_of(&Keystroke::parse("cmd-l").unwrap()).as_deref(),
+            Some("win-l")
+        );
+        assert_eq!(
+            chord_of(&Keystroke::parse("cmd-f").unwrap()).as_deref(),
+            Some("win-f")
+        );
+
+        // Explicit persisted overrides and unbinds override platform defaults cleanly.
+        let mut overrides = Overrides::from([
+            ("focus_path_bar".to_owned(), vec!["ctrl-l".to_owned()]),
+            ("focus_filter".to_owned(), vec!["ctrl-f".to_owned()]),
+        ]);
+        assert_eq!(keys_of(path_bar, &overrides), vec!["ctrl-l"]);
+        assert_eq!(keys_of(filter, &overrides), vec!["ctrl-f"]);
+
+        clear(&mut overrides, "focus_path_bar");
+        clear(&mut overrides, "focus_filter");
+        assert!(keys_of(path_bar, &overrides).is_empty());
+        assert!(keys_of(filter, &overrides).is_empty());
+
+        // Persisted overrides on other commands claim `win-l`/`win-f` ahead of the new macOS
+        // defaults while leaving Control/Alt aliases intact.
+        let claimed = Overrides::from([
+            ("new_tab".to_owned(), vec!["win-f".to_owned()]),
+            ("toggle_sidebar".to_owned(), vec!["cmd-l".to_owned()]),
+        ]);
+        assert_eq!(keys_of(path_bar, &claimed), vec!["ctrl-l", "alt-d"]);
+        assert_eq!(keys_of(filter, &claimed), vec!["ctrl-f"]);
+        assert_eq!(
+            holder("win-f", "refresh", &claimed).map(|c| c.id),
+            Some("new_tab")
+        );
+        assert_eq!(
+            holder("win-l", "refresh", &claimed).map(|c| c.id),
+            Some("toggle_sidebar")
+        );
     }
 }
 

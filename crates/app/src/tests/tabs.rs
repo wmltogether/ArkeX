@@ -911,7 +911,10 @@ fn item_menu_copies_to_the_other_pane_only_when_split(cx: &mut TestAppContext) {
         let menu = e.context_menu.open.as_ref().expect("still open");
         [menu.shortcut_of(&copy), menu.shortcut_of(&mv)]
     });
-    assert_eq!(shortcuts, [Some("Alt+C"), Some("Alt+M")]);
+    assert_eq!(
+        [shortcuts[0].as_deref(), shortcuts[1].as_deref()],
+        [Some("Alt+C"), Some("Alt+M")]
+    );
 
     run_command(&left, cx, MenuCommand::CopyToPeer);
     wait_until(cx, &right, "the copy is selected on the right", |e| {

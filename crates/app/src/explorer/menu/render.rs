@@ -668,7 +668,10 @@ impl Explorer {
                     move |this, _, cx| this.a11y_toggle_submenu(level, ix, cx),
                 )
             })
-            .when_some(shortcut, gpui::StatefulInteractiveElement::aria_keyshortcuts)
+            .when_some(
+                shortcut.clone(),
+                gpui::StatefulInteractiveElement::aria_keyshortcuts,
+            )
             .group(group)
             .relative()
             .h(theme::h_ctl_sm() + theme::s_4())
@@ -781,7 +784,7 @@ struct RowParts {
     checked: bool,
     bold: bool,
     danger: bool,
-    shortcut: Option<&'static str>,
+    shortcut: Option<SharedString>,
     submenu: bool,
     /// Submenu rows have no command; clicking opens the submenu.
     command: Option<MenuCommand>,
@@ -828,7 +831,10 @@ fn menu_a11y_items(menu: &ContextMenu) -> Vec<AnyElement> {
                             false,
                             menu.highlighted == Some(ix) && menu.action == ax,
                         )
-                        .when_some(item.shortcut, StatefulInteractiveElement::aria_keyshortcuts)
+                        .when_some(
+                            item.shortcut.clone(),
+                            StatefulInteractiveElement::aria_keyshortcuts,
+                        )
                         .when_some(item.access, |d, access| {
                             d.aria_access_key(access_key_text(access))
                         })
@@ -884,7 +890,7 @@ impl RowParts {
                 checked: it.checked,
                 bold: it.bold,
                 danger: it.danger,
-                shortcut: it.shortcut,
+                shortcut: it.shortcut.clone(),
                 submenu: false,
                 command: Some(it.command),
                 glyph: it.glyph,

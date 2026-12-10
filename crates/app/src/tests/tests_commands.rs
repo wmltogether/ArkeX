@@ -933,3 +933,319 @@ fn the_duplicate_tab_command_opens_this_folder_beside_the_tab(cx: &mut TestAppCo
     );
     assert_eq!(current(&ws, cx), PathBuf::from(r"C:\a\sub"));
 }
+
+fn start_native(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let (parent, sub) = if cfg!(windows) {
+        (r"C:\a", r"C:\a\sub")
+    } else {
+        ("/fixture/a", "/fixture/a/sub")
+    };
+    let fs = FakeFs::new();
+    fs.insert_dir(parent, vec![dir("sub")]);
+    fs.insert_many(sub, 1);
+    let (ws, cx) = setup_workspace(cx, fs, sub);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(sub));
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(700.)));
+    cx.run_until_parked();
+    (ws, cx)
+}
+
+fn typing_in(
+    view: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+) -> Option<crate::explorer::TypingIn> {
+    view.update_in(cx, |v, window, cx| v.typing_in(window, cx))
+}
+
+fn focused_input_label(cx: &mut VisualTestContext) -> Option<String> {
+    screen::connect(cx);
+    screen::Screen::read(cx)
+        .focused()
+        .filter(|n| n.role() == "TextInput")
+        .map(|n| n.label().to_owned())
+}
+
+fn set_shortcuts(cx: &mut VisualTestContext, update: impl FnOnce(&mut Overrides)) {
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|s| update(&mut s.shortcuts), cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn focus_path_and_search_dispatch_in_explorer_and_covered_pages(cx: &mut TestAppContext) {
+    use super::sidebar_keys::keyboard_region;
+    use crate::explorer::TypingIn;
+    use crate::explorer::scope::Scope;
+
+    let (ws, cx) = start_native(cx);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    let (primary_path, primary_search) = if cfg!(target_os = "macos") {
+        ("cmd-l", "cmd-f")
+    } else {
+        ("ctrl-l", "ctrl-f")
+    };
+
+    // Explorer: primary platform keys, PathBar <-> FilterBar handoff, and scope reset.
+    cx.simulate_keystrokes(primary_path);
+    cx.run_until_parked();
+    assert_eq!(typing_in(&view, cx), Some(TypingIn::PathBar));
+
+    cx.simulate_keystrokes(primary_search);
+    cx.run_until_parked();
+    assert_eq!(typing_in(&view, cx), Some(TypingIn::Search));
+
+    cx.simulate_input("ab");
+    view.update(cx, |v, cx| v.set_scope(Scope::Subfolders, cx));
+    cx.simulate_keystrokes(primary_search);
+    cx.run_until_parked();
+    assert_eq!(view.update(cx, |v, _| v.scope()), Scope::Here);
+    assert_eq!(
+        view.update(cx, |v, _| v.filter_input_for_test())
+            .update(cx, |i, _| i.committed_text()),
+        "ab"
+    );
+    cx.simulate_keystrokes("escape escape");
+    cx.run_until_parked();
+
+    // Control and Alt aliases stay active on every platform.
+    for (chord, expected) in [
+        ("ctrl-l", TypingIn::PathBar),
+        ("alt-d", TypingIn::PathBar),
+        ("ctrl-f", TypingIn::Search),
+    ] {
+        cx.simulate_keystrokes(chord);
+        cx.run_until_parked();
+        assert_eq!(typing_in(&view, cx), Some(expected), "{chord}");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+
+    // Covered pages on a single-pane tab: Home keeps focus on Home, Settings focuses Settings search.
+    cx.dispatch_action(crate::workspace::GoHome);
+    cx.run_until_parked();
+    let home = Some(t!("home.title").into_owned());
+    assert_eq!(shown_page(cx), home);
+    cx.simulate_keystrokes(primary_path);
+    cx.run_until_parked();
+    assert_eq!(shown_page(cx), home);
+    assert_eq!(typing_in(&view, cx), Some(TypingIn::PathBar));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(primary_search);
+    cx.run_until_parked();
+    assert_eq!(
+        focused_input_label(cx),
+        Some(t!("filter.computer_placeholder").into_owned())
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    let settings = Some(t!("settings.title").into_owned());
+    assert_eq!(shown_page(cx), settings);
+    cx.simulate_keystrokes(primary_search);
+    cx.run_until_parked();
+    assert_eq!(
+        focused_input_label(cx),
+        Some(t!("settings.find_setting").into_owned())
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(primary_path);
+    cx.run_until_parked();
+    assert_eq!(shown_page(cx), None);
+    assert_eq!(typing_in(&view, cx), Some(TypingIn::PathBar));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // Non-target context (Sidebar): focus commands stay scoped to EXPLORER_PAGES.
+    for _ in 0..8 {
+        if keyboard_region(cx) == "sidebar" {
+            break;
+        }
+        cx.simulate_keystrokes("f6");
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    assert_eq!(keyboard_region(cx), "sidebar");
+    cx.simulate_keystrokes(primary_path);
+    cx.simulate_keystrokes(primary_search);
+    cx.run_until_parked();
+    assert_eq!(keyboard_region(cx), "sidebar");
+    assert_eq!(typing_in(&view, cx), None);
+}
+
+#[gpui::test]
+fn focus_shortcuts_overrides_unbind_collision_and_hints(cx: &mut TestAppContext) {
+    use crate::explorer::TypingIn;
+    use crate::settings::{TabLayout, TabStripPlace};
+
+    let (ws, cx) = start_native(cx);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    let (default_path_hint, default_search_hint) = if cfg!(target_os = "macos") {
+        ("Cmd+L", "Cmd+F")
+    } else {
+        ("Ctrl+L", "Ctrl+F")
+    };
+
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |s| {
+                    s.tab_layout = TabLayout::Horizontal;
+                    s.tab_strip_place = TabStripPlace::TitleBar;
+                },
+                cx,
+            );
+        });
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+
+    let edit_label = t!("menu.edit_address").into_owned();
+    let path_menu_hint = |cx: &mut VisualTestContext| {
+        view.update_in(cx, |v, window, cx| {
+            v.open_path_menu(gpui::point(gpui::px(300.), gpui::px(20.)), window, cx);
+        });
+        cx.run_until_parked();
+        let hint = view.update(cx, |v, _| {
+            v.context_menu
+                .open
+                .as_ref()
+                .and_then(|m| m.shortcut_of(&edit_label))
+                .map(|s| s.to_string())
+        });
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        hint
+    };
+    let magnifier_shortcut = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        screen::connect(cx);
+        let placeholder = t!("filter.placeholder").into_owned();
+        screen::Screen::read(cx)
+            .with_role("Button")
+            .find(|n| n.label() == placeholder)
+            .expect("path search magnifier button")
+            .keyboard_shortcut()
+            .map(str::to_owned)
+    };
+
+    // Default dynamic hints agree across registry, path menu, and magnifier aria_keyshortcuts.
+    assert_eq!(
+        cx.update(|_, cx| crate::commands::hint("focus_path_bar", cx))
+            .as_deref(),
+        Some(default_path_hint)
+    );
+    assert_eq!(
+        cx.update(|_, cx| crate::commands::hint("focus_filter", cx))
+            .as_deref(),
+        Some(default_search_hint)
+    );
+    assert_eq!(path_menu_hint(cx).as_deref(), Some(default_path_hint));
+    assert_eq!(magnifier_shortcut(cx).as_deref(), Some(default_search_hint));
+
+    // Persisted cross-command Workspace overrides (`win-f` / `win-l`) take precedence over the new
+    // macOS defaults in deeper Explorer and covered-page contexts while keeping Control/Alt aliases
+    // and updating dynamic hints to the remaining effective key.
+    set_shortcuts(cx, |s| {
+        s.insert("new_tab".to_owned(), vec!["win-f".to_owned()]);
+        s.insert("go_to_folder".to_owned(), vec!["win-l".to_owned()]);
+    });
+    assert_eq!(path_menu_hint(cx).as_deref(), Some("Ctrl+L"));
+    assert_eq!(magnifier_shortcut(cx).as_deref(), Some("Ctrl+F"));
+
+    cx.simulate_keystrokes("cmd-f");
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
+    assert_eq!(typing_in(&view, cx), None);
+
+    cx.simulate_keystrokes("cmd-l");
+    cx.run_until_parked();
+    assert!(
+        ws.update(cx, |ws, _| ws.palette.open.is_some()),
+        "persisted Workspace win-l override opens Go to folder instead of focusing path bar"
+    );
+    let active = ws.update(cx, |ws, _| ws.active_view().clone());
+    assert_eq!(typing_in(&active, cx), None);
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // Control aliases still reach focus commands even while Command defaults yield.
+    cx.simulate_keystrokes("ctrl-f");
+    cx.run_until_parked();
+    assert_eq!(typing_in(&active, cx), Some(TypingIn::Search));
+    cx.simulate_keystrokes("ctrl-l");
+    cx.run_until_parked();
+    assert_eq!(typing_in(&active, cx), Some(TypingIn::PathBar));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // Covered page (`SettingsPage`): persisted `new_tab: win-f` still wins over Settings search.
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    let tabs_before = ws.update(cx, |ws, _| ws.tab_views().count());
+    cx.simulate_keystrokes("cmd-f");
+    cx.run_until_parked();
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.tab_views().count()),
+        tabs_before + 1
+    );
+    assert_ne!(
+        focused_input_label(cx),
+        Some(t!("settings.find_setting").into_owned())
+    );
+    // Close extra tabs so `view` is active again for the remap/unbind checks.
+    while ws.update(cx, |ws, _| ws.tab_views().count()) > 1 {
+        cx.dispatch_action(crate::workspace::CloseTab);
+        cx.run_until_parked();
+    }
+    if shown_page(cx).is_some() {
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+
+    // Explicit remap and explicit unbind precedence.
+    set_shortcuts(cx, |s| {
+        s.clear();
+        s.insert("focus_path_bar".to_owned(), vec!["ctrl-shift-u".to_owned()]);
+        s.insert("focus_filter".to_owned(), vec!["ctrl-f".to_owned()]);
+    });
+    assert_eq!(path_menu_hint(cx).as_deref(), Some("Ctrl+Shift+U"));
+    assert_eq!(magnifier_shortcut(cx).as_deref(), Some("Ctrl+F"));
+    cx.simulate_keystrokes("cmd-l");
+    cx.simulate_keystrokes("cmd-f");
+    cx.run_until_parked();
+    assert_eq!(typing_in(&view, cx), None);
+    cx.simulate_keystrokes("ctrl-shift-u");
+    cx.run_until_parked();
+    assert_eq!(typing_in(&view, cx), Some(TypingIn::PathBar));
+    cx.simulate_keystrokes("ctrl-f");
+    cx.run_until_parked();
+    assert_eq!(typing_in(&view, cx), Some(TypingIn::Search));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    set_shortcuts(cx, |s| {
+        crate::commands::clear(s, "focus_path_bar");
+        crate::commands::clear(s, "focus_filter");
+    });
+    assert_eq!(path_menu_hint(cx), None);
+    assert_eq!(magnifier_shortcut(cx), None);
+    for chord in ["cmd-l", "ctrl-l", "alt-d", "cmd-f", "ctrl-f"] {
+        cx.simulate_keystrokes(chord);
+        cx.run_until_parked();
+        assert_eq!(typing_in(&view, cx), None, "{chord} stays unbound");
+    }
+
+    // Reset restores defaults and their hints.
+    set_shortcuts(cx, Overrides::clear);
+    assert_eq!(path_menu_hint(cx).as_deref(), Some(default_path_hint));
+    assert_eq!(magnifier_shortcut(cx).as_deref(), Some(default_search_hint));
+}

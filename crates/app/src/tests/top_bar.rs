@@ -1415,7 +1415,20 @@ fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
         settle(cx);
         super::search::search_box_name(cx)
     };
-    assert_eq!(shown(cx), "Search reports (Ctrl+F)");
+    let here = if cfg!(target_os = "macos") {
+        [
+            "Search reports (Cmd+F)",
+            "搜尋「reports」（Cmd+F）",
+            "搜索“reports”（Cmd+F）",
+        ]
+    } else {
+        [
+            "Search reports (Ctrl+F)",
+            "搜尋「reports」（Ctrl+F）",
+            "搜索“reports”（Ctrl+F）",
+        ]
+    };
+    assert_eq!(shown(cx), here[0]);
     view.update(cx, |v, cx| v.set_scope(Scope::Subfolders, cx));
     assert_eq!(shown(cx), "Search subfolders of reports");
     view.update(cx, |v, cx| v.set_scope(Scope::Computer, cx));
@@ -1426,7 +1439,7 @@ fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
     };
     assert_eq!(shown(cx), computer[0]);
     view.update(cx, |v, cx| v.set_scope(Scope::Here, cx));
-    assert_eq!(shown(cx), "Search reports (Ctrl+F)");
+    assert_eq!(shown(cx), here[0]);
 
     // Other languages go through the same function; only the verb and the wording differ.
     let in_zh = |cx: &mut VisualTestContext, scope: Scope, locale: &str| {
@@ -1435,13 +1448,13 @@ fn the_search_placeholder_follows_the_scope(cx: &mut TestAppContext) {
             v.filter_placeholder(locale, false)
         })
     };
-    assert_eq!(in_zh(cx, Scope::Here, "zh-TW"), "搜尋「reports」（Ctrl+F）");
+    assert_eq!(in_zh(cx, Scope::Here, "zh-TW"), here[1]);
     assert_eq!(
         in_zh(cx, Scope::Subfolders, "zh-TW"),
         "搜尋「reports」的子資料夾"
     );
     assert_eq!(in_zh(cx, Scope::Computer, "zh-TW"), computer[1]);
-    assert_eq!(in_zh(cx, Scope::Here, "zh-CN"), "搜索“reports”（Ctrl+F）");
+    assert_eq!(in_zh(cx, Scope::Here, "zh-CN"), here[2]);
     assert_eq!(in_zh(cx, Scope::Computer, "zh-CN"), computer[2]);
 }
 

@@ -553,6 +553,12 @@ impl Explorer {
     }
 
     pub(super) fn focus_filter_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Leave path editing before focusing the search input so shared path/search slots
+        // render the search box on the same frame instead of dropping focus.
+        if self.path_bar.editing {
+            self.path_bar.editing = false;
+            self.clear_suggestions();
+        }
         self.panel.dismissed = false;
         self.filter_input.update(cx, TextInput::select_all_text);
         let focus = self.filter_input.read(cx).focus_handle(cx);

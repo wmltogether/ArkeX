@@ -769,7 +769,10 @@ impl Explorer {
         crate::components::IconButton::new("path-search", Icon::Search, t!("filter.placeholder"))
             .size(crate::components::IconButtonSize::Compact)
             .into_div()
-            .aria_keyshortcuts("Ctrl+F")
+            .when_some(
+                crate::commands::hint("focus_filter", cx),
+                gpui::StatefulInteractiveElement::aria_keyshortcuts,
+            )
             .tooltip_below(t!("filter.placeholder").into_owned())
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 // Not a click on the bar, which would start editing the path.

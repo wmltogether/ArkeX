@@ -145,6 +145,10 @@ impl<'a> Node<'a> {
         self.text("description")
     }
 
+    pub(crate) fn keyboard_shortcut(&self) -> Option<&'a str> {
+        self.aria("keyboard_shortcut").as_str()
+    }
+
     /// Selected, for a tab, a list item or a tree item; `None` when it can't be.
     pub(crate) fn selected(&self) -> Option<bool> {
         self.aria("selected").as_bool()

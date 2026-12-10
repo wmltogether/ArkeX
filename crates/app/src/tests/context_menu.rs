@@ -41,7 +41,8 @@ fn background_menu_new_text_file_and_more_options(cx: &mut TestAppContext) {
             .context_menu
             .open
             .as_ref()
-            .and_then(|m| m.shortcut_at(1, 0))),
+            .and_then(|m| m.shortcut_at(1, 0)))
+            .as_deref(),
         Some("Ctrl+Shift+N"),
         "the shortcut stays on New folder"
     );

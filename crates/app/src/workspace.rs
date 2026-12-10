@@ -173,12 +173,19 @@ pub(crate) fn bind_keys(cx: &mut App) {
             KeyBinding::new("alt-left", crate::explorer::GoBack, page),
             KeyBinding::new("alt-right", crate::explorer::GoForward, page),
             KeyBinding::new("alt-up", crate::explorer::GoUp, page),
-            KeyBinding::new("ctrl-l", crate::explorer::FocusPathBar, page),
-            KeyBinding::new("alt-d", crate::explorer::FocusPathBar, page),
-            KeyBinding::new("ctrl-f", crate::explorer::FocusFilter, page),
             KeyBinding::new("ctrl-shift-f", crate::explorer::FocusSearch, page),
             KeyBinding::new("ctrl-k", crate::explorer::FocusComputerSearch, page),
         ]);
+        cx.bind_keys(
+            crate::commands::FOCUS_PATH_BAR_KEYS
+                .iter()
+                .map(|key| KeyBinding::new(key, crate::explorer::FocusPathBar, page)),
+        );
+        cx.bind_keys(
+            crate::commands::FOCUS_FILTER_KEYS
+                .iter()
+                .map(|key| KeyBinding::new(key, crate::explorer::FocusFilter, page)),
+        );
     }
 }
 

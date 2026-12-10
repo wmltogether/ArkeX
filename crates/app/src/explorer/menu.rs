@@ -372,7 +372,7 @@ pub(crate) struct MenuItem {
     pub(crate) label: SharedString,
     /// The key that picks it while the menu is open (`&O` in its text).
     access: Option<Access>,
-    shortcut: Option<&'static str>,
+    shortcut: Option<SharedString>,
     pub(crate) command: MenuCommand,
     pub(crate) enabled: bool,
     icon: Option<MenuIcon>,
@@ -561,7 +561,7 @@ fn lab_with(name: &'static str, text: impl Into<SharedString>, put_in: &str) -> 
 
 fn plain(
     label: Label,
-    shortcut: Option<&'static str>,
+    shortcut: Option<SharedString>,
     command: MenuCommand,
     enabled: bool,
 ) -> MenuEntry {
@@ -574,7 +574,7 @@ fn plain(
 /// A row that is only text, with no access key (a placeholder, an error).
 const fn text_row(
     label: SharedString,
-    shortcut: Option<&'static str>,
+    shortcut: Option<SharedString>,
     command: MenuCommand,
     enabled: bool,
 ) -> MenuItem {
@@ -608,6 +608,19 @@ fn item(
     shortcut: Option<&'static str>,
     command: MenuCommand,
 ) -> MenuEntry {
+    plain(
+        label.into(),
+        shortcut.map(SharedString::from),
+        command,
+        true,
+    )
+}
+
+fn item_with_shortcut(
+    label: impl Into<Label>,
+    shortcut: Option<SharedString>,
+    command: MenuCommand,
+) -> MenuEntry {
     plain(label.into(), shortcut, command, true)
 }
 
@@ -618,7 +631,12 @@ fn checked_item(
     command: MenuCommand,
     checked: bool,
 ) -> MenuEntry {
-    match plain(label.into(), shortcut, command, true) {
+    match plain(
+        label.into(),
+        shortcut.map(SharedString::from),
+        command,
+        true,
+    ) {
         MenuEntry::Item(item) => MenuEntry::Item(MenuItem { checked, ..item }),
         other => other,
     }
@@ -649,7 +667,12 @@ fn item_if(
     shortcut: Option<&'static str>,
     command: MenuCommand,
 ) -> MenuEntry {
-    plain(label.into(), shortcut, command, enabled)
+    plain(
+        label.into(),
+        shortcut.map(SharedString::from),
+        command,
+        enabled,
+    )
 }
 
 /// Positions known only after paint: bounds of every row and menu level, each in the window of
@@ -946,18 +969,18 @@ impl ContextMenu {
 
     /// Test helper: the shortcut shown on the top-level item labeled `label`.
     #[cfg(test)]
-    pub(crate) fn shortcut_of(&self, label: &str) -> Option<&'static str> {
+    pub(crate) fn shortcut_of(&self, label: &str) -> Option<SharedString> {
         self.entries.iter().find_map(|e| match e {
-            MenuEntry::Item(i) if i.label.as_ref() == label => i.shortcut,
+            MenuEntry::Item(i) if i.label.as_ref() == label => i.shortcut.clone(),
             _ => None,
         })
     }
 
     /// Test helper: the shortcut shown on row `ix` of `level`.
     #[cfg(test)]
-    pub(crate) fn shortcut_at(&self, level: usize, ix: usize) -> Option<&'static str> {
+    pub(crate) fn shortcut_at(&self, level: usize, ix: usize) -> Option<SharedString> {
         match self.level(level).get(ix)? {
-            MenuEntry::Item(i) => i.shortcut,
+            MenuEntry::Item(i) => i.shortcut.clone(),
             _ => None,
         }
     }

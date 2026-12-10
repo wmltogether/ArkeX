@@ -286,9 +286,6 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("forward", GoForward, root),
         KeyBinding::new("f5", Refresh, root),
         KeyBinding::new("ctrl-r", Refresh, root),
-        KeyBinding::new("ctrl-l", FocusPathBar, root),
-        KeyBinding::new("alt-d", FocusPathBar, root),
-        KeyBinding::new("ctrl-f", FocusFilter, root),
         KeyBinding::new("ctrl-shift-f", FocusSearch, root),
         KeyBinding::new("ctrl-k", FocusComputerSearch, root),
         KeyBinding::new("alt-s", ToggleSearchMode, root),
@@ -296,6 +293,16 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-c", CopyAsPath, root),
         KeyBinding::new("ctrl-shift-a", AddToShelf, root),
     ]);
+    cx.bind_keys(
+        crate::commands::FOCUS_PATH_BAR_KEYS
+            .iter()
+            .map(|key| KeyBinding::new(key, FocusPathBar, root)),
+    );
+    cx.bind_keys(
+        crate::commands::FOCUS_FILTER_KEYS
+            .iter()
+            .map(|key| KeyBinding::new(key, FocusFilter, root)),
+    );
     // Same as Explorer: Ctrl+Shift+6 details, Ctrl+Shift+1/2/3/4 extra large, large, medium and
     // small icons. The photo wall takes Ctrl+Shift+9, which Explorer leaves free (its 5, 7 and 8
     // are views Arke doesn't have, and a press there shouldn't land on the wall).

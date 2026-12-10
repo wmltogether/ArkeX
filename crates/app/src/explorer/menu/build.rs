@@ -14,7 +14,7 @@ use super::new_types::{NewList, new_rows};
 use super::{
     ContextMenu, EarlyMenu, Label, MenuCommand, MenuEntry, MenuItem, OpenContextMenu,
     OpenExtendedContextMenu, OpenWithApp, ShellMenuEvent, action, checked_item, decorate,
-    glyph_for, item, item_if, lab, lab_with, open_with_list, placeholder,
+    glyph_for, item, item_if, item_with_shortcut, lab, lab_with, open_with_list, placeholder,
 };
 use crate::assets::Icon;
 use crate::explorer::drop_policy::{Choice, Offers, Transfer};
@@ -884,9 +884,9 @@ impl Explorer {
                 Some("Ctrl+Shift+C"),
                 C::CopyPath,
             ),
-            item(
+            item_with_shortcut(
                 lab("edit_address", t!("menu.edit_address")),
-                Some("Ctrl+L"),
+                crate::commands::hint("focus_path_bar", cx).map(gpui::SharedString::from),
                 C::EditAddress,
             ),
             MenuEntry::Separator,
