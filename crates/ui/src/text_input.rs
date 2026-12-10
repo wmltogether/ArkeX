@@ -86,6 +86,19 @@ actions!(
     ]
 );
 
+#[cfg(target_os = "macos")]
+actions!(
+    text_input,
+    [
+        /// Moves the caret to the end of the next word.
+        WordRightEnd,
+        /// Extends the selection to the end of the next word.
+        SelectWordRightEnd,
+        /// Deletes up to the end of the next word.
+        DeleteWordRightEnd,
+    ]
+);
+
 const CONTEXT: &str = "TextInput";
 
 /// Binds the text box's keys (in its `TextInput` key context).
@@ -128,6 +141,12 @@ pub fn bind_keys(cx: &mut App) {
     ]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([
+        KeyBinding::new("alt-left", WordLeft, ctx),
+        KeyBinding::new("alt-right", WordRightEnd, ctx),
+        KeyBinding::new("alt-shift-left", SelectWordLeft, ctx),
+        KeyBinding::new("alt-shift-right", SelectWordRightEnd, ctx),
+        KeyBinding::new("alt-backspace", DeleteWordLeft, ctx),
+        KeyBinding::new("alt-delete", DeleteWordRightEnd, ctx),
         KeyBinding::new("cmd-a", SelectAll, ctx),
         KeyBinding::new("cmd-c", Copy, ctx),
         KeyBinding::new("cmd-v", Paste, ctx),
@@ -468,6 +487,11 @@ impl TextInput {
         self.move_to(self.next_word(self.cursor_offset()), window, cx);
     }
 
+    #[cfg(target_os = "macos")]
+    fn word_right_end(&mut self, _: &WordRightEnd, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.next_word_end(self.cursor_offset()), window, cx);
+    }
+
     fn select_word_left(
         &mut self,
         _: &SelectWordLeft,
@@ -484,6 +508,16 @@ impl TextInput {
         cx: &mut Context<Self>,
     ) {
         self.select_to(self.next_word(self.cursor_offset()), window, cx);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn select_word_right_end(
+        &mut self,
+        _: &SelectWordRightEnd,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_to(self.next_word_end(self.cursor_offset()), window, cx);
     }
 
     fn select_home(&mut self, _: &SelectHome, window: &mut Window, cx: &mut Context<Self>) {
@@ -520,6 +554,24 @@ impl TextInput {
     ) {
         if self.selected_range.is_empty() {
             let to = self.next_word(self.cursor_offset());
+            if to == self.cursor_offset() {
+                return;
+            }
+            self.select_to(to, window, cx);
+        }
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    /// Option+Delete: erases up to the end of the next word (a selection is erased instead).
+    #[cfg(target_os = "macos")]
+    fn delete_word_right_end(
+        &mut self,
+        _: &DeleteWordRightEnd,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected_range.is_empty() {
+            let to = self.next_word_end(self.cursor_offset());
             if to == self.cursor_offset() {
                 return;
             }
@@ -994,6 +1046,15 @@ impl TextInput {
             return self.content.len();
         }
         next_word(&self.content, offset)
+    }
+
+    /// End of the next word after `offset`, as Option+Right in a macOS text field.
+    #[cfg(target_os = "macos")]
+    fn next_word_end(&self, offset: usize) -> usize {
+        if self.masked {
+            return self.content.len();
+        }
+        next_word_end(&self.content, offset)
     }
 
     fn next_boundary(&self, offset: usize) -> usize {
@@ -2039,7 +2100,7 @@ impl Render for TextInput {
         }
         let menu = self.render_menu(window, cx);
         let a11y = crate::a11y::active().then(|| self.a11y_text());
-        div()
+        let element = div()
             .id("text-input")
             .role(if self.masked {
                 gpui::Role::PasswordInput
@@ -2067,7 +2128,13 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::select_word_left))
             .on_action(cx.listener(Self::select_word_right))
             .on_action(cx.listener(Self::delete_word_left))
-            .on_action(cx.listener(Self::delete_word_right))
+            .on_action(cx.listener(Self::delete_word_right));
+        #[cfg(target_os = "macos")]
+        let element = element
+            .on_action(cx.listener(Self::word_right_end))
+            .on_action(cx.listener(Self::select_word_right_end))
+            .on_action(cx.listener(Self::delete_word_right_end));
+        element
             .on_action(cx.listener(Self::select_home))
             .on_action(cx.listener(Self::select_end))
             .on_action(cx.listener(Self::select_all))
@@ -2179,6 +2246,159 @@ fn text_field_accepts_command_editing_shortcuts(cx: &mut gpui::TestAppContext) {
         input.read_with(cx, |input, _| input.text().to_owned()),
         "fixture"
     );
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[gpui::test]
+fn text_field_option_word_shortcuts_preserve_ctrl_semantics(cx: &mut gpui::TestAppContext) {
+    cx.update(bind_keys);
+    let (input, cx) = cx.add_window_view(|_, cx| {
+        let mut input = TextInput::new("", cx);
+        input.set_text("alpha beta", cx);
+        input
+    });
+    cx.update(|window, cx| window.focus(&input.read(cx).focus_handle(cx), cx));
+
+    let text =
+        |cx: &mut gpui::VisualTestContext| input.read_with(cx, |input, _| input.text().to_owned());
+    let selection =
+        |cx: &mut gpui::VisualTestContext| input.read_with(cx, |input, _| input.selection());
+
+    // Option-Shift-Right selects the first word end only; Ctrl-Shift-Right keeps Windows semantics.
+    cx.simulate_keystrokes("home alt-shift-right");
+    assert_eq!(selection(cx), 0..5);
+    cx.simulate_keystrokes("home ctrl-shift-right");
+    assert_eq!(selection(cx), 0..6);
+
+    // Option-Right stops at each word end; Option-Left stops at each word start.
+    cx.simulate_keystrokes("home alt-right");
+    assert_eq!(selection(cx), 5..5);
+    cx.simulate_keystrokes("alt-right");
+    assert_eq!(selection(cx), 10..10);
+    cx.simulate_keystrokes("alt-left");
+    assert_eq!(selection(cx), 6..6);
+    cx.simulate_keystrokes("alt-left");
+    assert_eq!(selection(cx), 0..0);
+
+    // Ctrl-Right and Ctrl-Left preserve Windows word-start movement.
+    cx.simulate_keystrokes("ctrl-right");
+    assert_eq!(selection(cx), 6..6);
+    cx.simulate_keystrokes("ctrl-left");
+    assert_eq!(selection(cx), 0..0);
+
+    // Option-Shift-Left extends backwards and Option-Shift-Right shrinks from the moving edge.
+    cx.simulate_keystrokes("end alt-shift-left");
+    assert_eq!(selection(cx), 6..10);
+    cx.simulate_keystrokes("alt-shift-left");
+    assert_eq!(selection(cx), 0..10);
+    cx.simulate_keystrokes("alt-shift-right");
+    assert_eq!(selection(cx), 5..10);
+
+    // Option-Delete removes to the word end (keeping the following space) and supports Undo.
+    cx.simulate_keystrokes("home alt-delete");
+    assert_eq!(text(cx), " beta");
+    assert_eq!(selection(cx), 0..0);
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(cx), "alpha beta");
+
+    // Option-Delete at the end of the text is a no-op and does not add an Undo step.
+    let undo_before = input.read_with(cx, |input, _| input.undo_steps());
+    cx.simulate_keystrokes("end alt-delete");
+    assert_eq!(text(cx), "alpha beta");
+    assert_eq!(
+        input.read_with(cx, |input, _| input.undo_steps()),
+        undo_before
+    );
+
+    // Ctrl-Delete still removes through the trailing separator and supports Undo.
+    cx.simulate_keystrokes("home ctrl-delete");
+    assert_eq!(text(cx), "beta");
+    assert_eq!(selection(cx), 0..0);
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(cx), "alpha beta");
+
+    // Option-Backspace and Ctrl-Backspace delete back to the word start and support Undo.
+    cx.simulate_keystrokes("end alt-backspace");
+    assert_eq!(text(cx), "alpha ");
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(cx), "alpha beta");
+    cx.simulate_keystrokes("end ctrl-backspace");
+    assert_eq!(text(cx), "alpha ");
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(cx), "alpha beta");
+
+    // With an active selection, Option-Delete and Option-Backspace erase only the selection.
+    input.update(cx, |input, cx| input.select_range(1..4, cx));
+    cx.simulate_keystrokes("alt-delete");
+    assert_eq!(text(cx), "aa beta");
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(cx), "alpha beta");
+    assert_eq!(selection(cx), 1..4);
+    cx.simulate_keystrokes("alt-backspace");
+    assert_eq!(text(cx), "aa beta");
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(cx), "alpha beta");
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[gpui::test]
+fn text_field_option_word_shortcuts_handle_paths_unicode_and_masked(cx: &mut gpui::TestAppContext) {
+    cx.update(bind_keys);
+    let (input, cx) = cx.add_window_view(|_, cx| {
+        let mut input = TextInput::new("", cx);
+        input.set_text("  caf\u{0065}\u{0301}  /Users/dev-2024.txt  ", cx);
+        input
+    });
+    cx.update(|window, cx| window.focus(&input.read(cx).focus_handle(cx), cx));
+
+    let text =
+        |cx: &mut gpui::VisualTestContext| input.read_with(cx, |input, _| input.text().to_owned());
+    let selection =
+        |cx: &mut gpui::VisualTestContext| input.read_with(cx, |input, _| input.selection());
+
+    // Leading/trailing separators, combining graphemes, and path components keep word semantics.
+    cx.simulate_keystrokes("home alt-right");
+    assert_eq!(selection(cx), 8..8);
+    cx.simulate_keystrokes("alt-right");
+    assert_eq!(selection(cx), 16..16);
+    cx.simulate_keystrokes("alt-right");
+    assert_eq!(selection(cx), 20..20);
+    cx.simulate_keystrokes("alt-right");
+    assert_eq!(selection(cx), 25..25);
+    cx.simulate_keystrokes("alt-right");
+    assert_eq!(selection(cx), 29..29);
+    cx.simulate_keystrokes("alt-right");
+    assert_eq!(selection(cx), 31..31);
+    cx.simulate_keystrokes("alt-left");
+    assert_eq!(selection(cx), 26..26);
+    cx.simulate_keystrokes("alt-backspace");
+    assert_eq!(text(cx), "  caf\u{0065}\u{0301}  /Users/dev-txt  ");
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(cx), "  caf\u{0065}\u{0301}  /Users/dev-2024.txt  ");
+
+    // Printable Option keystrokes are not intercepted by word bindings.
+    input.update(cx, |input, cx| input.set_text("a", cx));
+    cx.update(|window, cx| {
+        window.dispatch_keystroke(
+            gpui::Keystroke {
+                modifiers: gpui::Modifiers::alt(),
+                key: "a".to_owned(),
+                key_char: Some("å".to_owned()),
+            },
+            cx,
+        );
+    });
+    assert_eq!(text(cx), "aå");
+
+    // Masked password fields still jump across the whole field instead of leaking word stops.
+    input.update(cx, |input, cx| {
+        input.set_text("alpha beta", cx);
+        input.set_masked(true, cx);
+    });
+    cx.simulate_keystrokes("home alt-right");
+    assert_eq!(selection(cx), 10..10);
+    cx.simulate_keystrokes("alt-left");
+    assert_eq!(selection(cx), 0..0);
 }
 
 #[cfg(test)]
@@ -2742,6 +2962,24 @@ pub fn next_word(text: &str, offset: usize) -> usize {
         if !is_word(g) {
             passed_separator = true;
         } else if passed_separator {
+            return start;
+        }
+    }
+    text.len()
+}
+
+/// End of the first word after `offset` in `text` (skipping leading separators), or `text.len()`
+/// when no word follows, as Option+Right in a macOS text field.
+#[cfg(target_os = "macos")]
+fn next_word_end(text: &str, offset: usize) -> usize {
+    let mut seen_word = false;
+    for (start, g) in text.grapheme_indices(true) {
+        if start < offset {
+            continue;
+        }
+        if is_word(g) {
+            seen_word = true;
+        } else if seen_word {
             return start;
         }
     }
