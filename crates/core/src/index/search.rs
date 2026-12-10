@@ -13,6 +13,9 @@ use super::storage::{NAME_CHUNK, PoolEntry, name_entry, node_entry, pool_entry};
 use super::{FLAG_DIR, FLAG_HIDDEN, Index, IndexHit, NO_PARENT, is_cloud_file, to_system_time};
 use crate::index_query::{NameMatch, Query, exact_text, fuzzy_text};
 
+#[cfg(all(test, target_os = "macos"))]
+mod trigram;
+
 /// Items taken per chunk when querying.
 const CHUNK: usize = 16 * 1024;
 
@@ -109,6 +112,20 @@ impl Index {
     /// name, the last segment matches the name and the rest the containing folder. Filters only,
     /// no name: newest first.
     pub fn search(&self, s: &Search) -> SearchResult {
+        self.search_with(s, |matching, threads, cancelled| {
+            self.match_names(matching, threads, cancelled)
+        })
+    }
+
+    fn search_with(
+        &self,
+        s: &Search,
+        match_names: impl FnOnce(
+            &Matching<'_>,
+            usize,
+            &(dyn Fn() -> bool + Sync),
+        ) -> Option<NameMatches>,
+    ) -> SearchResult {
         let empty = SearchResult {
             hits: Vec::new(),
             matched: None,
@@ -146,7 +163,7 @@ impl Index {
         // for a query so broad that it doesn't pay.
         let first = match (matching.pattern, s.within) {
             (Some(_), None) if self.first_pass_pays(name_part, matching.needle) => {
-                match self.match_names(&matching, s.threads.max(1), &cancelled) {
+                match match_names(&matching, s.threads.max(1), &cancelled) {
                     Some(first) => Some(first),
                     None => {
                         return SearchResult {
