@@ -25,7 +25,7 @@ pub(super) fn global_search(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> Any
     card(
         Icon::Search,
         t!("settings.global_search"),
-        Some(t!("settings.global_search_desc")),
+        (!cfg!(target_os = "macos")).then(|| t!("settings.global_search_desc")),
         switch("global-search", p.s.global_search, |st| {
             st.global_search = !st.global_search;
         }),

@@ -66,6 +66,18 @@ fn overlay_ties_keep_a_fixed_order() {
 }
 
 #[test]
+fn removing_a_folder_hides_children_already_in_the_overlay() {
+    let root = PathBuf::from("home").join("folder");
+    let mut overlay = Overlay::default();
+    overlay.record(
+        root.join("new-report.txt"),
+        Some(Seen::of(&file("new-report.txt"))),
+    );
+    overlay.record(root, None);
+    assert!(overlay.apply(Vec::new(), &q("report"), 10, true).is_empty());
+}
+
+#[test]
 fn overlay_adds_and_removes_after_the_build() {
     let index = sample();
     let file = Some(Seen {

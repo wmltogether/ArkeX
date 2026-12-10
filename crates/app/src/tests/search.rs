@@ -5,6 +5,77 @@ use super::*;
 /// Stands for a folder's name in a message, to find the text around it.
 const HOLE: &str = "\u{1}";
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn this_mac_indexes_visible_home_entries_only_after_opt_in(cx: &mut TestAppContext) {
+    use crate::global_search::{GlobalSearch, Roots};
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let cache = temp.path().join("index.bin");
+    std::fs::create_dir_all(home.join(".private")).unwrap();
+    std::fs::write(&cache, b"old snapshot").unwrap();
+    for path in [
+        home.join("visible-needle.txt"),
+        home.join(".hidden-needle.txt"),
+        home.join(".private/descendant-needle.txt"),
+        temp.path().join("outside-needle.txt"),
+    ] {
+        std::fs::write(path, "fixture").unwrap();
+    }
+
+    let shell = FakeShell::default();
+    shell.extra_places.lock().extend([
+        Place {
+            label: "Drive".into(),
+            path: temp.path().to_path_buf(),
+            kind: PlaceKind::Drive {
+                remote: false,
+                space: None,
+            },
+        },
+        Place {
+            label: "Home".into(),
+            path: home.clone(),
+            kind: PlaceKind::Folder(KnownFolder::Profile),
+        },
+    ]);
+    cx.executor().allow_parking();
+    let search = cx.update(|cx| {
+        GlobalSearch::init(
+            Arc::new(arke_core::RealFs),
+            Arc::new(shell),
+            Roots::Local,
+            Some(cache.clone()),
+            cx,
+        )
+    });
+    assert!(!cx.update(|cx| search.read(cx).enabled()));
+    assert!(cx.update(|cx| GlobalSearch::local_service(cx)).is_none());
+    cx.update(GlobalSearch::enable);
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let service = loop {
+        cx.run_until_parked();
+        if let Some(service) = cx.update(|cx| GlobalSearch::local_service(cx)) {
+            let status = service.status();
+            if status.count.is_some() && status.scanning.is_none() {
+                break service;
+            }
+        }
+        assert!(Instant::now() < deadline, "the home index did not finish");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+
+    assert_eq!(service.roots(), [home.clone()]);
+    let result = service.search("needle", crate::platform::sys::clock(), 10, true);
+    assert_eq!(
+        result.into_iter().map(|hit| hit.path).collect::<Vec<_>>(),
+        [home.join("visible-needle.txt")]
+    );
+    assert_eq!(std::fs::read(cache).unwrap(), b"old snapshot");
+}
+
 /// Whether `name` is one the pane's search box goes by. A screen reader names the box by its
 /// placeholder, which says where it searches: this folder, its subfolders, this PC.
 fn is_search_box_name(name: &str) -> bool {

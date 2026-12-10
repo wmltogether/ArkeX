@@ -293,7 +293,8 @@ impl Explorer {
                 if crate::global_search::is_network_path(path) {
                     Some(crate::global_search::is_searched(st, path))
                 } else {
-                    crate::global_search::local_search_state(st, path)
+                    let index = crate::global_search::GlobalSearch::local_service(cx);
+                    crate::global_search::local_search_state(st, path, index.as_deref())
                 }
             }
             _ => None,

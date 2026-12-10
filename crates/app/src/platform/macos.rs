@@ -2,7 +2,7 @@
 
 pub(super) mod material;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::shell::{KnownFolder, Place, PlaceKind};
 
@@ -10,6 +10,15 @@ use crate::shell::{KnownFolder, Place, PlaceKind};
 pub(crate) struct MacShell;
 
 impl MacShell {
+    fn home_directory() -> Option<PathBuf> {
+        arke_platform::paths::home_dir().filter(|home| {
+            home.parent().is_some()
+                && !home
+                    .components()
+                    .any(|part| part == std::path::Component::ParentDir)
+        })
+    }
+
     pub(super) fn places() -> Vec<Place> {
         let mut places = vec![Place {
             label: "/".to_owned(),
@@ -19,7 +28,7 @@ impl MacShell {
                 space: None,
             },
         }];
-        if let Some(home) = std::env::home_dir() {
+        if let Some(home) = Self::home_directory() {
             places.push(Place {
                 label: home
                     .file_name()
@@ -37,7 +46,7 @@ impl MacShell {
         let Ok(rest) = Path::new(input).strip_prefix("~") else {
             return input.to_owned();
         };
-        std::env::home_dir().map_or_else(
+        Self::home_directory().map_or_else(
             || input.to_owned(),
             |home| home.join(rest).to_string_lossy().into_owned(),
         )

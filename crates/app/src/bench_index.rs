@@ -35,7 +35,7 @@ const TEMP_PREFIX: &str = "arkex-bench-index-";
 /// Why the benchmark could not run.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum BenchError {
-    #[error("no local fixed drives to index")]
+    #[error("no local search roots to index")]
     NoDrives,
     #[error("cannot create the temporary index folder {}: {source}", path.display())]
     TempDir { path: PathBuf, source: io::Error },
@@ -102,7 +102,7 @@ fn measure() -> Result<Report, BenchError> {
     // Default settings, not the user's: the point is a number others can reproduce.
     let defaults = Settings::default();
     let roots = crate::global_search::without_skipped(
-        crate::global_search::local_drives(&crate::platform::SystemShell),
+        crate::global_search::local_index_roots(&crate::platform::SystemShell),
         &defaults.search_skipped_drives,
     );
     if roots.is_empty() {
@@ -117,11 +117,13 @@ fn measure() -> Result<Report, BenchError> {
         Arc::new(|| true),
         defaults.search_skip_build_dirs,
         defaults.search_excluded,
+        true,
     );
 
     let started = Instant::now();
     let (changed_tx, changed_rx) = flume::unbounded::<()>();
-    let service = IndexService::start(Arc::new(RealFs), options, move || {
+    let fs = crate::global_search::local_index_fs(Arc::new(RealFs), &roots);
+    let service = IndexService::start(fs, options, move || {
         let _ = changed_tx.send(());
     });
     // Built once the index exists and no walk is running. A fresh folder has no cache to load, so
@@ -405,10 +407,11 @@ impl Report {
             self.index_file
                 .map_or_else(|| "not saved".into(), megabytes)
         );
-        if self
-            .volumes
-            .iter()
-            .any(|(_, src)| *src == Source::Walk(WalkReason::NoService))
+        if cfg!(windows)
+            && self
+                .volumes
+                .iter()
+                .any(|(_, src)| *src == Source::Walk(WalkReason::NoService))
         {
             let _ = writeln!(
                 s,

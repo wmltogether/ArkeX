@@ -560,7 +560,7 @@ fn app_main(mut args: Args) {
             global_search::GlobalSearch::init(
                 Arc::clone(&services.fs),
                 Arc::clone(&services.shell),
-                global_search::Roots::LocalDrives,
+                global_search::Roots::Local,
                 global_search::default_cache_path(),
                 cx,
             );

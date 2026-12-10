@@ -600,6 +600,11 @@ impl IndexService {
         }
     }
 
+    /// Local or network roots this service was configured to index.
+    pub fn roots(&self) -> &[PathBuf] {
+        &self.shared.opts.roots
+    }
+
     /// Rewalks (no-op if a build is already running).
     pub fn rebuild(&self) {
         self.shared.request_build(Rebuild::Requested);

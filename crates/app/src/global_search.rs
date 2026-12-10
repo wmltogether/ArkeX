@@ -1,8 +1,8 @@
-//! Global search ("this PC" scope): the index is built only when enabled in settings (off by
-//! default).
+//! Computer-wide search is off by default. macOS builds a fresh in-memory index of the user's
+//! home directory when enabled, skipping hidden files and directories.
 //!
-//! - Indexes local fixed drives (no network or removable drives), stored at
-//!   `%LOCALAPPDATA%\Arke\index.bin`.
+//! - Windows indexes local fixed drives (no network or removable drives), stored at
+//!   `%LOCALAPPDATA%\ArkeX\index.bin`.
 //! - The walk runs on a background thread at lowest I/O priority (`THREAD_MODE_BACKGROUND_BEGIN`).
 //! - Core logic is in `arke_core::index_service`; this module handles toggling, status and
 //!   dispatching queries.
@@ -44,7 +44,7 @@ fn rank_signals(
         std::sync::OnceLock::new();
     let (home, system) = FOLDERS.get_or_init(|| {
         let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
-        let home = var("USERPROFILE");
+        let home = crate::paths::home_dir();
         let mut system: Vec<PathBuf> = [
             "SystemRoot",
             "ProgramFiles",
@@ -54,7 +54,9 @@ fn rank_signals(
         .into_iter()
         .filter_map(var)
         .collect();
-        if let Some(home) = &home {
+        if cfg!(windows)
+            && let Some(home) = &home
+        {
             system.push(home.join("AppData"));
         }
         (home, system)
@@ -65,9 +67,9 @@ fn rank_signals(
 /// Which roots to index.
 #[derive(Clone)]
 pub(crate) enum Roots {
-    /// Local fixed drives (discovered in the background)
-    LocalDrives,
-    /// Explicit roots (tests)
+    /// The system's local search scope (discovered in the background).
+    Local,
+    /// Explicit roots (tests).
     #[cfg_attr(not(test), expect(dead_code, reason = "only tests use fixed roots"))]
     Fixed(Vec<PathBuf>),
 }
@@ -86,9 +88,10 @@ static NET_SERVICES: parking_lot::RwLock<Vec<Arc<IndexService>>> =
     parking_lot::RwLock::new(Vec::new());
 
 /// The local drives' index service, for searches on background threads (see [`indexed_tree`]).
-/// Weak: turning global search off drops the service, and with it this.
-static LOCAL_SERVICE: parking_lot::RwLock<Weak<IndexService>> =
-    parking_lot::RwLock::new(Weak::new());
+/// Weak: turning global search off drops the service. The flag allows ordinary folder searches to
+/// reuse it when it covers the same entries as traversal.
+static LOCAL_SERVICE: parking_lot::RwLock<(Weak<IndexService>, bool)> =
+    parking_lot::RwLock::new((Weak::new(), false));
 
 /// Everything below `dir` from the index of the drive or network location it is in, handed to
 /// `found` as found, so a search there doesn't walk all of it (#563); `None` when no current
@@ -100,7 +103,12 @@ pub(crate) fn indexed_tree(
     found: &mut ItemSink<'_>,
 ) -> Option<arke_core::index::IndexedTree> {
     let mut services = NET_SERVICES.read().clone();
-    services.extend(LOCAL_SERVICE.read().upgrade());
+    {
+        let (local, covers_tree) = &*LOCAL_SERVICE.read();
+        if *covers_tree {
+            services.extend(local.upgrade());
+        }
+    }
     let mut handed = false;
     for service in services {
         let tree = service.items_under(dir, show_hidden, cancel, &mut |rel, entry| {
@@ -262,7 +270,7 @@ impl GlobalSearch {
             settings.search_excluded.clone(),
         );
         let want_net = if want {
-            let real = matches!(self.roots, Roots::LocalDrives);
+            let real = matches!(self.roots, Roots::Local);
             let drives = if real {
                 crate::platform::sys::network_drive_roots()
             } else {
@@ -319,7 +327,7 @@ impl GlobalSearch {
         let fs = Arc::clone(&self.fs);
         let shell = Arc::clone(&self.shell);
         let roots = self.roots.clone();
-        let real = matches!(roots, Roots::LocalDrives);
+        let real = matches!(roots, Roots::Local);
         let skip_build_dirs = self.skip_build_dirs;
         let skipped_drives = self.skipped_drives.clone();
         let excluded = self.excluded.clone();
@@ -329,14 +337,13 @@ impl GlobalSearch {
             flume::bounded::<(Arc<IndexService>, bool, Option<String>)>(1);
         crate::explorer::spawn_thread("index-roots", move || {
             // The background service only applies to real drives, not the fake ones in tests.
-            let installed = matches!(roots, Roots::LocalDrives)
-                && crate::platform::sys::search_service_installed();
+            let installed = real && crate::platform::sys::search_service_installed();
             let outdated = installed
                 .then(|| service_outdated(crate::platform::sys::search_service_version()))
                 .flatten();
             let roots = match roots {
                 Roots::Fixed(roots) => roots,
-                Roots::LocalDrives => local_drives(shell.as_ref()),
+                Roots::Local => local_index_roots(shell.as_ref()),
             };
             let roots = without_skipped(roots, &skipped_drives);
             log::info!("global search index roots: {roots:?}");
@@ -349,7 +356,13 @@ impl GlobalSearch {
                 can_build(real),
                 skip_build_dirs,
                 excluded,
+                real,
             );
+            let fs = if real {
+                local_index_fs(fs, &options.roots)
+            } else {
+                fs
+            };
             let service = IndexService::start(fs, options, move || {
                 let _ = changed_tx.send(());
             });
@@ -393,7 +406,7 @@ impl GlobalSearch {
                     status: IndexStatus::default(),
                     offline: false,
                     // Fake test drives count as awake from the start.
-                    awake: !matches!(self.roots, Roots::LocalDrives),
+                    awake: !matches!(self.roots, Roots::Local),
                     worker: None,
                 });
                 self.start_net(root.clone(), cx);
@@ -410,7 +423,10 @@ impl GlobalSearch {
     /// them ([`indexed_tree`]). Called whenever one of them is started or dropped.
     fn publish_services(&self) {
         *NET_SERVICES.write() = self.net.iter().filter_map(|n| n.service.clone()).collect();
-        *LOCAL_SERVICE.write() = self.service.as_ref().map_or_default(Arc::downgrade);
+        *LOCAL_SERVICE.write() = (
+            self.service.as_ref().map_or_default(Arc::downgrade),
+            !cfg!(target_os = "macos") || matches!(self.roots, Roots::Fixed(_)),
+        );
     }
 
     /// Start indexing a network location. If not opened yet this session (NAS may be asleep), read
@@ -418,7 +434,7 @@ impl GlobalSearch {
     /// rewalk when stale (weekly, one connection); otherwise cache only.
     fn start_net(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let fs = Arc::clone(&self.fs);
-        let real = matches!(self.roots, Roots::LocalDrives);
+        let real = matches!(self.roots, Roots::Local);
         let awake = self.net.iter().any(|n| n.root == root && n.awake);
         let skip_build_dirs = self.skip_build_dirs;
         let cache_dir = self
@@ -854,7 +870,7 @@ pub(crate) fn search_published(
     limit: usize,
     cancel: &AtomicBool,
 ) -> Result<Vec<IndexHit>, NotSearchable> {
-    let local = LOCAL_SERVICE.read().upgrade().ok_or(NotSearchable::Off)?;
+    let local = LOCAL_SERVICE.read().0.upgrade().ok_or(NotSearchable::Off)?;
     if local.status().count.is_none() {
         return Err(NotSearchable::Building);
     }
@@ -884,7 +900,7 @@ impl Drop for CancelOnDrop {
     }
 }
 
-/// Options for the local drives index. Shared with `--bench index` (see `bench_index.rs`) so the
+/// Options for the local index. Shared with `--bench index` (see `bench_index.rs`) so the
 /// benchmark builds exactly what the app builds.
 pub(crate) fn local_index_options(
     roots: Vec<PathBuf>,
@@ -893,10 +909,17 @@ pub(crate) fn local_index_options(
     can_build: Arc<dyn Fn() -> bool + Send + Sync>,
     skip_build_dirs: bool,
     excluded: Vec<PathBuf>,
+    real: bool,
 ) -> IndexOptions {
     // Half the cores (max 8) so indexing doesn't saturate small machines.
     let threads =
         (std::thread::available_parallelism().map_or(4, std::num::NonZero::get) / 2).clamp(1, 8);
+    let cache = if real && cfg!(target_os = "macos") {
+        // Rebuild at startup until changes made while the app was closed can be reconciled.
+        None
+    } else {
+        cache
+    };
     IndexOptions {
         roots,
         cache,
@@ -913,6 +936,19 @@ pub(crate) fn local_index_options(
         max_items: None,
         incremental: false,
     }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn local_index_fs(fs: Arc<dyn Fs>, roots: &[PathBuf]) -> Arc<dyn Fs> {
+    match roots.first() {
+        Some(home) => crate::platform::home_index_fs(fs, home.clone()),
+        None => fs,
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn local_index_fs(fs: Arc<dyn Fs>, _roots: &[PathBuf]) -> Arc<dyn Fs> {
+    fs
 }
 
 /// Drops the drives the user excluded in settings.
@@ -1008,11 +1044,25 @@ fn one_walk_per_share(
 
 /// Whether a local folder is in global search scope: `Some(true)` searched, `Some(false)` excluded
 /// itself. `None` when not applicable (network, global search off, or a parent or whole drive
-/// excluded; change it there or in settings). Reads settings only.
+/// excluded; change it there or in settings). Reads in-memory state only.
 pub(crate) fn local_search_state(
     st: &crate::settings::Settings,
     path: &std::path::Path,
+    #[cfg(target_os = "macos")] index: Option<&IndexService>,
+    #[cfg(not(target_os = "macos"))] _: Option<&IndexService>,
 ) -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    if !index?
+        .roots()
+        .iter()
+        .any(|home| path != home && crate::platform::home_index_includes_path(home, path))
+    {
+        return None;
+    }
+    local_exclusion_state(st, path)
+}
+
+fn local_exclusion_state(st: &crate::settings::Settings, path: &std::path::Path) -> Option<bool> {
     if !st.global_search || is_network_path(path) {
         return None;
     }
@@ -1047,12 +1097,25 @@ pub(crate) fn toggle_local_exclusion(path: PathBuf, cx: &mut App) {
     });
 }
 
-/// Roots of local fixed drives (no network or removable drives), each volume once: `subst`
-/// drives and extra letters for an already listed volume are left out. Call from a background
-/// thread.
-pub(crate) fn local_drives(shell: &dyn Shell) -> Vec<PathBuf> {
-    let roots = shell
-        .load_places()
+/// The home directory on macOS, or fixed Windows drives with each volume listed once.
+/// Call from a background thread.
+pub(crate) fn local_index_roots(shell: &dyn Shell) -> Vec<PathBuf> {
+    let places = shell.load_places();
+    if cfg!(target_os = "macos") {
+        return places
+            .into_iter()
+            .find(|place| {
+                matches!(
+                    place.kind,
+                    PlaceKind::Folder(crate::shell::KnownFolder::Profile)
+                ) && place.path.is_absolute()
+                    && place.path.parent().is_some()
+            })
+            .map(|place| place.path)
+            .into_iter()
+            .collect();
+    }
+    let roots = places
         .into_iter()
         .filter(|p| matches!(p.kind, PlaceKind::Drive { remote: false, .. }))
         .map(|p| p.path)
@@ -1159,7 +1222,7 @@ pub(crate) fn distinct_volumes(
     kept
 }
 
-/// `%LOCALAPPDATA%\Arke\index.bin` (string handling only).
+/// Path reserved for the local index cache.
 pub(crate) fn default_cache_path() -> Option<PathBuf> {
     crate::paths::index_cache_file()
 }
@@ -1285,6 +1348,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn local_folders_can_be_excluded_only_where_they_were_excluded() {
         let p = PathBuf::from;
@@ -1294,17 +1358,26 @@ mod tests {
             search_skipped_drives: vec![p(r"D:\")],
             ..crate::settings::Settings::default()
         };
-        assert_eq!(local_search_state(&st, Path::new(r"C:\Work")), Some(true));
-        assert_eq!(local_search_state(&st, Path::new(r"c:\games")), Some(false));
-        // Parent excluded or whole drive not indexed: can't change it here.
-        assert_eq!(local_search_state(&st, Path::new(r"C:\Games\Steam")), None);
-        assert_eq!(local_search_state(&st, Path::new(r"D:\Media")), None);
         assert_eq!(
-            local_search_state(&st, Path::new(r"C:\GamesBackup")),
+            local_exclusion_state(&st, Path::new(r"C:\Work")),
+            Some(true)
+        );
+        assert_eq!(
+            local_exclusion_state(&st, Path::new(r"c:\games")),
+            Some(false)
+        );
+        // Parent excluded or whole drive not indexed: can't change it here.
+        assert_eq!(
+            local_exclusion_state(&st, Path::new(r"C:\Games\Steam")),
+            None
+        );
+        assert_eq!(local_exclusion_state(&st, Path::new(r"D:\Media")), None);
+        assert_eq!(
+            local_exclusion_state(&st, Path::new(r"C:\GamesBackup")),
             Some(true)
         );
         st.global_search = false;
-        assert_eq!(local_search_state(&st, Path::new(r"C:\Work")), None);
+        assert_eq!(local_exclusion_state(&st, Path::new(r"C:\Work")), None);
         assert!(arke_core::path::same(
             Path::new(r"C:\Games\"),
             Path::new(r"c:\GAMES")

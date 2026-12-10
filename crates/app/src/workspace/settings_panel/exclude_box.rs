@@ -102,7 +102,9 @@ fn find(
     found
         .into_iter()
         .filter(|folder| folder.parent().is_some())
-        .filter(|folder| crate::global_search::local_search_state(settings, folder) == Some(true))
+        .filter(|folder| {
+            crate::global_search::local_search_state(settings, folder, index) == Some(true)
+        })
         .take(MAX_FOUND)
         .collect()
 }
