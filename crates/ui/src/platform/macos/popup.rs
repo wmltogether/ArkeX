@@ -1,0 +1,131 @@
+use gpui::{AnyWindowHandle, App, Subscription, Window, WindowKind};
+use objc2::{MainThreadMarker, rc::Retained};
+use objc2_app_kit::{NSPanel, NSScreen, NSView, NSWindowOrderingMode, NSWindowStyleMask};
+use objc2_foundation::{NSPoint, NSRect, NSSize};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+use crate::popup::{Monitor, ScreenRect};
+
+pub(crate) fn popup_kind(owner: AnyWindowHandle, cx: &mut App) -> Option<WindowKind> {
+    // GPUI's AppKit backend rejects AnchoredPopup; PopUp supplies an NSPanel.
+    owner.update(cx, |_, _, _| WindowKind::PopUp).ok()
+}
+
+fn view(window: &Window) -> Option<&NSView> {
+    MainThreadMarker::new()?;
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return None;
+    };
+    // SAFETY: GPUI provides a live NSView for this borrowed window; AppKit is on the main thread.
+    Some(unsafe { handle.ns_view.cast::<NSView>().as_ref() })
+}
+
+fn panel(window: &Window) -> Option<Retained<NSPanel>> {
+    view(window)?.window()?.downcast::<NSPanel>().ok()
+}
+
+// Use global display points and reverse AppKit's y axis for the shared placement code.
+fn screen_rect(rect: NSRect) -> ScreenRect {
+    ScreenRect::new(
+        rect.origin.x.round() as i32,
+        -(rect.origin.y + rect.size.height).round() as i32,
+        rect.size.width.round() as i32,
+        rect.size.height.round() as i32,
+    )
+}
+
+#[cfg_attr(
+    any(test, feature = "test-support"),
+    expect(dead_code, reason = "tests place menus on monitors of their own")
+)]
+pub(crate) fn monitors() -> Vec<Monitor> {
+    let Some(main) = MainThreadMarker::new() else {
+        return Vec::new();
+    };
+    NSScreen::screens(main)
+        .iter()
+        .map(|screen| Monitor {
+            bounds: screen_rect(screen.frame()),
+            work: screen_rect(screen.visibleFrame()),
+            scale: 1.,
+        })
+        .collect()
+}
+
+pub(crate) fn content_origin(window: &Window) -> Option<(f32, f32)> {
+    let view = view(window)?;
+    let rect = view
+        .window()?
+        .convertRectToScreen(view.convertRect_toView(view.bounds(), None));
+    Some((
+        rect.origin.x as f32,
+        -(rect.origin.y + rect.size.height) as f32,
+    ))
+}
+
+pub(crate) struct AnchoredPopup {
+    parent: AnyWindowHandle,
+}
+
+impl AnchoredPopup {
+    pub(crate) const fn new(parent: AnyWindowHandle) -> Self {
+        Self { parent }
+    }
+
+    pub(crate) fn close_with_parent(&self, window: &Window, cx: &App) -> Subscription {
+        let parent = self.parent.window_id();
+        let handle = window.window_handle();
+        cx.on_window_closed(move |cx, closed| {
+            if closed == parent {
+                // After GPUI restores the close observers, so child closes reach their submenus.
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, _| window.remove_window());
+                });
+            }
+        })
+    }
+
+    pub(crate) fn place(&self, window: &Window, frame: ScreenRect, cx: &App) {
+        let handle = window.window_handle();
+        let parent = self.parent;
+        cx.spawn(async move |cx| {
+            let Ok(Some(panel)) = handle.update(cx, |_, window, _| panel(window)) else {
+                return;
+            };
+            let Ok(Some(parent)) = parent.update(cx, |_, window, _| view(window)?.window()) else {
+                return;
+            };
+            let attach = panel.parentWindow().is_none();
+            if attach {
+                panel.setStyleMask(NSWindowStyleMask::NonactivatingPanel);
+                panel.setBecomesKeyOnlyIfNeeded(true);
+                panel.setHasShadow(false);
+                panel.setHidesOnDeactivate(true);
+            }
+            let showing = panel.isVisible();
+            panel.setFrame_display(
+                NSRect::new(
+                    NSPoint::new(f64::from(frame.left), -f64::from(frame.bottom)),
+                    NSSize::new(f64::from(frame.width()), f64::from(frame.height())),
+                ),
+                showing,
+            );
+            if attach {
+                // SAFETY: The parent existed before this panel and is either the owner or the
+                // panel of an earlier menu level, so the hierarchy cannot contain a cycle.
+                unsafe { parent.addChildWindow_ordered(&panel, NSWindowOrderingMode::Above) };
+            }
+            if !showing {
+                panel.orderFront(None);
+            }
+        })
+        .detach();
+    }
+}
+
+pub(crate) fn pass_mouse_through(window: &Window) {
+    if let Some(panel) = panel(window) {
+        panel.setIgnoresMouseEvents(true);
+    }
+}

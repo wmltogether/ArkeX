@@ -2,6 +2,8 @@
 //! moving a popup window, and letting the mouse through one that is fading out or beside its
 //! panel.
 
+use gpui::Window;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
@@ -13,6 +15,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::BOOL;
 
 use crate::popup::{Monitor, ScreenRect};
+
+pub(crate) fn hwnd_of(window: &Window) -> Option<isize> {
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
+        _ => None,
+    }
+}
 
 #[cfg_attr(
     any(test, feature = "test-support"),
@@ -86,9 +95,10 @@ pub(crate) fn move_popup(hwnd: isize, frame: ScreenRect) {
     }
 }
 
-/// Lets the mouse through popup window `hwnd` to Arke's window below it (a menu fading out).
-pub(crate) fn pass_mouse_through(hwnd: isize) {
-    gpui_windows::set_popup_mouse_passthrough(hwnd, true);
+pub(crate) fn pass_mouse_through(window: &Window) {
+    if let Some(hwnd) = hwnd_of(window) {
+        gpui_windows::set_popup_mouse_passthrough(hwnd, true);
+    }
 }
 
 /// Makes only `area` of popup window `hwnd` (its client area's physical pixels, here the panel)

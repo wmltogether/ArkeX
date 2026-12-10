@@ -2,14 +2,15 @@
 //!
 //! A menu level, each submenu, and the dropdown lists that are menus are each a borderless popup
 //! window (`WindowKind::AnchoredPopup`, see `third_party/README.md`) owned by the window the menu
-//! belongs to. A popup is never activated and never takes focus: keys still go to that window,
+//! belongs to. On macOS the native adapter attaches GPUI panels as AppKit child windows.
+//! A popup is never activated and never takes focus: keys still go to its main window,
 //! which keeps the menu's key context and actions, and a text box keeps editing. The panel is
 //! drawn as before (rounded, shadow, fade) with room around it for the shadow, and the window is
 //! sized to it. Only the panel takes the mouse: a press on the room for the shadow acts on what is
 //! below it, as beside a Windows menu. It can reach past the main window, up to the edge of the
 //! monitor's work area, like a Windows menu.
 //!
-//! Placement is done in physical screen pixels, so monitors with different scales line up:
+//! Placement uses physical pixels on Windows and global display points on macOS:
 //! - at a point (a right-click): below and right of it, flipped up or left only where it doesn't
 //!   fit the work area, then kept inside it ([`place_at`]);
 //! - beside a submenu row: on the side its parent level opened to, otherwise on the other side of
@@ -24,21 +25,26 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use gpui::popup::{PopupAnchor, PopupConstraintAdjustment, PopupGravity, PopupOptions};
+#[cfg(not(target_os = "macos"))]
+use gpui::{
+    WindowKind,
+    popup::{PopupAnchor, PopupConstraintAdjustment, PopupGravity, PopupOptions},
+};
 
+use crate::platform::popup as platform_popup;
 use crate::theme::UiFont as _;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, InteractiveElement as _,
     IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, ParentElement as _, Pixels,
     PlatformInput, Point, Render, Size, Styled as _, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowKind, WindowOptions, div, point, px, size,
+    WindowBounds, WindowOptions, div, point, px, size,
 };
 
 /// Room around a panel for its shadow. Menus use `theme::elev_menu`, whose widest layer in the
 /// dark theme is 6 px down with sigma 12 (#798), and the tab ghost `theme::elev_float` (at most
 /// 3 px down, sigma 6). The margins hold the visible part of a menu's shadow, about two sigmas
 /// past the panel on every side once its offset is counted: what they cut off of its tail darkens
-/// by well under 1%. Only the panel takes the mouse (`os_popup::set_hit_area`), so the larger room
+/// by well under 1%. On Windows only the panel takes the mouse, so the larger room
 /// doesn't take clicks from what is under it.
 pub(crate) const SHADOW_X: f32 = 28.;
 /// Room above the panel (the shadows are offset down, so less is needed than below).
@@ -265,6 +271,8 @@ pub type Dismiss = Rc<dyn Fn(&mut App)>;
 /// An open popup: where it is and which way it opened.
 pub struct PopupState {
     anchor: Anchor,
+    #[cfg(target_os = "macos")]
+    native: platform_popup::AnchoredPopup,
     /// The monitor it is on: where it opened, or where a moved popup is now.
     monitor: Cell<Monitor>,
     /// The panel in its window (logical pixels), once drawn.
@@ -351,11 +359,16 @@ impl PopupState {
         };
         self.placed.set(Some(placed));
         self.frame.set(Some(moved));
-        if let Ok(Some(hwnd)) = window.update(cx, |_, window, _| hwnd_of(window)) {
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let _ = window;
+        #[cfg(target_os = "macos")]
+        let _ = window.update(cx, |_, window, cx| self.native.place(window, moved, cx));
+        #[cfg(windows)]
+        if let Ok(Some(hwnd)) = window.update(cx, |_, window, _| platform_popup::hwnd_of(window)) {
             // Not now: the window answers the move at once, while the app is busy with the event
             // that moved it.
             cx.foreground_executor()
-                .spawn(async move { crate::os_popup::move_popup(hwnd, moved) })
+                .spawn(async move { platform_popup::move_popup(hwnd, moved) })
                 .detach();
         }
     }
@@ -448,6 +461,8 @@ impl PopupState {
 
     /// After the panel was laid out at `bounds` in its window: moves the window where it goes.
     fn drawn(&self, bounds: Bounds<Pixels>, window: &Window, cx: &mut App) {
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let _ = window;
         self.panel.set(Some(bounds));
         let Some((panel, left)) = self.target(bounds.size) else {
             return;
@@ -471,7 +486,10 @@ impl PopupState {
         self.placed.set(Some(panel));
         self.frame.set(Some(frame));
         self.left.set(left);
-        if let Some(hwnd) = hwnd_of(window) {
+        #[cfg(target_os = "macos")]
+        self.native.place(window, frame, cx);
+        #[cfg(windows)]
+        if let Some(hwnd) = platform_popup::hwnd_of(window) {
             // Only the panel takes the mouse: a press on the room around it for the shadow
             // reaches what is below, as beside a File Explorer menu (#600).
             let area = ScreenRect {
@@ -480,10 +498,10 @@ impl PopupState {
                 right: panel.right - frame.left,
                 bottom: panel.bottom - frame.top,
             };
-            crate::os_popup::set_hit_area(hwnd, area);
+            platform_popup::set_hit_area(hwnd, area);
             // Not now: the window answers the move at once, and GPUI is drawing it.
             cx.foreground_executor()
-                .spawn(async move { crate::os_popup::move_popup(hwnd, frame) })
+                .spawn(async move { platform_popup::move_popup(hwnd, frame) })
                 .detach();
         }
         self.group.refresh(cx);
@@ -509,6 +527,13 @@ impl PopupState {
             frame.top as f32 + f32::from(position.y) * scale,
         );
         main.update(cx, |_, window, _| {
+            #[cfg(target_os = "macos")]
+            if let Some((x, y)) = platform_popup::content_origin(window) {
+                let at = point(px(screen.0 - x), px(screen.1 - y));
+                return Bounds::new(Point::default(), window.viewport_size())
+                    .contains(&at)
+                    .then_some(at);
+            }
             let origin = window.bounds().origin;
             let main_scale = window.scale_factor();
             let at = point(
@@ -568,8 +593,15 @@ pub fn open(
         }
         Anchor::Beside { parent, .. } => parent.upgrade()?.monitor.get(),
     };
+    #[cfg(target_os = "macos")]
+    let parent = match &anchor {
+        Anchor::Beside { parent, .. } => parent.upgrade()?.window()?,
+        _ => owner,
+    };
     let state = Rc::new(PopupState {
         anchor,
+        #[cfg(target_os = "macos")]
+        native: platform_popup::AnchoredPopup::new(parent),
         monitor: Cell::new(monitor),
         panel: Cell::new(None),
         placed: Cell::new(None),
@@ -584,18 +616,10 @@ pub fn open(
     // Made hidden over the monitor's work area, where it gets that monitor's scale, and large
     // enough for the panel's natural size; its first frame fits and places it, and shows it.
     let work = monitor.work;
-    let (origin, owner_scale) = owner
-        .update(cx, |_, window, _| {
-            (window.bounds().origin, window.scale_factor())
-        })
-        .ok()?;
-    let anchor_rect = Bounds::new(
-        point(
-            px(work.left as f32 / owner_scale) - origin.x,
-            px(work.top as f32 / owner_scale) - origin.y,
-        ),
-        Size::default(),
-    );
+    #[cfg(target_os = "macos")]
+    let kind = platform_popup::popup_kind(owner, cx)?;
+    #[cfg(not(target_os = "macos"))]
+    let kind = popup_kind(owner, work, cx)?;
     let start = size(
         px((work.width() as f32 / monitor.scale).min(START_W)),
         px(work.height() as f32 / monitor.scale),
@@ -605,15 +629,7 @@ pub fn open(
         titlebar: None,
         focus: false,
         show: false,
-        kind: WindowKind::AnchoredPopup(PopupOptions {
-            parent: owner,
-            anchor_rect,
-            anchor: PopupAnchor::TopLeft,
-            gravity: PopupGravity::BottomRight,
-            constraint_adjustment: PopupConstraintAdjustment::empty(),
-            offset: Point::default(),
-            grab: false,
-        }),
+        kind,
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
@@ -622,8 +638,14 @@ pub fn open(
     };
     let view_state = Rc::clone(&state);
     let handle = cx
-        .open_window(options, move |_, cx| {
+        .open_window(options, move |window, cx| {
+            #[cfg(not(target_os = "macos"))]
+            let _ = window;
+            #[cfg(target_os = "macos")]
+            let parent_closed = view_state.native.close_with_parent(window, cx);
             cx.new(|_| PopupView {
+                #[cfg(target_os = "macos")]
+                _parent_closed: parent_closed,
                 state: view_state,
                 content,
                 dismiss,
@@ -639,6 +661,31 @@ pub fn open(
     // It drew before its handle was known: place it again now that the group can refresh it.
     group.refresh(cx);
     Some(state)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn popup_kind(owner: AnyWindowHandle, work: ScreenRect, cx: &mut App) -> Option<WindowKind> {
+    let (origin, scale) = owner
+        .update(cx, |_, window, _| {
+            (window.bounds().origin, window.scale_factor())
+        })
+        .ok()?;
+    let anchor_rect = Bounds::new(
+        point(
+            px(work.left as f32 / scale) - origin.x,
+            px(work.top as f32 / scale) - origin.y,
+        ),
+        Size::default(),
+    );
+    Some(WindowKind::AnchoredPopup(PopupOptions {
+        parent: owner,
+        anchor_rect,
+        anchor: PopupAnchor::TopLeft,
+        gravity: PopupGravity::BottomRight,
+        constraint_adjustment: PopupConstraintAdjustment::empty(),
+        offset: Point::default(),
+        grab: false,
+    }))
 }
 
 /// The window of a menu with a single level (tab, sidebar and history menus, a text box's edit
@@ -824,6 +871,8 @@ pub fn close_with_window<T: 'static>(
 
 /// A popup's root view: its panel, with room around it for the shadow.
 pub struct PopupView {
+    #[cfg(target_os = "macos")]
+    _parent_closed: gpui::Subscription,
     state: Rc<PopupState>,
     content: Content,
     dismiss: Dismiss,
@@ -851,7 +900,7 @@ impl Render for PopupView {
         // A press on the shadow around the panel is outside the menu, on what is below it: the
         // menu closes and the window the popup belongs to takes the press and its release, so a
         // right press there opens the menu of what is under it, as beside File Explorer's menus
-        // (#600). Windows lets such presses through the popup (`win_popup::set_hit_area`); these
+        // (#600). Windows lets such presses through the popup's native hit region; these
         // are for the ones that still come here.
         let main = self.main;
         let state = Rc::clone(&self.state);
@@ -909,8 +958,15 @@ impl Render for PopupView {
     }
 }
 
-/// `position` in `window` (logical pixels) on the screen, in physical pixels.
+/// `position` in `window` in the desktop coordinates used for popup placement.
 pub fn to_screen(window: &Window, position: Point<Pixels>) -> (i32, i32) {
+    #[cfg(target_os = "macos")]
+    if let Some((x, y)) = platform_popup::content_origin(window) {
+        return (
+            (x + f32::from(position.x)).round() as i32,
+            (y + f32::from(position.y)).round() as i32,
+        );
+    }
     let origin = window.bounds().origin;
     let scale = window.scale_factor();
     (
@@ -919,7 +975,7 @@ pub fn to_screen(window: &Window, position: Point<Pixels>) -> (i32, i32) {
     )
 }
 
-/// `bounds` in `window` (logical pixels) on the screen, in physical pixels.
+/// `bounds` in `window` in the desktop coordinates used for popup placement.
 pub fn rect_to_screen(window: &Window, bounds: Bounds<Pixels>) -> ScreenRect {
     let (left, top) = to_screen(window, bounds.origin);
     let (right, bottom) = to_screen(window, bounds.bottom_right());
@@ -933,9 +989,7 @@ pub fn rect_to_screen(window: &Window, bounds: Bounds<Pixels>) -> ScreenRect {
 
 /// Lets the mouse through popup `window` (a menu fading out): presses reach Arke's window below.
 pub fn pass_mouse_through(window: &Window) {
-    if let Some(hwnd) = hwnd_of(window) {
-        crate::os_popup::pass_mouse_through(hwnd);
-    }
+    platform_popup::pass_mouse_through(window);
 }
 
 /// Like `cx.listener`, but `f` runs in window `main`, the one the popup belongs to, not in the
@@ -957,17 +1011,9 @@ pub fn listener_in<T: 'static, E: ?Sized + 'static>(
     }
 }
 
-fn hwnd_of(window: &Window) -> Option<isize> {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
-        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
-        _ => None,
-    }
-}
-
 #[cfg(not(any(test, feature = "test-support")))]
 fn monitors() -> Vec<Monitor> {
-    crate::os_popup::monitors()
+    platform_popup::monitors()
 }
 
 #[cfg(any(test, feature = "test-support"))]

@@ -48,6 +48,24 @@ fn remembered(cx: &mut VisualTestContext, kind: &str) -> Option<u32> {
     })
 }
 
+#[gpui::test]
+fn unsupported_shell_menu_keeps_builtin_commands(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\x", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell {
+        shell_menu_unavailable: true,
+        ..FakeShell::default()
+    });
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\x");
+    wait_until(cx, &view, "load", loaded(r"C:\x"));
+    expand(cx, None, true);
+    right_click(&view, cx, Some(0));
+    let labels = menu_labels(&view, cx).expect("built-in context menu opened");
+    assert!(labels.iter().any(|label| label == &t!("menu.properties")));
+    assert!(!labels.contains(&more_row()));
+    assert!(shell.menu_extended.lock().is_empty());
+}
+
 /// With the switch on, a file's menu has no "More options" row: the items Windows and other
 /// programs add are in the main menu, below Arke's own rows, and what Arke has its own of is
 /// still left out.

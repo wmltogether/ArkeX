@@ -1447,6 +1447,9 @@ impl Shell for RemoteShell {
         }
         self.inner.icon_resource(path, index, px)
     }
+    fn has_shell_menu(&self) -> bool {
+        self.inner.has_shell_menu()
+    }
     fn shell_menu(
         &self,
         paths: &[PathBuf],

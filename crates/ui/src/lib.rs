@@ -4,8 +4,7 @@
 //!
 //! Nothing here knows about folders, tabs or settings files: the app hands in what a widget needs
 //! (the system's animation and scrollbar settings, the edit menu's labels in the user's language)
-//! and listens to what it reports. Windows is called only to place popups on the right monitor
-//! (`win_popup`).
+//! and listens to what it reports. Native popup adapters live under `platform`.
 
 // Tests may unwrap and panic.
 #![cfg_attr(
@@ -23,8 +22,7 @@ pub mod assets;
 pub mod components;
 pub mod keynav;
 pub mod motion;
-#[cfg(not(windows))]
-mod other_popup;
+mod platform;
 pub mod popup;
 pub mod press;
 pub mod reorder;
@@ -33,10 +31,3 @@ pub mod slider;
 pub mod splitter;
 pub mod text_input;
 pub mod theme;
-#[cfg(windows)]
-mod win_popup;
-// What popups ask of the system, by the same names on each.
-#[cfg(not(windows))]
-use other_popup as os_popup;
-#[cfg(windows)]
-use win_popup as os_popup;

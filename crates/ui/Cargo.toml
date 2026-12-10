@@ -12,15 +12,21 @@ arke-core.workspace = true
 gpui.workspace = true
 log.workspace = true
 parking_lot.workspace = true
-raw-window-handle = "0.6"
 serde.workspace = true
 unicode-segmentation.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSGraphics", "NSPanel", "NSResponder", "NSScreen", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSEnumerator", "NSGeometry"] }
+raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 # Lets the mouse through a popup that is fading out (Arke's patch, see third_party/README.md)
 gpui_windows.workspace = true
+raw-window-handle = "0.6"
 
-# Popups find the monitors and their work areas themselves (win_popup.rs)
+# Native popup placement and hit testing
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [

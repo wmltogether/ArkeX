@@ -334,6 +334,7 @@ struct FakeShell {
     /// Icon files asked for an icon (file, index, size); only `.ico` files have one.
     resource_icons: Mutex<Vec<(PathBuf, i32, u32)>>,
     system_menus: Mutex<Vec<Vec<PathBuf>>>,
+    shell_menu_unavailable: bool,
     shell_invoked: Mutex<Vec<(u64, u32)>>,
     shell_released: Mutex<Vec<u64>>,
     /// Folders whose background "Show more options" menu was read.
@@ -1238,6 +1239,10 @@ impl Shell for FakeShell {
 
     fn is_fixed_disk(&self, path: &Path) -> bool {
         self.is_local_disk(path)
+    }
+
+    fn has_shell_menu(&self) -> bool {
+        !self.shell_menu_unavailable
     }
 
     fn shell_menu(

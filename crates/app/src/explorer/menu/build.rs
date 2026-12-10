@@ -276,13 +276,16 @@ impl Explorer {
             .map(|e| t!("menu.undo_op", op = t!(e.verb)).into_owned());
         let redo = crate::explorer::RedoStack::last(cx)
             .map(|e| t!("menu.redo_op", op = t!(e.verb)).into_owned());
-        let (hidden, order) = {
+        let (mut hidden, order) = {
             let settings = &SettingsStore::global(cx).read(cx).settings;
             (
                 settings.menu_hidden.clone(),
                 crate::menu_order::ranks(&settings.menu_order),
             )
         };
+        if !self.services.shell.has_shell_menu() {
+            hidden.push("more_options".to_owned());
+        }
         let apps = open_with_list(&SettingsStore::global(cx).read(cx).settings);
         let cloud = self.cloud_state(&targets);
         // A single folder can be added to or removed from whole-PC search (network: add, local:

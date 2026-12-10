@@ -1141,6 +1141,11 @@ pub(crate) trait Shell: Send + Sync + 'static {
         None
     }
 
+    /// Whether this shell can supply the system's context menu extensions.
+    fn has_shell_menu(&self) -> bool {
+        false
+    }
+
     /// "More options": reads the Windows context menu entries (including third-party shell extensions) for Arke to draw.
     /// With `background`, `paths` is one folder and the menu is its empty-space menu (New, Open in Terminal, ...).
     /// Shell extensions are loaded in a separate process (`shell_host.rs`), never in Arke itself. Background thread.

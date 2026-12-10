@@ -1345,6 +1345,10 @@ impl Shell for WinShell {
         crate::platform::windows::icons::resource_icon(path, index, px)
     }
 
+    fn has_shell_menu(&self) -> bool {
+        true
+    }
+
     fn shell_menu(
         &self,
         paths: &[PathBuf],
