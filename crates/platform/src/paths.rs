@@ -1,5 +1,6 @@
 //! ArkeX profile paths. Windows uses AppData or a portable directory beside the executable.
 //! macOS stores settings in Application Support and rebuildable files in Caches.
+//! Linux uses the XDG configuration and cache directories.
 
 use std::path::{Path, PathBuf};
 #[cfg(windows)]
@@ -8,16 +9,24 @@ use std::sync::OnceLock;
 /// The folder name under each root.
 pub const APP_DIR: &str = "ArkeX";
 
+/// The active user's home directory, when available.
+pub fn home_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return std::env::var_os("USERPROFILE").map(PathBuf::from);
+    #[cfg(not(windows))]
+    std::env::home_dir().filter(|home| home.is_absolute())
+}
+
 /// `%APPDATA%` itself (the roaming profile), for what lives outside Arke's folder, like the
 /// Start menu shortcuts.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 pub fn roaming_root() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(PathBuf::from)
 }
 
 /// `%LOCALAPPDATA%` itself, for what lives outside Arke's folder, like other programs'
 /// install folders.
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 pub(crate) fn local_root() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
 }
@@ -26,6 +35,40 @@ pub(crate) fn local_root() -> Option<PathBuf> {
 pub use crate::macos::application_support as roaming_root;
 #[cfg(target_os = "macos")]
 use crate::macos::caches as local_root;
+
+/// The Linux configuration root, from XDG or the user's home.
+#[cfg(target_os = "linux")]
+pub fn roaming_root() -> Option<PathBuf> {
+    xdg_root(std::env::var_os("XDG_CONFIG_HOME"), home_dir(), ".config")
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn local_root() -> Option<PathBuf> {
+    xdg_root(std::env::var_os("XDG_CACHE_HOME"), home_dir(), ".cache")
+}
+
+#[cfg(any(target_os = "linux", all(unix, test)))]
+fn xdg_root(
+    value: Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+    default: &str,
+) -> Option<PathBuf> {
+    value
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| home.map(|home| home.join(default)))
+}
+
+/// No profile directory policy is defined for this target.
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+pub fn roaming_root() -> Option<PathBuf> {
+    None
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+pub(crate) fn local_root() -> Option<PathBuf> {
+    None
+}
 
 /// The folder next to `arkex.exe` that holds everything in portable mode.
 #[cfg(windows)]
@@ -68,12 +111,12 @@ pub fn detect_portable(exe_dir: &Path) -> Option<PathBuf> {
     marked.then_some(data)
 }
 
-/// `%APPDATA%\ArkeX`, or the portable `arkex-data` folder.
+/// The application directory for user preferences and durable data.
 pub(crate) fn roaming_dir() -> Option<PathBuf> {
     roaming_dir_in(portable_dir())
 }
 
-/// `%LOCALAPPDATA%\ArkeX`, or the portable `arkex-data` folder.
+/// The application directory for local files, including caches.
 pub fn local_dir() -> Option<PathBuf> {
     local_dir_in(portable_dir())
 }
@@ -92,32 +135,40 @@ fn local_dir_in(portable: Option<&Path>) -> Option<PathBuf> {
     }
 }
 
-/// `%APPDATA%\ArkeX\<name>`: a file next to the settings.
+/// A file next to the settings.
 pub fn roaming_file(name: &str) -> Option<PathBuf> {
     roaming_dir().map(|dir| dir.join(name))
 }
 
-/// `%LOCALAPPDATA%\ArkeX\<name>`.
+/// A file in the local application directory.
 pub(crate) fn local_file(name: &str) -> Option<PathBuf> {
     local_dir().map(|dir| dir.join(name))
 }
 
-/// `%APPDATA%\ArkeX\settings.json`.
+/// The user's settings file.
 pub fn settings_file() -> Option<PathBuf> {
     roaming_file("settings.json")
 }
 
-/// `%APPDATA%\ArkeX\known_hosts`: the SFTP host keys the user trusted.
+/// The SFTP host keys the user trusted.
 pub fn known_hosts_file() -> Option<PathBuf> {
     roaming_file("known_hosts")
 }
 
-/// `%LOCALAPPDATA%\ArkeX\arke.log`.
+/// The application log.
 pub fn log_file() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    return xdg_root(
+        std::env::var_os("XDG_STATE_HOME"),
+        home_dir(),
+        ".local/state",
+    )
+    .map(|dir| dir.join(APP_DIR).join("arke.log"));
+    #[cfg(not(target_os = "linux"))]
     local_file("arke.log")
 }
 
-/// `%LOCALAPPDATA%\ArkeX\index.bin`: the search index kept between runs.
+/// The cache path for a persisted local search index.
 pub fn index_cache_file() -> Option<PathBuf> {
     local_file("index.bin")
 }
@@ -166,6 +217,7 @@ mod tests {
             assert_eq!(settings_file(), None);
         }
         if let Some(dir) = local_dir() {
+            #[cfg(not(target_os = "linux"))]
             assert_eq!(log_file(), Some(dir.join("arke.log")));
             assert_eq!(index_cache_file(), Some(dir.join("index.bin")));
             assert_eq!(menu_icons_file(), Some(dir.join("menu-icons.bin")));
@@ -173,6 +225,7 @@ mod tests {
             assert_eq!(updates_dir(), Some(dir.join("updates")));
             assert_eq!(bin_usage_dir(), Some(dir.join("bin-usage")));
         } else {
+            #[cfg(not(target_os = "linux"))]
             assert_eq!(log_file(), None);
         }
     }
@@ -230,6 +283,34 @@ mod tests {
             Some(library.join("Application Support/ArkeX/settings.json"))
         );
         assert_eq!(local_dir(), Some(library.join("Caches/ArkeX")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn xdg_roots_ignore_empty_and_relative_overrides() {
+        let home = Some(PathBuf::from("/home/test"));
+        for value in [None, Some("".into()), Some("relative".into())] {
+            assert_eq!(
+                xdg_root(value, home.clone(), ".config"),
+                Some(PathBuf::from("/home/test/.config"))
+            );
+        }
+        assert_eq!(
+            xdg_root(Some("/vol/cache".into()), home, ".cache"),
+            Some(PathBuf::from("/vol/cache"))
+        );
+        assert_eq!(xdg_root(None, None, ".cache"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_logs_use_the_state_directory() {
+        let state = xdg_root(
+            std::env::var_os("XDG_STATE_HOME"),
+            home_dir(),
+            ".local/state",
+        );
+        assert_eq!(log_file(), state.map(|dir| dir.join("ArkeX/arke.log")));
     }
 
     #[test]

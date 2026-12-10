@@ -114,14 +114,10 @@ pub(crate) fn bring_to_front(window: &gpui::Window, explorer_thread: Option<u32>
     }
 }
 
-/// The user profile folder (string handling only).
+/// The user profile folder, with the system root as fallback.
 pub(crate) fn home_folder() -> PathBuf {
-    #[cfg(target_os = "macos")]
-    {
-        std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"))
-    }
-    #[cfg(not(target_os = "macos"))]
-    std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("C:\\"), PathBuf::from)
+    crate::paths::home_dir()
+        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" }))
 }
 
 pub(crate) fn open_explorer(

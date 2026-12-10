@@ -91,7 +91,7 @@ Ground rules for the code:
 - "Report a problem" passes the log through `arke_core::scrub`, which hides the profile folder,
   account, computer and server names. Still never log passwords or file contents.
 - Tests must not touch real user files; use `FakeFs` or a temp directory made with the `tempfile` crate (`tempfile::tempdir()`, deleted on drop, also when a test panics), not a name of your own under `%TEMP%`.
-- Files under `%APPDATA%\ArkeX` and `%LOCALAPPDATA%\ArkeX` are located only through `crates/platform/src/paths.rs`.
+- Resolve user settings, state, and caches through `crates/platform/src/paths.rs`. Windows uses AppData, macOS uses the user's Library, and Linux uses the XDG configuration, state, and cache roots.
 - Calls into the operating system go in `crates/platform` (arke-platform), one module per system
   (`windows` so far). It never depends on arke-app or GPUI: what it needs of the app (settings,
   translated words, the version) is passed in, and the text users see for its errors is the app's
@@ -116,8 +116,8 @@ Ground rules for the code:
 | Milestone | Acceptance |
 | --- | --- |
 | 1. Native build | Build the bundle with the pinned toolchain. Launch it with a fixture folder and record its first frame and the expected entry count. |
-| 2. Browsing, paths and settings | Navigate into a folder and back, switch tabs, resolve absolute and relative Unicode paths, save a preference and reopen. Exercise both case-sensitive and case-insensitive volumes. |
-| 3. File operations | Test copy, move, rename, Trash and undo on disposable fixtures, including cancellation, permission errors and a failed cross-volume copy. |
+| 2. Browsing, paths and settings | Verify navigation, Unicode paths, preferences on restart, and both APFS case modes. Exercise secondary-click context menus, keyboard focus, and menu materials with and without Liquid Glass. |
+| 3. File operations | Test copy, move, rename, Trash and undo on disposable fixtures. Exercise macOS privacy prompts, grant and revocation, ordinary permission errors, cancellation, and a failed cross-volume copy. |
 | 4. Search | Compare results with a scoped directory traversal. Probe each volume before trying bulk enumeration or `searchfs`. Compare Spotlight coverage and FSEvents replay separately. Enable acceleration only after checking completeness and measuring cost. |
 | 5. Distribution | Validate the supported CPU and macOS versions, accessibility, signing, notarization and update identity. Build and test the Windows installer separately. |
 
