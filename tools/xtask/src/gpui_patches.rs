@@ -1,6 +1,6 @@
 //! Arke's GPUI changes as patch files: `cargo xtask gpui-patches <export|apply|check>`.
 //!
-//! `third_party/gpui-pre` and `third_party/gpui-pre-windows` are crates.io packages with Arke's
+//! The GPUI copies in `third_party/` are crates.io packages with Arke's
 //! changes on top (`[patch.crates-io]` in the workspace `Cargo.toml`). Kept only as edited
 //! copies, an upgrade meant redoing every change by hand, and nothing showed an edit that no
 //! one wrote down. So the changes also live as patches against the pristine package:
@@ -15,7 +15,7 @@
 //! cargo xtask gpui-patches check                 fail unless third_party/<crate> is exactly the
 //!                                                pristine package plus the patches
 //!
-//! options: --crate <gpui-pre|gpui-pre-windows>   only this crate (default: both)
+//! options: --crate <gpui-pre|gpui-pre-macos|gpui-pre-windows>   only this crate (default: all)
 //!          --root <dir>                          the folder holding third_party/ (default: the
 //!                                                workspace), to work on another copy
 //! ```
@@ -57,7 +57,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 
 /// The patched crates, in `third_party/<name>`.
-const CRATES: [&str; 2] = ["gpui-pre", "gpui-pre-windows"];
+const CRATES: [&str; 3] = ["gpui-pre", "gpui-pre-macos", "gpui-pre-windows"];
 
 /// Files `cargo package` writes into every package; they are not part of the source.
 const CARGO_ADDED: [&str; 3] = [".cargo_vcs_info.json", "Cargo.toml.orig", "Cargo.lock"];

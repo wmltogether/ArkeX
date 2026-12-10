@@ -914,6 +914,18 @@ pub struct VisualTestContext {
 }
 
 impl VisualTestContext {
+    /// Configures whether the test window accepts native drag handoff attempts.
+    pub fn set_start_external_drag_result(&self, result: bool) {
+        self.cx
+            .test_window(self.window)
+            .set_start_external_drag_result(result);
+    }
+
+    /// Returns the file paths and directory flags handed to the test window's drag backend.
+    pub fn external_drag_files(&self) -> Vec<(std::path::PathBuf, bool)> {
+        self.cx.test_window(self.window).external_drag_files()
+    }
+
     /// Provides a `Window` and `App` for the duration of the closure.
     pub fn update<R>(&mut self, f: impl FnOnce(&mut Window, &mut App) -> R) -> R {
         self.cx

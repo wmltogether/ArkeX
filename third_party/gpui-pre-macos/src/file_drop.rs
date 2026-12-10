@@ -1,0 +1,203 @@
+use std::ffi::{CStr, OsStr};
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::{Component, Path, PathBuf};
+use std::ptr::NonNull;
+
+use gpui::ExternalPaths;
+use objc2::rc::Retained;
+#[expect(
+    deprecated,
+    reason = "Some drag sources still offer only a filename property list"
+)]
+use objc2_app_kit::NSFilenamesPboardType;
+use objc2_app_kit::{NSDragOperation, NSPasteboard, NSPasteboardTypeFileURL};
+use objc2_foundation::{NSArray, NSString, NSURL};
+
+#[expect(deprecated, reason = "Keep accepting legacy-only local file drags")]
+pub(crate) fn types() -> Retained<NSArray<NSString>> {
+    // SAFETY: AppKit exports both immutable process-lifetime type strings.
+    unsafe { NSArray::from_slice(&[NSPasteboardTypeFileURL, NSFilenamesPboardType]) }
+}
+
+pub(crate) fn operation(source_window: bool, allowed: NSDragOperation) -> NSDragOperation {
+    if source_window && allowed.contains(NSDragOperation::Move) {
+        NSDragOperation::Move
+    } else if allowed.contains(NSDragOperation::Copy) {
+        NSDragOperation::Copy
+    } else {
+        NSDragOperation::None
+    }
+}
+
+pub(crate) fn paths(pasteboard: &NSPasteboard) -> Option<ExternalPaths> {
+    // SAFETY: AppKit exports this immutable process-lifetime type string.
+    let file_url = unsafe { NSPasteboardTypeFileURL };
+    let paths = if pasteboard.types()?.containsObject(file_url) {
+        pasteboard
+            .pasteboardItems()?
+            .iter()
+            .filter(|item| item.types().containsObject(file_url))
+            .map(|item| {
+                item.stringForType(file_url)
+                    .as_deref()
+                    .and_then(local_file_url)
+            })
+            .collect::<Option<_>>()?
+    } else {
+        legacy_paths(pasteboard)?
+    };
+    let paths = ExternalPaths(paths);
+    (!paths.paths().is_empty()).then_some(paths)
+}
+
+#[expect(
+    deprecated,
+    reason = "Older sources can still provide NSFilenamesPboardType"
+)]
+fn legacy_paths(pasteboard: &NSPasteboard) -> Option<smallvec::SmallVec<[PathBuf; 2]>> {
+    // SAFETY: AppKit exports this immutable process-lifetime type string.
+    let filenames = unsafe { NSFilenamesPboardType };
+    let items = pasteboard
+        .propertyListForType(filenames)?
+        .downcast::<NSArray>()
+        .ok()?;
+    items
+        .iter()
+        .map(|item| {
+            let name = item.downcast::<NSString>().ok()?.to_string();
+            let path = Path::new(&name);
+            (!name.contains('\0') && local_path(path)).then(|| path.components().collect())
+        })
+        .collect()
+}
+
+fn local_file_url(serialized: &NSString) -> Option<PathBuf> {
+    const PATH_MAX: usize = 1024;
+    if serialized.len() > 4 * PATH_MAX {
+        return None;
+    }
+    let text = serialized.to_string();
+    if text.contains('\0') || text.contains("%00") {
+        return None;
+    }
+    let url = NSURL::URLWithString(serialized)?;
+    if !url.isFileURL()
+        || url.host().is_some_and(|host| {
+            let host = host.to_string();
+            !host.is_empty() && !host.eq_ignore_ascii_case("localhost")
+        })
+    {
+        return None;
+    }
+    let url = url.filePathURL()?;
+    let mut buffer = [0_u8; PATH_MAX];
+    // SAFETY: The byte buffer is writable for the length supplied to Foundation.
+    let decoded = unsafe {
+        url.getFileSystemRepresentation_maxLength(
+            NonNull::from(buffer.as_mut_slice()).cast(),
+            buffer.len(),
+        )
+    };
+    if !decoded {
+        return None;
+    }
+    let bytes = CStr::from_bytes_until_nul(&buffer).ok()?.to_bytes();
+    let path = Path::new(OsStr::from_bytes(bytes));
+    local_path(path).then(|| path.components().collect())
+}
+
+fn local_path(path: &Path) -> bool {
+    path.is_absolute() && !path.components().any(|part| part == Component::ParentDir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_nonlocal_urls_and_keeps_native_filename_characters() {
+        objc2::rc::autoreleasepool(|_| {
+            let url = NSString::from_str("file:///tmp/%E8%B3%87%E6%96%99%20%23%5C.txt");
+            assert_eq!(
+                local_file_url(&url).unwrap(),
+                Path::new(r"/tmp/資料 #\.txt")
+            );
+            for url in [
+                "https://example.test/file",
+                "file://other-host/file",
+                "file:///tmp/a%00b",
+            ] {
+                assert!(local_file_url(&NSString::from_str(url)).is_none());
+            }
+        });
+    }
+
+    #[test]
+    fn external_drops_require_copy_and_the_source_window_can_restore_a_move() {
+        let both = NSDragOperation::Copy | NSDragOperation::Move;
+        assert_eq!(operation(false, both), NSDragOperation::Copy);
+        assert_eq!(
+            operation(false, NSDragOperation::Move),
+            NSDragOperation::None
+        );
+        assert_eq!(operation(true, both), NSDragOperation::Move);
+        assert_eq!(
+            operation(true, NSDragOperation::Copy),
+            NSDragOperation::Copy
+        );
+    }
+
+    #[test]
+    #[ignore = "requires the graphical session's pasteboard server; uses a private pasteboard"]
+    #[expect(
+        deprecated,
+        reason = "Exercise the legacy drag format alongside file URLs"
+    )]
+    fn reads_modern_and_legacy_file_pasteboards() {
+        use objc2::runtime::ProtocolObject;
+        use objc2_app_kit::NSPasteboardItem;
+
+        objc2::rc::autoreleasepool(|_| {
+            let board = NSPasteboard::pasteboardWithUniqueName();
+            // SAFETY: AppKit exports this immutable process-lifetime type string.
+            let file_url = unsafe { NSPasteboardTypeFileURL };
+            // SAFETY: AppKit exports this immutable process-lifetime type string.
+            let legacy = unsafe { NSFilenamesPboardType };
+            let make_item = |url| {
+                let item = NSPasteboardItem::new();
+                assert!(item.setString_forType(&NSString::from_str(url), file_url));
+                ProtocolObject::from_retained(item)
+            };
+
+            assert!(board.writeObjects(&NSArray::from_retained_slice(&[
+                make_item("file:///tmp/First%20File.txt"),
+                make_item("file:///tmp/Second%23File.txt"),
+            ])));
+            assert_eq!(
+                paths(&board).unwrap().paths(),
+                [
+                    PathBuf::from("/tmp/First File.txt"),
+                    PathBuf::from("/tmp/Second#File.txt"),
+                ]
+            );
+
+            board.clearContents();
+            assert!(board.writeObjects(&NSArray::from_retained_slice(&[
+                make_item("file:///tmp/Valid.txt"),
+                make_item("file://remote-host/tmp/Invalid.txt"),
+            ])));
+            assert!(paths(&board).is_none());
+
+            board.clearContents();
+            let legacy_name = NSString::from_str("/tmp/Legacy.txt");
+            let legacy_files = NSArray::from_slice(&[&*legacy_name]);
+            // SAFETY: An array of strings is a valid filename property list.
+            assert!(unsafe { board.setPropertyList_forType(&legacy_files, legacy) });
+            assert_eq!(
+                paths(&board).unwrap().paths(),
+                [PathBuf::from("/tmp/Legacy.txt")]
+            );
+            board.clearContents();
+        });
+    }
+}

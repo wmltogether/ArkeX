@@ -10,6 +10,7 @@ shows this file, then that one.
 - License: Apache License 2.0
 - Copyright © Zed Industries, Inc.
 - Source: <https://github.com/zed-industries/zed/tree/main/crates/gpui>
+- The patched macOS backend carries the same license in [third_party/gpui-pre-macos](third_party/gpui-pre-macos/LICENSE-APACHE).
 
 Arke depends on GPUI as a library. `crates/ui/src/text_input.rs` is adapted from GPUI's
 `examples/input.rs` (single-line input and IME handling); the file header notes the source and

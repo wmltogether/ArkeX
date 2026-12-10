@@ -17,9 +17,6 @@ the pristine package, so an upgrade re-applies them and a check catches an edit 
   folders), applied before the patches so they don't carry deleted files.
 - `version.txt`: the package version the patches apply to.
 
-The first patches are committed with the upgrade to 0.3.14; until then the folder doesn't exist
-and `check` says so.
-
 `cargo xtask gpui-patches` (`tools/xtask/src/gpui_patches.rs`) keeps them and the copies in step.
 It downloads the pristine package once from crates.io, checks its SHA-256 against the crates.io
 index and caches it in `target/gpui-upstream/`. Line endings are compared as LF, and the files
@@ -31,8 +28,8 @@ index and caches it in `target/gpui-upstream/`. Line endings are compared as LF,
 | `export [--per-file]` | Writes the patches from the copies. Existing patches keep their order and description and are rewritten as what they change in the copy's version; changes no patch has go into a new last patch, `NNNN-unsorted.patch`. With no patches yet, or `--per-file`, one patch per changed file. |
 | `apply <version> [--force]` | Builds the pristine `<version>` plus the patches in `target/gpui-upstream/work/`, reports each patch as applied, merged (3-way), already upstream or conflicting, and only then swaps the copy in (the old one goes to `target/gpui-upstream/backup/`). With a conflict it replaces nothing, unless `--force` puts the result with its conflict markers in place. |
 
-Each takes `--crate gpui-pre` or `--crate gpui-pre-windows` for one crate, and `--root <dir>` to
-work on the `third_party` folder in `<dir>` instead of the workspace's.
+Use `--crate gpui-pre`, `--crate gpui-pre-macos` or `--crate gpui-pre-windows` to select one
+crate. Use `--root <dir>` to work on the `third_party` folder in `<dir>`.
 
 To change GPUI:
 1. Edit the copy and test the change.
@@ -60,6 +57,16 @@ When gpui-pre is upgraded:
    `NNNN-unsorted.patch`; sort them back in).
 4. `cargo xtask gpui-patches check`, then update the versions in the headings below and drop
    the entries of changes upstream has.
+
+## gpui-pre-macos 0.3.14
+
+- `src/file_drop.rs` and `src/window.rs` accept local `public.file-url` pasteboard items and
+  keep a typed fallback for sources that only offer filename lists. External transfers offer
+  copy. A drag that returns to its source window can resume the original GPUI drag. AppKit
+  receives success for a submitted drop when GPUI handles it.
+- Run the backend tests with `cargo test --locked -p arke-app -p gpui-pre-macos --features
+  gpui_platform/test-support --lib file_drop`. The ignored private pasteboard test requires a
+  graphical session with access to the pasteboard server.
 
 ## gpui-pre-windows 0.3.14
 
@@ -466,6 +473,10 @@ for (its `CHANGELOG.md` is left out):
   the crates.io package of the same version by hand. (#795)
 
 ## gpui-pre 0.3.14
+
+- `App::has_platform_owned_drag` lets ArkeX keep the original file selection while AppKit
+  owns the gesture. The test context exposes the handoff result and the paths sent to its
+  backend so the file-list drag can be verified without a desktop session.
 
 Zed's GPUI (Apache-2.0), unchanged except for:
 

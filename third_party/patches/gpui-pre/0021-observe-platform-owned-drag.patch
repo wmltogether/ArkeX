@@ -1,0 +1,41 @@
+Expose the native drag lifetime and test handoff results.
+
+diff --git a/src/app.rs b/src/app.rs
+index b3f405f87c6f51394038249f0add080455265793..ee104df1e360efc377da9e2f5eb9703826d2d9ed 100644
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -3122,6 +3122,11 @@ impl App {
+         self.active_drag.is_some()
+     }
+ 
++    /// Whether the platform still owns a drag that may return to its source window.
++    pub fn has_platform_owned_drag(&self) -> bool {
++        self.platform_owned_drag.is_some()
++    }
++
+     /// Gets the cursor style of the currently active drag operation.
+     pub fn active_drag_cursor_style(&self) -> Option<CursorStyle> {
+         self.active_drag.as_ref().and_then(|drag| drag.cursor_style)
+diff --git a/src/app/test_context.rs b/src/app/test_context.rs
+index 98179d067ca5d893009d7921e4508758bcb85e95..96b8d3085520a8e1ed4d6ac268088f1acba880d4 100644
+--- a/src/app/test_context.rs
++++ b/src/app/test_context.rs
+@@ -914,6 +914,18 @@ pub struct VisualTestContext {
+ }
+ 
+ impl VisualTestContext {
++    /// Configures whether the test window accepts native drag handoff attempts.
++    pub fn set_start_external_drag_result(&self, result: bool) {
++        self.cx
++            .test_window(self.window)
++            .set_start_external_drag_result(result);
++    }
++
++    /// Returns the file paths and directory flags handed to the test window's drag backend.
++    pub fn external_drag_files(&self) -> Vec<(std::path::PathBuf, bool)> {
++        self.cx.test_window(self.window).external_drag_files()
++    }
++
+     /// Provides a `Window` and `App` for the duration of the closure.
+     pub fn update<R>(&mut self, f: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+         self.cx
