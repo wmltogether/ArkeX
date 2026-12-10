@@ -263,6 +263,15 @@ impl Render for Workspace {
                     .flex_none()
             }))
             .child(body)
+            .when(cfg!(target_os = "macos"), |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(crate::caption::leading_inset())
+                        .top((theme::h_bar() - theme::h_ctl()) / 2.)
+                        .child(Self::sidebar_toggle(cx.entity().downgrade())),
+                )
+            })
             .child(Self::watch_pointer_exit(cx))
             .children(self.render_split_drop_zone(cx))
             // Horizontal tabs: the pin zone floats under the start of the strip, where the pinned

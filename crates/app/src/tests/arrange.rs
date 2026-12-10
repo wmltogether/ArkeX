@@ -328,7 +328,7 @@ fn the_navigation_group_goes_to_the_pane_bar_and_back(cx: &mut TestAppContext) {
     });
     wait_until(cx, &view, "sub", loaded(OTHER));
     settle(cx);
-    let sidebar_edge = bounds(cx, "sidebar-toggle").right();
+    let sidebar_edge = bounds(cx, "sidebar-column").right();
     assert!(!drawn(cx, "pane-nav"));
     assert!(bounds(cx, "back").right() <= sidebar_edge, "in the sidebar");
 

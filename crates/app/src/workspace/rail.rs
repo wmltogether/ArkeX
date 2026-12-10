@@ -454,14 +454,15 @@ impl Sidebar {
     }
 
     fn layout_brand_row(&self, buttons: Vec<AnyElement>) -> gpui::Div {
-        let inset = if theme::sidebar_collapsed() {
-            Pixels::ZERO
+        let beside_caption = cfg!(target_os = "macos") && !theme::sidebar_collapsed();
+        let left = if beside_caption {
+            crate::caption::leading_inset() + theme::h_ctl() + theme::s_8()
         } else {
-            crate::caption::leading_inset()
+            theme::s_12()
         };
-        let below = inset > Pixels::ZERO
+        let below = beside_caption
             && (theme::h_ctl() + theme::s_2()) * buttons.len() as f32
-                > Self::brand_nav_room() - inset;
+                > theme::sidebar_full_width() - left;
         let (inline, overflow) = if below {
             (Vec::new(), buttons)
         } else {
@@ -474,8 +475,10 @@ impl Sidebar {
             .flex()
             .items_center()
             .gap(theme::s_2())
-            .pl(theme::s_12() + inset)
-            .child(crate::brand::sidebar_mark())
+            .pl(left)
+            .when(!cfg!(target_os = "macos"), |d| {
+                d.child(crate::brand::sidebar_mark())
+            })
             .children(inline)
             .child(
                 super::drag_area_of("brand", self.workspace.clone())
@@ -483,11 +486,13 @@ impl Sidebar {
                     .flex_1()
                     .min_w_0(),
             )
-            .child(
-                div()
-                    .pr(theme::s_8())
-                    .child(Workspace::sidebar_toggle(self.workspace.clone())),
-            );
+            .when(!cfg!(target_os = "macos"), |d| {
+                d.child(
+                    div()
+                        .pr(theme::s_8())
+                        .child(Workspace::sidebar_toggle(self.workspace.clone())),
+                )
+            });
         if below {
             marks::mark(div(), Mark::SidebarTop)
                 .w(theme::sidebar_full_width())
@@ -510,6 +515,9 @@ impl Sidebar {
     }
 
     fn brand_nav_room() -> Pixels {
+        if cfg!(target_os = "macos") {
+            return theme::sidebar_full_width() - theme::s_12();
+        }
         let mark = theme::s_4() + theme::icon() + theme::s_8() + theme::s_2();
         let toggle = theme::s_2() + theme::h_ctl() + theme::s_8();
         theme::sidebar_full_width() - theme::s_12() - mark - toggle
@@ -675,15 +683,16 @@ impl Sidebar {
                     this.open_sidebar_menu(e.position, menu.clone(), cx);
                 }),
             )
-            // The toggle sits where the title row is.
-            .child(
-                div()
-                    .h(theme::h_bar())
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .child(Workspace::sidebar_toggle(self.workspace.clone())),
-            )
+            .when(!cfg!(target_os = "macos"), |d| {
+                d.child(
+                    div()
+                        .h(theme::h_bar())
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .child(Workspace::sidebar_toggle(self.workspace.clone())),
+                )
+            })
             // Back and forward, which the full sidebar has in its title row.
             .children(self.rail_nav(cx))
             .when(runs.sticky_home && !home_hidden, |d| {

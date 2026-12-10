@@ -24,7 +24,7 @@ pub(crate) fn button_width() -> gpui::Pixels {
 
 pub(crate) fn leading_inset() -> Pixels {
     if cfg!(target_os = "macos") {
-        px(88.)
+        px(80.)
     } else {
         Pixels::ZERO
     }

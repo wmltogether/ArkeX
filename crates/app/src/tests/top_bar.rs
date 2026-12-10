@@ -1528,3 +1528,27 @@ fn the_column_view_side_of_a_split_has_no_shared_preview(cx: &mut TestAppContext
         "back in the details view, the shared preview is back"
     );
 }
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_sidebar_toggle_stays_beside_window_controls(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many("/fixture", 1);
+    let (_workspace, cx) = setup_workspace(cx, fs, "/fixture");
+    settle(cx);
+
+    let toggle = bounds(cx, "sidebar-toggle");
+    assert_eq!(toggle.left(), crate::caption::leading_inset());
+    assert!(near(toggle.center().y, theme::h_bar() / 2., 1.));
+    assert!(cx.debug_bounds("sidebar-rail").is_none());
+
+    cx.simulate_click(toggle.center(), Modifiers::none());
+    settle(cx);
+    assert!(cx.debug_bounds("sidebar-rail").is_some());
+    assert_eq!(bounds(cx, "sidebar-toggle"), toggle);
+
+    cx.simulate_click(toggle.center(), Modifiers::none());
+    settle(cx);
+    assert!(cx.debug_bounds("sidebar-rail").is_none());
+    assert_eq!(bounds(cx, "sidebar-toggle"), toggle);
+}
