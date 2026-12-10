@@ -629,7 +629,12 @@ fn shortcuts_reset_one_by_one_or_all_together(cx: &mut TestAppContext) {
             .bindings_for_action(&crate::explorer::Refresh)
             .map(|b| b.keystrokes()[0].unparse(gpui::OperatingSystem::Windows))
             .collect();
-        assert_eq!(keys, BTreeSet::from(["f5".to_owned(), "ctrl-r".to_owned()]));
+        let expected = if cfg!(target_os = "macos") {
+            BTreeSet::from(["win-r".to_owned()])
+        } else {
+            BTreeSet::from(["f5".to_owned(), "ctrl-r".to_owned()])
+        };
+        assert_eq!(keys, expected);
     });
 }
 
@@ -681,7 +686,7 @@ fn keys_of_text_boxes_keep_working_whatever_is_assigned(cx: &mut TestAppContext)
     });
     cx.run_until_parked();
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     cx.run_until_parked();
     cx.simulate_input("abc");
     cx.simulate_keystrokes("ctrl-a");
@@ -975,6 +980,23 @@ fn set_shortcuts(cx: &mut VisualTestContext, update: impl FnOnce(&mut Overrides)
     cx.run_until_parked();
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn hidden_files_use_the_appkit_shifted_period_key(cx: &mut TestAppContext) {
+    let (_, cx) = start_native(cx);
+    let shows_hidden = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.show_hidden)
+    };
+    let initial = shows_hidden(cx);
+
+    cx.simulate_keystrokes("cmd->");
+    assert_ne!(shows_hidden(cx), initial);
+    cx.simulate_keystrokes("ctrl-h");
+    assert_ne!(shows_hidden(cx), initial);
+    cx.simulate_keystrokes("cmd->");
+    assert_eq!(shows_hidden(cx), initial);
+}
+
 #[gpui::test]
 fn focus_path_and_search_dispatch_in_explorer_and_covered_pages(cx: &mut TestAppContext) {
     use super::sidebar_keys::keyboard_region;
@@ -1011,7 +1033,7 @@ fn focus_path_and_search_dispatch_in_explorer_and_covered_pages(cx: &mut TestApp
     cx.simulate_keystrokes("escape escape");
     cx.run_until_parked();
 
-    // Control and Alt aliases stay active on every platform.
+    // The Windows shortcuts remain defaults only on Windows and Linux.
     for (chord, expected) in [
         ("ctrl-l", TypingIn::PathBar),
         ("alt-d", TypingIn::PathBar),
@@ -1019,8 +1041,15 @@ fn focus_path_and_search_dispatch_in_explorer_and_covered_pages(cx: &mut TestApp
     ] {
         cx.simulate_keystrokes(chord);
         cx.run_until_parked();
-        assert_eq!(typing_in(&view, cx), Some(expected), "{chord}");
-        cx.simulate_keystrokes("escape");
+        let expected = if cfg!(target_os = "macos") {
+            None
+        } else {
+            Some(expected)
+        };
+        assert_eq!(typing_in(&view, cx), expected, "{chord}");
+        if expected.is_some() {
+            cx.simulate_keystrokes("escape");
+        }
         cx.run_until_parked();
     }
 
@@ -1151,15 +1180,19 @@ fn focus_shortcuts_overrides_unbind_collision_and_hints(cx: &mut TestAppContext)
     assert_eq!(path_menu_hint(cx).as_deref(), Some(default_path_hint));
     assert_eq!(magnifier_shortcut(cx).as_deref(), Some(default_search_hint));
 
-    // Persisted cross-command Workspace overrides (`win-f` / `win-l`) take precedence over the new
-    // macOS defaults in deeper Explorer and covered-page contexts while keeping Control/Alt aliases
-    // and updating dynamic hints to the remaining effective key.
+    // Persisted Workspace overrides take precedence over macOS defaults in deeper contexts.
     set_shortcuts(cx, |s| {
         s.insert("new_tab".to_owned(), vec!["win-f".to_owned()]);
         s.insert("go_to_folder".to_owned(), vec!["win-l".to_owned()]);
     });
-    assert_eq!(path_menu_hint(cx).as_deref(), Some("Ctrl+L"));
-    assert_eq!(magnifier_shortcut(cx).as_deref(), Some("Ctrl+F"));
+    assert_eq!(
+        path_menu_hint(cx).as_deref(),
+        (!cfg!(target_os = "macos")).then_some("Ctrl+L")
+    );
+    assert_eq!(
+        magnifier_shortcut(cx).as_deref(),
+        (!cfg!(target_os = "macos")).then_some("Ctrl+F")
+    );
 
     cx.simulate_keystrokes("cmd-f");
     cx.run_until_parked();
@@ -1174,16 +1207,6 @@ fn focus_shortcuts_overrides_unbind_collision_and_hints(cx: &mut TestAppContext)
     );
     let active = ws.update(cx, |ws, _| ws.active_view().clone());
     assert_eq!(typing_in(&active, cx), None);
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-
-    // Control aliases still reach focus commands even while Command defaults yield.
-    cx.simulate_keystrokes("ctrl-f");
-    cx.run_until_parked();
-    assert_eq!(typing_in(&active, cx), Some(TypingIn::Search));
-    cx.simulate_keystrokes("ctrl-l");
-    cx.run_until_parked();
-    assert_eq!(typing_in(&active, cx), Some(TypingIn::PathBar));
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
 

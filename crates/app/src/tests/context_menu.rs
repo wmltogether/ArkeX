@@ -101,7 +101,7 @@ fn shortcuts_to_folders_open_inside_arke(cx: &mut TestAppContext) {
         "folder shortcuts should not go to Windows"
     );
 
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes(super::explorer_shortcut("go_back"));
     wait_until(cx, &view, "back", loaded(r"C:\s"));
     right_click(&view, cx, Some(0));
     let labels = menu_labels(&view, cx).unwrap();

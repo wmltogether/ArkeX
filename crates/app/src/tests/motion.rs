@@ -326,7 +326,7 @@ fn a_refresh_fades_the_list_in_when_it_lands(cx: &mut TestAppContext) {
     let flash = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.refresh_flash_for_test());
     assert_eq!(flash(cx), (0, false), "opening a folder shows no refresh");
 
-    cx.simulate_keystrokes("f5");
+    cx.simulate_keystrokes(super::explorer_shortcut("refresh"));
     wait_until(cx, &view, "the refresh lands", |v| {
         v.refresh_flash_for_test().0 == 1
     });
@@ -352,7 +352,7 @@ fn a_refresh_without_animations_tints_the_button_for_a_moment(cx: &mut TestAppCo
     wait_until(cx, &view, "load", loaded(r"C:\t"));
     assert!(!view.update(cx, |v, _| v.refresh_tinted()));
 
-    cx.simulate_keystrokes("f5");
+    cx.simulate_keystrokes(super::explorer_shortcut("refresh"));
     wait_until(cx, &view, "the refresh lands", |v| {
         v.refresh_flash_for_test().0 == 1
     });

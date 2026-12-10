@@ -348,3 +348,87 @@ macos.palette.find_files_hint:
   ru: "Поиск файлов: поле поиска вверху справа (Cmd+F)"
   fr: "Rechercher des fichiers : zone de recherche en haut à droite (Cmd+F)"
   ko: "파일 찾기: 오른쪽 위의 검색 상자 (Cmd+F)"
+
+macos.nav.back:
+  en: Back (Cmd+[)
+  zh-TW: 返回（Cmd+[）
+  zh-CN: 后退（Cmd+[）
+  de: Zurück (Cmd+[)
+  es: Atrás (Cmd+[)
+  pt-BR: Voltar (Cmd+[)
+  ja: 戻る (Cmd+[)
+  ru: "Назад (Cmd+[)"
+  fr: "Précédent (Cmd+[)"
+  ko: "뒤로 (Cmd+[)"
+
+macos.nav.forward:
+  en: Forward (Cmd+])
+  zh-TW: 前進（Cmd+]）
+  zh-CN: 前进（Cmd+]）
+  de: Vorwärts (Cmd+])
+  es: Adelante (Cmd+])
+  pt-BR: Avançar (Cmd+])
+  ja: 進む (Cmd+])
+  ru: "Вперед (Cmd+])"
+  fr: "Suivant (Cmd+])"
+  ko: "앞으로 (Cmd+])"
+
+macos.nav.back_to:
+  en: "Back to %{folder} (Cmd+[)"
+  zh-TW: "返回「%{folder}」（Cmd+[）"
+  zh-CN: "后退到“%{folder}”（Cmd+[）"
+  de: "Zurück zu %{folder} (Cmd+[)"
+  es: "Atrás a %{folder} (Cmd+[)"
+  pt-BR: "Voltar para %{folder} (Cmd+[)"
+  ja: "%{folder} に戻る (Cmd+[)"
+  ru: "Назад в «%{folder}» (Cmd+[)"
+  fr: "Retour à %{folder} (Cmd+[)"
+  ko: "%{folder}(으)로 뒤로 (Cmd+[)"
+
+macos.nav.forward_to:
+  en: "Forward to %{folder} (Cmd+])"
+  zh-TW: "前進到「%{folder}」（Cmd+]）"
+  zh-CN: "前进到“%{folder}”（Cmd+]）"
+  de: "Vorwärts zu %{folder} (Cmd+])"
+  es: "Adelante a %{folder} (Cmd+])"
+  pt-BR: "Avançar para %{folder} (Cmd+])"
+  ja: "%{folder} に進む (Cmd+])"
+  ru: "Вперед в «%{folder}» (Cmd+])"
+  fr: "Avancer à %{folder} (Cmd+])"
+  ko: "%{folder}(으)로 앞으로 (Cmd+])"
+
+macos.nav.refresh:
+  en: Refresh (Cmd+R)
+  zh-TW: 重新整理（Cmd+R）
+  zh-CN: 刷新（Cmd+R）
+  de: Aktualisieren (Cmd+R)
+  es: Actualizar (Cmd+R)
+  pt-BR: Atualizar (Cmd+R)
+  ja: 最新の情報に更新 (Cmd+R)
+  ru: "Обновить (Cmd+R)"
+  fr: "Actualiser (Cmd+R)"
+  ko: "새로 고침 (Cmd+R)"
+
+macos.info.hidden:
+  en: "%{count} hidden (Cmd+Shift+. to show)"
+  zh-TW: 另有 %{count} 個隱藏（Cmd+Shift+. 顯示）
+  zh-CN: 另有 %{count} 个隐藏项（Cmd+Shift+. 显示）
+  de: "%{count} ausgeblendet (Cmd+Shift+. zum Anzeigen)"
+  es: "%{count} ocultos (Cmd+Shift+. para mostrar)"
+  pt-BR: "%{count} ocultos (Cmd+Shift+. para mostrar)"
+  ja: "%{count} 個非表示 (Cmd+Shift+. で表示)"
+  ru: "Скрыто: %{count} (Cmd+Shift+. — показать)"
+  fr: "%{count} masqués (Cmd+Shift+. pour afficher)"
+  ko: "%{count}개 숨김 (Cmd+Shift+.로 표시)"
+
+macos.shelf.tip:
+  en: "Collect files from different folders here, then copy or move them together. Drop files here or press Cmd+Shift+A."
+  zh-TW: "把不同資料夾的檔案先收集到這裡，再一起複製或移動。把檔案拖到這裡，或按 Cmd+Shift+A。"
+  zh-CN: "把不同文件夹的文件先收集到这里，再一起复制或移动。把文件拖到这里，或按 Cmd+Shift+A。"
+  de: Sammeln Sie hier Dateien aus verschiedenen Ordnern und kopieren oder verschieben Sie sie gemeinsam. Dateien hierher ziehen oder Cmd+Shift+A drücken.
+  es: Reúna aquí archivos de distintas carpetas y cópielos o muévalos juntos. Suelte archivos aquí o presione Cmd+Shift+A.
+  pt-BR: Reúna aqui arquivos de pastas diferentes e depois copie ou mova todos juntos. Solte arquivos aqui ou pressione Cmd+Shift+A.
+  ja: 別々のフォルダーのファイルをここに集めて、まとめてコピーや移動ができます。ここにファイルをドロップするか、Cmd+Shift+A を押してください。
+  ru: "Собирайте здесь файлы из разных папок, а затем копируйте или перемещайте их вместе. Перетащите файлы сюда или нажмите Cmd+Shift+A."
+  fr: "Rassemblez ici des fichiers de différents dossiers, puis copiez-les ou déplacez-les ensemble. Déposez des fichiers ici ou appuyez sur Cmd+Shift+A."
+  ko: "서로 다른 폴더의 파일을 여기에 모아 한꺼번에 복사하거나 이동할 수 있습니다. 여기에 파일을 놓거나 Cmd+Shift+A를 누르세요."

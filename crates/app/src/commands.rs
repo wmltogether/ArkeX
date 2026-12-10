@@ -68,17 +68,6 @@ pub(crate) const FILE_UNDO_KEYS: &[&str] = if cfg!(target_os = "macos") {
 } else {
     &["ctrl-z"]
 };
-pub(crate) const FOCUS_PATH_BAR_KEYS: &[&str] = if cfg!(target_os = "macos") {
-    &["win-l", "ctrl-l", "alt-d"]
-} else {
-    &["ctrl-l", "alt-d"]
-};
-pub(crate) const FOCUS_FILTER_KEYS: &[&str] = if cfg!(target_os = "macos") {
-    &["win-f", "ctrl-f"]
-} else {
-    &["ctrl-f"]
-};
-
 pub(crate) struct Command {
     /// Stable name, stored in settings.
     pub(crate) id: &'static str,
@@ -88,8 +77,8 @@ pub(crate) struct Command {
     contexts: &'static [&'static str],
     /// Default keys, the first one is shown.
     keys: &'static [&'static str],
-    /// Keys bound only in the list, left as they are when `keys` change.
-    #[cfg_attr(not(test), expect(dead_code, reason = "only the list test reads it"))]
+    explorer_defaults: bool,
+    /// Keys bound outside the customisable defaults, left as they are when `keys` change.
     also: &'static [&'static str],
     /// Changes files (paste, delete, new folder, undo...): never run through the integration API
     /// (`api.rs`), which only lists and runs the others. Mark new commands that change files too.
@@ -123,13 +112,17 @@ impl Command {
 
 macro_rules! command {
     (@make $files:expr, $id:literal, $contexts:expr, $keys:expr, also [$($also:literal),*], $action:expr) => {
+        command!(@entry $files, $id, $contexts, $keys, &[$($also),*], $action, false)
+    };
+    (@entry $files:expr, $id:literal, $contexts:expr, $keys:expr, $also:expr, $action:expr, $explorer:expr) => {
         Command {
             id: $id,
             // Braces: the locale key check reads `t!(` at the end of `concat!(` as a lookup.
             name: concat! { "cmd.", $id },
             contexts: $contexts,
             keys: $keys,
-            also: &[$($also),*],
+            also: $also,
+            explorer_defaults: $explorer,
             changes_files: $files,
             global: false,
             make: || Box::new($action),
@@ -144,6 +137,15 @@ macro_rules! command {
     };
     ($id:literal, $contexts:expr, [$($key:literal),*], $action:expr) => {
         command!(@make false, $id, $contexts, &[$($key),*], also [], $action)
+    };
+}
+
+macro_rules! explorer_command {
+    ($id:literal, $contexts:expr, $mac:literal, [$($other:literal),+], $action:expr $(, $hardware:literal)?) => {
+        command!(@entry false, $id, $contexts,
+            if cfg!(target_os = "macos") { &[$mac] } else { &[$($other),+] },
+            if cfg!(target_os = "macos") { &[] } else { &[$($hardware)?] },
+            $action, true)
     };
 }
 
@@ -262,41 +264,47 @@ pub(crate) static COMMANDS: &[Command] = &[
     // No key by default (#878): File Explorer on Windows 11 gives Alt+Home nothing, so neither
     // does Arke; it is in the palette and can be given one in Settings.
     command!("go_home", WORKSPACE, [], crate::workspace::GoHome),
-    command!(
+    explorer_command!(
         "go_back",
         EXPLORER_PAGES,
+        "win-[",
         ["alt-left"],
-        also["back"],
-        crate::explorer::GoBack
+        crate::explorer::GoBack,
+        "back"
     ),
-    command!(
+    explorer_command!(
         "go_forward",
         EXPLORER_PAGES,
+        "win-]",
         ["alt-right"],
-        also["forward"],
-        crate::explorer::GoForward
+        crate::explorer::GoForward,
+        "forward"
     ),
-    command!(@make false,
+    explorer_command!(
         "focus_path_bar",
         EXPLORER_PAGES,
-        FOCUS_PATH_BAR_KEYS, also [],
+        "win-l",
+        ["ctrl-l", "alt-d"],
         crate::explorer::FocusPathBar
     ),
-    command!(@make false,
+    explorer_command!(
         "focus_filter",
         EXPLORER_PAGES,
-        FOCUS_FILTER_KEYS, also [],
+        "win-f",
+        ["ctrl-f"],
         crate::explorer::FocusFilter
     ),
-    command!(
+    explorer_command!(
         "focus_search",
         EXPLORER_PAGES,
+        "win-shift-f",
         ["ctrl-shift-f"],
         crate::explorer::FocusSearch
     ),
-    command!(
+    explorer_command!(
         "focus_computer_search",
         EXPLORER_PAGES,
+        "win-k",
         ["ctrl-k"],
         crate::explorer::FocusComputerSearch
     ),
@@ -310,23 +318,32 @@ pub(crate) static COMMANDS: &[Command] = &[
         also: &[],
         changes_files: false,
         global: true,
+        explorer_defaults: false,
         make: || Box::new(crate::explorer::FocusComputerSearch),
     },
-    command!(
+    explorer_command!(
         "refresh",
-        EXPLORER,
+        if cfg!(target_os = "macos") {
+            &["Explorer", "RecycleBin"]
+        } else {
+            EXPLORER
+        },
+        "win-r",
         ["f5", "ctrl-r"],
         crate::explorer::Refresh
     ),
-    command!(
+    explorer_command!(
         "toggle_search_mode",
         EXPLORER,
+        "alt-win-s",
         ["alt-s"],
         crate::explorer::ToggleSearchMode
     ),
-    command!(
+    // AppKit reports Command-Shift-Period as Command with the shifted character.
+    explorer_command!(
         "toggle_hidden",
         EXPLORER,
+        "win->",
         ["ctrl-h"],
         crate::explorer::ToggleHidden
     ),
@@ -344,15 +361,17 @@ pub(crate) static COMMANDS: &[Command] = &[
         [],
         crate::explorer::TogglePreviewDetails
     ),
-    command!(
+    explorer_command!(
         "copy_as_path",
         EXPLORER,
+        "alt-win-c",
         ["ctrl-shift-c"],
         crate::explorer::CopyAsPath
     ),
-    command!(
+    explorer_command!(
         "add_to_shelf",
         EXPLORER,
+        "win-shift-a",
         ["ctrl-shift-a"],
         crate::explorer::AddToShelf
     ),
@@ -528,25 +547,15 @@ pub(crate) fn runnable() -> impl Iterator<Item = &'static Command> {
 /// Stored shortcut changes: command id to keys.
 pub(crate) type Overrides = BTreeMap<String, Vec<String>>;
 
-/// New macOS Command defaults that yield when a persisted override already assigns that chord to a
-/// different command, so deeper Explorer/page contexts do not shadow an existing Workspace override.
-fn macos_yielding_default(command: &Command) -> Option<&'static str> {
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
-    match command.id {
-        "focus_path_bar" => Some("win-l"),
-        "focus_filter" => Some("win-f"),
-        _ => None,
-    }
-}
-
 /// Default chord of `command` that yields to another command's persisted override.
 fn yielded_default(command: &Command, overrides: &Overrides) -> Option<&'static str> {
     if overrides.contains_key(command.id) {
         return None;
     }
-    let reserved = macos_yielding_default(command)?;
+    if !cfg!(target_os = "macos") || !command.explorer_defaults {
+        return None;
+    }
+    let reserved = *command.keys.first()?;
     overrides
         .iter()
         .any(|(other_id, keys)| {
@@ -561,24 +570,27 @@ fn yielded_default(command: &Command, overrides: &Overrides) -> Option<&'static 
 
 /// The keys of `command`, as changed in `overrides` or else its defaults.
 pub(crate) fn keys_of(command: &Command, overrides: &Overrides) -> Vec<String> {
-    match overrides.get(command.id) {
-        Some(keys) => keys.clone(),
-        None => {
-            let yielded = yielded_default(command, overrides);
-            command
-                .keys
-                .iter()
-                .copied()
-                .filter(|k| yielded != Some(*k))
-                .map(str::to_owned)
-                .collect()
-        }
+    if let Some(keys) = overrides.get(command.id) {
+        return keys.clone();
     }
+    let yielded = yielded_default(command, overrides);
+    command
+        .keys
+        .iter()
+        .copied()
+        .filter(|k| yielded != Some(*k))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The key shown for `command`: its first one.
 pub(crate) fn shown_key(command: &Command, overrides: &Overrides, cx: &App) -> Option<String> {
-    keys_of(command, overrides).first().map(|k| display(k, cx))
+    let key = keys_of(command, overrides).into_iter().next()?;
+    if cfg!(target_os = "macos") && command.id == "toggle_hidden" && key == "win->" {
+        Some("Cmd+Shift+.".to_owned())
+    } else {
+        Some(display(&key, cx))
+    }
 }
 
 /// The key shown for command `id` under the current shortcut overrides.
@@ -608,8 +620,8 @@ fn display_with(chord: &str, map: impl FnOnce(Keystroke) -> KeybindingKeystroke)
     };
     // The layout turns `ctrl-_` into Ctrl+Shift with the key `-`, the way the keymap matches it.
     let key = map(key);
-    let mut out = String::new();
     let m = *key.modifiers();
+    let mut out = String::new();
     for (on, name) in [
         (m.control, "Ctrl+"),
         (m.alt, "Alt+"),
@@ -745,6 +757,42 @@ pub(crate) fn palette_order(recent: &[String]) -> Vec<&'static Command> {
 
 // --- Key map ---
 
+/// Installs the selected Explorer defaults in their registered contexts. Legacy
+/// hardware keys on other platforms stay in the Explorer context.
+pub(crate) fn bind_explorer_defaults(cx: &mut App) {
+    let mut bindings = Vec::new();
+    for command in COMMANDS.iter().filter(|command| command.explorer_defaults) {
+        let contexts = command
+            .contexts
+            .iter()
+            .map(|&context| (context, command.keys));
+        for (context, keys) in contexts.chain([("Explorer", command.also)]) {
+            if keys.is_empty() {
+                continue;
+            }
+            let Ok(predicate) = KeyBindingContextPredicate::parse(context) else {
+                log::error!("Invalid key context {context} for {}", command.id);
+                continue;
+            };
+            let predicate = std::rc::Rc::new(predicate);
+            for key in keys {
+                match KeyBinding::load(
+                    key,
+                    command.action(),
+                    Some(std::rc::Rc::clone(&predicate)),
+                    false,
+                    None,
+                    cx,
+                ) {
+                    Ok(binding) => bindings.push(binding),
+                    Err(error) => log::error!("Invalid shortcut {key} for {}: {error}", command.id),
+                }
+            }
+        }
+    }
+    cx.bind_keys(bindings);
+}
+
 /// Every default binding.
 pub(crate) fn bind_defaults(cx: &mut App) {
     crate::text_input::bind_keys(cx);
@@ -850,6 +898,33 @@ mod focus_tests {
     use super::*;
 
     #[test]
+    fn explorer_defaults_select_only_the_current_platform() {
+        for (id, mac, other) in [
+            ("go_back", "win-[", &["alt-left"][..]),
+            ("go_forward", "win-]", &["alt-right"][..]),
+            ("refresh", "win-r", &["f5", "ctrl-r"][..]),
+            ("focus_path_bar", "win-l", &["ctrl-l", "alt-d"][..]),
+            ("focus_filter", "win-f", &["ctrl-f"][..]),
+            ("focus_search", "win-shift-f", &["ctrl-shift-f"][..]),
+            ("focus_computer_search", "win-k", &["ctrl-k"][..]),
+            ("toggle_search_mode", "alt-win-s", &["alt-s"][..]),
+            ("toggle_hidden", "win->", &["ctrl-h"][..]),
+            ("copy_as_path", "alt-win-c", &["ctrl-shift-c"][..]),
+            ("add_to_shelf", "win-shift-a", &["ctrl-shift-a"][..]),
+        ] {
+            let command = find(id).expect("registered Explorer command");
+            let claimed = Overrides::from([("new_tab".to_owned(), vec![mac.to_owned()])]);
+            if cfg!(target_os = "macos") {
+                assert_eq!(command.default_keys(), [mac], "{id}");
+                assert!(keys_of(command, &claimed).is_empty(), "{id}");
+            } else {
+                assert_eq!(command.default_keys(), other, "{id}");
+                assert_eq!(keys_of(command, &claimed), other, "{id}");
+            }
+        }
+    }
+
+    #[test]
     fn focus_moving_commands_are_real_and_runnable() {
         for id in MOVES_FOCUS {
             let command = find(id).unwrap_or_else(|| panic!("no command {id}"));
@@ -866,8 +941,8 @@ mod focus_tests {
         let path_bar = find("focus_path_bar").unwrap();
         let filter = find("focus_filter").unwrap();
         if cfg!(target_os = "macos") {
-            assert_eq!(path_bar.default_keys(), &["win-l", "ctrl-l", "alt-d"]);
-            assert_eq!(filter.default_keys(), &["win-f", "ctrl-f"]);
+            assert_eq!(path_bar.default_keys(), &["win-l"]);
+            assert_eq!(filter.default_keys(), &["win-f"]);
             assert_eq!(
                 display_with("win-l", KeybindingKeystroke::from_keystroke),
                 "Cmd+L"
@@ -930,14 +1005,18 @@ mod focus_tests {
         assert!(keys_of(path_bar, &overrides).is_empty());
         assert!(keys_of(filter, &overrides).is_empty());
 
-        // Persisted overrides on other commands claim `win-l`/`win-f` ahead of the new macOS
-        // defaults while leaving Control/Alt aliases intact.
+        // Persisted overrides on other commands claim the chord before a macOS default.
         let claimed = Overrides::from([
             ("new_tab".to_owned(), vec!["win-f".to_owned()]),
             ("toggle_sidebar".to_owned(), vec!["cmd-l".to_owned()]),
         ]);
-        assert_eq!(keys_of(path_bar, &claimed), vec!["ctrl-l", "alt-d"]);
-        assert_eq!(keys_of(filter, &claimed), vec!["ctrl-f"]);
+        if cfg!(target_os = "macos") {
+            assert!(keys_of(path_bar, &claimed).is_empty());
+            assert!(keys_of(filter, &claimed).is_empty());
+        } else {
+            assert_eq!(keys_of(path_bar, &claimed), vec!["ctrl-l", "alt-d"]);
+            assert_eq!(keys_of(filter, &claimed), vec!["ctrl-f"]);
+        }
         assert_eq!(
             holder("win-f", "refresh", &claimed).map(|c| c.id),
             Some("new_tab")

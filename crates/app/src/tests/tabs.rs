@@ -1594,7 +1594,11 @@ fn history_menu_jumps_to_and_over_pages(cx: &mut TestAppContext) {
 
 /// Alt+Left or Alt+Right, as typed.
 fn key_step(cx: &mut VisualTestContext, back: bool) {
-    cx.simulate_keystrokes(if back { "alt-left" } else { "alt-right" });
+    cx.simulate_keystrokes(super::explorer_shortcut(if back {
+        "go_back"
+    } else {
+        "go_forward"
+    }));
     cx.run_until_parked();
 }
 
@@ -1827,24 +1831,24 @@ fn back_crosses_tabs_in_the_order_you_went_and_forward_retraces_it(cx: &mut Test
         cx.run_until_parked();
     };
 
-    step(cx, "alt-left");
+    step(cx, super::explorer_shortcut("go_back"));
     wait_until(cx, &b, "B back to c", loaded(r"C:\c"));
     assert_eq!(active(&ws, cx), 1, "still in tab B");
     // B is at its first folder: back returns to tab A as it was left.
-    step(cx, "alt-left");
+    step(cx, super::explorer_shortcut("go_back"));
     assert_eq!(active(&ws, cx), 0);
     assert_eq!(
         a.update(cx, |e, _| e.current_path().map(Path::to_path_buf)),
         Some(p(r"C:\b"))
     );
-    step(cx, "alt-left");
+    step(cx, super::explorer_shortcut("go_back"));
     wait_until(cx, &a, "A back to a", loaded(r"C:\a"));
 
-    step(cx, "alt-right");
+    step(cx, super::explorer_shortcut("go_forward"));
     wait_until(cx, &a, "A forward to b", loaded(r"C:\b"));
-    step(cx, "alt-right");
+    step(cx, super::explorer_shortcut("go_forward"));
     assert_eq!(active(&ws, cx), 1, "forward goes back into tab B");
-    step(cx, "alt-right");
+    step(cx, super::explorer_shortcut("go_forward"));
     wait_until(cx, &b, "B forward to d", loaded(r"C:\d"));
 }
 
@@ -1857,9 +1861,9 @@ fn within_the_current_tab_back_stays_in_the_tab(cx: &mut TestAppContext) {
         });
     });
     let (_, b) = two_tabs_with_history(&ws, cx);
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes(super::explorer_shortcut("go_back"));
     wait_until(cx, &b, "B back to c", loaded(r"C:\c"));
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes(super::explorer_shortcut("go_back"));
     cx.run_until_parked();
     assert_eq!(active(&ws, cx), 1, "nothing left in this tab: stays");
     assert_eq!(
@@ -1886,7 +1890,7 @@ fn folder_keys_work_on_home(cx: &mut TestAppContext) {
     };
 
     open_home(cx);
-    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_computer_search"));
     cx.run_until_parked();
     assert_eq!(shown_page(cx), None);
     assert_eq!(
@@ -1903,7 +1907,7 @@ fn folder_keys_work_on_home(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("alt-up");
     cx.run_until_parked();
     assert_eq!(shown_page(cx), home);
-    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_computer_search"));
     cx.run_until_parked();
     assert_eq!(shown_page(cx), None);
 
@@ -1914,7 +1918,7 @@ fn folder_keys_work_on_home(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(shown_page(cx).is_some());
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
-    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_computer_search"));
     cx.run_until_parked();
     assert_eq!(shown_page(cx), None);
     assert_eq!(
@@ -1937,7 +1941,7 @@ fn enter_on_a_found_folder_moves_to_the_list(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\t"));
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     cx.simulate_input("needle");
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
@@ -2790,7 +2794,7 @@ fn a_pinned_tab_opens_other_folders_in_a_new_tab(cx: &mut TestAppContext) {
     });
 
     // Back from there returns to the pinned tab; its own history stays put (no tab per step).
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes(super::explorer_shortcut("go_back"));
     cx.run_until_parked();
     assert_eq!(active(&ws, cx), 0);
     assert!(
@@ -2802,7 +2806,7 @@ fn a_pinned_tab_opens_other_folders_in_a_new_tab(cx: &mut TestAppContext) {
         None,
         "and so is its history menu"
     );
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes(super::explorer_shortcut("go_back"));
     cx.run_until_parked();
     assert_eq!(tab_count(&ws, cx), 2);
     assert_eq!(
@@ -3163,7 +3167,7 @@ fn a_history_jump_that_fails_leaves_the_timeline_alone(cx: &mut TestAppContext) 
     wait_until(cx, &b, "the error", |e| e.error.is_some());
     assert_eq!(at(&b, cx), Some(p(r"C:\e")));
 
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes(super::explorer_shortcut("go_back"));
     wait_until(cx, &b, "back in this tab", loaded(r"C:\d"));
     assert_eq!(active(&ws, cx), 1);
 }
@@ -3200,7 +3204,10 @@ fn history_jumps_and_the_timeline_round_trip_across_tabs(cx: &mut TestAppContext
         (active(&ws, cx), at(&view, cx).expect("a folder"))
     };
     let mut trip = Vec::new();
-    for keys in ["alt-left"; 5].into_iter().chain(["alt-right"; 7]) {
+    for keys in [super::explorer_shortcut("go_back"); 5]
+        .into_iter()
+        .chain([super::explorer_shortcut("go_forward"); 7])
+    {
         cx.simulate_keystrokes(keys);
         cx.run_until_parked();
         trip.push(here(cx));
@@ -3227,7 +3234,7 @@ fn history_jumps_and_the_timeline_round_trip_across_tabs(cx: &mut TestAppContext
 
     // Back over the folders the jump passed: then the first row is what the button does.
     for _ in 0..2 {
-        cx.simulate_keystrokes("alt-left");
+        cx.simulate_keystrokes(super::explorer_shortcut("go_back"));
         cx.run_until_parked();
         here(cx);
     }
@@ -3471,7 +3478,7 @@ fn a_file_typed_in_a_pinned_tab_opens_without_a_duplicate_tab(cx: &mut TestAppCo
     ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
     cx.run_until_parked();
 
-    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_path_bar"));
     cx.simulate_input(r"C:\p\notes.txt");
     cx.simulate_keystrokes("enter");
     wait_shell_in(cx, "opened", || !shell.opened.lock().is_empty());
@@ -3481,7 +3488,7 @@ fn a_file_typed_in_a_pinned_tab_opens_without_a_duplicate_tab(cx: &mut TestAppCo
     assert_eq!(tab_count(&ws, cx), 1);
     assert_eq!(shell.opened.lock().as_slice(), [p(r"C:\p\notes.txt")]);
 
-    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_path_bar"));
     cx.simulate_input(r"C:\q\y.txt");
     cx.simulate_keystrokes("enter");
     wait_shell_in(cx, "opened", || shell.opened.lock().len() == 2);

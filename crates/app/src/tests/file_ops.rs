@@ -236,7 +236,7 @@ fn copy_cut_paste_through_clipboard(cx: &mut TestAppContext) {
     });
 
     // Cut: sources drawn translucent; clipboard cleared after paste.
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes(super::explorer_shortcut("go_back"));
     wait_until(cx, &view, "back to a", loaded(r"C:\a"));
     cx.simulate_keystrokes("end ctrl-x");
     wait_shell("cut", || shell.clipboard().is_some_and(|c| c.cut));
@@ -254,7 +254,7 @@ fn copy_cut_paste_through_clipboard(cx: &mut TestAppContext) {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    cx.simulate_keystrokes("alt-right");
+    cx.simulate_keystrokes(super::explorer_shortcut("go_forward"));
     wait_until(cx, &view, "to b", loaded(r"C:\b"));
     cx.simulate_keystrokes("ctrl-v");
     wait_until(cx, &view, "move done", |_| shell.ops().len() == 2);
@@ -603,7 +603,10 @@ fn ctrl_z_undoes_the_last_file_op_but_not_in_text_boxes(cx: &mut TestAppContext)
     });
 
     // Ctrl+Z in the filter box belongs to the input and doesn't undo file operations.
-    cx.simulate_keystrokes("ctrl-f ctrl-z");
+    cx.simulate_keystrokes(&format!(
+        "{} ctrl-z",
+        super::explorer_shortcut("focus_filter")
+    ));
     cx.run_until_parked();
     assert!(shell.undone.lock().is_empty());
 

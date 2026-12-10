@@ -586,7 +586,7 @@ fn tab_walks_every_stop_and_shift_tab_walks_back(cx: &mut TestAppContext) {
 #[gpui::test]
 fn tab_goes_on_from_the_search_box_the_path_bar_and_the_tree(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
-    key(cx, "ctrl-f");
+    key(cx, super::explorer_shortcut("focus_filter"));
     assert_eq!(stop(&ws, cx), "search");
     key(cx, "shift-tab");
     let last = stop(&ws, cx);
@@ -598,7 +598,7 @@ fn tab_goes_on_from_the_search_box_the_path_bar_and_the_tree(cx: &mut TestAppCon
     key(cx, "tab");
     assert_eq!(stop(&ws, cx), "list0", "the box, then the list");
 
-    key(cx, "ctrl-l");
+    key(cx, super::explorer_shortcut("focus_path_bar"));
     assert_eq!(stop(&ws, cx), "path");
     key(cx, "tab");
     assert!(stop(&ws, cx).starts_with("toolbar:"));
@@ -778,12 +778,12 @@ fn tab_in_the_path_bar_completes_typed_text_then_moves_on(cx: &mut TestAppContex
     let (ws, cx) = window(cx);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     // Untouched text: Tab moves on at once.
-    key(cx, "ctrl-l");
+    key(cx, super::explorer_shortcut("focus_path_bar"));
     assert_eq!(stop(&ws, cx), "path");
     key(cx, "tab");
     assert!(stop(&ws, cx).starts_with("toolbar:"), "{}", stop(&ws, cx));
 
-    key(cx, "ctrl-l");
+    key(cx, super::explorer_shortcut("focus_path_bar"));
     cx.simulate_input(r"C:\work\re");
     settle(cx, "suggestions", |cx| {
         view.update(cx, |v, _| v.suggestion_names() == ["reports"])

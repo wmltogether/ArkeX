@@ -223,7 +223,7 @@ fn address_bar_edit_menu_only_while_editing(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
 
     // Editing: the edit menu, with the typed text to work on.
-    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_path_bar"));
     assert!(super::path_bar::editing_path(cx));
     cx.simulate_input(r"D:\x");
     cx.run_until_parked();
@@ -630,7 +630,7 @@ fn a_tab_completed_path_can_be_undone(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\p\Docs", 1);
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
-    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_path_bar"));
     cx.simulate_input(r"C:\p\do");
     wait_until(cx, &view, "suggestions", |v| {
         v.suggestion_names() == ["Docs", "Downloads"]
@@ -647,7 +647,7 @@ fn a_tab_completed_path_can_be_undone(cx: &mut TestAppContext) {
 #[gpui::test]
 fn ctrl_moves_selects_and_erases_by_word(cx: &mut TestAppContext) {
     let (view, cx) = rename_setup(cx);
-    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_path_bar"));
     let input = path_input(&view, cx);
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input(r"C:\Users\me\report.final.docx");
@@ -680,7 +680,7 @@ fn ctrl_moves_selects_and_erases_by_word(cx: &mut TestAppContext) {
 #[gpui::test]
 fn double_click_selects_a_word(cx: &mut TestAppContext) {
     let (view, cx) = rename_setup(cx);
-    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_path_bar"));
     let input = path_input(&view, cx);
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input(r"C:\Users\me\report.docx");
@@ -763,7 +763,7 @@ fn ctrl_shift_v_pastes_in_text_boxes(cx: &mut TestAppContext) {
     let (view, cx) = rename_setup(cx);
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("XY".into()));
 
-    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_path_bar"));
     let path = path_input(&view, cx);
     cx.simulate_keystrokes("ctrl-a ctrl-shift-v");
     assert_eq!(text(&path, cx), "XY");

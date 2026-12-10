@@ -63,6 +63,9 @@ use crate::theme::{self, UiFont as _};
 /// Permanent delete's name in the operation center and its toast (locale key)
 const PURGE_VERB: &str = "op.delete_permanently";
 
+#[cfg(target_os = "macos")]
+use crate::explorer::Refresh as RecycleReload;
+
 actions!(
     recycle_bin,
     [
@@ -71,6 +74,7 @@ actions!(
         RecyclePurge,
         /// Ctrl+X: cut the selection, to paste it into a folder (restoring it there, #739).
         RecycleCut,
+        #[cfg(not(target_os = "macos"))]
         RecycleReload,
         RecycleUp,
         RecycleDown,
@@ -108,6 +112,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         // here, with the same confirmation.
         KeyBinding::new("shift-delete", RecyclePurge, Some(CONTEXT)),
         KeyBinding::new("ctrl-x", RecycleCut, Some(CONTEXT)),
+        #[cfg(not(target_os = "macos"))]
         KeyBinding::new("f5", RecycleReload, Some(CONTEXT)),
         KeyBinding::new("up", RecycleUp, Some(CONTEXT)),
         KeyBinding::new("down", RecycleDown, Some(CONTEXT)),

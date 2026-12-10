@@ -546,7 +546,7 @@ fn tree_rows_feed_the_shelf_drags_and_redo(cx: &mut TestAppContext) {
         Some(sep(&["alpha", "inner"]))
     );
     let inner = (PathBuf::from(r"C:\t\alpha\inner"), true);
-    cx.simulate_keystrokes("ctrl-shift-a");
+    cx.simulate_keystrokes(super::explorer_shortcut("add_to_shelf"));
     let on_shelf: Vec<(PathBuf, bool)> = cx.update(|_, cx| {
         crate::shelf::ShelfStore::global(cx)
             .read(cx)

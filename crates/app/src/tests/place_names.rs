@@ -297,7 +297,7 @@ fn a_removed_share_comes_back_when_typed(cx: &mut TestAppContext) {
     change(cx, |st| st.forget_share(Path::new(SHARE)));
     refresh(cx);
     assert!(!sidebar_shows(cx, SHARE_ROW));
-    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_path_bar"));
     cx.simulate_input(SHARE);
     cx.simulate_keystrokes("enter");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());

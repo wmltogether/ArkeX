@@ -544,20 +544,20 @@ fn ctrl_k_searches_the_whole_computer(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:	"));
     let in_box = in_search_box;
     assert!(!in_box(cx));
-    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_computer_search"));
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
     assert!(in_box(cx), "the cursor is in the search box");
     cx.simulate_input("report");
     view.update(cx, |v, _| assert_eq!(v.query, "report"));
-    cx.simulate_keystrokes("ctrl-shift-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_search"));
     view.update(cx, |v, _| {
         assert_eq!(v.scope(), Scope::Subfolders);
         assert_eq!(v.query, "report", "the text stays");
     });
-    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_computer_search"));
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
     // Ctrl+F with the cursor already in the box goes back to this folder (#388).
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     view.update(cx, |v, _| {
         assert_eq!(v.scope(), Scope::Here);
         assert_eq!(v.query, "report", "the text stays");
@@ -576,30 +576,33 @@ fn ctrl_f_in_the_box_returns_to_this_folder(cx: &mut TestAppContext) {
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\t"));
     let in_box = in_search_box;
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Here));
-    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_computer_search"));
     cx.run_until_parked();
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
     assert!(in_box(cx));
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     cx.run_until_parked();
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Here));
     assert!(in_box(cx));
     // Pressed again in this folder: only selects the box's text, the scope stays.
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Here));
     // Subfolders too.
-    cx.simulate_keystrokes("ctrl-shift-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_search"));
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Subfolders));
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Here));
     // From the list: focus the box, scope unchanged.
-    cx.simulate_keystrokes("ctrl-k down");
+    cx.simulate_keystrokes(&format!(
+        "{} down",
+        super::explorer_shortcut("focus_computer_search")
+    ));
     cx.run_until_parked();
     assert!(!in_box(cx), "Down moved the cursor to the list");
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     view.update(cx, |v, _| assert_eq!(v.scope(), Scope::Computer));
     assert!(in_box(cx));
 }

@@ -51,7 +51,7 @@ fn settle(cx: &mut VisualTestContext) {
 
 /// Ctrl+F, then `query` typed into the box.
 fn search(cx: &mut VisualTestContext, query: &str) -> Vec<(usize, String)> {
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     cx.run_until_parked();
     assert!(in_box(cx), "Ctrl+F puts the cursor in the search box");
     cx.simulate_input(query);
@@ -296,7 +296,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
             ],
         ),
     ];
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     for (page, keys) in cases {
         for key in *keys {
             let title = t!(*key).into_owned();

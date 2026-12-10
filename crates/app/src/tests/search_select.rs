@@ -357,7 +357,10 @@ fn a_drop_on_results_goes_only_into_a_folder_found(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_shelf_takes_every_selected_result(cx: &mut TestAppContext) {
     let (view, cx) = search(cx, same_names(), Arc::default(), "report", 3);
-    cx.simulate_keystrokes("down ctrl-a ctrl-shift-a");
+    cx.simulate_keystrokes(&format!(
+        "down ctrl-a {}",
+        super::explorer_shortcut("add_to_shelf")
+    ));
     let shelved: Vec<PathBuf> = cx.update(|_, cx| {
         ShelfStore::global(cx)
             .read(cx)

@@ -74,7 +74,7 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
     let shown = bin_rows;
     let bin = Some(t!("recycle.title").into_owned());
 
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     cx.run_until_parked();
     assert_eq!(shown_page(cx), bin, "the bin stays");
     assert!(
@@ -117,7 +117,7 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
     assert_eq!(shown_page(cx), bin);
 
     // Nothing matches: no rows; Esc in the box clears it and goes back to the list.
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     cx.simulate_input("zzz");
     assert!(shown(cx).is_empty());
     cx.simulate_keystrokes("escape");
@@ -129,7 +129,7 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
     // the status counts only the one shown.
     cx.simulate_keystrokes("ctrl-a");
     assert_eq!(bin_selected(cx), all);
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     cx.simulate_input("photo");
     assert_eq!(bin_selected(cx), ["photo.jpg"]);
     assert_eq!(bin_status(cx), one_selected());
@@ -153,7 +153,7 @@ fn a_long_recycle_bin_filters_in_the_background(cx: &mut TestAppContext) {
     open_recycle(cx);
     assert!(ws.update(cx, |ws, _| ws.recycle_for_test()).is_some());
     wait_screen(cx, "items not listed", |cx| bin_count(cx) == count as u64);
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     cx.simulate_input("item_03999");
     wait_screen(cx, "background filter", |cx| {
         bin_count(cx) == 1 && bin_rows(cx) == ["item_03999"]
@@ -180,7 +180,7 @@ fn ctrl_f_on_home_searches_this_pc(cx: &mut TestAppContext) {
         cx.run_until_parked();
         let tabs = ws.update(cx, |ws, _| ws.tab_views().count());
         let tab = ws.update(cx, |ws, _| ws.active_view().clone());
-        cx.simulate_keystrokes("ctrl-f");
+        cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
         cx.run_until_parked();
         assert_eq!(shown_page(cx), home);
         assert!(
@@ -227,7 +227,7 @@ fn ctrl_f_elsewhere_is_unchanged(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\t");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\t"));
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     cx.run_until_parked();
     assert!(super::search::in_search_box(cx));
     screen::connect(cx);
@@ -247,7 +247,7 @@ fn ctrl_f_elsewhere_is_unchanged(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let settings = shown_page(cx);
     assert!(settings.is_some());
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     cx.run_until_parked();
     assert_eq!(shown_page(cx), settings);
     assert!(
@@ -277,7 +277,7 @@ fn search_results_name_the_search_in_the_tab_and_path_bar(cx: &mut TestAppContex
     };
 
     // Filtering the folder: still the folder.
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     cx.simulate_input("alp");
     assert_eq!(titles(cx), ["t"]);
     assert!(!tagged(cx));
@@ -285,7 +285,7 @@ fn search_results_name_the_search_in_the_tab_and_path_bar(cx: &mut TestAppContex
 
     // Subfolders: results in place of the folder.
     let in_t = t!("search.results_in", place = "t").into_owned();
-    cx.simulate_keystrokes("ctrl-shift-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_search"));
     cx.simulate_input("alpha");
     cx.run_until_parked();
     assert_eq!(titles(cx), std::slice::from_ref(&in_t));
@@ -296,7 +296,7 @@ fn search_results_name_the_search_in_the_tab_and_path_bar(cx: &mut TestAppContex
     assert!(tagged(cx), "the path bar ends in the search's tag");
 
     // This PC.
-    cx.simulate_keystrokes("ctrl-k");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_computer_search"));
     cx.run_until_parked();
     let pc = Scope::Computer.label().into_owned();
     assert_eq!(

@@ -150,7 +150,7 @@ fn recent_folder_sizes_are_reused_instead_of_walking_again(cx: &mut TestAppConte
 
     // F5 walks again even when the sizes are recent.
     let reads = fs.read_dir_calls();
-    cx.simulate_keystrokes("f5");
+    cx.simulate_keystrokes(super::explorer_shortcut("refresh"));
     wait_until(cx, &view, "refreshed", |v| {
         !v.folder_sizes_computing() && known("big", 6025)(v)
     });
@@ -408,7 +408,7 @@ fn sorting_by_size_uses_folder_sizes(cx: &mut TestAppContext) {
             }
     });
     // F5 recomputes everything; order unchanged.
-    cx.simulate_keystrokes("f5");
+    cx.simulate_keystrokes(super::explorer_shortcut("refresh"));
     wait_until(cx, &view, "after refresh", |v| {
         v.folder_size("d-new")
             == FolderSize::Known {

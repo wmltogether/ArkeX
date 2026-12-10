@@ -65,7 +65,7 @@ fn path_bar_suggests_folders(cx: &mut TestAppContext) {
     fs.insert_many(r"C:\p\Docs", 1);
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
-    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_path_bar"));
     assert!(super::path_bar::editing_path(cx));
     cx.simulate_input(r"C:\p\do");
     wait_until(cx, &view, "suggestions", |v| {
@@ -91,13 +91,16 @@ fn copy_as_path_and_the_path_bar_menu(cx: &mut TestAppContext) {
     let copied = |shell: &FakeShell| shell.clipboard_text.lock().clone();
 
     // Nothing selected: the current folder.
-    cx.simulate_keystrokes("ctrl-shift-c");
+    cx.simulate_keystrokes(super::explorer_shortcut("copy_as_path"));
     wait_shell("copy", || copied(&shell).is_some());
     assert_eq!(copied(&shell).as_deref(), Some(r#""\\nas\share""#));
 
     // Two selected: one per line.
     *shell.clipboard_text.lock() = None;
-    cx.simulate_keystrokes("down shift-down ctrl-shift-c");
+    cx.simulate_keystrokes(&format!(
+        "down shift-down {}",
+        super::explorer_shortcut("copy_as_path")
+    ));
     wait_shell("copy selection", || copied(&shell).is_some());
     assert_eq!(
         copied(&shell).as_deref(),
@@ -349,7 +352,7 @@ fn home_has_the_path_bar(cx: &mut TestAppContext) {
     assert_eq!(stop(cx), "list0", "the page has the keyboard");
 
     // Ctrl+L: an empty box with the keyboard in it, Home still shown.
-    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_path_bar"));
     refresh(cx);
     assert!(editing(cx));
     assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), "");
@@ -382,7 +385,7 @@ fn home_has_the_path_bar(cx: &mut TestAppContext) {
     assert_eq!(page(cx), home);
 
     // A path typed and Enter: the folder opens in this tab and Home gives way.
-    cx.simulate_keystrokes("ctrl-l");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_path_bar"));
     cx.simulate_input(r"C:\Work\Reports");
     cx.simulate_keystrokes("enter");
     wait_until(cx, &view, "the typed folder", loaded(r"C:\Work\Reports"));
@@ -397,7 +400,7 @@ fn home_has_the_path_bar(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("home-path-row").is_none());
 
     // Back: Home again, as from a folder picked on it.
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes(super::explorer_shortcut("go_back"));
     refresh(cx);
     assert_eq!(page(cx), home, "back from the typed folder shows Home");
 }

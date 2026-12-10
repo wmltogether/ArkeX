@@ -279,30 +279,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
         // Down in the filter box moves focus to the list.
         KeyBinding::new("down", SelectNext, filter),
         KeyBinding::new("alt-up", GoUp, root),
-        KeyBinding::new("alt-left", GoBack, root),
-        KeyBinding::new("alt-right", GoForward, root),
-        // The Browser Back / Forward keys, and what gesture software sends for them (#472).
-        KeyBinding::new("back", GoBack, root),
-        KeyBinding::new("forward", GoForward, root),
-        KeyBinding::new("f5", Refresh, root),
-        KeyBinding::new("ctrl-r", Refresh, root),
-        KeyBinding::new("ctrl-shift-f", FocusSearch, root),
-        KeyBinding::new("ctrl-k", FocusComputerSearch, root),
-        KeyBinding::new("alt-s", ToggleSearchMode, root),
-        KeyBinding::new("ctrl-h", ToggleHidden, root),
-        KeyBinding::new("ctrl-shift-c", CopyAsPath, root),
-        KeyBinding::new("ctrl-shift-a", AddToShelf, root),
     ]);
-    cx.bind_keys(
-        crate::commands::FOCUS_PATH_BAR_KEYS
-            .iter()
-            .map(|key| KeyBinding::new(key, FocusPathBar, root)),
-    );
-    cx.bind_keys(
-        crate::commands::FOCUS_FILTER_KEYS
-            .iter()
-            .map(|key| KeyBinding::new(key, FocusFilter, root)),
-    );
+    crate::commands::bind_explorer_defaults(cx);
     // Same as Explorer: Ctrl+Shift+6 details, Ctrl+Shift+1/2/3/4 extra large, large, medium and
     // small icons. The photo wall takes Ctrl+Shift+9, which Explorer leaves free (its 5, 7 and 8
     // are views Arke doesn't have, and a press there shouldn't land on the wall).

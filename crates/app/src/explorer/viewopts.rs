@@ -319,7 +319,7 @@ impl Explorer {
         let toggles: Vec<AnyElement> = choices
             .iter()
             .filter_map(|&choice| match choice {
-                Choice::Switch(switch) => Some(toggle_row(switch, &settings, mark(choice))),
+                Choice::Switch(switch) => Some(toggle_row(switch, &settings, mark(choice), cx)),
                 _ => None,
             })
             .collect();
@@ -550,7 +550,12 @@ fn density_block(density: Density, marks: [Mark; 3]) -> AnyElement {
 
 /// A switch row: label (and a one-line description), an optional shortcut, the switch.
 /// `(claim, ring)`: the keyboard is on the switch.
-fn toggle_row(switch: ViewSwitch, settings: &Settings, (claim, ring): Mark) -> AnyElement {
+fn toggle_row(
+    switch: ViewSwitch,
+    settings: &Settings,
+    (claim, ring): Mark,
+    cx: &App,
+) -> AnyElement {
     let (id, label, desc, shortcut) = match switch {
         ViewSwitch::GroupRows => ("vo-group-rows", t!("settings.group_rows"), None, None),
         ViewSwitch::DetailsTree => (
@@ -563,7 +568,11 @@ fn toggle_row(switch: ViewSwitch, settings: &Settings, (claim, ring): Mark) -> A
             "vo-show-hidden",
             t!("settings.show_hidden"),
             None,
-            Some("Ctrl+H"),
+            if cfg!(target_os = "macos") {
+                crate::commands::hint("toggle_hidden", cx)
+            } else {
+                Some("Ctrl+H".to_owned())
+            },
         ),
         ViewSwitch::ShowExtensions => (
             "vo-show-extensions",

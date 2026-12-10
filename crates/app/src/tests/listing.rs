@@ -112,9 +112,9 @@ fn keyboard_navigation_typeahead_and_history(cx: &mut TestAppContext) {
         Some("docs")
     );
 
-    cx.simulate_keystrokes("alt-left");
+    cx.simulate_keystrokes(super::explorer_shortcut("go_back"));
     wait_until(cx, &view, "back to docs", loaded(r"C:\root\docs"));
-    cx.simulate_keystrokes("alt-right");
+    cx.simulate_keystrokes(super::explorer_shortcut("go_forward"));
     wait_until(cx, &view, "forward to root", loaded(r"C:\root"));
 
     // The Browser Back and Forward keys (and what gesture software sends for them, which the

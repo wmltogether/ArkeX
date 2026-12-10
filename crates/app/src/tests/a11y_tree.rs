@@ -421,7 +421,7 @@ fn tab_passes_the_search_panel_and_crosses_the_pane_row(cx: &mut TestAppContext)
     let panel = super::search::panel_read;
     let on = super::search::panel_name;
 
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     assert_eq!(stop(cx), "search");
     assert!(!panel(cx).0, "the box has the keyboard");
     cx.simulate_keystrokes("tab");
@@ -1378,7 +1378,7 @@ fn the_settings_search_is_named(cx: &mut TestAppContext) {
         nodes(&page).any(|n| role(n) == "TextInput" && label(n) == find),
         "the box is named after its placeholder"
     );
-    cx.simulate_keystrokes("ctrl-f");
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     cx.simulate_input("hidden");
     let found = tree(cx);
     assert_eq!(unnamed(&found), Vec::<String>::new(), "settings search");
@@ -2119,7 +2119,10 @@ fn every_menu_stays_open_when_a_modifier_is_tapped(cx: &mut TestAppContext) {
     taps(cx, "sidebar row");
 
     // A text box's (the path bar).
-    cx.simulate_keystrokes("ctrl-l shift-f10");
+    cx.simulate_keystrokes(&format!(
+        "{} shift-f10",
+        super::explorer_shortcut("focus_path_bar")
+    ));
     in_menu(cx);
     taps(cx, "path bar");
 }

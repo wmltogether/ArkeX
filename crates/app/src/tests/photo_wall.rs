@@ -77,7 +77,7 @@ fn cells_by_name(
 /// F5, then waits until the list has `len` items and `known` pictures' headers have been read
 /// (those of pictures that went are kept).
 fn refresh_to(view: &Entity<Explorer>, cx: &mut VisualTestContext, len: usize, known: usize) {
-    cx.simulate_keystrokes("f5");
+    cx.simulate_keystrokes(super::explorer_shortcut("refresh"));
     wait_until(cx, view, "the change", |v| {
         v.view().is_some_and(|l| l.len() == len) && v.photo_headers_known_for_test() >= known
     });
@@ -484,7 +484,7 @@ fn the_pictures_slide_when_one_goes(cx: &mut TestAppContext) {
     assert_eq!(view.update(cx, |v, _| v.photo_moves_for_test()), (0, 0));
 
     fs.remove(std::path::Path::new(r"C:\wall"), "2026-12-02.png");
-    cx.simulate_keystrokes("f5");
+    cx.simulate_keystrokes(super::explorer_shortcut("refresh"));
     wait_until(cx, &view, "one gone", |v| {
         v.view().is_some_and(|l| l.len() == SHAPES.len())
     });

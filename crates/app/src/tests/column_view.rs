@@ -859,7 +859,7 @@ fn f5_relists_the_parent_column(cx: &mut TestAppContext) {
         view.update(cx, |v, _| v.parent_column_names()),
         ["aaa", "one", "b.txt"]
     );
-    cx.simulate_keystrokes("f5");
+    cx.simulate_keystrokes(super::explorer_shortcut("refresh"));
     wait_until(cx, &view, "relisted", |v| {
         v.parent_column_names() == ["aaa", "one", "b.txt", "quiet.txt"]
     });
@@ -880,11 +880,11 @@ fn the_parent_column_follows_hidden_items_and_the_sort(cx: &mut TestAppContext) 
     wait_until(cx, &view, "parent column", |v| {
         v.parent_column_names() == ["one", "b.txt"]
     });
-    cx.simulate_keystrokes("ctrl-h");
+    cx.simulate_keystrokes(super::explorer_shortcut("toggle_hidden"));
     wait_until(cx, &view, "hidden items shown", |v| {
         v.parent_column_names() == ["one", "secret", "b.txt"]
     });
-    cx.simulate_keystrokes("ctrl-h");
+    cx.simulate_keystrokes(super::explorer_shortcut("toggle_hidden"));
     wait_until(cx, &view, "hidden items hidden again", |v| {
         v.parent_column_names() == ["one", "b.txt"]
     });

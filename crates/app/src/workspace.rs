@@ -165,27 +165,10 @@ pub(crate) fn bind_keys(cx: &mut App) {
         crate::key_reorder::Layout::Column,
     );
     menuprefs::bind_keys(cx);
-    // The folder keys also work on the pages that cover a tab (Home, Settings, the Recycle Bin,
-    // What's new), which step aside for the folder under them (#77).
+    // Go Up can dismiss a page covering the current folder (#77).
     for page in ["HomePage", "SettingsPage", "RecycleBin", "WhatsNewPage"] {
         let page = Some(page);
-        cx.bind_keys([
-            KeyBinding::new("alt-left", crate::explorer::GoBack, page),
-            KeyBinding::new("alt-right", crate::explorer::GoForward, page),
-            KeyBinding::new("alt-up", crate::explorer::GoUp, page),
-            KeyBinding::new("ctrl-shift-f", crate::explorer::FocusSearch, page),
-            KeyBinding::new("ctrl-k", crate::explorer::FocusComputerSearch, page),
-        ]);
-        cx.bind_keys(
-            crate::commands::FOCUS_PATH_BAR_KEYS
-                .iter()
-                .map(|key| KeyBinding::new(key, crate::explorer::FocusPathBar, page)),
-        );
-        cx.bind_keys(
-            crate::commands::FOCUS_FILTER_KEYS
-                .iter()
-                .map(|key| KeyBinding::new(key, crate::explorer::FocusFilter, page)),
-        );
+        cx.bind_keys([KeyBinding::new("alt-up", crate::explorer::GoUp, page)]);
     }
 }
 

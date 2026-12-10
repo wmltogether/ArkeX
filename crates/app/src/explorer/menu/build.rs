@@ -306,6 +306,7 @@ impl Explorer {
             &apps,
             net_search,
             new_list.as_ref(),
+            cx,
         );
         if let Some(kept) = cloud {
             add_cloud_items(&mut entries, kept);
@@ -542,6 +543,7 @@ impl Explorer {
         apps: &[OpenWithApp],
         net_search: Option<bool>,
         new_list: Option<&NewList>,
+        cx: &gpui::App,
     ) -> Vec<MenuEntry> {
         use MenuCommand as C;
         if targets.is_empty() {
@@ -574,7 +576,11 @@ impl Explorer {
                 entries.push(self.sort_submenu());
             }
             entries.extend([
-                item(lab("refresh", t!("menu.refresh")), Some("F5"), C::Refresh),
+                item_with_shortcut(
+                    lab("refresh", t!("menu.refresh")),
+                    explorer_menu_hint("refresh", "F5", cx),
+                    C::Refresh,
+                ),
                 MenuEntry::Separator,
                 item(lab("copy_path", t!("menu.copy_path")), None, C::CopyPath),
                 item(
@@ -799,9 +805,9 @@ impl Explorer {
             }
             entries.push(super::open_with::open_with_submenu(apps));
         }
-        entries.push(item(
+        entries.push(item_with_shortcut(
             lab("shelf", t!("menu.add_to_shelf")),
-            Some("Ctrl+Shift+A"),
+            explorer_menu_hint("add_to_shelf", "Ctrl+Shift+A", cx),
             C::AddToShelf,
         ));
         entries.push(item(
@@ -879,9 +885,9 @@ impl Explorer {
                 None,
                 C::CopyAddress,
             ),
-            item(
+            item_with_shortcut(
                 lab("copy_as_path", t!("menu.copy_as_path")),
-                Some("Ctrl+Shift+C"),
+                explorer_menu_hint("copy_as_path", "Ctrl+Shift+C", cx),
                 C::CopyPath,
             ),
             item_with_shortcut(
@@ -1060,6 +1066,18 @@ impl Explorer {
         }
         self.show_menu(menu, window, cx);
         self.pending_drop = Some(drop);
+    }
+}
+
+fn explorer_menu_hint(
+    id: &str,
+    fallback: &'static str,
+    cx: &gpui::App,
+) -> Option<gpui::SharedString> {
+    if cfg!(target_os = "macos") {
+        crate::commands::hint(id, cx).map(gpui::SharedString::from)
+    } else {
+        Some(fallback.into())
     }
 }
 

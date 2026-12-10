@@ -530,7 +530,7 @@ const SURFACES: &[Surface] = &[
         // The keyboard's way to the path bar's folder menus: the folders under what is typed.
         open: |ws, cx| {
             on_a_file(ws, cx);
-            cx.simulate_keystrokes("ctrl-l");
+            cx.simulate_keystrokes(super::explorer_shortcut("focus_path_bar"));
             cx.simulate_input(r"C:\w\");
             // The folders under what is typed are listed in the background: Down picks the first
             // once they are in, so it is pressed until the keyboard is in the menu. The menu can
@@ -596,7 +596,7 @@ const SURFACES: &[Surface] = &[
         kind: Kind::Results,
         open: |_, cx| {
             cx.dispatch_action(crate::workspace::OpenSettings);
-            cx.simulate_keystrokes("ctrl-f");
+            cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
             cx.simulate_input("hidden");
         },
         sources: &["list:workspace/settings_panel/search.rs"],

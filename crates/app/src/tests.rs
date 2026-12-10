@@ -2327,6 +2327,12 @@ fn shown_page(cx: &mut VisualTestContext) -> Option<String> {
         .filter(|name| pages.iter().any(|p| p == name))
 }
 
+fn explorer_shortcut(id: &str) -> &'static str {
+    crate::commands::find(id)
+        .expect("registered Explorer command")
+        .default_keys()[0]
+}
+
 /// Presses the control with `role` named `name`, as a screen reader's "click" does. For a name
 /// that controls of other roles share (a folder's tab, its tree row and its Home card).
 fn press_as(cx: &mut VisualTestContext, role: &str, name: &str) {
