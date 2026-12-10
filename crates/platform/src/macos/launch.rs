@@ -21,6 +21,16 @@ pub fn open_file(path: &Path) -> Result<(), PlatformError> {
     run(command(&[path], Destination::DefaultApp)?)
 }
 
+/// Opens an HTTP or HTTPS URL with the default browser.
+pub fn open_web_url(url: &str) -> Result<(), PlatformError> {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
+    }
+    let mut launch = Command::new("/usr/bin/open");
+    launch.args(["--", url]);
+    run(launch)
+}
+
 /// The applications Launch Services offers for a local file, in system order.
 pub fn associated_apps(path: &Path) -> Vec<TypeApp> {
     if !path.is_absolute() {
@@ -128,6 +138,15 @@ fn run(mut launch: Command) -> Result<(), PlatformError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_a_web_link_rejects_other_schemes_and_arguments() {
+        for value in ["file:///tmp/example", "--help", "/tmp/example"] {
+            assert!(
+                matches!(open_web_url(value), Err(PlatformError::Io(err)) if err.kind() == io::ErrorKind::InvalidInput)
+            );
+        }
+    }
 
     #[test]
     fn open_with_targets_one_exact_bundle_and_preserves_document_paths() {

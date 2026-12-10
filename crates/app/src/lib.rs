@@ -513,7 +513,9 @@ fn app_main(mut args: Args) {
         follow_language_setting(&store, cx);
         #[cfg(target_os = "macos")]
         platform::init_app_menu(cx);
-        follow_update_route(&store, cx);
+        if !cfg!(target_os = "macos") {
+            follow_update_route(&store, cx);
+        }
         let remotes = remote_shell::start(&store, cx);
         #[cfg(target_os = "macos")]
         if bench.is_none() {
@@ -542,7 +544,7 @@ fn app_main(mut args: Args) {
             follow_win_e_hook(&store, &services, cx);
         }
         // The key that brings Arke forward from any program (#293); none is set by default.
-        if bench.is_none() {
+        if !cfg!(target_os = "macos") && bench.is_none() {
             let services = services.clone();
             global_hotkey::follow(
                 &store,
@@ -577,19 +579,23 @@ fn app_main(mut args: Args) {
         // A download that is waiting (from before Windows restarted) waits again; with
         // automatic updates on it goes in when Arke quits (`update_quiet.rs`).
         if bench.is_none() {
-            let (pending_tx, pending_rx) = flume::bounded(1);
-            explorer::spawn_thread("update-cleanup", move || {
-                let _ = pending_tx.send(update::clean_up_old());
-            });
-            update_quiet::mark_resident(resident, background);
             cx.on_app_quit(|cx| {
-                update_quiet::on_quit(cx);
+                if !cfg!(target_os = "macos") {
+                    update_quiet::on_quit(cx);
+                }
                 platform::sys::before_quit();
                 // The process ends right after: the last lines (why it quit) go in the file first.
                 crashlog::flush(Duration::from_millis(200));
                 async {}
             })
             .detach();
+        }
+        if !cfg!(target_os = "macos") && bench.is_none() {
+            let (pending_tx, pending_rx) = flume::bounded(1);
+            explorer::spawn_thread("update-cleanup", move || {
+                let _ = pending_tx.send(update::clean_up_old());
+            });
+            update_quiet::mark_resident(resident, background);
             cx.spawn(async move |cx| {
                 cx.background_executor()
                     .timer(Duration::from_secs(15))

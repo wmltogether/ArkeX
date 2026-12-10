@@ -127,6 +127,25 @@ fn the_new_entries_are_grouped_and_move_to_new_folder_can_be_hidden(cx: &mut Tes
     }
 }
 
+#[gpui::test]
+fn settings_omits_the_shell_submenu_when_unavailable(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell {
+        shell_menu_unavailable: true,
+        ..FakeShell::default()
+    });
+    let (_, cx) = setup_workspace_with(cx, fs, shell, r"C:\o");
+    cx.simulate_resize(size(px(1400.), px(3000.)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.context_menu"));
+    refresh(cx);
+    assert!(cx.debug_bounds("menu-row open").is_some());
+    assert!(cx.debug_bounds("menu-row more_options").is_none());
+    assert!(cx.debug_bounds("menu-preview more_options").is_none());
+}
+
 /// Settings › Context menu: a row dragged onto another takes its place, the list and the
 /// preview follow at once, and only a changed order is stored. Reset puts it back (#263).
 #[gpui::test]

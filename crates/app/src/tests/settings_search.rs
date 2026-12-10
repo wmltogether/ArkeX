@@ -93,7 +93,7 @@ fn target(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (usize, Option<
 }
 
 /// The pages' locale keys, in order.
-const PAGES: [&str; 11] = [
+const PAGES: &[&str] = &[
     "settings.page_general",
     "settings.appearance",
     "settings.page_browsing",
@@ -103,6 +103,7 @@ const PAGES: [&str; 11] = [
     "settings.search",
     "settings.context_menu",
     "settings.shortcuts",
+    #[cfg(not(target_os = "macos"))]
     "settings.page_integration",
     "settings.about",
 ];
@@ -148,7 +149,7 @@ fn chinese_and_english_find_the_same_setting(cx: &mut TestAppContext) {
     rust_i18n::set_locale("en");
 }
 
-/// The categories are the eleven pages, in their order.
+/// The categories are the pages available on this platform, in their order.
 #[gpui::test]
 fn the_pages_are_listed_in_order(cx: &mut TestAppContext) {
     let (_ws, cx) = settings_window(cx);
@@ -286,7 +287,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
             ],
         ),
         (
-            10,
+            PAGES.len() - 1,
             &[
                 "settings.settings_file",
                 "whats_new.link",
@@ -304,8 +305,32 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
             cx.simulate_input(&title);
             settle(cx);
             let found = hits(cx);
-            assert!(
+            let hidden = cfg!(target_os = "macos")
+                && matches!(
+                    *key,
+                    "settings.autostart"
+                        | "settings.tray"
+                        | "settings.keep_running"
+                        | "settings.show_protected"
+                        | "settings.show_thumbnails"
+                        | "settings.network_thumbnails"
+                        | "settings.folder_sizes"
+                        | "settings.recycle_pinned"
+                        | "settings.drag_default"
+                        | "settings.fast_copy"
+                        | "settings.queue_same_drive"
+                        | "settings.fast_recycle"
+                        | "settings.service"
+                        | "settings.search_network_auto"
+                        | "settings.takeover"
+                        | "settings.win_e"
+                        | "settings.start_menu"
+                        | "settings.external_preview"
+                        | "settings.external_copy"
+                );
+            assert_eq!(
                 found.contains(&(*page, title.clone())),
+                !hidden,
                 "{title} on page {page}: {found:?}"
             );
         }
@@ -318,11 +343,12 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
 fn a_row_is_found_by_its_extra_words(cx: &mut TestAppContext) {
     let (_ws, cx) = settings_window(cx);
     let found = search(cx, "quicklook");
-    assert_eq!(
-        found,
-        [(9, t!("settings.external_preview").into_owned())],
-        "{found:?}"
-    );
+    let preview = (9, t!("settings.external_preview").into_owned());
+    if cfg!(target_os = "macos") {
+        assert!(!found.contains(&preview), "{found:?}");
+    } else {
+        assert_eq!(found, [preview], "{found:?}");
+    }
 }
 
 /// Enter goes to the hit: its page shows, the box empties, and the row is lit and scrolled into
@@ -379,7 +405,7 @@ fn arrows_pick_a_hit_and_a_click_goes_there(cx: &mut TestAppContext) {
     let lit = (!page_names().contains(&title)).then_some(title);
     assert_eq!(target(&ws, cx), (page, lit));
 
-    let found = search(cx, &t!("settings.autostart").to_lowercase());
+    let found = search(cx, &t!("settings.language").to_lowercase());
     assert_eq!(found.first().map(|h| h.0), Some(0), "{found:?}");
     let bounds = cx
         .debug_bounds("settings-search-hit 0")
@@ -388,7 +414,7 @@ fn arrows_pick_a_hit_and_a_click_goes_there(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(
         target(&ws, cx),
-        (0, Some(t!("settings.autostart").into_owned()))
+        (0, Some(t!("settings.language").into_owned()))
     );
 }
 
@@ -431,12 +457,16 @@ fn a_category_ends_the_search(cx: &mut TestAppContext) {
     assert_eq!(target(&ws, cx), (2, None), "the Browsing page is shown");
 }
 
-/// What a drag with no key does is found by its name, on the File operations page.
+/// Search finds the drag preference on platforms that expose it.
 #[gpui::test]
-fn the_drag_default_setting_is_found(cx: &mut TestAppContext) {
+fn the_drag_default_setting_is_found_when_supported(cx: &mut TestAppContext) {
     let (ws, cx) = settings_window(cx);
     let title = t!("settings.drag_default").into_owned();
     let found = search(cx, &title.to_lowercase());
+    if cfg!(target_os = "macos") {
+        assert!(!found.contains(&(5, title)), "{found:?}");
+        return;
+    }
     assert_eq!(found.first(), Some(&(5, title.clone())), "{found:?}");
     cx.simulate_keystrokes("enter");
     settle(cx);

@@ -669,10 +669,14 @@ fn about_has_whats_new_under_the_update_card(cx: &mut TestAppContext) {
     settings_category(cx, &t!("settings.about"));
     cx.run_until_parked();
 
-    let update = cx.debug_bounds("update").expect("update card");
+    let update = cx.debug_bounds("update");
     let link = cx.debug_bounds("whats-new-show").expect("link");
     let auto = cx.debug_bounds("whats-new-auto").expect("switch");
-    assert!(link.origin.y > update.origin.y, "under the update card");
+    if cfg!(target_os = "macos") {
+        assert!(update.is_none());
+    } else {
+        assert!(link.origin.y > update.expect("update card").origin.y);
+    }
     assert!(auto.origin.y > link.origin.y, "then its switch");
 }
 

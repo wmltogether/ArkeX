@@ -158,7 +158,11 @@ pub(super) fn section(
 ) -> Vec<AnyElement> {
     let query = page.search.read(cx).committed_text();
     let shown: Vec<(usize, &'static Command)> = {
-        let all: Vec<(usize, &'static Command)> = COMMANDS.iter().enumerate().collect();
+        let all: Vec<(usize, &'static Command)> = COMMANDS
+            .iter()
+            .enumerate()
+            .filter(|(_, command)| command.available())
+            .collect();
         let texts: Vec<String> = all
             .iter()
             .map(|(_, c)| {
@@ -180,7 +184,7 @@ pub(super) fn section(
         .debug_selector(|| "shortcuts-search".to_owned())
         .flex_1()
         .min_w_0();
-    let reset_all = (!overrides.is_empty()).then(|| {
+    let reset_all = overrides.keys().any(|id| visible_override(id)).then(|| {
         let selector = "shortcuts-reset-all".to_owned();
         button(
             "shortcuts-reset-all",
@@ -188,7 +192,7 @@ pub(super) fn section(
             t!("shortcuts.reset_all"),
             |_, _, cx| {
                 SettingsStore::global(cx).update(cx, |store, cx| {
-                    store.update(|s| s.shortcuts.clear(), cx);
+                    store.update(|s| s.shortcuts.retain(|id, _| !visible_override(id)), cx);
                 });
             },
         )
@@ -229,6 +233,10 @@ pub(super) fn section(
         .children(rows)
         .into_any_element();
     vec![bar, list]
+}
+
+fn visible_override(id: &str) -> bool {
+    commands::find(id).is_none_or(Command::available)
 }
 
 #[expect(

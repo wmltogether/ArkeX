@@ -443,7 +443,7 @@ impl Workspace {
         // Windows can open; a bare `\\server` only lists its shares (no Terminal or Properties).
         let remote = arke_core::remote::is_remote(path);
         let server = arke_core::net::bare_server(path).is_some();
-        if !remote && !server {
+        if !remote && !server && !cfg!(target_os = "macos") {
             items.push(row(
                 t!("menu.open_terminal"),
                 SidebarAction::OpenTerminal(place.clone()),

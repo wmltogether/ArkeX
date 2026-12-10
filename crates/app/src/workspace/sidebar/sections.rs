@@ -295,7 +295,9 @@ impl Workspace {
             t!("sidebar.follow_folder"),
             SidebarAction::ToggleFollow(follow),
         ));
-        if SettingsStore::try_global(cx).is_some_and(|s| !s.read(cx).settings.recycle_pinned) {
+        if !cfg!(target_os = "macos")
+            && SettingsStore::try_global(cx).is_some_and(|s| !s.read(cx).settings.recycle_pinned)
+        {
             items.push(row(
                 t!("sidebar.add_recycle"),
                 SidebarAction::SetRecyclePinned(true),

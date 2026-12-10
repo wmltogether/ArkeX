@@ -269,22 +269,23 @@ impl GlobalSearch {
             settings.search_skipped_drives.clone(),
             settings.search_excluded.clone(),
         );
-        let want_net = if want {
-            let real = matches!(self.roots, Roots::Local);
-            let drives = if real {
-                crate::platform::sys::network_drive_roots()
+        let want_net =
+            if want && (!cfg!(target_os = "macos") || !matches!(self.roots, Roots::Local)) {
+                let real = matches!(self.roots, Roots::Local);
+                let drives = if real {
+                    crate::platform::sys::network_drive_roots()
+                } else {
+                    Vec::new()
+                };
+                // Where a mapped drive points comes from Windows' own record, no network access.
+                one_walk_per_share(settings.searched_network(&drives), |root| {
+                    use arke_core::net::NetProbe as _;
+                    real.then(|| crate::platform::sys::SystemNetProbe.unc(root))
+                        .flatten()
+                })
             } else {
                 Vec::new()
             };
-            // Where a mapped drive points comes from Windows' own record, no network access.
-            one_walk_per_share(settings.searched_network(&drives), |root| {
-                use arke_core::net::NetProbe as _;
-                real.then(|| crate::platform::sys::SystemNetProbe.unc(root))
-                    .flatten()
-            })
-        } else {
-            Vec::new()
-        };
         let same_drives = skip == self.skip_build_dirs && scope.0 == self.skipped_drives;
         if same_drives
             && scope.1 != self.excluded

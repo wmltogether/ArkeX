@@ -391,6 +391,14 @@ fn pref(key: &str) -> Option<&'static MenuPref> {
     MENU_PREFS.iter().find(|p| p.key == key)
 }
 
+fn available(key: &str, shell_menu: bool) -> bool {
+    match key {
+        "more_options" => shell_menu,
+        "terminal" | "cloud" => !cfg!(target_os = "macos"),
+        _ => true,
+    }
+}
+
 fn hidden(s: &Settings, key: &str) -> bool {
     s.menu_hidden.iter().any(|k| k == key)
 }
@@ -694,6 +702,7 @@ pub(super) fn menu_section(
     s: &Settings,
     app_input: &Entity<TextInput>,
     keys: (&RowKeys, &FocusHandle),
+    shell_menu: bool,
     window: &Window,
     cx: &mut Context<SettingsPanel>,
 ) -> Vec<AnyElement> {
@@ -701,6 +710,7 @@ pub(super) fn menu_section(
     REORDER.with(|r| r.frame(cx.has_active_drag()));
     let rows: Vec<AnyElement> = menu_order::resolve(&s.menu_order)
         .into_iter()
+        .filter(|key| available(key, shell_menu))
         .filter_map(pref)
         .enumerate()
         .map(|(ix, pref)| pref_row(ix, pref, s))
@@ -737,11 +747,10 @@ pub(super) fn menu_section(
                 .text_color(theme::text_subtle())
                 .child(t!("menupref.preview").to_string()),
         )
-        .child(preview_menu(s));
+        .child(preview_menu(s, shell_menu));
     let changed = !s.menu_hidden.is_empty() || !s.menu_order.is_empty();
     let reset = changed.then(reset_button);
-    let pinned = pinned_card(s, keys, cx);
-    vec![
+    let mut sections = vec![
         div()
             .flex()
             .items_center()
@@ -765,9 +774,12 @@ pub(super) fn menu_section(
             .child(list)
             .child(preview)
             .into_any_element(),
-        pinned,
-        open_with_card(s, app_input, keys, window, cx),
-    ]
+    ];
+    if shell_menu {
+        sections.push(pinned_card(s, keys, cx));
+    }
+    sections.push(open_with_card(s, app_input, keys, window, cx));
+    sections
 }
 
 /// Windows commands pinned to the main menu, each removable, dragged to reorder them. Pinning
@@ -1042,7 +1054,7 @@ fn preview_rows(s: &Settings) -> Vec<Option<PreviewRow>> {
 
 /// Preview of the folder context menu: same order and look as the real one, hidden entries
 /// omitted.
-fn preview_menu(s: &Settings) -> AnyElement {
+fn preview_menu(s: &Settings, shell_menu: bool) -> AnyElement {
     let mut rows = preview_rows(s);
     // In the order dragged to, as `open_context_menu` applies it.
     if let Some(ranks) = menu_order::ranks(&s.menu_order) {
@@ -1052,7 +1064,8 @@ fn preview_menu(s: &Settings) -> AnyElement {
         };
         rows = menu_order::arrange(rows, ranks, slot, || None);
     }
-    let shown = |k: &str| menu_order::CORE.contains(&k) || !hidden(s, k);
+    let shown =
+        |k: &str| available(k, shell_menu) && (menu_order::CORE.contains(&k) || !hidden(s, k));
     let mut kept: Vec<Option<PreviewRow>> = Vec::new();
     for row in rows {
         if row

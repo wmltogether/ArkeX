@@ -56,7 +56,7 @@ pub(super) struct PageDef {
 
 /// The categories, in the order the list shows them; a line goes before the last one, which is
 /// about Arke rather than a setting.
-pub(super) const PAGES: [PageDef; 11] = [
+pub(super) const PAGES: &[PageDef] = &[
     PageDef {
         id: PageId::General,
         title: "settings.page_general",
@@ -102,6 +102,7 @@ pub(super) const PAGES: [PageDef; 11] = [
         title: "settings.shortcuts",
         icon: Icon::Bolt,
     },
+    #[cfg(not(target_os = "macos"))]
     PageDef {
         id: PageId::Integration,
         title: "settings.page_integration",
@@ -372,6 +373,9 @@ pub(super) struct Row {
     /// Changes Windows itself (registry, shortcuts, what runs at sign-in): "Reset all" leaves it
     /// alone, so resetting the look doesn't hand folders back to File Explorer.
     pub(super) windows: bool,
+    /// Hidden on macOS because its platform backend is Windows-only or unavailable there: not
+    /// drawn, not indexed by Settings search, and omitted from `changed`.
+    pub(super) hidden_on_macos: bool,
     /// Shown only while this says so; always without it.
     pub(super) shown: Option<Shown>,
     pub(super) draw: Draw,
@@ -394,6 +398,7 @@ impl Row {
             keywords: &[],
             holds: Holds::Nothing,
             windows: false,
+            hidden_on_macos: false,
             shown: None,
             draw,
         }
@@ -401,6 +406,11 @@ impl Row {
 
     const fn windows(mut self) -> Self {
         self.windows = true;
+        self
+    }
+
+    const fn hidden_on_macos(mut self) -> Self {
+        self.hidden_on_macos = true;
         self
     }
 
@@ -422,6 +432,15 @@ impl Row {
     const fn when(mut self, shown: Shown) -> Self {
         self.shown = Some(shown);
         self
+    }
+
+    /// Whether this row is offered on the current platform.
+    pub(super) const fn platform_visible(&self) -> bool {
+        self.visible_on(cfg!(target_os = "macos"))
+    }
+
+    const fn visible_on(&self, macos: bool) -> bool {
+        !(macos && self.hidden_on_macos)
     }
 
     /// The row's value, when it holds a setting.
@@ -514,6 +533,7 @@ pub(super) static ROWS: &[Row] = &[
         startup::autostart,
     )
     .windows()
+    .hidden_on_macos()
     .holds(on_off!(autostart)),
     Row::new(
         (P::General, G::Startup, 20),
@@ -522,6 +542,7 @@ pub(super) static ROWS: &[Row] = &[
         startup::tray_icon,
     )
     .words(&["notification area", "system tray"])
+    .hidden_on_macos()
     .holds(on_off!(tray_icon)),
     Row::new(
         (P::General, G::Startup, 30),
@@ -531,6 +552,7 @@ pub(super) static ROWS: &[Row] = &[
     )
     .words(&["background"])
     .windows()
+    .hidden_on_macos()
     .holds(on_off!(keep_running)),
     Row::new(
         (P::General, G::Data, 10),
@@ -696,6 +718,7 @@ pub(super) static ROWS: &[Row] = &[
     )
     .sub()
     .words(&["system files"])
+    .hidden_on_macos()
     .holds(on_off!(show_protected)),
     Row::new(
         (P::Browsing, G::Shown, 40),
@@ -711,6 +734,7 @@ pub(super) static ROWS: &[Row] = &[
         files::thumbnails,
     )
     .words(&["cache"])
+    .hidden_on_macos()
     .holds(on_off!(show_thumbnails)),
     Row::new(
         (P::Browsing, G::Shown, 60),
@@ -719,6 +743,7 @@ pub(super) static ROWS: &[Row] = &[
         files::network_thumbnails,
     )
     .sub()
+    .hidden_on_macos()
     .holds(on_off!(network_thumbnails)),
     Row::new(
         (P::Browsing, G::Shown, 70),
@@ -726,6 +751,7 @@ pub(super) static ROWS: &[Row] = &[
         "settings.folder_sizes",
         files::folder_sizes,
     )
+    .hidden_on_macos()
     .holds(on_off!(folder_sizes)),
     Row::new(
         (P::Browsing, G::Clicking, 10),
@@ -1008,6 +1034,7 @@ pub(super) static ROWS: &[Row] = &[
         tabs_sidebar::recycle_pinned,
     )
     .words(&["recycle bin", "favorites"])
+    .hidden_on_macos()
     .holds(on_off!(recycle_pinned)),
     // File operations.
     Row::new(
@@ -1017,6 +1044,7 @@ pub(super) static ROWS: &[Row] = &[
         files::drag_default,
     )
     .words(&["drag", "drop", "move"])
+    .hidden_on_macos()
     .holds(plain!(drag_default, |s| label_of(
         &files::drag_default_options(),
         &s.drag_default
@@ -1027,6 +1055,7 @@ pub(super) static ROWS: &[Row] = &[
         "settings.fast_copy",
         files::fast_copy,
     )
+    .hidden_on_macos()
     .holds(on_off!(fast_copy)),
     Row::new(
         (P::FileOps, G::Copy, 30),
@@ -1034,6 +1063,7 @@ pub(super) static ROWS: &[Row] = &[
         "settings.queue_same_drive",
         files::queue_same_drive,
     )
+    .hidden_on_macos()
     .holds(on_off!(queue_same_drive)),
     Row::new(
         (P::FileOps, G::Copy, 40),
@@ -1049,6 +1079,7 @@ pub(super) static ROWS: &[Row] = &[
         files::fast_recycle,
     )
     .words(&["recycle bin", "delete"])
+    .hidden_on_macos()
     .holds(on_off!(fast_recycle)),
     Row::new(
         (P::FileOps, G::Delete, 20),
@@ -1105,7 +1136,7 @@ pub(super) static ROWS: &[Row] = &[
         "settings.service",
         search_page::service,
     )
-    .when(|_| !cfg!(target_os = "macos"))
+    .hidden_on_macos()
     .words(&["live updates", "usn"]),
     Row::new(
         (P::Search, G::Scope, 10),
@@ -1121,6 +1152,7 @@ pub(super) static ROWS: &[Row] = &[
         "settings.search_network_auto",
         search_page::network_auto,
     )
+    .hidden_on_macos()
     .holds(on_off!(search_network_auto)),
     Row::new(
         (P::Search, G::Network, 20),
@@ -1128,6 +1160,7 @@ pub(super) static ROWS: &[Row] = &[
         "settings.search_network",
         search_page::network_places,
     )
+    .hidden_on_macos()
     .holds(Holds::UserData),
     Row::new(
         (P::Search, G::Ranking, 10),
@@ -1146,6 +1179,7 @@ pub(super) static ROWS: &[Row] = &[
     .words(&["more options", "show more options", "windows menu", "third party"])
     // Nothing to show in the menu while "More options" is hidden from it.
     .when(|p| !p.s.menu_hidden.iter().any(|k| k == "more_options"))
+    .hidden_on_macos()
     .holds(on_off!(expand_more_options)),
     Row::new(
         (P::ContextMenu, G::Menu, 10),
@@ -1177,6 +1211,7 @@ pub(super) static ROWS: &[Row] = &[
     )
     .words(&["file explorer", "default"])
     .windows()
+    .hidden_on_macos()
     .holds(on_off!(open_folders_in_arke)),
     Row::new(
         (P::Integration, G::WindowsShell, 20),
@@ -1186,6 +1221,7 @@ pub(super) static ROWS: &[Row] = &[
     )
     .sub()
     .windows()
+    .hidden_on_macos()
     .holds(on_off!(win_e_opens_arke)),
     Row::new(
         (P::Integration, G::WindowsShell, 30),
@@ -1196,6 +1232,7 @@ pub(super) static ROWS: &[Row] = &[
     // The installer made its own shortcut; Arke's would only duplicate it.
     .when(|_| !crate::update::installed_by_setup())
     .windows()
+    .hidden_on_macos()
     .holds(on_off!(start_menu)),
     Row::new(
         (P::Integration, G::Programs, 10),
@@ -1204,6 +1241,7 @@ pub(super) static ROWS: &[Row] = &[
         files::external_preview,
     )
     .words(&["space", "quick look", "quicklook", "peek"])
+    .hidden_on_macos()
     .holds(plain!(external_preview, |s| command_words(
         &s.external_preview
     ))),
@@ -1214,6 +1252,7 @@ pub(super) static ROWS: &[Row] = &[
         files::external_preview_switch,
     )
     .sub()
+    .hidden_on_macos()
     .holds(plain!(external_preview_switch, |s| command_words(
         &s.external_preview_switch
     ))),
@@ -1223,6 +1262,7 @@ pub(super) static ROWS: &[Row] = &[
         "settings.external_copy",
         files::external_copy,
     )
+    .hidden_on_macos()
     .holds(plain!(external_copy, |s| command_words(&s.external_copy))),
     // About and updates.
     Row::new(
@@ -1236,7 +1276,8 @@ pub(super) static ROWS: &[Row] = &[
         "update",
         "update.title",
         about::update,
-    ),
+    )
+    .hidden_on_macos(),
     Row::new(
         (P::About, G::AboutRows, 20),
         "whats-new",
@@ -1271,7 +1312,8 @@ pub(super) static ROWS: &[Row] = &[
         about::update_route,
     )
     // A package manager owns the update (and its route) when the exe lives in its folder.
-    .when(|_| crate::update::package_manager().is_none()),
+    .when(|_| crate::update::package_manager().is_none())
+    .hidden_on_macos(),
     Row::new(
         (P::About, G::AboutAdvanced, 20),
         "settings-file",
@@ -1304,10 +1346,16 @@ pub(super) fn find(key: &str) -> Option<&'static Row> {
 }
 
 /// The rows whose setting in `s` differs from the default: on `page`, or on every page but
-/// those that change Windows itself ("Reset all" leaves them, [`Row::windows`]).
+/// those that change Windows itself ("Reset all" leaves them, [`Row::windows`]). Rows hidden on
+/// macOS are omitted there so unsupported settings are neither offered nor reset.
 pub(super) fn changed(s: &Settings, page: Option<PageId>) -> Vec<&'static Row> {
+    changed_for(s, page, cfg!(target_os = "macos"))
+}
+
+fn changed_for(s: &Settings, page: Option<PageId>, macos: bool) -> Vec<&'static Row> {
     with_defaults(|d| {
         ROWS.iter()
+            .filter(|r| r.visible_on(macos))
             .filter(|r| page.map_or(!r.windows, |p| r.page == p))
             .filter(|r| r.value().is_some_and(|v| (v.differs)(s, d)))
             .collect()
@@ -1394,7 +1442,7 @@ fn draw_row(
     p: &Page<'_>,
     cx: &mut Context<SettingsPanel>,
 ) -> Option<AnyElement> {
-    if row.shown.is_some_and(|shown| !shown(p)) {
+    if !row.platform_visible() || row.shown.is_some_and(|shown| !shown(p)) {
         return None;
     }
     let mark = row
@@ -1438,19 +1486,22 @@ mod tests {
     fn rows_are_declared_in_the_order_drawn() {
         let group_at = |id: GroupId| GROUPS.iter().position(|g| g.id == id).unwrap_or(usize::MAX);
         let mut keys = std::collections::HashSet::new();
-        let mut last: Option<(usize, usize, u16)> = None;
+        let mut last = None;
         for row in ROWS {
             assert!(keys.insert(row.key), "{} is used twice", row.key);
             let group = group_of(row.group);
             assert_eq!(group.page, row.page, "{} is on its group's page", row.key);
-            let at = (row.page.ix(), group_at(row.group), row.order);
+            let at = (group_at(row.group), row.order);
             if let Some(before) = last {
                 assert!(before < at, "{} comes after the row before it", row.key);
             }
             last = Some(at);
         }
         // Every group of a page comes before the next page's.
-        let pages: Vec<usize> = GROUPS.iter().map(|g| g.page.ix()).collect();
+        let pages: Vec<usize> = GROUPS
+            .iter()
+            .filter_map(|group| PAGES.iter().position(|page| page.id == group.page))
+            .collect();
         assert!(pages.is_sorted(), "{pages:?}");
     }
 
@@ -1486,16 +1537,18 @@ mod tests {
         };
         let rows = changed(&s, None);
         let keys: Vec<&str> = rows.iter().map(|r| r.key).collect();
-        assert_eq!(
-            keys,
-            [
+        let expected: &[&str] = if cfg!(target_os = "macos") {
+            &["theme", "show-hidden", "sort-by", "columns"]
+        } else {
+            &[
                 "theme",
                 "show-hidden",
                 "sort-by",
                 "columns",
-                "external-copy"
+                "external-copy",
             ]
-        );
+        };
+        assert_eq!(keys, expected);
         assert_eq!(
             changed(&s, Some(PageId::Browsing))
                 .iter()
@@ -1505,6 +1558,12 @@ mod tests {
         );
         copy_rows(&rows, &mut s, &defaults);
         assert!(changed(&s, None).is_empty());
+        if cfg!(target_os = "macos") {
+            assert_eq!(
+                s.external_copy, "copy.exe",
+                "hidden macOS settings are left untouched by Reset all"
+            );
+        }
     }
 
     /// The theme and the dark style are rows of their own: each is marked and reset on its own,
@@ -1557,7 +1616,8 @@ mod tests {
     }
 
     /// "Reset all" leaves what changes Windows (opening folders in Arke, Win+E, the Start menu,
-    /// starting at sign-in, running in the background); "Reset this page" on their page doesn't.
+    /// starting at sign-in, running in the background); "Reset this page" on their page doesn't
+    /// (on platforms where those rows are offered).
     #[test]
     fn reset_all_leaves_windows_integration() {
         let defaults = Settings::default();
@@ -1571,11 +1631,157 @@ mod tests {
             ..Settings::default()
         };
         let keys = |rows: Vec<&'static Row>| rows.iter().map(|r| r.key).collect::<Vec<_>>();
-        assert_eq!(keys(changed(&s, None)), ["show-hidden"]);
+        assert_eq!(keys(changed_for(&s, None, false)), ["show-hidden"]);
         assert_eq!(
-            keys(changed(&s, Some(PageId::Integration))),
+            keys(changed_for(&s, Some(PageId::Integration), false)),
             ["takeover", "win-e", "start-menu"]
         );
+        assert_eq!(keys(changed_for(&s, None, true)), ["show-hidden"]);
+        assert!(changed_for(&s, Some(PageId::Integration), true).is_empty());
+    }
+
+    /// Unsupported rows are marked `hidden_on_macos`, omitted from `changed` on macOS (both
+    /// global and per-page), and preserved on Windows alongside `Row.windows` semantics.
+    #[test]
+    fn macos_hidden_rows_are_gated_and_excluded_from_reset() {
+        let hidden: Vec<&str> = ROWS
+            .iter()
+            .filter(|r| r.hidden_on_macos)
+            .map(|r| r.key)
+            .collect();
+        assert_eq!(
+            hidden,
+            [
+                "autostart",
+                "tray-icon",
+                "keep-running",
+                "show-protected",
+                "show-thumbnails",
+                "network-thumbnails",
+                "folder-sizes",
+                "recycle-pinned",
+                "drag-default",
+                "fast-copy",
+                "queue-same-drive",
+                "fast-recycle",
+                "search-service",
+                "search-net-auto",
+                "search-net-places",
+                "expand-more-options",
+                "takeover",
+                "win-e",
+                "start-menu",
+                "external-preview",
+                "external-preview-switch",
+                "external-copy",
+                "update",
+                "update-route",
+            ]
+        );
+        let by_key = |key: &str| find(key).expect("row exists");
+        assert!(by_key("search-service").shown.is_none());
+        assert!(by_key("start-menu").shown.is_some());
+        assert!(by_key("update-route").shown.is_some());
+        assert!(by_key("uninstall").shown.is_some());
+        assert!(!by_key("uninstall").hidden_on_macos);
+        assert!(!by_key("portable-general").hidden_on_macos);
+        assert!(!by_key("portable-integration").hidden_on_macos);
+
+        // `Row.windows` stays strictly the Windows system-side-effect Reset all exclusion.
+        let windows_only: Vec<&str> = ROWS.iter().filter(|r| r.windows).map(|r| r.key).collect();
+        assert_eq!(
+            windows_only,
+            [
+                "autostart",
+                "keep-running",
+                "takeover",
+                "win-e",
+                "start-menu"
+            ]
+        );
+
+        // Supported rows remain visible on macOS.
+        for kept in [
+            "backup",
+            "theme",
+            "material",
+            "preview",
+            "global-search",
+            "index-status",
+            "context-menu",
+            "settings-file",
+        ] {
+            assert!(
+                by_key(kept).visible_on(true),
+                "{kept} stays visible on macOS"
+            );
+        }
+
+        let defaults = Settings::default();
+        let s = Settings {
+            autostart: !defaults.autostart,
+            tray_icon: !defaults.tray_icon,
+            keep_running: !defaults.keep_running,
+            show_hidden: !defaults.show_hidden,
+            show_protected: !defaults.show_protected,
+            fast_copy: !defaults.fast_copy,
+            fast_recycle: !defaults.fast_recycle,
+            open_folders_in_arke: !defaults.open_folders_in_arke,
+            win_e_opens_arke: !defaults.win_e_opens_arke,
+            start_menu: !defaults.start_menu,
+            external_preview: "preview.exe {file}".to_owned(),
+            external_preview_switch: "Switch|{file}".to_owned(),
+            external_copy: "copy.exe {op}".to_owned(),
+            ..Settings::default()
+        };
+        let keys = |rows: Vec<&'static Row>| rows.iter().map(|r| r.key).collect::<Vec<_>>();
+
+        // On macOS, hidden rows are neither offered for Reset all nor for per-page reset.
+        assert_eq!(keys(changed_for(&s, None, true)), ["show-hidden"]);
+        assert!(changed_for(&s, Some(PageId::General), true).is_empty());
+        assert_eq!(
+            keys(changed_for(&s, Some(PageId::Browsing), true)),
+            ["show-hidden"]
+        );
+        assert!(changed_for(&s, Some(PageId::FileOps), true).is_empty());
+        assert!(changed_for(&s, Some(PageId::Integration), true).is_empty());
+
+        // On Windows, every row remains visible and `Row.windows` still governs Reset all.
+        assert_eq!(
+            keys(changed_for(&s, None, false)),
+            [
+                "tray-icon",
+                "show-hidden",
+                "show-protected",
+                "fast-copy",
+                "fast-recycle",
+                "external-preview",
+                "external-preview-switch",
+                "external-copy",
+            ]
+        );
+        assert_eq!(
+            keys(changed_for(&s, Some(PageId::General), false)),
+            ["autostart", "tray-icon", "keep-running"]
+        );
+        assert_eq!(
+            keys(changed_for(&s, Some(PageId::Integration), false)),
+            [
+                "takeover",
+                "win-e",
+                "start-menu",
+                "external-preview",
+                "external-preview-switch",
+                "external-copy",
+            ]
+        );
+
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(keys(changed(&s, None)), ["show-hidden"]);
+            assert!(changed(&s, Some(PageId::General)).is_empty());
+            assert!(changed(&s, Some(PageId::Integration)).is_empty());
+        }
     }
 
     /// "Reset all" leaves the user's own data: the favorites, the context menu, the shortcuts,

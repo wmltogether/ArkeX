@@ -1,6 +1,66 @@
 _version: 2
 # macos.<key> overrides the shared translation when compiling the macOS app.
 
+macos.settings.about:
+  en: About
+  zh-TW: 關於
+  zh-CN: 关于
+  de: Info
+  es: Acerca de
+  pt-BR: Sobre
+  ja: バージョン情報
+  ru: "О программе"
+  fr: "À propos"
+  ko: "정보"
+
+macos.settings.about_tagline:
+  en: A file manager for macOS
+  zh-TW: macOS 檔案管理器
+  zh-CN: macOS 文件管理器
+  de: Ein Dateimanager für macOS
+  es: Un gestor de archivos para macOS
+  pt-BR: Um gerenciador de arquivos para macOS
+  ja: macOS 向けのファイルマネージャー
+  ru: "Файловый менеджер для macOS"
+  fr: "Un gestionnaire de fichiers pour macOS"
+  ko: "macOS용 파일 관리자"
+
+macos.settings.theme_desc:
+  en: Light, dark, or follow macOS
+  zh-TW: 淺色、深色，或跟隨 macOS
+  zh-CN: 浅色、深色，或跟随 macOS
+  de: Hell, dunkel oder wie macOS
+  es: Claro, oscuro o el de macOS
+  pt-BR: Claro, escuro ou seguir o macOS
+  ja: ライト、ダーク、または macOS に合わせる
+  ru: "Светлая, тёмная или как в macOS"
+  fr: "Clair, sombre ou comme macOS"
+  ko: "라이트, 다크 또는 macOS 설정 따르기"
+
+macos.settings.reset_all_message:
+  en: Appearance, browsing and tab settings return to their defaults. ArkeX keeps your favorites, context menu, shortcuts and search exclusions.
+  zh-TW: 外觀、瀏覽與分頁設定會恢復預設值。ArkeX 會保留最愛、右鍵選單、快速鍵及搜尋排除項目。
+  zh-CN: 外观、浏览和标签页设置会恢复默认值。ArkeX 会保留收藏夹、右键菜单、快捷键和搜索排除项。
+  de: Darstellung, Navigation und Registerkarten werden zurückgesetzt. ArkeX behält Favoriten, Kontextmenü, Tastenkombinationen und Suchausschlüsse bei.
+  es: Los ajustes de apariencia, exploración y pestañas vuelven a sus valores predeterminados. ArkeX conserva tus favoritos, el menú contextual, los atajos y las exclusiones de búsqueda.
+  pt-BR: Os ajustes de aparência, navegação e abas voltam ao padrão. O ArkeX preserva seus favoritos, menu de contexto, atalhos e exclusões de busca.
+  ja: 外観、閲覧、タブの設定が既定に戻ります。お気に入り、コンテキストメニュー、ショートカット、検索の除外項目は保持されます。
+  ru: "Настройки внешнего вида, просмотра и вкладок вернутся к значениям по умолчанию. ArkeX сохранит избранное, контекстное меню, сочетания клавиш и исключения поиска."
+  fr: "Les réglages d’apparence, de navigation et d’onglets reviennent à leurs valeurs par défaut. ArkeX conserve vos favoris, le menu contextuel, les raccourcis et les exclusions de recherche."
+  ko: "모양, 탐색 및 탭 설정을 기본값으로 되돌립니다. 즐겨찾기, 바로 가기 메뉴, 단축키 및 검색 제외 항목은 유지합니다."
+
+macos.onboarding.settings_desc:
+  en: Choose an appearance and a layout based on the file manager you know.
+  zh-TW: 選擇外觀，以及以熟悉的檔案管理器為基礎的版面。
+  zh-CN: 选择外观，以及以熟悉的文件管理器为基础的布局。
+  de: Wähle das Aussehen und ein Layout nach dem Vorbild deines vertrauten Dateimanagers.
+  es: Elige una apariencia y un diseño basados en el gestor de archivos que conoces.
+  pt-BR: Escolha a aparência e um layout inspirado no gerenciador de arquivos que você conhece.
+  ja: 外観と、使い慣れたファイルマネージャーに基づくレイアウトを選びます。
+  ru: "Выберите внешний вид и расположение элементов на основе знакомого файлового менеджера."
+  fr: "Choisissez une apparence et une disposition inspirée de votre gestionnaire de fichiers habituel."
+  ko: "모양과 익숙한 파일 관리자를 바탕으로 한 배치를 선택합니다."
+
 macos.op.recycle:
   en: "Move to Trash"
   zh-TW: "移到垃圾桶"

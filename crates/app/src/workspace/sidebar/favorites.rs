@@ -187,7 +187,7 @@ impl Sidebar {
         let renaming = self.favorite_rename.is_some();
         let settings = &SettingsStore::global(cx).read(cx).settings;
         let pinned = settings.pinned.clone();
-        let recycle_pinned = settings.recycle_pinned;
+        let recycle_pinned = !cfg!(target_os = "macos") && settings.recycle_pinned;
         // Collapsed, Favorites keeps only its heading: the tiles go with the list (#648). While a
         // favorite is renamed it is drawn open, so the box shows (Rename from Home, #795).
         let collapsed = settings.is_collapsed(SidebarSection::Favorites) && !renaming;

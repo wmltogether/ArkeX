@@ -1466,6 +1466,7 @@ fn tab_from_the_first_home_card_walks_on(cx: &mut TestAppContext) {
 
 /// #34: turning off "Keep running" also stops folders opening in Arke, which its row says while
 /// they do; Win+E, which does nothing then, shows as off. Turned on there, all three are on.
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn win_e_shows_off_while_folders_dont_open_in_arke(cx: &mut TestAppContext) {
     use crate::settings::SettingsStore;

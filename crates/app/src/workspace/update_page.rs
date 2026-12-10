@@ -448,6 +448,11 @@ pub(crate) fn open_url(url: &str, cx: &mut App) {
         let _ = cx;
         let url = url.to_string();
         crate::explorer::spawn_thread("open-url", move || {
+            #[cfg(target_os = "macos")]
+            if crate::platform::open_web_url(&url).is_err() {
+                log::warn!("opening browser link failed");
+            }
+            #[cfg(not(target_os = "macos"))]
             let _ = std::process::Command::new("rundll32.exe")
                 .args(["url.dll,FileProtocolHandler", &url])
                 .spawn();

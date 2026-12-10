@@ -90,6 +90,10 @@ pub(crate) struct Command {
 }
 
 impl Command {
+    pub(crate) fn available(&self) -> bool {
+        !cfg!(target_os = "macos") || (!self.global && self.id != "open_terminal")
+    }
+
     pub(crate) fn action(&self) -> Box<dyn Action> {
         (self.make)()
     }
@@ -541,7 +545,9 @@ pub(crate) fn moves_focus(id: &str) -> bool {
 
 /// The commands the integration API may run (`api.rs`): all but the ones that change files.
 pub(crate) fn runnable() -> impl Iterator<Item = &'static Command> {
-    COMMANDS.iter().filter(|c| !c.changes_files)
+    COMMANDS
+        .iter()
+        .filter(|c| c.available() && !c.changes_files)
 }
 
 /// Stored shortcut changes: command id to keys.
@@ -752,8 +758,12 @@ pub(crate) fn remember(recent: &mut Vec<String>, id: &str) {
 
 /// Commands for the palette: the ones run lately first, then the rest in list order.
 pub(crate) fn palette_order(recent: &[String]) -> Vec<&'static Command> {
-    let mut out: Vec<&Command> = recent.iter().filter_map(|id| find(id)).collect();
-    for command in COMMANDS {
+    let mut out: Vec<&Command> = recent
+        .iter()
+        .filter_map(|id| find(id))
+        .filter(|command| command.available())
+        .collect();
+    for command in COMMANDS.iter().filter(|command| command.available()) {
         if !out.iter().any(|c| c.id == command.id) {
             out.push(command);
         }
@@ -835,7 +845,7 @@ fn rebuild(overrides: &Overrides, cx: &mut App) {
     }
     let changed: Vec<&Command> = COMMANDS
         .iter()
-        .filter(|c| overrides.contains_key(c.id))
+        .filter(|c| c.available() && overrides.contains_key(c.id))
         .collect();
     let yielded: Vec<(&Command, &str)> = COMMANDS
         .iter()

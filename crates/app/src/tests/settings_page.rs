@@ -497,6 +497,7 @@ fn the_wheel_over_dimmed_settings_scrolls_the_page(cx: &mut TestAppContext) {
 
 /// Settings › Search: a service installed by another version of Arke offers Update next to
 /// Remove, and says why; an up-to-date one shows only Remove.
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn an_outdated_search_service_offers_an_update(cx: &mut TestAppContext) {
     use crate::settings::SettingsStore;
@@ -976,6 +977,7 @@ fn welcome_tip_stays_in_the_corner_with_motion_on(cx: &mut TestAppContext) {
 /// Settings › File operations › Copy and move: the dropdown for a drag with no key held opens on
 /// the current choice, and picking the other one changes the setting (the store writes it to
 /// disk).
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn the_drag_default_dropdown_shows_and_changes_the_setting(cx: &mut TestAppContext) {
     use crate::explorer::drop_policy::DragDefault;

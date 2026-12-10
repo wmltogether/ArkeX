@@ -5,6 +5,7 @@
 //! the keyboard, opening it again from the command palette and Settings, and the What's new
 //! entry after an update.
 
+#[cfg(not(target_os = "macos"))]
 use std::time::{Duration, Instant};
 
 use gpui::Modifiers;
@@ -76,7 +77,9 @@ fn chosen(cx: &mut VisualTestContext) -> Settings {
 /// Start menu shortcut counts as offered.
 fn done(mut before: Settings) -> Settings {
     before.onboarding_done = true;
-    before.start_menu_offered = true;
+    if !cfg!(target_os = "macos") {
+        before.start_menu_offered = true;
+    }
     before
 }
 
@@ -108,6 +111,7 @@ fn button(label: &str) -> Option<(String, String)> {
     Some(("Button".to_owned(), label.to_owned()))
 }
 
+#[cfg(not(target_os = "macos"))]
 fn wait_for(cx: &mut VisualTestContext, what: &str, done: impl Fn(&mut VisualTestContext) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -162,6 +166,7 @@ fn a_first_run_starts_on_the_welcome_page_and_enter_gets_started(cx: &mut TestAp
 
 /// The recommended values change nothing outside Arke: folders stay with File Explorer, no
 /// Start menu shortcut and no start at sign-in unless ticked; Quick access pins are all ticked.
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn the_recommended_values_leave_windows_alone(cx: &mut TestAppContext) {
     let a = PathBuf::from(r"C:\w\a");
@@ -212,6 +217,29 @@ fn the_recommended_values_leave_windows_alone(cx: &mut TestAppContext) {
         Some(vec![a, b]),
         "every pin, ticked from the start"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_setup_keeps_windows_preferences_without_showing_their_controls(cx: &mut TestAppContext) {
+    let (_ws, cx) = start(cx);
+    change(cx, |s| {
+        s.open_folders_in_arke = true;
+        s.win_e_opens_arke = true;
+        s.autostart = true;
+        s.start_menu = true;
+    });
+    let before = chosen(cx);
+    first_run(cx);
+    assert!(cx.debug_bounds("welcome-summary-2").is_none());
+    assert!(cx.debug_bounds("welcome-summary-3").is_none());
+    click(cx, "welcome-customize");
+    assert!(cx.debug_bounds("welcome-source-0").is_some());
+    assert!(cx.debug_bounds("welcome-density-0").is_some());
+    assert!(cx.debug_bounds("welcome-takeover-0").is_none());
+    assert!(cx.debug_bounds("welcome-autostart").is_none());
+    click(cx, "welcome-start");
+    assert_eq!(chosen(cx), done(before));
 }
 
 /// Esc leaves the page changing nothing: the tab shows its folder, and the page isn't offered
@@ -330,6 +358,7 @@ fn the_look_applies_as_it_is_picked(cx: &mut TestAppContext) {
 
 /// Folder handling, the Start menu shortcut and starting with Windows are only written by Get
 /// started, by the same rules as Settings › Integration.
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn folder_handling_waits_for_get_started(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
@@ -354,6 +383,7 @@ fn folder_handling_waits_for_get_started(cx: &mut TestAppContext) {
 
 /// Keep File Explorer: nothing is registered, and keeping Arke in the background can be turned
 /// off; it can't while Arke opens folders.
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn keep_running_can_only_go_off_without_taking_over(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
@@ -370,6 +400,7 @@ fn keep_running_can_only_go_off_without_taking_over(cx: &mut TestAppContext) {
 }
 
 /// A pin unticked isn't added.
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn an_unticked_pin_is_left_out(cx: &mut TestAppContext) {
     let a = PathBuf::from(r"C:\w\a");
@@ -396,6 +427,7 @@ fn an_unticked_pin_is_left_out(cx: &mut TestAppContext) {
 }
 
 /// Pins already in the favorites aren't offered again.
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn favorites_already_pinned_are_not_offered(cx: &mut TestAppContext) {
     let a = PathBuf::from(r"C:\w\a");

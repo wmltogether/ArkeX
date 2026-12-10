@@ -78,6 +78,9 @@ pub(super) fn whats_new(_: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEle
         .pl(theme::s_16() + icon_col() + theme::s_16())
         .pr(theme::s_16())
         .pb(theme::s_12())
+        .when(cfg!(target_os = "macos"), |line| {
+            line.pt(theme::s_12()).pl(theme::s_16())
+        })
         .flex()
         .child(
             crate::components::Link::new("whats-new-show", title.into_owned())
@@ -227,8 +230,7 @@ fn about_legal() -> AnyElement {
         .into_any_element()
 }
 
-/// "Licenses": writes the embedded third-party notices and license texts to `%LOCALAPPDATA%\Arke`
-/// as a `.txt`, which every PC can open (Notepad by default), and opens it. On a background thread.
+/// Writes the bundled licenses to the local data directory and opens them on a worker.
 fn open_licenses() {
     crate::explorer::spawn_thread("open-licenses", || {
         let Some(dir) = crate::paths::local_dir() else {
@@ -239,6 +241,11 @@ fn open_licenses() {
             .and_then(|()| std::fs::write(&path, crate::build_info::licenses_text()));
         match written {
             Ok(()) => {
+                #[cfg(target_os = "macos")]
+                if let Err(err) = crate::platform::open_local_file(&path) {
+                    log::warn!("opening bundled licenses: {err}");
+                }
+                #[cfg(not(target_os = "macos"))]
                 let _ = std::process::Command::new("rundll32.exe")
                     .arg("url.dll,FileProtocolHandler")
                     .arg(&path)

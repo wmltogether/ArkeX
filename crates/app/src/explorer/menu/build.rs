@@ -286,6 +286,9 @@ impl Explorer {
         if !self.services.shell.has_shell_menu() {
             hidden.push("more_options".to_owned());
         }
+        if cfg!(target_os = "macos") {
+            hidden.push("terminal".to_owned());
+        }
         let apps = open_with_list(&SettingsStore::global(cx).read(cx).settings);
         let cloud = self.cloud_state(&targets);
         // A single folder can be added to or removed from whole-PC search (network: add, local:

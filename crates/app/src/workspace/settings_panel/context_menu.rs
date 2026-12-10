@@ -32,6 +32,7 @@ pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement 
         p.s,
         &p.panel.app_input,
         (&p.panel.menu_rows, &p.panel.focus),
+        p.panel.shell.has_shell_menu(),
         p.window,
         cx,
     );

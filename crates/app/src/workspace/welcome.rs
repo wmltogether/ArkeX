@@ -89,6 +89,10 @@ enum Section {
 impl Section {
     const ALL: [Self; 4] = [Self::Source, Self::Look, Self::Connect, Self::Pins];
 
+    const fn available(self) -> bool {
+        !cfg!(target_os = "macos") || matches!(self, Self::Source | Self::Look)
+    }
+
     /// Its place among the page's blocks (the heading, the summary and the buttons come first),
     /// for scrolling to it.
     const fn block(self) -> usize {
@@ -159,14 +163,16 @@ fn set(cx: &mut App, f: impl FnOnce(&mut Settings)) {
 
 /// Whether the Start menu row is offered: not when the installer made its own shortcut.
 fn offers_start_menu() -> bool {
-    !crate::update::installed_by_setup()
+    Section::Connect.available() && !crate::update::installed_by_setup()
 }
 
 /// The page was left without Get started: it isn't offered again, and nothing else changes.
 fn mark_done(cx: &mut App) {
     set(cx, |s| {
         s.onboarding_done = true;
-        s.start_menu_offered = true;
+        if Section::Connect.available() {
+            s.start_menu_offered = true;
+        }
     });
 }
 
@@ -174,12 +180,17 @@ impl WelcomePage {
     /// No preset is picked, on the first run too: Get started keeps Arke's settings as they are,
     /// and someone used to another program picks it under Customize.
     fn new(shell: Arc<dyn Shell>, places: Arc<[Place]>, cx: &mut Context<Self>) -> Self {
-        Self::read_pins(shell, Arc::clone(&places), cx);
+        let pins = if Section::Pins.available() {
+            Self::read_pins(shell, Arc::clone(&places), cx);
+            Pins::Reading
+        } else {
+            Pins::Failed
+        };
         Self {
             source: None,
             tabs_picked: false,
             connect: None,
-            pins: Pins::Reading,
+            pins,
             customize: false,
             start: cx.focus_handle(),
             groups: (0..GROUPS)
@@ -286,23 +297,27 @@ impl WelcomePage {
     /// switches in Settings would, and lets the workspace close the page.
     fn start(&mut self, cx: &mut Context<Self>) {
         let items = self.preset_items();
-        let connect = match current(cx) {
+        let connect = Section::Connect.available().then(|| match current(cx) {
             Some(s) => self.connect_now(s),
             None => self.connect_now(&Settings::default()),
-        };
+        });
         let pins = self.ticked_pins();
         let places = Arc::clone(&self.places);
         set(cx, move |s| {
             for item in &items {
                 item.apply(s);
             }
-            connect.apply(s);
+            if let Some(connect) = connect {
+                connect.apply(s);
+            }
             for path in &pins {
                 s.pin(path, &places);
             }
             s.onboarding_done = true;
             // As "Not now" on the old first-run card: the shortcut was offered.
-            s.start_menu_offered = true;
+            if Section::Connect.available() {
+                s.start_menu_offered = true;
+            }
         });
         cx.emit(WelcomeEvent::Started);
     }
@@ -336,13 +351,13 @@ impl WelcomePage {
         let setting = |name: Cow<'static, str>, value: Cow<'static, str>| {
             t!("welcome.will_setting", name = name, value = value).into_owned()
         };
-        if connect.takeover != Takeover::of(s) {
+        if Section::Connect.available() && connect.takeover != Takeover::of(s) {
             lines.push(setting(
                 t!("settings.takeover"),
                 takeover_title(connect.takeover),
             ));
         }
-        if connect.background() != s.keep_running {
+        if Section::Connect.available() && connect.background() != s.keep_running {
             lines.push(setting(
                 t!("settings.keep_running"),
                 on_off(connect.background()),
@@ -353,7 +368,7 @@ impl WelcomePage {
         {
             lines.push(setting(t!("settings.start_menu"), on_off(on)));
         }
-        if connect.autostart != s.autostart {
+        if Section::Connect.available() && connect.autostart != s.autostart {
             lines.push(setting(t!("settings.autostart"), on_off(connect.autostart)));
         }
         let pins = match &self.pins {
@@ -435,8 +450,12 @@ impl Render for WelcomePage {
             if self.customize {
                 blocks.push(self.source_section(s, window, cx));
                 blocks.push(self.look_section(s, window, cx));
-                blocks.push(self.connect_section(s, window, cx));
-                blocks.push(self.pins_section(cx));
+                if Section::Connect.available() {
+                    blocks.push(self.connect_section(s, window, cx));
+                }
+                if Section::Pins.available() {
+                    blocks.push(self.pins_section(cx));
+                }
                 blocks.push(
                     div()
                         .pt(theme::s_4())
@@ -605,6 +624,7 @@ impl WelcomePage {
             .zip(titles)
             .zip([source, look, connect, pins])
             .enumerate()
+            .filter(|(_, ((section, _), _))| section.available())
             .map(|(ix, ((section, title), (value, sub)))| {
                 summary_cell(ix, section, (title, value, sub), cx)
             });

@@ -1805,7 +1805,8 @@ impl Render for HomePage {
                 .into_any_element()
             })
             .collect();
-        if !SettingsStore::global(cx).read(cx).settings.recycle_pinned {
+        if cfg!(target_os = "macos") || !SettingsStore::global(cx).read(cx).settings.recycle_pinned
+        {
             let id = ("home-recycle", 0);
             let card = Self::place_card(
                 id,
