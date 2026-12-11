@@ -573,3 +573,248 @@ fn cancelling_an_active_native_copy_leaves_no_incomplete_destination() {
     assert!(source.is_file());
     assert_eq!(fs::read_dir(dest).unwrap().count(), 0);
 }
+
+#[test]
+fn a_replaced_destination_folder_is_refused_after_its_identity_is_captured() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("destination");
+    fs::create_dir(&folder).unwrap();
+    let destination = Destination::capture(&folder).unwrap();
+
+    fs::rename(&folder, temp.path().join("moved-away")).unwrap();
+    fs::create_dir(&folder).unwrap();
+
+    let error = destination.verify().unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Other);
+    assert!(error.to_string().contains("replaced"));
+}
+
+#[test]
+fn a_replacement_volume_with_the_same_device_and_inode_is_refused() {
+    let original = FolderIdentity {
+        device: 16_777_253,
+        inode: 18,
+        volume: Some([1; VOLUME_UUID_LENGTH]),
+    };
+    let replacement = FolderIdentity {
+        volume: Some([2; VOLUME_UUID_LENGTH]),
+        ..original
+    };
+    let error = original.verify(replacement).unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::ENODEV));
+}
+
+#[test]
+fn without_a_volume_uuid_the_device_and_inode_still_guard_the_destination() {
+    let original = FolderIdentity {
+        device: 16_777_253,
+        inode: 18,
+        volume: None,
+    };
+    assert!(original.verify(original).is_ok());
+    let other_device = FolderIdentity {
+        device: 16_777_254,
+        ..original
+    };
+    assert_eq!(
+        original.verify(other_device).unwrap_err().raw_os_error(),
+        Some(libc::ENODEV)
+    );
+    let other_folder = FolderIdentity {
+        inode: 19,
+        ..original
+    };
+    assert_eq!(
+        original.verify(other_folder).unwrap_err().kind(),
+        ErrorKind::Other
+    );
+}
+
+#[test]
+fn a_remount_of_the_same_volume_keeps_the_destination_identity() {
+    let original = FolderIdentity {
+        device: 16_777_253,
+        inode: 18,
+        volume: Some([1; VOLUME_UUID_LENGTH]),
+    };
+    let remounted = FolderIdentity {
+        device: 16_777_254,
+        ..original
+    };
+    assert!(original.verify(remounted).is_ok());
+}
+
+#[test]
+fn a_non_utf8_path_reaches_the_native_volume_interface_unchanged() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt as _;
+
+    let path = PathBuf::from(OsString::from_vec(b"/tmp/fixture-\xff".to_vec()));
+    let native = native_path(&path).unwrap();
+    assert_eq!(native.as_bytes(), b"/tmp/fixture-\xff");
+    // The volume lookup receives the same bytes; a UTF-8 conversion would panic or fail here.
+    assert!(volume_uuid(&path).is_err());
+}
+
+#[test]
+fn a_changed_source_after_publication_keeps_the_complete_destination() {
+    use std::io::Write as _;
+
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source.txt");
+    fs::write(&source, b"payload").unwrap();
+    let destination_folder = temp.path().join("destination");
+    fs::create_dir(&destination_folder).unwrap();
+    let target = destination_folder.join("source.txt");
+    fs::write(&target, b"payload").unwrap();
+    let snapshot = source_snapshot(
+        &source,
+        &fs::metadata(&source).unwrap(),
+        &OpProgress::default(),
+    )
+    .unwrap();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&source)
+        .unwrap()
+        .write_all(b"changed")
+        .unwrap();
+    let destination = Destination::capture(&destination_folder).unwrap();
+    let complete = identity(&fs::symlink_metadata(&target).unwrap());
+
+    let error = retire(&source, &snapshot, &destination, &target, complete).unwrap_err();
+    assert!(error.to_string().contains("destination copy was kept"));
+    assert_eq!(fs::read(&source).unwrap(), b"payloadchanged");
+    assert_eq!(fs::read(&target).unwrap(), b"payload");
+}
+
+#[test]
+fn a_destination_replaced_before_retirement_keeps_the_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source.txt");
+    fs::write(&source, b"payload").unwrap();
+    let destination_folder = temp.path().join("destination");
+    fs::create_dir(&destination_folder).unwrap();
+    let target = destination_folder.join("source.txt");
+    fs::write(&target, b"payload").unwrap();
+    let snapshot = source_snapshot(
+        &source,
+        &fs::metadata(&source).unwrap(),
+        &OpProgress::default(),
+    )
+    .unwrap();
+    let destination = Destination::capture(&destination_folder).unwrap();
+    let complete = identity(&fs::symlink_metadata(&target).unwrap());
+    let moved_destination = temp.path().join("moved-away");
+    fs::rename(&destination_folder, &moved_destination).unwrap();
+    fs::create_dir(&destination_folder).unwrap();
+
+    let error = retire(&source, &snapshot, &destination, &target, complete).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Other);
+    assert!(error.to_string().contains("replaced"));
+    assert!(!error.to_string().contains("destination copy was kept"));
+    assert_eq!(fs::read(&source).unwrap(), b"payload");
+    assert_eq!(
+        fs::read(moved_destination.join("source.txt")).unwrap(),
+        b"payload"
+    );
+    assert!(fs::read_dir(&destination_folder).unwrap().next().is_none());
+}
+
+#[test]
+fn a_known_volume_uuid_does_not_fall_back_to_the_device() {
+    let original = FolderIdentity {
+        device: 16_777_253,
+        inode: 18,
+        volume: Some([1; VOLUME_UUID_LENGTH]),
+    };
+    let unavailable = FolderIdentity {
+        volume: None,
+        ..original
+    };
+    assert_eq!(
+        original.verify(unavailable).unwrap_err().raw_os_error(),
+        Some(libc::ENODEV)
+    );
+}
+
+#[test]
+fn an_unexpected_volume_uuid_does_not_fall_back_to_the_device() {
+    let original = FolderIdentity {
+        device: 16_777_253,
+        inode: 18,
+        volume: None,
+    };
+    let available = FolderIdentity {
+        volume: Some([1; VOLUME_UUID_LENGTH]),
+        ..original
+    };
+    assert_eq!(
+        original.verify(available).unwrap_err().raw_os_error(),
+        Some(libc::ENODEV)
+    );
+}
+
+#[test]
+fn a_failed_rollback_retains_the_held_item_and_names_its_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source.txt");
+    fs::write(&source, b"payload").unwrap();
+
+    let outcome = with_held_item::<()>(&source, |held| {
+        assert_eq!(fs::read(held).unwrap(), b"payload");
+        // Occupy the original path so the held item cannot be put back.
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join("occupied"), b"x").unwrap();
+        Err(io::Error::other("work failed"))
+    });
+
+    let Err(HeldError::Retained(error)) = outcome else {
+        panic!("expected the held source to be retained");
+    };
+    let text = error.to_string();
+    assert!(text.contains("could not restore the original"));
+    let staging = staging_entries(temp.path());
+    assert_eq!(staging.len(), 1);
+    let held = temp.path().join(&staging[0]).join("item");
+    assert!(text.contains(&held.display().to_string()));
+    assert_eq!(fs::read(&held).unwrap(), b"payload");
+}
+
+#[test]
+fn a_retained_source_keeps_its_recovery_path_for_an_unavailable_destination() {
+    let retained = HeldError::Retained(io::Error::other(
+        "work failed; could not restore the original (denied). It is at /recovery/item",
+    ));
+    let error = retirement_error(Err(retained), Path::new("/destination/target"), || {
+        Err(io::Error::from_raw_os_error(libc::ENODEV))
+    })
+    .unwrap_err();
+    assert!(error.to_string().contains("/recovery/item"));
+    assert!(!error.to_string().contains("destination copy was kept"));
+}
+
+#[test]
+fn a_restored_source_reports_an_unavailable_destination() {
+    let restored = HeldError::Restored(io::Error::other("work failed"));
+    let error = retirement_error(Err(restored), Path::new("/destination/target"), || {
+        Err(io::Error::from_raw_os_error(libc::ENODEV))
+    })
+    .unwrap_err();
+    assert_eq!(error.raw_os_error(), Some(libc::ENODEV));
+}
+
+#[test]
+fn a_retained_source_is_reported_with_a_complete_destination() {
+    let retained = HeldError::Retained(io::Error::other(
+        "work failed; could not restore the original (denied). It is at /recovery/item",
+    ));
+    let error =
+        retirement_error(Err(retained), Path::new("/destination/target"), || Ok(())).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("destination copy was kept at /destination/target")
+    );
+    assert!(error.to_string().contains("/recovery/item"));
+}

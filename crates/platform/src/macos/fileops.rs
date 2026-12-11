@@ -20,7 +20,7 @@ use crate::types::{
     Undo,
 };
 
-use self::copy::{copy_item, rename_exclusive};
+use self::copy::{copy_item, native_path, rename_exclusive};
 use self::trash::trash_item;
 
 type Outcome = Result<OpOutcome, PlatformError>;
@@ -287,6 +287,113 @@ fn identity(metadata: &Metadata) -> (u64, u64) {
     (metadata.dev(), metadata.ino())
 }
 
+const VOLUME_UUID_LENGTH: usize = 16;
+
+/// A folder's file system identity: the durable volume UUID where the file system supplies one,
+/// and the device/inode pair otherwise. Device numbers and inodes can repeat across separately
+/// attached APFS volumes, so the UUID is the identity that survives a replacement.
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct FolderIdentity {
+    device: u64,
+    inode: u64,
+    volume: Option<[u8; VOLUME_UUID_LENGTH]>,
+}
+
+impl FolderIdentity {
+    fn read(path: &Path) -> io::Result<Self> {
+        let metadata = fs::metadata(path)?;
+        Ok(Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            volume: volume_uuid(path)?,
+        })
+    }
+
+    fn verify(self, observed: Self) -> io::Result<()> {
+        let same_volume = match (self.volume, observed.volume) {
+            (Some(expected), Some(observed)) => expected == observed,
+            // Device numbers repeat across volumes, so only file systems that consistently expose
+            // no volume UUID may use the device fallback.
+            (None, None) => self.device == observed.device,
+            // A UUID appearing or disappearing is not evidence that the volume stayed the same.
+            (Some(_), None) | (None, Some(_)) => {
+                return Err(io::Error::from_raw_os_error(libc::ENODEV));
+            }
+        };
+        if !same_volume {
+            // The path resolves on another file system: its mount was removed or replaced.
+            return Err(io::Error::from_raw_os_error(libc::ENODEV));
+        }
+        if self.inode != observed.inode {
+            return Err(io::Error::other(
+                "the destination folder was replaced during the operation",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn volume_uuid(path: &Path) -> io::Result<Option<[u8; VOLUME_UUID_LENGTH]>> {
+    let path = native_path(path)?;
+    let mut attributes = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: 0,
+        volattr: libc::ATTR_VOL_INFO | libc::ATTR_VOL_UUID,
+        dirattr: 0,
+        fileattr: 0,
+        forkattr: 0,
+    };
+    let mut buffer = [0u8; 4 + VOLUME_UUID_LENGTH];
+    // SAFETY: The path is a live NUL-terminated string, `attributes` has Darwin's attrlist layout,
+    // and `buffer` is writable for its whole length. getattrlist writes at most that length.
+    let status = unsafe {
+        libc::getattrlist(
+            path.as_ptr(),
+            (&raw mut attributes).cast(),
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            0,
+        )
+    };
+    if status != 0 {
+        let error = io::Error::last_os_error();
+        return match error.raw_os_error() {
+            // devfs and some non-native file systems have no volume UUID.
+            Some(libc::ENOTSUP | libc::EOPNOTSUPP | libc::EINVAL) => Ok(None),
+            _ => Err(error),
+        };
+    }
+    let mut length = [0u8; 4];
+    length.copy_from_slice(&buffer[..4]);
+    if (u32::from_ne_bytes(length) as usize) < buffer.len() {
+        return Ok(None);
+    }
+    let mut volume = [0u8; VOLUME_UUID_LENGTH];
+    volume.copy_from_slice(&buffer[4..]);
+    Ok((volume != [0; VOLUME_UUID_LENGTH]).then_some(volume))
+}
+
+/// The destination folder as the staged transfer first saw it. A volume unmounted or a folder
+/// replaced under the same path must not receive the staged copy or retire its source.
+struct Destination {
+    path: PathBuf,
+    folder: FolderIdentity,
+}
+
+impl Destination {
+    fn capture(path: &Path) -> io::Result<Self> {
+        Ok(Self {
+            path: path.to_path_buf(),
+            folder: FolderIdentity::read(path)?,
+        })
+    }
+
+    fn verify(&self) -> io::Result<()> {
+        self.folder.verify(FolderIdentity::read(&self.path)?)
+    }
+}
+
 fn rename_path(from: &Path, to: &Path) -> io::Result<()> {
     check_item(from)?;
     if from == to {
@@ -297,7 +404,7 @@ fn rename_path(from: &Path, to: &Path) -> io::Result<()> {
             if identity(&fs::symlink_metadata(from)?) != identity(&fs::symlink_metadata(to)?) {
                 return Err(error);
             }
-            with_held_item(from, |held| rename_exclusive(held, to))
+            with_held_item(from, |held| rename_exclusive(held, to)).map_err(Into::into)
         }
         result => result,
     }
@@ -364,22 +471,42 @@ fn stage_in(folder: &Path) -> io::Result<tempfile::TempDir> {
         .tempdir_in(folder)
 }
 
-fn with_held_item<T>(path: &Path, work: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
-    let stage = stage_in(parent_of(path)?)?;
+/// Whether a failed held-item operation restored the original path or had to retain it.
+enum HeldError {
+    /// The original is back at its path, or was never moved.
+    Restored(io::Error),
+    /// The rollback failed; the error names where the original is retained.
+    Retained(io::Error),
+}
+
+impl From<HeldError> for io::Error {
+    fn from(error: HeldError) -> Self {
+        match error {
+            HeldError::Restored(error) | HeldError::Retained(error) => error,
+        }
+    }
+}
+
+fn with_held_item<T>(
+    path: &Path,
+    work: impl FnOnce(&Path) -> io::Result<T>,
+) -> Result<T, HeldError> {
+    let stage =
+        stage_in(parent_of(path).map_err(HeldError::Restored)?).map_err(HeldError::Restored)?;
     let held = stage.path().join("item");
-    rename_exclusive(path, &held)?;
+    rename_exclusive(path, &held).map_err(HeldError::Restored)?;
     // Retain the original on an interrupted rollback, including unwinding.
     let stage = stage.keep();
     let outcome = match work(&held) {
         Ok(value) => Ok(value),
         Err(error) => {
             if let Err(rollback) = rename_exclusive(&held, path) {
-                return Err(io::Error::other(format!(
+                return Err(HeldError::Retained(io::Error::other(format!(
                     "{error}; could not restore the original ({rollback}). It is at {}",
                     held.display()
-                )));
+                ))));
             }
-            Err(error)
+            Err(HeldError::Restored(error))
         }
     };
     if let Err(error) = fs::remove_dir_all(&stage) {
@@ -413,6 +540,7 @@ fn publish(staged: &Path, target: &Path, allowed: &[Seen]) -> io::Result<()> {
                 }
                 rename_exclusive(staged, target)
             })
+            .map_err(Into::into)
         }
         result => result,
     }
@@ -428,6 +556,7 @@ fn copy_to(
 ) -> io::Result<()> {
     let metadata = fs::symlink_metadata(source)?;
     let folder = parent_of(target)?;
+    let destination = Destination::capture(folder)?;
     if metadata.is_dir() {
         let source_id = identity(&metadata);
         for ancestor in folder.canonicalize()?.ancestors() {
@@ -446,6 +575,7 @@ fn copy_to(
     } else {
         None
     };
+    destination.verify()?;
     let stage = stage_in(folder)?;
     let staged = stage.path().join("item");
     copy_item(
@@ -459,16 +589,75 @@ fn copy_to(
     if let Some(snapshot) = &snapshot {
         check_snapshot(source, snapshot)?;
     }
+    destination.verify()?;
+    let complete = identity(&fs::symlink_metadata(&staged)?);
     publish(&staged, target, allowed)?;
     if let Some(snapshot) = snapshot {
-        with_held_item(source, |held| check_snapshot(held, &snapshot)).map_err(|error| {
-            io::Error::other(format!(
-                "The destination copy was kept at {}. The source could not be removed: {error}",
-                target.display()
-            ))
-        })?;
+        retire(source, &snapshot, &destination, target, complete)?;
+    } else {
+        verify_published(&destination, target, complete)?;
     }
     Ok(())
+}
+
+fn verify_published(
+    destination: &Destination,
+    target: &Path,
+    complete: (u64, u64),
+) -> io::Result<()> {
+    destination.verify()?;
+    if identity(&fs::symlink_metadata(target)?) != complete {
+        return Err(io::Error::other(
+            "the staged copy is no longer at the destination",
+        ));
+    }
+    Ok(())
+}
+
+/// Holds the source while its final snapshot and the published destination are checked, then
+/// removes it. A failed check restores the source when the rollback succeeds; a failed rollback
+/// keeps it at the recovery path named by the returned error. The destination check stays inside
+/// the held phase because the source snapshot can take long enough for a volume to disappear.
+fn retire(
+    source: &Path,
+    snapshot: &[(PathBuf, Revision)],
+    destination: &Destination,
+    target: &Path,
+    complete: (u64, u64),
+) -> io::Result<()> {
+    let outcome = with_held_item(source, |held| {
+        check_snapshot(held, snapshot)?;
+        verify_published(destination, target, complete)
+    });
+    retirement_error(outcome, target, || {
+        verify_published(destination, target, complete)
+    })
+}
+
+fn retirement_error(
+    outcome: Result<(), HeldError>,
+    target: &Path,
+    verify: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    match outcome {
+        Ok(()) => Ok(()),
+        // A retained original is named only in this error; a destination failure must not replace it.
+        Err(HeldError::Retained(error)) => match verify() {
+            Ok(()) => Err(io::Error::other(format!(
+                "The destination copy was kept at {}. {error}",
+                target.display()
+            ))),
+            Err(_) => Err(error),
+        },
+        Err(HeldError::Restored(error)) => match verify() {
+            // The source is back; an unavailable destination is reported with its own typed error.
+            Ok(()) => Err(io::Error::other(format!(
+                "The destination copy was kept at {}. The source could not be removed: {error}",
+                target.display()
+            ))),
+            Err(destination_error) => Err(destination_error),
+        },
+    }
 }
 
 #[derive(Eq, PartialEq)]
