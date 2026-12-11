@@ -763,7 +763,7 @@ pub fn target_key(target: &Target) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
 

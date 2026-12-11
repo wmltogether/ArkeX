@@ -14,7 +14,7 @@
 use std::collections::HashSet;
 use std::fs::File;
 use std::io::Read as _;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use gpui::{App, Application, Global, Task};
@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::shelf::{MAX_ITEMS, ShelfStore};
 
 /// Main bundle `Info.plist` key holding the signed App Group identifier.
+#[cfg(not(test))]
 const INFO_PLIST_GROUP_KEY: &str = "ArkeXFinderApplicationGroup";
 /// Exact wake-only custom URL recognized by the host; carries no path payload.
 const WAKE_URL: &str = "arkex-finder-shelf://wake";
@@ -331,17 +332,8 @@ fn resolve_app_group_container() -> Option<PathBuf> {
 }
 
 fn validate_lexical_local_path(path: &Path) -> Option<()> {
-    let raw_bytes = path.as_os_str().as_encoded_bytes();
-    if raw_bytes.is_empty()
-        || raw_bytes.len() > MAX_PATH_BYTES
-        || raw_bytes.contains(&0)
-        || !path.is_absolute()
-        || path.components().any(|part| part == Component::ParentDir)
-        || arke_core::remote::is_remote(path)
-    {
-        return None;
-    }
-    Some(())
+    let raw_len = path.as_os_str().as_encoded_bytes().len();
+    (raw_len <= MAX_PATH_BYTES && super::is_local_path(path)).then_some(())
 }
 
 fn is_valid_inbox_filename(name: &str) -> bool {
@@ -412,6 +404,7 @@ fn canonicalize_scope_roots<'a>(candidates: impl IntoIterator<Item = &'a Path>) 
         };
         if canonical == Path::new("/")
             || canonical == Path::new("/Volumes")
+            || canonical == Path::new("/Users")
             || home.as_ref() == Some(&canonical)
         {
             continue;
@@ -840,6 +833,10 @@ mod tests {
         assert_eq!(std::fs::read_dir(&container).unwrap().count(), 1);
         assert_eq!(
             write_scopes_in(&container, &[PathBuf::from("/")]),
+            Err(FinderShelfScopeError::Invalid)
+        );
+        assert_eq!(
+            write_scopes_in(&container, &[PathBuf::from("/Users")]),
             Err(FinderShelfScopeError::Invalid)
         );
         assert_eq!(read_scopes_in(&container).unwrap().len(), 2);

@@ -25,14 +25,15 @@ pub(crate) use crate::platform::disc::DiscMedia;
 pub(crate) use crate::platform::shell_new::{NewFill, NewType, NewTypes};
 
 // The data the platform layer works with (`platform/types.rs`).
+#[cfg(windows)]
+pub(crate) use crate::platform::types::AssocApp;
 #[cfg(test)]
 pub(crate) use crate::platform::types::Holder;
 pub(crate) use crate::platform::types::{
-    Access, AssocApp, ClipboardData, ClipboardFiles, CloudScan, DragImage, DragImageRequest,
-    DragOffers, FileDetails, FileOp, FolderVisit, Found, ItemFailure, Landing, NetConnect,
-    OpOutcome, OpProgress, OsError, PdfRender, PickRequest, Placed, PutBack, RecycleIds,
-    RecycledItem, Seen, SettledOp, ShellMenu, ShellMenuEntry, TypeApp, Undo, VolumeInfo, WindowRef,
-    tidy_separators,
+    Access, ClipboardData, ClipboardFiles, CloudScan, DragImage, DragImageRequest, DragOffers,
+    FileDetails, FileOp, FolderVisit, Found, ItemFailure, Landing, NetConnect, OpOutcome,
+    OpProgress, OsError, PdfRender, PickRequest, Placed, PutBack, RecycleIds, RecycledItem, Seen,
+    SettledOp, ShellMenu, ShellMenuEntry, TypeApp, Undo, VolumeInfo, WindowRef, tidy_separators,
 };
 
 /// The system window GPUI draws `window` in, where the platform has one.
@@ -47,6 +48,7 @@ pub(crate) fn window_ref(window: &gpui::Window) -> Option<WindowRef> {
 /// `paths` split into the groups that are opened by one call (#747): files in the same folder
 /// with the same `key` (what decides the program they open with: the file type's handler). A
 /// file with no key opens alone. Groups, and the files in them, keep the order of `paths`. Pure.
+#[cfg(any(windows, test))]
 pub(crate) fn open_groups<K: Eq>(
     paths: &[PathBuf],
     mut key: impl FnMut(&Path) -> Option<K>,
@@ -75,6 +77,7 @@ pub(crate) fn open_groups<K: Eq>(
 /// Whether opening `path` runs it (a program, a script, an installer, a shortcut) rather than
 /// handing it to a viewer: these are never opened together with others (#747), each starts on its
 /// own as before. By extension, case-insensitive; no extension counts too. Pure.
+#[cfg(any(windows, test))]
 pub(crate) fn runs_itself(path: &Path) -> bool {
     path.extension().is_none_or(|ext| {
         [
@@ -147,6 +150,10 @@ pub(crate) enum ShellError {
         source: OsError,
     },
     /// Launching was denied, usually by antivirus or policy blocking other programs.
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "constructed by the Windows shell implementation")
+    )]
     #[error("{}", t!("error.open_blocked", error = .0.message()))]
     OpenBlocked(#[source] OsError),
     /// The file's type opens with Arke itself, so opening it would only come back here (#913).
@@ -156,6 +163,10 @@ pub(crate) enum ShellError {
     #[error("{}", t!("undo.unsupported"))]
     Unsupported,
     /// A required environment variable (named) is not set.
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "constructed by the Windows shell implementation")
+    )]
     #[error("{0}")]
     MissingEnv(&'static str),
     /// Some items of a file operation failed while the rest completed. Each failure names its item
@@ -175,6 +186,10 @@ pub(crate) enum ShellError {
         failed: Vec<ItemFailure>,
     },
     /// Some items' cloud pin state could not be changed; one "name: reason" line each.
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "constructed by the Windows shell implementation")
+    )]
     #[error("{}", cloud_failures(.failed))]
     CloudPin {
         /// Item names and why they failed, in order.
@@ -218,9 +233,17 @@ pub(crate) enum ShellError {
     #[error("{}", t!("menu.host_gone"))]
     HostGone,
     /// The menu host process could not be started (blocked by antivirus or policy).
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "constructed by the Windows shell implementation")
+    )]
     #[error("{}", t!("menu.host_blocked"))]
     HostBlocked,
     /// The menu host took too long and was stopped.
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "constructed by the Windows shell implementation")
+    )]
     #[error("{}", t!("menu.host_timeout"))]
     HostTimeout,
     /// Error text reported by the menu host process (`shell_host.rs`).
@@ -578,8 +601,16 @@ pub(crate) enum PlaceKind {
         space: Option<(u64, u64)>,
     },
     /// A WSL distro (`\\wsl.localhost\<name>`). WSL only starts when it is opened.
+    #[cfg_attr(
+        not(windows),
+        expect(dead_code, reason = "constructed by the Windows shell implementation")
+    )]
     Wsl,
     /// Cloud sync folders such as OneDrive (sync roots registered with Windows).
+    #[cfg_attr(
+        all(not(windows), not(test)),
+        expect(dead_code, reason = "constructed on Windows and in tests")
+    )]
     Cloud,
     /// A phone or other portable device (`mtp://`, #292).
     Phone,
@@ -685,6 +716,10 @@ pub(crate) enum DragOutEnd {
     Finished,
     /// Dragged back into an Arke window. Windows drag and drop is cancelled and Arke's own drag resumes
     /// (the drop still picks move or copy as usual).
+    #[cfg_attr(
+        all(not(windows), not(test)),
+        expect(dead_code, reason = "constructed on Windows and in tests")
+    )]
     Returned,
 }
 
@@ -1569,6 +1604,7 @@ pub(crate) trait Shell: Send + Sync + 'static {
 
 /// Shortcut file name such as `notes.txt - Shortcut.lnk` (localized; drive roots use the letter).
 /// Adds a number when `taken` reports the name exists.
+#[cfg(windows)]
 pub(crate) fn shortcut_path(source: &Path, dest: &Path, taken: impl Fn(&Path) -> bool) -> PathBuf {
     shortcut_path_named(
         source,
@@ -1579,6 +1615,7 @@ pub(crate) fn shortcut_path(source: &Path, dest: &Path, taken: impl Fn(&Path) ->
 }
 
 /// [`shortcut_path`] with the naming pattern from `label`, so tests do not depend on the locale.
+#[cfg(any(windows, test))]
 pub(crate) fn shortcut_path_named(
     source: &Path,
     dest: &Path,

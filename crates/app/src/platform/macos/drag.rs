@@ -1,4 +1,4 @@
-use std::path::{Component, PathBuf};
+use std::path::PathBuf;
 
 use gpui::{App, ExternalDragPayload, FileDragPaths};
 
@@ -11,12 +11,7 @@ pub(crate) fn file_drag_payload(
     if cx.has_global::<crate::explorer::RightDrag>()
         || cx.has_global::<crate::touch_hold::TouchPress>()
         || entries.is_empty()
-        || entries.iter().any(|(path, _)| {
-            !path.is_absolute()
-                || arke_core::remote::is_remote(path)
-                || path.as_os_str().as_encoded_bytes().contains(&0)
-                || path.components().any(|part| part == Component::ParentDir)
-        })
+        || entries.iter().any(|(path, _)| !super::is_local_path(path))
     {
         return None;
     }

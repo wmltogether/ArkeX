@@ -56,7 +56,7 @@ fn act_on(cx: &mut App, target: &Target) -> bool {
     }
 }
 
-/// The log line for a target [`act_on`] or [`hand_back`] stopped.
+/// The log line when opening a target or handing it back to File Explorer was stopped.
 pub(crate) fn stopped_text(target: &str) -> String {
     format!(
         "{target} came back more than {REPEAT_LIMIT} times within {} s: left alone from now on, \
@@ -67,6 +67,7 @@ pub(crate) fn stopped_text(target: &str) -> String {
 
 /// The file in `%LOCALAPPDATA%\Arke` that counts what the folder verb hands to File Explorer: the
 /// `arke.exe` the verb starts each time lives too briefly to count it itself.
+#[cfg(windows)]
 const HAND_BACKS_FILE: &str = "hand-backs.txt";
 
 /// Whether to hand `target`, which Arke doesn't show (a phone, Control Panel, ...), to File
@@ -75,6 +76,7 @@ const HAND_BACKS_FILE: &str = "hand-backs.txt";
 /// `Stop { first: true }` is the refusal to log. Shared by the folder verb's short-lived processes
 /// and the resident Arke through a small file; without one, each counts alone. Reads and writes
 /// that file: not for the UI thread.
+#[cfg(windows)]
 pub(crate) fn hand_back(target: &str) -> Repeat {
     let Some(dir) = crate::paths::local_dir() else {
         return Repeat::Go;

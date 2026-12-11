@@ -9,11 +9,11 @@ use base64::Engine as _;
 use num_bigint::BigUint;
 use ring::rsa::{KeyPair, KeyPairComponents, PublicKeyComponents};
 use ring::signature::{RSA_PKCS1_SHA256, RSA_PKCS1_SHA512, RsaEncoding};
+use russh::keys::HashAlg;
 use russh::keys::agent::AgentIdentity;
 use russh::keys::ssh_key::private::{KeypairData, RsaKeypair};
 use russh::keys::ssh_key::public::{KeyData, RsaPublicKey};
 use russh::keys::ssh_key::{Mpint, PrivateKey, PublicKey};
-use russh::keys::{Algorithm, HashAlg};
 
 use crate::error::RemoteError;
 
@@ -167,8 +167,9 @@ pub(crate) const fn hashes(told: Option<Option<HashAlg>>) -> &'static [Option<Ha
     }
 }
 
+#[cfg(windows)]
 pub(crate) fn is_rsa(key: &PublicKey) -> bool {
-    matches!(key.algorithm(), Algorithm::Rsa { .. })
+    matches!(key.algorithm(), russh::keys::Algorithm::Rsa { .. })
 }
 
 #[cfg(test)]

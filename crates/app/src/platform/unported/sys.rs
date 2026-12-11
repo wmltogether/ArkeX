@@ -4,7 +4,9 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitCode};
+#[cfg(test)]
+use std::process::Child;
+use std::process::{Command, ExitCode};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -231,11 +233,6 @@ pub(crate) fn clock() -> arke_core::index_query::Clock {
 /// Lowers this thread's I/O priority: left as it is here.
 pub(crate) fn lower_io_priority() {}
 
-/// Opens `target` in the system's file manager: not supported here.
-pub(crate) fn open_in_explorer(_target: &str) -> bool {
-    false
-}
-
 /// Runs `exe` as administrator and waits for it: not supported here.
 pub(crate) fn run_elevated(_exe: &Path, _args: &str) -> io::Result<u32> {
     Err(io::ErrorKind::Unsupported.into())
@@ -436,6 +433,7 @@ pub(crate) fn attach_parent_console() -> bool {
 }
 
 /// Ends a helper process with Arke: not arranged here.
+#[cfg(test)]
 pub(crate) fn end_with_arke(_child: &Child) {}
 
 /// This process's memory use: not read here.
@@ -469,6 +467,7 @@ pub(crate) fn without_any_console(command: &mut Command) -> &mut Command {
 }
 
 /// `command` starts without a console window: none opens here, it is left as it is.
+#[cfg(test)]
 pub(crate) fn without_console(command: &mut Command) -> &mut Command {
     command
 }
@@ -479,14 +478,40 @@ pub(crate) fn without_console(command: &mut Command) -> &mut Command {
 /// What the video host asks the player to open, as on Windows.
 pub(crate) struct VideoOpenRequest<'a> {
     /// The video file.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "matches Windows VideoOpenRequest shape for video_host"
+        )
+    )]
     pub(crate) path: &'a Path,
     /// The adapter Arke renders with.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "matches Windows VideoOpenRequest shape for video_host"
+        )
+    )]
     pub(crate) adapter_luid: u64,
     /// Arke's process.
+    #[expect(
+        dead_code,
+        reason = "matches Windows VideoOpenRequest shape for video_host"
+    )]
     pub(crate) arke_pid: u32,
     /// The largest frame worth making, in device pixels.
+    #[expect(
+        dead_code,
+        reason = "matches Windows VideoOpenRequest shape for video_host"
+    )]
     pub(crate) max_width: u32,
     /// See `max_width`.
+    #[expect(
+        dead_code,
+        reason = "matches Windows VideoOpenRequest shape for video_host"
+    )]
     pub(crate) max_height: u32,
 }
 
@@ -511,12 +536,31 @@ pub(crate) struct VideoOpened {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum VideoEvent {
     /// Playback started.
+    #[expect(
+        dead_code,
+        reason = "matched by shared video_host; never produced without Windows player"
+    )]
     Playing,
     /// Playback paused.
+    #[expect(
+        dead_code,
+        reason = "matched by shared video_host; never produced without Windows player"
+    )]
     Paused,
     /// Playback reached the end.
+    #[expect(
+        dead_code,
+        reason = "matched by shared video_host; never produced without Windows player"
+    )]
     Ended,
     /// The picture changed size: a new ring of textures.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "matched by shared video_host; constructed in video_host tests"
+        )
+    )]
     Resized {
         /// The new frames' width.
         width: u32,
@@ -526,13 +570,19 @@ pub(crate) enum VideoEvent {
         handles: Vec<u64>,
     },
     /// Playback failed.
+    #[expect(
+        dead_code,
+        reason = "matched by shared video_host; never produced without Windows player"
+    )]
     Error(String),
 }
 
 /// The player the video host runs: none opens here, so there is no value of this type, and none
 /// of its methods but [`VideoPlayer::open`] runs.
+#[cfg(not(test))]
 pub(crate) enum VideoPlayer {}
 
+#[cfg(not(test))]
 impl VideoPlayer {
     /// Opens a video: not supported here.
     pub(crate) fn open(_request: &VideoOpenRequest<'_>) -> io::Result<(Self, VideoOpened)> {
@@ -586,6 +636,7 @@ impl VideoPlayer {
 }
 
 /// Closes a texture handle a video host gave: none are given here.
+#[cfg(test)]
 pub(crate) fn close_shared_handle(_handle: u64) {}
 
 /// A finer timer for the video host: left as it is here.
@@ -604,11 +655,6 @@ pub(crate) fn ask(_json: &str, _timeout: Duration) -> Asked {
 
 /// Becomes the resident Arke: not here.
 pub(crate) fn listen() -> Option<Listener> {
-    None
-}
-
-/// The program the process `pid` runs: not read here.
-pub(crate) fn process_exe(_pid: u32) -> Option<PathBuf> {
     None
 }
 

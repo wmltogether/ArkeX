@@ -722,6 +722,7 @@ impl PackageManager {
     }
 
     /// Command that removes Arke through this package manager.
+    #[cfg(windows)]
     pub(crate) const fn uninstall_command(self) -> &'static str {
         match self {
             Self::Scoop => "scoop uninstall arkex",

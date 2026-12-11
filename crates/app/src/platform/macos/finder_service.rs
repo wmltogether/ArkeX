@@ -5,7 +5,7 @@
 //! owned paths to avoid reentrant GPUI `App` borrows, validated as real local directories on a
 //! background worker, and routed through [`crate::open_request::open_target`].
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use arke_core::takeover::Target;
 use gpui::{App, Global, Task};
@@ -218,19 +218,10 @@ fn decode_local_file_url(url: &NSURL) -> Option<PathBuf> {
     }
     let file_url = url.filePathURL()?;
     let path = file_url.to_file_path()?;
-    validate_local_path(&path)?;
-    Some(path.components().collect())
-}
-
-fn validate_local_path(path: &Path) -> Option<()> {
-    if !path.is_absolute()
-        || path.as_os_str().as_encoded_bytes().contains(&0)
-        || path.components().any(|part| part == Component::ParentDir)
-        || arke_core::remote::is_remote(path)
-    {
+    if !super::is_local_path(&path) {
         return None;
     }
-    Some(())
+    Some(path.components().collect())
 }
 
 fn validate_payload(payload: ServicePayload) -> ValidatedBatch {
@@ -247,7 +238,7 @@ fn validate_payload(payload: ServicePayload) -> ValidatedBatch {
 }
 
 fn is_local_directory(path: &Path) -> bool {
-    validate_local_path(path).is_some() && std::fs::read_dir(path).is_ok()
+    super::is_local_path(path) && std::fs::read_dir(path).is_ok()
 }
 
 fn route_validated_batch(cx: &mut App, services: &Services, batch: ValidatedBatch) -> usize {

@@ -218,7 +218,7 @@ pub fn unregister(
     Ok(true)
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::super::MemoryRegistry;
     use super::*;

@@ -189,7 +189,7 @@ pub fn volume_key(path: &Path) -> Option<String> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};

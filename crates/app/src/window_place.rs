@@ -125,6 +125,7 @@ fn place_on_screens(
 
 /// Device pixels per logical pixel on a monitor `device_width` device pixels wide, which gpui gives
 /// as `logical_width` logical ones. `None` for an empty monitor.
+#[cfg(any(windows, test))]
 pub(crate) fn monitor_scale(device_width: i32, logical_width: f32) -> Option<f32> {
     let device_width = device_width as f32;
     (logical_width > 0. && device_width > 0.).then(|| device_width / logical_width)
@@ -135,6 +136,7 @@ pub(crate) fn monitor_scale(device_width: i32, logical_width: f32) -> Option<f32
 /// resize borders) adds to the content's width and height at the DPI the window has when it is
 /// placed; it is split in half on each side, as gpui does when it places a window and reads its
 /// position back.
+#[cfg(any(windows, test))]
 pub(crate) fn device_rect(bounds: Bounds<gpui::Pixels>, scale: f32, frame: (i32, i32)) -> [i32; 4] {
     let device = |v: gpui::Pixels| (f32::from(v) * scale).round() as i32;
     let (extra_width, extra_height) = frame;

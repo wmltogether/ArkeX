@@ -1821,6 +1821,7 @@ pub(crate) fn default_path() -> Option<PathBuf> {
 
 /// Turns "Open folders in Arke" off in the settings file (for `--restore-explorer`, which runs
 /// without the UI). A missing file counts as off; an unreadable one is left untouched.
+#[cfg(any(windows, test))]
 pub(crate) fn turn_off_takeover(path: &Path) -> bool {
     if !path.exists() {
         return true;
@@ -1838,11 +1839,12 @@ pub(crate) fn turn_off_takeover(path: &Path) -> bool {
 /// The "Win+E and the File Explorer icon open Arke too" switch, read straight from the settings
 /// file before anything else starts (the folder handler deciding where Home goes). Off when the
 /// file is missing or unreadable; nothing is written.
+#[cfg(windows)]
 pub(crate) fn home_opens_arke() -> bool {
     file_switch("win_e_opens_arke")
 }
 
-/// `redirection_guard_by_policy`, read straight from the settings file like [`home_opens_arke`]:
+/// `redirection_guard_by_policy`, read straight from the settings file:
 /// startup decides with it before the settings are loaded, and only when RedirectionGuard is on.
 pub(crate) fn redirection_guard_by_policy() -> bool {
     file_switch("redirection_guard_by_policy")

@@ -10,11 +10,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 
 use crate::platform::error::PlatformError;
 use crate::platform::types::OpProgress;
 
+#[cfg(not(target_os = "macos"))]
 pub(crate) mod shell;
 pub(crate) mod sys;
 
@@ -61,6 +64,7 @@ pub(crate) struct SharedTexture {
     pub(crate) height: u32,
 }
 
+#[cfg(test)]
 impl SharedTexture {
     /// The texture holding the frame to draw.
     pub(crate) fn current_index(&self) -> usize {

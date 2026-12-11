@@ -90,7 +90,7 @@ pub(crate) use super::windows::{label_app_window, take_taskbar_identity};
 // Whether the system is shutting down, and whether the network connection is metered
 #[cfg(not(windows))]
 pub(crate) use super::unported::sys::{
-    background_work_ok, clock, lower_io_priority, open_in_explorer, run_elevated, windows_version,
+    background_work_ok, clock, lower_io_priority, run_elevated, windows_version,
 };
 #[cfg(not(windows))]
 pub(crate) use super::unported::sys::{connection_metered, shutting_down};
@@ -244,10 +244,11 @@ pub(crate) use super::windows::redirection_guard::{
 // Arke's processes: priority and memory while waiting in the background, and starting helpers
 #[cfg(not(windows))]
 pub(crate) use super::unported::sys::{
-    attach_parent_console, end_with_arke, memory_use, on_crash, process_running,
-    set_background_priority, set_thread_background_priority, wait_for_process, without_any_console,
-    without_console,
+    attach_parent_console, memory_use, on_crash, process_running, set_background_priority,
+    set_thread_background_priority, wait_for_process, without_any_console,
 };
+#[cfg(all(not(windows), test))]
+pub(crate) use super::unported::sys::{end_with_arke, without_console};
 #[cfg(windows)]
 pub(crate) use super::windows::process::{
     allow_foreground, as_background_helper, attach_parent_console, cap_working_set, end_with_arke,
@@ -273,11 +274,13 @@ pub(crate) use arke_platform::windows::media_info::media_details as read_media_d
 // Video in Quick Look (#37): closing a closed video's texture handles, and the player
 // `video_host.rs` runs in its helper process with the 1 ms timer it plays by (test builds play
 // with a fake player)
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(test)))]
 pub(crate) use super::unported::sys::VideoPlayer;
+#[cfg(all(not(windows), test))]
+pub(crate) use super::unported::sys::close_shared_handle;
 #[cfg(not(windows))]
 pub(crate) use super::unported::sys::{
-    VideoEvent, VideoOpenRequest, VideoOpened, close_shared_handle, precise_video_timer,
+    VideoEvent, VideoOpenRequest, VideoOpened, precise_video_timer,
 };
 #[cfg(all(windows, not(test)))]
 pub(crate) use arke_platform::windows::video::Player as VideoPlayer;
@@ -290,7 +293,7 @@ pub(crate) use arke_platform::windows::video::{
 // Arke's own pipe: the resident process listens on it, later launches send it what to open
 #[cfg(not(windows))]
 pub(crate) use super::unported::sys::{
-    Listener, ask, listen, process_exe, quit_resident_of, resident_exists, send, serve,
+    Listener, ask, listen, quit_resident_of, resident_exists, send, serve,
 };
 #[cfg(windows)]
 pub(crate) use super::windows::pipe::{

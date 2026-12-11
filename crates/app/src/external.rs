@@ -519,6 +519,7 @@ impl Preview {
 }
 
 /// A command line for `program` with `args`, as the setting stores it.
+#[cfg(any(windows, test))]
 pub(crate) fn command_line(program: &Path, args: &str) -> String {
     format!("\"{}\" {args}", program.display())
 }

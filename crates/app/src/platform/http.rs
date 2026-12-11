@@ -5,6 +5,7 @@
 pub(crate) use arke_platform::http::HttpError;
 
 /// What Arke's requests call themselves (the User-Agent): `Arke/<version>`.
+#[cfg(windows)]
 fn user_agent() -> String {
     format!("ArkeX/{}", crate::build_info::VERSION)
 }

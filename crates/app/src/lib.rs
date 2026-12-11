@@ -67,6 +67,7 @@ mod build_info;
 mod caption;
 mod child_hosts;
 mod cli;
+#[cfg(any(windows, test))]
 mod cloud_places;
 mod commands;
 mod crashlog;
@@ -145,6 +146,7 @@ rust_i18n::i18n!(
     backend = texts::Packed
 );
 
+#[cfg(windows)]
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

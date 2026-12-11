@@ -1292,6 +1292,7 @@ fn mix(base: Rgba, other: Rgba, t: f32) -> Rgba {
 #[cfg(target_os = "macos")]
 static GLASS_FRAME: AtomicBool = AtomicBool::new(false);
 
+/// Switches the sidebar and toolbar frame to the translucent Liquid Glass palette.
 #[cfg(target_os = "macos")]
 pub fn set_glass_frame(enabled: bool) {
     if GLASS_FRAME.swap(enabled, Ordering::Relaxed) != enabled {

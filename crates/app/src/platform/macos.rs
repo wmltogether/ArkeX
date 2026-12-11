@@ -1,3 +1,5 @@
+use std::path::{Component, Path};
+
 pub(super) mod app_menu;
 mod clipboard;
 pub(super) mod drag;
@@ -9,3 +11,10 @@ mod shell;
 
 pub(crate) use clipboard::{FileClipboardRevision, observe_clipboard};
 pub(crate) use shell::MacShell;
+
+fn is_local_path(path: &Path) -> bool {
+    path.is_absolute()
+        && !path.as_os_str().as_encoded_bytes().contains(&0)
+        && !path.components().any(|part| part == Component::ParentDir)
+        && !arke_core::remote::is_remote(path)
+}

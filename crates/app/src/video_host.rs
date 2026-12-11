@@ -35,11 +35,18 @@
 //! The handles in `opened` and `resized` are Arke's to close ([`VideoSession`] does it once the
 //! video, or that ring, is done with), also for one that arrives after Arke moved on.
 
-use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+#[cfg(any(windows, test))]
+use std::io::BufReader;
+use std::io::{BufRead, Write};
+#[cfg(any(windows, test))]
+use std::path::Path;
+use std::path::PathBuf;
+#[cfg(any(windows, test))]
 use std::process::{Child, ChildStdin, Command as Process, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(any(windows, test))]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
@@ -56,13 +63,15 @@ const IDLE: Duration = Duration::from_secs(60);
 const IDLE: Duration = Duration::from_secs(5);
 /// Longest an open may take before the host counts as stuck and is ended (the host itself gives
 /// up loading after 10 s).
-#[cfg(not(test))]
+#[cfg(all(windows, not(test)))]
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 #[cfg(test)]
 const OPEN_TIMEOUT: Duration = Duration::from_millis(1500);
 /// After a host failed to start, how long before trying again.
+#[cfg(any(windows, test))]
 const SPAWN_COOLDOWN: Duration = Duration::from_secs(60);
 /// How long a closing video's host has to say it closed before it is ended instead of kept.
+#[cfg(any(windows, test))]
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
 /// How often the host looks for a new frame while playing (and for a while after a command,
 /// so a seek while paused shows its frame at once).
@@ -167,6 +176,7 @@ pub(crate) enum Report {
     },
 }
 
+#[cfg(any(windows, test))]
 impl Report {
     /// The session the report is about.
     pub(crate) const fn session(&self) -> u64 {
@@ -438,6 +448,7 @@ pub(crate) struct VideoSession {
 impl VideoSession {
     /// A session whose commands and reports are the given channel ends; `release` closes a
     /// texture handle. The real host's is made by [`open`]; tests make their own.
+    #[cfg(any(windows, test))]
     pub(crate) fn new(
         id: u64,
         commands: flume::Sender<Command>,
@@ -497,15 +508,18 @@ impl Drop for VideoSession {
 }
 
 /// The next session's id; 0 is never one.
+#[cfg(any(windows, test))]
 static NEXT_SESSION: AtomicU64 = AtomicU64::new(1);
 
 /// A host process: its input, and its reports as the reader thread parses them.
+#[cfg(any(windows, test))]
 struct Host {
     child: Child,
     stdin: ChildStdin,
     reports: flume::Receiver<Report>,
 }
 
+#[cfg(any(windows, test))]
 impl Host {
     /// Sends a command; false when the host is gone.
     fn write(&mut self, command: &Command) -> bool {
@@ -522,6 +536,7 @@ impl Host {
     }
 }
 
+#[cfg(any(windows, test))]
 impl Drop for Host {
     fn drop(&mut self) {
         let _ = self.child.kill();
@@ -531,13 +546,16 @@ impl Drop for Host {
 
 /// A host left by a video that closed cleanly, for the next one to start faster. It exits on its
 /// own after [`IDLE`].
+#[cfg(any(windows, test))]
 static SPARE: Mutex<Option<Host>> = Mutex::new(None);
 /// Until when not to try starting a host again, after one failed to start.
+#[cfg(any(windows, test))]
 static BLOCKED_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Opens `path` in a video host, on a thread of its own: the caller gets the session at once and
 /// hears from it through its reports. `adapter` is the LUID of the adapter Arke renders with (0:
 /// unknown, and the video falls back); `max` the largest frame worth making, in device pixels.
+#[cfg(any(windows, test))]
 pub(crate) fn open(path: &Path, adapter: u64, max: (u32, u32)) -> VideoSession {
     let id = NEXT_SESSION.fetch_add(1, Ordering::Relaxed);
     let (commands, from_session) = flume::unbounded();
@@ -573,6 +591,7 @@ pub(crate) fn open(path: &Path, adapter: u64, max: (u32, u32)) -> VideoSession {
 }
 
 /// What a session's thread works with.
+#[cfg(any(windows, test))]
 struct Drive {
     id: u64,
     open: Command,
@@ -586,6 +605,7 @@ struct Drive {
 }
 
 /// What a session's thread waits for.
+#[cfg(any(windows, test))]
 enum Inbox {
     Command(Result<Command, flume::RecvError>),
     Report(Result<Report, flume::RecvError>),
@@ -593,6 +613,7 @@ enum Inbox {
 
 /// A session's thread: gets a host, sends the open, then passes commands to the host and its
 /// reports to Quick Look until the video closes, the host ends, or the open isn't answered.
+#[cfg(any(windows, test))]
 fn drive(d: &Drive) {
     let fail = |text: &str| {
         log::info!("video {}: {text}", d.shown);
@@ -676,6 +697,7 @@ fn drive(d: &Drive) {
 /// Logs the host's answer to the open, once per session, so a report says what happened: the
 /// size, the length, whether there's sound and whether the decoder got Arke's adapter, or why it
 /// can't play. Returns whether `report` is that answer.
+#[cfg(any(windows, test))]
 fn log_answer(d: &Drive, report: &Report) -> bool {
     match report {
         Report::Opened {
@@ -710,6 +732,7 @@ fn log_answer(d: &Drive, report: &Report) -> bool {
 
 /// A host with the open sent: the spare (if `spare` and there is one) or a new one; a spare that
 /// can't take it is replaced by a new one.
+#[cfg(any(windows, test))]
 fn start(open: &Command, spare: bool) -> Result<Host, String> {
     if spare {
         let kept = SPARE.lock().take();
@@ -739,6 +762,7 @@ fn start(open: &Command, spare: bool) -> Result<Host, String> {
 
 /// The session's video is done: the host is asked to close it and kept as the spare if it does in
 /// time (and there's no spare yet); otherwise, or when `abandoned`, it is ended.
+#[cfg(any(windows, test))]
 fn finish(mut host: Host, id: u64, abandoned: bool) {
     if abandoned || !host.write(&Command::Close) {
         end(host);
@@ -767,6 +791,7 @@ fn finish(mut host: Host, id: u64, abandoned: bool) {
 }
 
 /// Ends a host, and closes the handles of anything it handed over that wasn't read yet.
+#[cfg(any(windows, test))]
 fn end(host: Host) {
     let reports = host.reports.clone();
     drop(host);
@@ -775,6 +800,7 @@ fn end(host: Host) {
     }
 }
 
+#[cfg(any(windows, test))]
 fn close_handles(handles: &[u64]) {
     for &handle in handles {
         crate::platform::sys::close_shared_handle(handle);
@@ -783,6 +809,7 @@ fn close_handles(handles: &[u64]) {
 
 /// The command that starts a host: this exe with [`HOST_ARG`]; in tests the test binary running
 /// only `tests::host_child`.
+#[cfg(any(windows, test))]
 fn host_command() -> std::io::Result<Process> {
     let mut command = Process::new(std::env::current_exe()?);
     if cfg!(test) {
@@ -802,6 +829,7 @@ fn host_command() -> std::io::Result<Process> {
     Ok(command)
 }
 
+#[cfg(any(windows, test))]
 fn spawn() -> std::io::Result<Host> {
     if std::env::var_os("ARKE_TEST_HOST_BLOCKED").is_some() {
         return Err(std::io::Error::other("blocked (test)"));
@@ -955,11 +983,7 @@ pub(crate) mod tests {
     static SERIAL: Mutex<()> = Mutex::new(());
 
     fn clip(name: &str) -> VideoSession {
-        open(
-            &PathBuf::from(format!(r"C:\clips\{name}")),
-            0x1_0000_0042,
-            (640, 360),
-        )
+        open(&Path::new("clips").join(name), 0x1_0000_0042, (640, 360))
     }
 
     /// Reports of `session` until `done` says so (or the deadline passes, failing the test).
@@ -983,7 +1007,7 @@ pub(crate) mod tests {
         let commands = [
             Command::Open {
                 session: 7,
-                path: PathBuf::from(r"C:\clips\trip.mp4"),
+                path: Path::new("clips").join("trip.mp4"),
                 adapter: 0x1_0000_00ab,
                 pid: 4242,
                 max_width: 2560,

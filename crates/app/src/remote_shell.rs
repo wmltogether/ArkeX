@@ -317,6 +317,13 @@ impl VirtualItem {
 
 /// An item given, and the part of [`Listing::items`] it is.
 #[derive(Debug)]
+#[cfg_attr(
+    all(not(windows), not(test)),
+    expect(
+        dead_code,
+        reason = "fields are read by Windows virtual clipboard/drag and tests"
+    )
+)]
 pub(crate) struct Top {
     pub(crate) url: RemoteUrl,
     /// The item as it was given (the path the panes show it under).
@@ -334,11 +341,16 @@ pub(crate) struct Listing {
     /// Per item: a program read all of its bytes (folders: from the start).
     read: Vec<std::sync::atomic::AtomicBool>,
     /// A program said it moved the items (a cut): each original goes once it is read in full.
+    #[cfg_attr(
+        all(not(windows), not(test)),
+        expect(dead_code, reason = "read by Windows virtual clipboard/drag and tests")
+    )]
     moved_out: std::sync::atomic::AtomicBool,
     /// Per top: its original was handed over for deletion already.
     taken: Vec<std::sync::atomic::AtomicBool>,
 }
 
+#[cfg(any(windows, test))]
 impl Listing {
     /// A program read all of item `index`.
     pub(crate) fn mark_read(&self, index: usize) {
@@ -482,6 +494,10 @@ pub(crate) struct RemoteItems {
     /// The items given (remote paths), in order.
     pub(crate) sources: Vec<PathBuf>,
     /// Cut: a program that moves them may have the originals deleted.
+    #[cfg_attr(
+        all(not(windows), not(test)),
+        expect(dead_code, reason = "read by Windows virtual clipboard/drag and tests")
+    )]
     pub(crate) cut: bool,
     listing: Mutex<Option<Arc<Listing>>>,
 }
@@ -513,6 +529,7 @@ impl RemoteItems {
     }
 
     /// The listing if it is made already; never waits.
+    #[cfg(any(windows, test))]
     pub(crate) fn listed(&self) -> Option<Arc<Listing>> {
         self.listing.try_lock().and_then(|slot| slot.clone())
     }
@@ -760,6 +777,7 @@ static CHANGED: std::sync::OnceLock<flume::Sender<PathBuf>> = std::sync::OnceLoc
 /// A remote folder changed outside Arke's own operations: a program moved cut items out of it
 /// (#529). Servers send no change notifications, so the panes showing it relist, as after an
 /// operation of Arke's. Any thread.
+#[cfg(windows)]
 pub(crate) fn changed_elsewhere(folder: PathBuf) {
     if let Some(changed) = CHANGED.get() {
         let _ = changed.send(folder);
@@ -1868,6 +1886,7 @@ pub(crate) mod tests {
     use super::*;
     use arke_remote::testing_mtp::{FakeDevices, Node};
 
+    #[cfg(windows)]
     const DAY: Duration = Duration::from_hours(24);
 
     /// A phone with two photos in `DCIM`, and the guard of the hub's download cache.

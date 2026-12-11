@@ -382,6 +382,7 @@ pub fn describe_reach(reach: Reach, server: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn wsl_paths_are_recognised() {
         for yes in [
@@ -403,6 +404,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn finds_the_server_of_unc_paths() {
         assert_eq!(
@@ -437,6 +439,7 @@ mod tests {
         assert_eq!(share_root(Path::new(r"C:\a")), None);
     }
 
+    #[cfg(windows)]
     #[test]
     fn bare_server_paths_are_recognized() {
         assert_eq!(bare_server(Path::new(r"\\192.0.2.10")), Some("192.0.2.10"));
@@ -504,6 +507,7 @@ mod tests {
         );
     }
 
+    #[cfg(windows)]
     #[test]
     fn network_errors_get_the_right_button() {
         let kind =

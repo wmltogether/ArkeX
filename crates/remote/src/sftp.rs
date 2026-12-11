@@ -270,6 +270,7 @@ async fn rsa_hashes(handle: &Handle<Client>) -> &'static [Option<HashAlg>] {
 }
 
 /// Most keys tried from an agent (servers drop the connection after a few failures).
+#[cfg(windows)]
 const AGENT_MAX_KEYS: usize = 5;
 
 /// Tries the keys of a running SSH agent: Windows' OpenSSH agent, then Pageant.

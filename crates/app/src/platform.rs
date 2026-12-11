@@ -20,10 +20,9 @@
 //! User-Agent, translated labels, settings read on demand, GPUI's drag and drop hooks). The
 //! user-facing text for the crate's errors and failures is in `shell.rs`.
 //!
-//! Windows provides the full shell. macOS currently provides browsing. Modules that exist only there (the uninstaller, the legacy tools)
-//! are declared on Windows alone and call `crate::platform::windows` directly. On other systems
-//! the facades take stand-ins by the same names from `unported.rs`, which find nothing, do
-//! nothing or fail as unsupported, so the app builds there.
+//! `SystemShell` selects the Windows, macOS, or unported implementation at compile time.
+//! Windows-only modules such as the uninstaller call `crate::platform::windows` directly.
+//! Facades use the stand-ins in `unported.rs` where a platform has no implementation.
 
 // Read in the menu host (`shell_host.rs`), which only Windows has.
 #[cfg(windows)]
@@ -109,4 +108,23 @@ pub(crate) enum DropEffect {
     Move,
     /// Shortcuts to them are made.
     Link,
+}
+
+/// `time` as `YYYY-MM-DD HH:MM` in UTC; empty before 1970.
+#[cfg(not(windows))]
+pub(in crate::platform) fn format_utc_time(time: std::time::SystemTime) -> String {
+    let Some(secs) = time
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_secs()).ok())
+    else {
+        return String::new();
+    };
+    let (year, month, day) = arke_core::time::civil_from_days(secs.div_euclid(86_400));
+    let of_day = secs.rem_euclid(86_400);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
+        of_day / 3600,
+        of_day % 3600 / 60
+    )
 }
