@@ -85,7 +85,7 @@ fn report(ops: &crate::shell::OpProgress, p: ExtractProgress) {
     ops.work_total.store(p.total, Ordering::Relaxed);
 }
 
-/// The archive is fine but compressed in a way Arke has no reader for.
+/// The archive is fine but compressed in a way ArkeX has no reader for.
 const fn can_not_read(e: &archive::ArchiveError) -> bool {
     matches!(
         e,
@@ -93,18 +93,6 @@ const fn can_not_read(e: &archive::ArchiveError) -> bool {
             | archive::ArchiveError::SystemUnsupported { .. }
             | archive::ArchiveError::SystemReaderMissing { .. }
     )
-}
-
-/// On Windows 10, a format only Windows 11 reads (RAR, 7z, tar.xz...): said as it is, rather than
-/// "may be damaged" (#858). The Open button next to it hands the file to the program Windows has
-/// for it.
-fn windows10_format(e: &archive::ArchiveError, windows_11: bool) -> Option<String> {
-    match e {
-        archive::ArchiveError::SystemUnsupported { format, .. } if !windows_11 => {
-            Some(t!("extract.windows10_format", format = format).into_owned())
-        }
-        _ => None,
-    }
 }
 
 /// The extraction stopped for a password: none was given, or it was wrong.
@@ -465,11 +453,8 @@ impl Explorer {
         };
         match result {
             Err(e) => {
-                // `supports_mica`: Windows 11, build 22000 or later.
-                let error = windows10_format(&e, crate::platform::sys::supports_mica())
-                    .unwrap_or_else(|| e.to_string());
-                self.error = Some(t!("extract.failed", name = name, error = error).into_owned());
-                // Compressed in a way Arke can't read: the app Windows has for it may (#341).
+                self.error = Some(t!("extract.failed", name = name, error = e).into_owned());
+                // Compressed in a way ArkeX can't read: the default app for it may (#341).
                 if can_not_read(&e) {
                     self.error_action = archive.map(crate::explorer::ErrorAction::OpenDefault);
                 }
@@ -565,33 +550,54 @@ mod compress_name_tests {
     use super::zip_stem_for_selection;
     use std::path::{Path, PathBuf};
 
-    fn items(paths: &[&str]) -> Vec<(PathBuf, bool)> {
-        paths.iter().map(|p| (PathBuf::from(p), false)).collect()
+    fn items(paths: &[&Path]) -> Vec<(PathBuf, bool)> {
+        paths.iter().map(|p| (p.to_path_buf(), false)).collect()
+    }
+
+    fn root_dir() -> PathBuf {
+        if cfg!(windows) {
+            PathBuf::from(r"C:\")
+        } else {
+            PathBuf::from("/")
+        }
     }
 
     #[test]
     fn several_items_take_the_folder_name() {
-        let targets = items(&[r"C:\Work\Report\a.txt", r"C:\Work\Report\b.txt"]);
+        let dir = root_dir().join("Work").join("Report");
+        let a = dir.join("a.txt");
+        let b = dir.join("b.txt");
+        let targets = items(&[&a, &b]);
         assert_eq!(
-            zip_stem_for_selection(Path::new(r"C:\Work\Report"), &targets).as_deref(),
+            zip_stem_for_selection(&dir, &targets).as_deref(),
             Some("Report")
         );
     }
 
     #[test]
     fn one_item_keeps_its_own_name() {
-        let targets = items(&[r"C:\Work\Report\a.txt"]);
-        assert_eq!(
-            zip_stem_for_selection(Path::new(r"C:\Work\Report"), &targets),
-            None
-        );
+        let dir = root_dir().join("Work").join("Report");
+        let a = dir.join("a.txt");
+        let targets = items(&[&a]);
+        assert_eq!(zip_stem_for_selection(&dir, &targets), None);
     }
 
     #[test]
     fn a_root_has_no_folder_name() {
-        let targets = items(&[r"C:\a.txt", r"C:\b.txt"]);
-        assert_eq!(zip_stem_for_selection(Path::new(r"C:\"), &targets), None);
-        let share = items(&[r"\\srv\share\a.txt", r"\\srv\share\b.txt"]);
+        let root = root_dir();
+        let a = root.join("a.txt");
+        let b = root.join("b.txt");
+        let targets = items(&[&a, &b]);
+        assert_eq!(zip_stem_for_selection(&root, &targets), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_unc_share_root_has_no_folder_name() {
+        let share = items(&[
+            Path::new(r"\\srv\share\a.txt"),
+            Path::new(r"\\srv\share\b.txt"),
+        ]);
         assert_eq!(
             zip_stem_for_selection(Path::new(r"\\srv\share"), &share),
             None
@@ -600,38 +606,10 @@ mod compress_name_tests {
 
     #[test]
     fn items_from_other_folders_keep_the_first_name() {
-        let targets = items(&[r"C:\Work\Report\a.txt", r"C:\Work\Report\sub\b.txt"]);
-        assert_eq!(
-            zip_stem_for_selection(Path::new(r"C:\Work\Report"), &targets),
-            None
-        );
-    }
-}
-
-#[cfg(test)]
-mod windows10_tests {
-    use super::{archive, windows10_format};
-    use rust_i18n::t;
-
-    /// #858: on Windows 10 a format it has no reader for is said as such, not as a maybe-damaged
-    /// file; on Windows 11 the reader's own message stays, and other errors are left alone.
-    #[test]
-    fn windows_10_says_the_format_is_not_supported() {
-        let unsupported = archive::ArchiveError::SystemUnsupported {
-            format: "RAR",
-            source: archive::SystemReaderError {
-                code: 1,
-                message: "Unrecognized archive format".into(),
-            },
-        };
-        assert_eq!(
-            windows10_format(&unsupported, false).as_deref(),
-            Some(&*t!("extract.windows10_format", format = "RAR"))
-        );
-        assert_eq!(windows10_format(&unsupported, true), None);
-        assert_eq!(
-            windows10_format(&archive::ArchiveError::WrongPassword, false),
-            None
-        );
+        let dir = root_dir().join("Work").join("Report");
+        let a = dir.join("a.txt");
+        let b = dir.join("sub").join("b.txt");
+        let targets = items(&[&a, &b]);
+        assert_eq!(zip_stem_for_selection(&dir, &targets), None);
     }
 }

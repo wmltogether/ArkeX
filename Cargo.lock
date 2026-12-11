@@ -341,6 +341,7 @@ version = "0.12.2"
 dependencies = [
  "aho-corasick",
  "arke-formats",
+ "bzip2",
  "crc32fast",
  "flate2",
  "flume",
@@ -348,8 +349,10 @@ dependencies = [
  "image",
  "jiff",
  "jpeg-decoder",
+ "libc",
  "log",
  "lopdf",
+ "lzma-rust2",
  "memchr",
  "memmap2",
  "notify",

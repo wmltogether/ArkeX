@@ -1,8 +1,6 @@
-//! Archives: zip, tar and tar.gz in Rust; 7z in Rust (`sevenz`); RAR and tar.xz/.bz2/.zst through
-//! Windows' own libarchive (`system`). Background threads only (heavy file I/O).
+//! Archives: zip, tar, gzip and 7z in Rust; RAR through bundled libarchive.
+//! Background threads only (heavy file I/O).
 //!
-//! No RAR decoder is linked: the UnRAR license isn't AGPL-compatible, and libarchive's own RAR
-//! reader is only used as the copy Windows ships (archiveint.dll, or tar.exe on older systems).
 //! Split sets (`x.7z.001`, `x.zip.001`, and `x.zip` with `x.z01`...) are read as one file (`split`).
 //! Every format's entries go through the same `safe_relative_path` and `write_new_file` below, so
 //! the rules are the same for all of them.
@@ -25,13 +23,16 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[cfg(windows)]
-mod bsdtar;
-#[cfg(windows)]
+mod compressed_tar;
+mod gzip;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 mod libarchive;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+use libarchive as rar;
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+mod rar;
 mod sevenz;
 mod split;
-mod system;
 mod zip_parallel;
 mod zstd;
 
@@ -169,61 +170,36 @@ pub enum ArchiveError {
         /// Method name as reported by the decoder.
         method: String,
     },
-    /// Windows' libarchive doesn't recognize the file as the expected format.
+    /// The archive reader doesn't recognize the file as the expected format.
     #[error("{}", t!("archive.not_format", format = .format, error = .source))]
     NotSystemFormat {
-        /// Format label (`RAR`, `tar.xz`...).
+        /// Format label.
         format: &'static str,
         /// What libarchive reported.
         #[source]
         source: SystemReaderError,
     },
-    /// Windows' libarchive failed in the middle of the archive.
+    /// The archive reader failed in the middle of the archive.
     #[error("{}", t!("archive.corrupt", error = .source))]
     CorruptSystem {
         /// What libarchive reported.
         #[source]
         source: SystemReaderError,
     },
-    /// Neither archiveint.dll nor tar.exe is available, so this format can't be read at all.
-    #[error("{}", t!("archive.system_missing", format = .format))]
+    /// An archive reader for this format is unavailable in this build.
+    #[error("{}", t!("archive.reader_missing", format = .format))]
     SystemReaderMissing {
-        /// Format label (`RAR`, `tar.xz`...).
+        /// Format label.
         format: &'static str,
     },
-    /// Only the older tar.exe is available and it can't read this file: either the file is damaged
-    /// or that tar.exe predates support for the format (Windows 10's has no RAR5, xz or zstd).
-    #[error("{}", t!("archive.system_unsupported", format = .format, error = .source))]
+    /// The archive reader cannot read this format or compression method.
+    #[error("{}", t!("archive.reader_unsupported", format = .format, error = .source))]
     SystemUnsupported {
-        /// Format label (`RAR`, `tar.xz`...).
+        /// Format label.
         format: &'static str,
-        /// What tar.exe reported.
+        /// What the reader reported.
         #[source]
         source: SystemReaderError,
-    },
-    /// tar.exe crashed. Its front end converts names to the ANSI code page and crashes on names
-    /// that don't fit, so this is reported as a file name problem.
-    #[error("{}", t!("archive.system_names"))]
-    TarNames {
-        /// Exit code and what tar.exe printed.
-        #[source]
-        source: SystemReaderError,
-    },
-    /// tar.exe failed for another reason.
-    #[error("{}", t!("archive.tar_failed", error = .source))]
-    TarFailed {
-        /// Exit code and what tar.exe printed.
-        #[source]
-        source: SystemReaderError,
-    },
-    /// tar.exe could not be started.
-    #[error("{}", t!("archive.run_failed", path = .path.display(), error = .source))]
-    RunTar {
-        /// tar.exe's path.
-        path: PathBuf,
-        /// Underlying error.
-        #[source]
-        source: io::Error,
     },
     /// [`list`] was given a stream for a kind that can only be read from a file
     /// ([`ArchiveKind::needs_path`]); use [`list_path`].
@@ -234,13 +210,13 @@ pub enum ArchiveError {
     },
 }
 
-/// An error reported by Windows' libarchive (archiveint.dll) or by tar.exe.
+/// An error reported by bundled libarchive.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
 pub struct SystemReaderError {
-    /// libarchive's status code, or tar.exe's exit code.
+    /// libarchive's status code.
     pub code: i32,
-    /// The message as reported (libarchive's text is English, decoded from the ANSI code page).
+    /// The message as reported (libarchive's text is English, decoded from UTF-8 or the legacy decoder).
     pub message: String,
 }
 
@@ -253,25 +229,24 @@ pub enum ArchiveKind {
     Tar,
     /// Gzip-compressed tar (`.tar.gz`, `.tgz`).
     TarGz,
-    /// xz-compressed tar (`.tar.xz`, `.txz`), read by Windows' libarchive.
+    /// A standalone gzip stream (`.gz`).
+    Gzip,
+    /// xz-compressed tar (`.tar.xz`, `.txz`).
     TarXz,
-    /// bzip2-compressed tar (`.tar.bz2`, `.tbz2`, `.tbz`), read by Windows' libarchive.
+    /// bzip2-compressed tar (`.tar.bz2`, `.tbz2`, `.tbz`).
     TarBz2,
-    /// Zstandard-compressed tar (`.tar.zst`, `.tzst`), read by Windows' libarchive.
+    /// Zstandard-compressed tar (`.tar.zst`, `.tzst`).
     TarZst,
     /// `.7z`, decoded in-process (sevenz-rust2).
     SevenZip,
-    /// `.rar` (RAR4 and RAR5, and the first volume of a `.partN.rar` set), read by Windows'
-    /// libarchive.
+    /// `.rar` (RAR4, RAR5 and the first volume of a split set).
     Rar,
 }
 
 impl ArchiveKind {
-    /// Whether the archive must be read from a file on disk (Windows' libarchive opens files by
-    /// path, and multi-volume sets need the sibling files), so [`list_path`] is needed instead of
-    /// [`list`].
+    /// Whether the system reader needs a file path or gzip needs its source filename.
     pub const fn needs_path(self) -> bool {
-        matches!(self, Self::TarXz | Self::TarBz2 | Self::TarZst | Self::Rar)
+        matches!(self, Self::Gzip | Self::Rar)
     }
 
     /// Short format name for messages.
@@ -280,6 +255,7 @@ impl ArchiveKind {
             Self::Zip => "zip",
             Self::Tar => "tar",
             Self::TarGz => "tar.gz",
+            Self::Gzip => "gzip",
             Self::TarXz => "tar.xz",
             Self::TarBz2 => "tar.bz2",
             Self::TarZst => "tar.zst",
@@ -304,6 +280,7 @@ const SUFFIXES: &[(&str, ArchiveKind)] = &[
     (".tar", ArchiveKind::Tar),
     (".rar", ArchiveKind::Rar),
     (".7z", ArchiveKind::SevenZip),
+    (".gz", ArchiveKind::Gzip),
 ];
 
 /// Most volumes looked for in a multi-volume RAR set.
@@ -398,6 +375,7 @@ fn rar_part(stem: &str) -> Option<RarPart> {
 }
 
 /// Byte range of the last run of ASCII digits in `stem` (at most 9 digits, so it fits a `u64`).
+#[cfg(any(windows, target_os = "macos", target_os = "linux", test))]
 fn last_digit_run(stem: &str) -> Option<(usize, usize)> {
     let bytes = stem.as_bytes();
     let end = bytes.iter().rposition(u8::is_ascii_digit)? + 1;
@@ -411,6 +389,7 @@ fn last_digit_run(stem: &str) -> Option<(usize, usize)> {
 /// Every volume of the RAR set starting at `first` (`x.part1.rar`, `x.part2.rar`... or the older
 /// `x.rar`, `x.r00`, `x.r01`...), in order and stopping at the first missing one. Just `first` for a
 /// single-volume archive.
+#[cfg(any(windows, target_os = "macos", target_os = "linux", test))]
 fn rar_volumes(first: &Path) -> Vec<PathBuf> {
     let mut out = vec![first.to_path_buf()];
     let Some(name) = first.file_name().and_then(|n| n.to_str()) else {
@@ -474,7 +453,7 @@ pub fn folder_name_for(archive_name: &str) -> String {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ExtractProgress {
     /// Progress and total (uncompressed size for zip and 7z; compressed bytes read for tar and the
-    /// formats read by Windows' libarchive).
+    /// other compressed tar streams).
     pub done: u64,
     /// Final value of `done` (same unit).
     pub total: u64,
@@ -535,18 +514,28 @@ pub fn extract(
             let total = file.metadata().map_or(0, |m| m.len());
             extract_tar(CountingReader::new(file), total, dest, opts)
         }
-        ArchiveKind::TarGz => {
+        ArchiveKind::TarGz | ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst => {
             let total = file.metadata().map_or(0, |m| m.len());
             let counting = CountingReader::new(file);
             let read = counting.read_counter();
-            let gz = flate2::read::GzDecoder::new(counting);
-            extract_tar_with_counter(gz, &|| read.load(Ordering::Relaxed), total, dest, opts)
+            let tar = compressed_tar::decode(kind, BufReader::new(counting))?;
+            let summary =
+                extract_tar_with_counter(tar, &|| read.load(Ordering::Relaxed), total, dest, opts)?;
+            if !summary.cancelled {
+                (opts.progress)(ExtractProgress {
+                    done: total,
+                    total,
+                    files: summary.files,
+                });
+            }
+            Ok(summary)
         }
+        ArchiveKind::Gzip => gzip::extract(file, archive, dest, opts),
         ArchiveKind::SevenZip => sevenz::extract(Source::open(file, archive, kind)?, dest, opts),
-        ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst | ArchiveKind::Rar => {
+        ArchiveKind::Rar => {
             // Opened above only to report a missing or locked file the same way for every kind.
             drop(file);
-            system::extract(kind, archive, dest, opts)
+            rar::extract(archive, dest, opts)
         }
     }
 }
@@ -1043,13 +1032,16 @@ pub fn list_path(
     decode_legacy: &dyn Fn(&[u8]) -> String,
 ) -> Result<ArchiveListing, ArchiveError> {
     crate::fs::debug_assert_not_ui_thread("list_path", path);
-    if kind.needs_path() {
-        return system::list(kind, path, max, decode_legacy);
+    if kind == ArchiveKind::Rar {
+        return rar::list(path, max, decode_legacy);
     }
     let file = File::open(path).map_err(|source| ArchiveError::Open {
         path: path.to_path_buf(),
         source,
     })?;
+    if kind == ArchiveKind::Gzip {
+        return gzip::list(file, path, max);
+    }
     // Split sets are read as one file. The other kinds go through `Source` too, so the zip and 7z
     // readers aren't compiled a second time for a plain file.
     let source = if matches!(kind, ArchiveKind::Zip | ArchiveKind::SevenZip) {
@@ -1089,12 +1081,13 @@ pub fn list(
             }
             listing.complete = true;
         }
-        ArchiveKind::Tar => return list_tar(reader, max, decode_legacy),
-        ArchiveKind::TarGz => {
-            return list_tar(flate2::read::GzDecoder::new(reader), max, decode_legacy);
+        ArchiveKind::Tar => return list_tar(reader, max, decode_legacy, false),
+        ArchiveKind::TarGz | ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst => {
+            let tar = compressed_tar::decode(kind, BufReader::new(reader))?;
+            return list_tar(tar, max, decode_legacy, kind != ArchiveKind::TarGz);
         }
         ArchiveKind::SevenZip => return sevenz::list(reader, max, decode_legacy),
-        ArchiveKind::TarXz | ArchiveKind::TarBz2 | ArchiveKind::TarZst | ArchiveKind::Rar => {
+        ArchiveKind::Gzip | ArchiveKind::Rar => {
             return Err(ArchiveError::NeedsFile {
                 format: kind.label(),
             });
@@ -1108,6 +1101,7 @@ fn list_tar(
     reader: impl Read,
     max: usize,
     decode_legacy: &dyn Fn(&[u8]) -> String,
+    regular_only: bool,
 ) -> Result<ArchiveListing, ArchiveError> {
     let mut archive = tar::Archive::new(reader);
     let entries = archive
@@ -1123,7 +1117,11 @@ fn list_tar(
             break;
         }
         let entry = entry.map_err(|source| ArchiveError::CorruptTar { source })?;
-        let is_dir = entry.header().entry_type() == tar::EntryType::Directory;
+        let kind = entry.header().entry_type();
+        let is_dir = kind == tar::EntryType::Directory;
+        if regular_only && !is_dir && !kind.is_file() && kind != tar::EntryType::Continuous {
+            continue;
+        }
         let item = ArchiveItem {
             path: display_name(&entry.path_bytes(), decode_legacy),
             size: entry.header().size().unwrap_or(0),
@@ -1306,9 +1304,6 @@ fn write_new_file(
     };
     match copy_entry(file, path, &mut reader, expected, on_bytes, opts) {
         Ok(true) => Ok(Written::Done),
-        // Cancelled partway, or the archive broke off (an old tar.exe stops at a RAR entry it
-        // can't decode): the half-written file would look like the real one, so it goes (#229).
-        // `create_new` above made it, so it was never the user's.
         Ok(false) => {
             let _ = fs::remove_file(path);
             Ok(Written::Cancelled)
@@ -1667,6 +1662,7 @@ mod tests {
     mod formats;
     mod parallel;
     mod split_sets;
+    mod system_readers;
 
     /// Tests run only in their own folder under %TEMP%, deleted afterwards (also when a test
     /// panics). The second field is what deletes it.
@@ -2070,9 +2066,7 @@ mod tests {
         assert!(summary.files < 20, "{summary:?}");
     }
 
-    /// An archive that breaks off inside a file (an old tar.exe stops at a RAR entry it can't
-    /// decode) is an error, and the half-written file is not left behind looking like the real
-    /// one; the files before it stay (#229).
+    /// A truncated entry is removed and the files before it stay (#229).
     #[test]
     fn a_file_cut_off_is_not_left_half_written() {
         let sb = Sandbox::new("cut");
@@ -2164,8 +2158,7 @@ mod tests {
 
     // ───────────────────────── 7z, RAR and compressed tars ─────────────────────────
 
-    /// Names outside every ANSI code page (Korean, Simplified Chinese, emoji next to Traditional
-    /// Chinese): they must come out exact, which tar.exe can't do.
+    /// Names outside any one Windows legacy code page.
     const CJK_DIR: &str = "資料夾";
     const CJK_FILE: &str = "資料夾/報告.txt";
     const WIDE_FILE: &str = "한국어_简体_😀.txt";
@@ -2194,7 +2187,8 @@ mod tests {
         assert_eq!(folder_name_for("a.party.rar"), "a.party");
         assert_eq!(folder_name_for("資料.7z"), "資料");
         assert_eq!(folder_name_for("x.tar.zst"), "x");
-        assert!(ArchiveKind::Rar.needs_path() && ArchiveKind::TarXz.needs_path());
+        assert!(ArchiveKind::Rar.needs_path() && ArchiveKind::Gzip.needs_path());
+        assert!(!ArchiveKind::TarXz.needs_path());
         assert!(!ArchiveKind::SevenZip.needs_path() && !ArchiveKind::TarGz.needs_path());
         assert!(matches!(
             list(ArchiveKind::Rar, io::Cursor::new(Vec::new()), 1, &fake_big5),
@@ -2459,20 +2453,18 @@ mod tests {
         assert!(!out.join("a.txt").exists(), "nothing was written");
     }
 
-    /// `System32\tar.exe`, or `None` (the test is then skipped).
     #[cfg(windows)]
-    fn system_tar() -> Option<PathBuf> {
-        bsdtar::tar_exe()
-    }
+    fn windows_tar() -> Option<PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 
-    #[cfg(windows)]
-    fn run_tar(args: &[&std::ffi::OsStr]) -> bool {
-        system_tar().is_some_and(|tar| {
-            std::process::Command::new(tar)
-                .args(args)
-                .output()
-                .is_ok_and(|o| o.status.success())
-        })
+        let mut buf = [0u16; 512];
+        // SAFETY: The buffer is writable for its whole length.
+        let len = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
+        if len == 0 || len >= buf.len() {
+            return None;
+        }
+        Some(PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])).join("tar.exe"))
     }
 
     #[cfg(windows)]
@@ -2485,15 +2477,21 @@ mod tests {
         fs::create_dir_all(src.join("sub")).unwrap();
         fs::write(src.join("sub").join("a.txt"), "from bsdtar").unwrap();
         let path = sb.0.join("made.7z");
-        let made = run_tar(&[
-            "--format".as_ref(),
-            "7zip".as_ref(),
-            "-cf".as_ref(),
-            path.as_os_str(),
-            "-C".as_ref(),
-            src.as_os_str(),
-            "sub".as_ref(),
-        ]);
+        let Some(tar) = windows_tar() else {
+            return;
+        };
+        let made = std::process::Command::new(tar)
+            .args([
+                "--format".as_ref(),
+                "7zip".as_ref(),
+                "-cf".as_ref(),
+                path.as_os_str(),
+                "-C".as_ref(),
+                src.as_os_str(),
+                std::ffi::OsStr::new("sub"),
+            ])
+            .output()
+            .is_ok_and(|output| output.status.success());
         if !made {
             return; // No tar.exe, or one without a 7z writer (Windows 10).
         }
@@ -2514,26 +2512,13 @@ mod tests {
         );
     }
 
-    /// One pax record (`LEN key=value\n`, where LEN counts the whole record).
-    fn pax_record(key: &str, value: &str) -> Vec<u8> {
-        let body = format!(" {key}={value}\n");
-        let mut len = body.len() + 1;
-        loop {
-            let record = format!("{len}{body}");
-            if record.len() == len {
-                return record.into_bytes();
-            }
-            len = record.len();
-        }
-    }
-
     enum Item<'a> {
         Dir(&'a str),
         File(&'a str, &'a [u8]),
         Symlink(&'a str, &'a str),
     }
 
-    /// A pax tar whose names are UTF-8 pax records (what tar.exe and libarchive read as Unicode).
+    /// A pax tar with UTF-8 paths, including entries the extraction tests reject.
     fn write_pax_tar(path: &Path, items: &[Item<'_>]) {
         let mut builder = tar::Builder::new(File::create(path).unwrap());
         for item in items {
@@ -2542,17 +2527,11 @@ mod tests {
                 Item::File(name, body) => (name, tar::EntryType::Regular, body),
                 Item::Symlink(name, _) => (name, tar::EntryType::Symlink, b""),
             };
-            let mut records = pax_record("path", name);
+            let mut records = vec![("path", name.as_bytes())];
             if let Item::Symlink(_, target) = item {
-                records.extend(pax_record("linkpath", target));
+                records.push(("linkpath", target.as_bytes()));
             }
-            let mut pax = tar::Header::new_ustar();
-            pax.set_entry_type(tar::EntryType::XHeader);
-            pax.set_path("PaxHeader").unwrap();
-            pax.set_size(records.len() as u64);
-            pax.set_mode(0o644);
-            pax.set_cksum();
-            builder.append(&pax, &records[..]).unwrap();
+            builder.append_pax_extensions(records).unwrap();
             let mut header = tar::Header::new_ustar();
             header.set_entry_type(kind);
             // Placeholder; the pax path above is what readers use.
@@ -2578,21 +2557,16 @@ mod tests {
             Item::File(CJK_FILE, b"hello"),
             Item::File(WIDE_FILE, b"wide"),
             Item::File("../evil.txt", b"evil"),
-            Item::Symlink("link", "C:/Windows"),
+            Item::Symlink("link", "../outside"),
         ];
         items.extend(bodies.iter().map(|(n, b)| Item::File(n, b)));
         write_pax_tar(path, &items);
     }
 
-    #[cfg(windows)]
     #[test]
-    fn system_libarchive_keeps_unicode_names() {
-        let Some(api) = libarchive::api() else {
-            return; // Before Windows 11 23H2: no archiveint.dll.
-        };
+    fn tar_reader_keeps_unicode_names() {
         let sb = Sandbox::new("libarchive");
-        // Uncompressed on purpose: libarchive always accepts no compression, so the name handling
-        // of the DLL is tested without needing an xz writer here (real xz is tested below).
+        // Preserve the former Windows reader's handling of uncompressed tar with an xz suffix.
         let path = sb.0.join("名前.tar.xz");
         sample_pax_tar(&path, 3);
         let listing = list_path(ArchiveKind::TarXz, &path, 100, &fake_big5).unwrap();
@@ -2615,14 +2589,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let seen = Mutex::new(Vec::new());
         let progress = |p: ExtractProgress| seen.lock().push(p);
-        let summary = libarchive::extract(
-            api,
-            ArchiveKind::TarXz,
-            &path,
-            &dest,
-            &opts(&cancel, &progress),
-        )
-        .unwrap();
+        let summary = extract(&path, &dest, ArchiveKind::TarXz, &opts(&cancel, &progress)).unwrap();
         assert_eq!(
             (summary.files, summary.dirs, summary.skipped_unsafe),
             (5, 1, 2),
@@ -2659,170 +2626,6 @@ mod tests {
         )
         .unwrap();
         assert!(summary.cancelled && summary.files < 22, "{summary:?}");
-
-        // Not a RAR: a clear error naming the format.
-        let bad = sb.0.join("bad.rar");
-        fs::write(&bad, b"Rar! but not really").unwrap();
-        let err = list_path(ArchiveKind::Rar, &bad, 10, &fake_big5).unwrap_err();
-        assert!(
-            matches!(err, ArchiveError::NotSystemFormat { format: "RAR", .. }),
-            "{err:?}"
-        );
-        assert!(err.to_string().contains("RAR"), "{err}");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn system_libarchive_reads_real_xz() {
-        let Some(api) = libarchive::api() else {
-            return;
-        };
-        let sb = Sandbox::new("libarchive-xz");
-        let src = sb.0.join("src");
-        fs::create_dir_all(&src).unwrap();
-        fs::write(src.join("a.txt"), "xz data").unwrap();
-        let path = sb.0.join("real.tar.xz");
-        if !run_tar(&[
-            "-cJf".as_ref(),
-            path.as_os_str(),
-            "-C".as_ref(),
-            src.as_os_str(),
-            "a.txt".as_ref(),
-        ]) {
-            return;
-        }
-        let listing = list_path(ArchiveKind::TarXz, &path, 10, &fake_big5).unwrap();
-        assert_eq!(listing.items[0].path, "a.txt");
-        let cancel = AtomicBool::new(false);
-        let progress = |_: ExtractProgress| {};
-        let dest = sb.0.join("out");
-        libarchive::extract(
-            api,
-            ArchiveKind::TarXz,
-            &path,
-            &dest,
-            &opts(&cancel, &progress),
-        )
-        .unwrap();
-        assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), "xz data");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn tar_exe_fallback_extracts_safely() {
-        let Some(tar) = system_tar() else {
-            return;
-        };
-        let sb = Sandbox::new("bsdtar");
-        // ASCII names here: tar.exe goes through the ANSI code page (see below for the rest).
-        let path = sb.0.join("名前.tar.xz");
-        write_pax_tar(
-            &path,
-            &[
-                Item::Dir("dir"),
-                Item::File("dir/a.txt", b"hello"),
-                Item::File("../evil.txt", b"evil"),
-                Item::Symlink("link", "C:/Windows"),
-                Item::File("keep.txt", b"from archive"),
-            ],
-        );
-        let listing = bsdtar::list(&tar, ArchiveKind::TarXz, &path, 100, &fake_big5).unwrap();
-        let names: Vec<&str> = listing.items.iter().map(|i| i.path.as_str()).collect();
-        assert_eq!(
-            names,
-            ["dir", "dir/a.txt", "../evil.txt", "link", "keep.txt"]
-        );
-
-        let dest = sb.0.join("out");
-        fs::create_dir_all(&dest).unwrap();
-        fs::write(dest.join("keep.txt"), "user data").unwrap();
-        let cancel = AtomicBool::new(false);
-        let seen = Mutex::new(Vec::new());
-        let progress = |p: ExtractProgress| seen.lock().push(p);
-        let summary = bsdtar::extract(
-            &tar,
-            ArchiveKind::TarXz,
-            &path,
-            &dest,
-            &opts(&cancel, &progress),
-        )
-        .unwrap();
-        assert_eq!(
-            (
-                summary.files,
-                summary.skipped_existing,
-                summary.skipped_unsafe
-            ),
-            (1, 1, 2),
-            "{summary:?}"
-        );
-        assert_eq!(
-            fs::read_to_string(dest.join("dir").join("a.txt")).unwrap(),
-            "hello"
-        );
-        assert_eq!(
-            fs::read_to_string(dest.join("keep.txt")).unwrap(),
-            "user data"
-        );
-        assert!(!dest.join("link").exists() && !sb.0.join("evil.txt").exists());
-        let last = *seen.lock().last().unwrap();
-        assert!(last.total > 0 && last.done <= last.total, "{last:?}");
-
-        // A name no ANSI code page has: tar.exe crashes (reported as a name problem), unless the
-        // system code page is UTF-8, in which case the name comes out exact.
-        let wide = sb.0.join("wide.tar");
-        write_pax_tar(&wide, &[Item::File(WIDE_FILE, b"wide")]);
-        let dest = sb.0.join("wide-out");
-        match bsdtar::extract(
-            &tar,
-            ArchiveKind::Rar,
-            &wide,
-            &dest,
-            &opts(&cancel, &progress),
-        ) {
-            Ok(summary) => {
-                assert_eq!(summary.files, 1);
-                assert_eq!(fs::read_to_string(dest.join(WIDE_FILE)).unwrap(), "wide");
-            }
-            Err(e) => assert!(matches!(e, ArchiveError::TarNames { .. }), "{e:?}"),
-        }
-
-        // Cancel partway: tar.exe is killed and the call returns.
-        let many = sb.0.join("many.tar");
-        sample_pax_tar_ascii(&many, 30);
-        let cancel = AtomicBool::new(false);
-        let progress = |p: ExtractProgress| {
-            if p.files >= 3 {
-                cancel.store(true, Ordering::Relaxed);
-            }
-        };
-        let summary = bsdtar::extract(
-            &tar,
-            ArchiveKind::TarXz,
-            &many,
-            &sb.0.join("partial"),
-            &opts(&cancel, &progress),
-        )
-        .unwrap();
-        assert!(summary.cancelled && summary.files < 30, "{summary:?}");
-
-        // Garbage: tar.exe's complaint becomes a localized "can't read" error.
-        let bad = sb.0.join("bad.rar");
-        fs::write(&bad, b"not a rar").unwrap();
-        let err = bsdtar::list(&tar, ArchiveKind::Rar, &bad, 10, &fake_big5).unwrap_err();
-        assert!(
-            matches!(err, ArchiveError::SystemUnsupported { format: "RAR", .. }),
-            "{err:?}"
-        );
-    }
-
-    #[cfg(windows)]
-    fn sample_pax_tar_ascii(path: &Path, files: usize) {
-        let bodies: Vec<(String, Vec<u8>)> = (0..files)
-            .map(|i| (format!("bulk/file_{i}.txt"), vec![b'x'; 10_000]))
-            .collect();
-        let items: Vec<Item<'_>> = bodies.iter().map(|(n, b)| Item::File(n, b)).collect();
-        write_pax_tar(path, &items);
     }
 
     #[test]

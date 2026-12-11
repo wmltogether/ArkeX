@@ -80,19 +80,34 @@ authorization of the copyright holder.
 
 ## Other dependencies
 
-`image`, `zip`, `tar`, `flate2`, `sevenz-rust2`, `notify`, `flume`, `windows`, `russh` and
-`russh-sftp` (SFTP, Apache-2.0), `tokio`, `roxmltree`, `quick-xml` (Office previews, MIT),
-`lopdf` (PDF text for content search, MIT) and its dependencies (`nom`, `encoding_rs`, the
-RustCrypto `aes`/`cbc`/`md-5`/`sha2` crates for PDFs encrypted without a password, and others) and the
-remaining dependencies are permissively licensed (MIT, Apache-2.0, BSD, Zlib and similar) and used
-unmodified. `cargo deny check licenses` enforces the allowlist in `deny.toml`, and
-[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) lists each crate with its license text.
+`image`, `zip`, `tar`, `flate2`, `bzip2`, `lzma-rust2`, `ruzstd`, `sevenz-rust2`, `notify`,
+`flume`, `windows`, `russh` and `russh-sftp` (SFTP, Apache-2.0), `tokio`, `roxmltree`, `quick-xml`
+(Office previews, MIT), `lopdf` (PDF text for content search, MIT) and its dependencies (`nom`,
+`encoding_rs`, the RustCrypto `aes`/`cbc`/`md-5`/`sha2` crates for PDFs encrypted without a
+password, and others) and the remaining dependencies are permissively licensed (MIT, Apache-2.0,
+BSD, Zlib and similar) and used unmodified. `cargo deny check licenses` enforces the allowlist in
+`deny.toml`, and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) lists each crate with its
+license text.
 
-## RAR and compressed tars (no bundled code)
+## libarchive (3.8.11)
 
-Arke contains no RAR decoder. RAR, `.tar.xz`, `.tar.bz2` and `.tar.zst` are read by the copy of
-libarchive that ships with Windows (`System32\archiveint.dll`, or `System32\tar.exe` on older
-versions), loaded or run at run time as part of the operating system.
+- License: BSD 2-Clause (with per-file notices in
+  [third_party/libarchive/COPYING](third_party/libarchive/COPYING), including 3-clause BSD and
+  public-domain files)
+- Copyright © Tim Kientzle and libarchive contributors
+- Source: <https://github.com/libarchive/libarchive/releases/tag/v3.8.11>
+- SHA-256 (`third_party/libarchive/libarchive-3.8.11.tar.xz`):
+  `a3dc0872b1b39da34dc18ef1b944f0f11ffd37425d70ae04be679279f1cf43d2`
+
+ArkeX builds the unmodified upstream libarchive 3.8.11 release statically into `arke-core` via
+CMake (`crates/core/build.rs`) and enables only its RAR and RAR5 readers, with external compression
+programs disabled. TAR, `.tar.gz`, `.tar.xz`, `.tar.bz2`, `.tar.zst`, standalone `.gz`, `.zip`, and
+`.7z` archives are decoded in Rust. The full text of `third_party/libarchive/COPYING` follows this
+notice in Settings › About › Licenses.
+
+The narrow FFI binding generator (`third_party/libarchive/generate-bindings.py`) followed the
+header-inclusion approach of `AllenDang/libarchive-rs` (MIT / Apache-2.0) as a design reference
+only; ArkeX does not depend on or include code from `AllenDang/libarchive-rs`.
 
 ## Files app (MIT), design reference only
 

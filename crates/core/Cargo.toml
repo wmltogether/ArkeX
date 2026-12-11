@@ -26,6 +26,8 @@ zip.workspace = true
 lopdf.workspace = true
 tar.workspace = true
 flate2.workspace = true
+bzip2 = "0.6"
+lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz"] }
 sevenz-rust2.workspace = true
 ruzstd.workspace = true
 crc32fast.workspace = true
@@ -35,9 +37,12 @@ thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
-# Loads Windows' own libarchive (archiveint.dll) for RAR and compressed tars; see archive/libarchive.rs.
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+libc = "0.2"
+
 # Folder watching and the folder size walk call the file system directly; see winfs.rs
-# The saved search index is read ahead with PrefetchVirtualMemory; see index.rs
+# The saved search index checks physical memory and reads ahead with PrefetchVirtualMemory; see index/persist.rs
+# The Windows archive interoperability test uses the system tar.exe.
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [

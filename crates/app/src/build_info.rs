@@ -12,15 +12,21 @@ pub(crate) const SOURCE_URL: &str = "https://github.com/wmltogether/ArkeX";
 /// (Settings › About › Licenses), packed (`texts.rs`).
 const THIRD_PARTY_LICENSES: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/THIRD_PARTY_LICENSES.md.z"));
-/// The third-party material that isn't a crate (the Unicode CLDR pinyin readings, design
-/// references), with its licenses where they apply (Settings › About › Licenses, before the
-/// crates').
+/// The third-party material that isn't a crate (the Unicode CLDR pinyin readings, bundled
+/// libarchive, design references), with its licenses where they apply (Settings › About › Licenses,
+/// before the crates').
 pub(crate) const THIRD_PARTY_NOTICES: &str = include_str!("../../../THIRD_PARTY_NOTICES.md");
+/// Full upstream copyright and license notice for the statically linked libarchive 3.8.11 release.
+const LIBARCHIVE_COPYING: &str = include_str!("../../../third_party/libarchive/COPYING");
 
-/// What Settings › About › Licenses shows: the notices, then every crate's license text.
+/// What Settings › About › Licenses shows: the notices, vendored C library notices, then every
+/// crate's license text.
 pub(crate) fn licenses_text() -> String {
     let licenses = crate::texts::unpack(THIRD_PARTY_LICENSES);
-    format!("{THIRD_PARTY_NOTICES}\n\n{licenses}")
+    let copying = LIBARCHIVE_COPYING.trim_end();
+    format!(
+        "{THIRD_PARTY_NOTICES}\n\n## libarchive 3.8.11 (third_party/libarchive/COPYING)\n\n```text\n{copying}\n```\n\n{licenses}"
+    )
 }
 
 /// Release channel, ordered from most stable to newest.
@@ -82,6 +88,9 @@ mod license_tests {
         assert!(text.starts_with("# Third-party notices"), "notices first");
         assert!(text.contains("Unicode CLDR pinyin readings"));
         assert!(text.contains("UNICODE LICENSE V3"));
+        assert!(text.contains("## libarchive (3.8.11)"));
+        assert!(text.contains("Copyright by Tim Kientzle"));
+        assert!(text.contains("Redistribution and use in source and binary forms"));
         assert!(text.contains("# Third-party licenses"), "then the crates'");
     }
 

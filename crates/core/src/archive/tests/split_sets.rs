@@ -331,7 +331,10 @@ fn real_sets_extract() {
                     "{name} of {path:?}"
                 );
             }
-            assert_eq!(fs::read(out.join(r"sub\測試.txt")).unwrap(), b"hello");
+            assert_eq!(
+                fs::read(out.join("sub").join("測試.txt")).unwrap(),
+                b"hello"
+            );
         }
     }
     assert!(sets > 0);

@@ -532,12 +532,13 @@ pub(super) fn load(
         return load_office(fs, path, size, office, 0);
     }
     if let Some(archive) = archive_kind(&entry.name) {
+        if archive == arke_core::archive::ArchiveKind::Gzip {
+            return load_gzip(fs, shell, path, entry);
+        }
         let decode = |bytes: &[u8]| shell.decode_ansi(bytes);
         let remote = arke_core::remote::is_remote(path);
         if archive.needs_path() || entry.name.ends_with(".001") {
-            // RAR and compressed tars are read by Windows' libarchive, which opens the file (and
-            // any further volumes) itself rather than through `Fs`, and a split set (`x.7z.001`)
-            // is several files, so neither can be read from a server.
+            // The RAR reader opens files directly. Split archives also need their sibling files.
             if remote {
                 return PreviewData::Nothing;
             }
@@ -559,10 +560,6 @@ pub(super) fn load(
             }
             listing => listing,
         });
-    }
-    // A plain gzip file: `.tar.gz` was listed above as an archive.
-    if entry.extension() == "gz" {
-        return load_gzip(fs, shell, path, entry);
     }
     // A design file: the thumbnail it carries (#365), as in the icons view. Not on a server,
     // where opening the file could fetch all of it.

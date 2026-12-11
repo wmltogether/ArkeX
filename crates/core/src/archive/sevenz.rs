@@ -1,8 +1,4 @@
 //! 7z, decoded in-process by sevenz-rust2.
-//!
-//! Chosen over Windows' tar.exe because 7z stores names as UTF-16 and this keeps them exact (tar.exe
-//! converts names to the ANSI code page and skips or crashes on the rest), progress is per byte,
-//! cancelling needs no child process, and it also works on Windows 10, whose tar.exe has no LZMA.
 
 use super::{
     ArchiveError, ArchiveItem, ArchiveListing, ExtractOptions, ExtractProgress, ExtractSummary,

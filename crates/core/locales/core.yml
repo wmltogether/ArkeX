@@ -751,61 +751,28 @@ archive.unsupported_method:
   ru: "Сжато методом %{method}, который ArkeX не может прочитать"
   fr: "Compressé avec %{method}, qu'ArkeX ne peut pas lire"
   ko: "%{method}(으)로 압축되어 있어 ArkeX에서 읽을 수 없습니다"
-archive.system_missing:
-  en: "Opening %{format} files needs Windows 11 version 23H2 or later"
-  zh-TW: "開啟 %{format} 檔需要 Windows 11 23H2 以上版本"
-  zh-CN: "打开 %{format} 文件需要 Windows 11 23H2 或更高版本"
-  de: Zum Öffnen von %{format}-Dateien ist Windows 11 Version 23H2 oder höher erforderlich
-  es: Abrir archivos %{format} requiere Windows 11 versión 23H2 o posterior
-  pt-BR: Abrir arquivos %{format} requer o Windows 11 versão 23H2 ou posterior
-  ja: "%{format} ファイルを開くには Windows 11 バージョン 23H2 以降が必要です"
-  ru: "Для открытия файлов %{format} требуется Windows 11 версии 23H2 или новее"
-  fr: "L'ouverture des fichiers %{format} nécessite Windows 11 version 23H2 ou ultérieure"
-  ko: "%{format} 파일을 열려면 Windows 11 버전 23H2 이상이 필요합니다"
-archive.system_unsupported:
-  en: "This version of Windows can't read this %{format} file (%{error}). The file may be damaged, or it may need Windows 11 version 23H2 or later."
-  zh-TW: "這個 Windows 版本無法讀取這個 %{format} 檔（%{error}）。檔案可能已損毀，或需要 Windows 11 23H2 以上版本。"
-  zh-CN: "此 Windows 版本无法读取这个 %{format} 文件（%{error}）。文件可能已损坏，或需要 Windows 11 23H2 或更高版本。"
-  de: Diese Windows-Version kann diese %{format}-Datei nicht lesen (%{error}). Die Datei ist möglicherweise beschädigt oder erfordert Windows 11 Version 23H2 oder höher.
-  es: Esta versión de Windows no puede leer este archivo %{format} (%{error}). El archivo puede estar dañado o requerir Windows 11 versión 23H2 o posterior.
-  pt-BR: Esta versão do Windows não consegue ler este arquivo %{format} (%{error}). O arquivo pode estar danificado ou exigir o Windows 11 versão 23H2 ou posterior.
-  ja: このバージョンの Windows では、この %{format} ファイルを読み取れません (%{error})。ファイルが破損しているか、Windows 11 バージョン 23H2 以降が必要な可能性があります。
-  ru: "Эта версия Windows не может прочитать файл %{format} (%{error}). Файл может быть поврежден или для него требуется Windows 11 версии 23H2 или новее."
-  fr: "Cette version de Windows ne peut pas lire ce fichier %{format} (%{error}). Le fichier est peut-être endommagé, ou il nécessite Windows 11 version 23H2 ou ultérieure."
-  ko: "이 버전의 Windows에서는 이 %{format} 파일을 읽을 수 없습니다(%{error}). 파일이 손상되었거나 Windows 11 버전 23H2 이상이 필요할 수 있습니다."
-archive.system_names:
-  en: "This version of Windows can't handle some file names in this archive (characters outside the system language). Files before them were kept; Windows 11 version 23H2 or later can extract it all."
-  zh-TW: "這個 Windows 版本無法處理壓縮檔裡的部分檔名（含系統語言以外的字元）。之前的檔案已保留；Windows 11 23H2 以上版本可以完整解壓縮。"
-  zh-CN: "此 Windows 版本无法处理压缩文件中的部分文件名（含系统语言以外的字符）。之前的文件已保留；Windows 11 23H2 或更高版本可以完整解压。"
-  de: Diese Windows-Version kann einige Dateinamen in diesem Archiv nicht verarbeiten (Zeichen außerhalb der Systemsprache). Davor liegende Dateien wurden behalten; Windows 11 Version 23H2 oder höher kann alles extrahieren.
-  es: Esta versión de Windows no puede procesar algunos nombres de archivo de este archivo comprimido (caracteres fuera del idioma del sistema). Se conservaron los anteriores; Windows 11 versión 23H2 o posterior puede extraerlo todo.
-  pt-BR: Esta versão do Windows não consegue lidar com alguns nomes de arquivo neste arquivo compactado (caracteres fora do idioma do sistema). Os arquivos anteriores foram mantidos; o Windows 11 versão 23H2 ou posterior consegue extrair tudo.
-  ja: このバージョンの Windows では、このアーカイブ内の一部のファイル名（システム言語以外の文字）を処理できません。それより前のファイルは保持されました。Windows 11 バージョン 23H2 以降なら、すべて展開できます。
-  ru: "Эта версия Windows не может обработать некоторые имена файлов в этом архиве (знаки вне языка системы). Файлы до них сохранены; Windows 11 версии 23H2 или новее может извлечь все."
-  fr: "Cette version de Windows ne peut pas gérer certains noms de fichiers de cette archive (caractères hors de la langue du système). Les fichiers qui les précèdent ont été conservés ; Windows 11 version 23H2 ou ultérieure peut tout extraire."
-  ko: "이 버전의 Windows에서는 이 압축 파일의 일부 파일 이름(시스템 언어 외의 문자)을 처리할 수 없습니다. 그 앞의 파일은 유지되었으며, Windows 11 버전 23H2 이상에서는 모두 압축을 풀 수 있습니다."
-archive.tar_failed:
-  en: "Windows' tar.exe failed: %{error}"
-  zh-TW: "Windows 的 tar.exe 執行失敗：%{error}"
-  zh-CN: "Windows 的 tar.exe 运行失败：%{error}"
-  de: "tar.exe von Windows ist fehlgeschlagen: %{error}"
-  es: "Error de tar.exe de Windows: %{error}"
-  pt-BR: "O tar.exe do Windows falhou: %{error}"
-  ja: "Windows の tar.exe が失敗しました: %{error}"
-  ru: "Ошибка tar.exe из Windows: %{error}"
-  fr: "Échec de tar.exe de Windows : %{error}"
-  ko: "Windows의 tar.exe가 실패했습니다: %{error}"
-archive.run_failed:
-  en: "Couldn't run %{path}: %{error}"
-  zh-TW: "無法執行 %{path}：%{error}"
-  zh-CN: "无法运行 %{path}：%{error}"
-  de: "%{path} konnte nicht ausgeführt werden: %{error}"
-  es: "No se pudo ejecutar %{path}: %{error}"
-  pt-BR: "Não foi possível executar %{path}: %{error}"
-  ja: "%{path} を実行できませんでした: %{error}"
-  ru: "Не удалось запустить %{path}: %{error}"
-  fr: "Impossible d'exécuter %{path} : %{error}"
-  ko: "%{path}을(를) 실행할 수 없습니다: %{error}"
+archive.reader_missing:
+  en: "The archive reader for %{format} is unavailable in this build"
+  zh-TW: "此版本缺少可讀取 %{format} 的解壓縮元件"
+  zh-CN: "此版本缺少可读取 %{format} 的解压组件"
+  de: "Der Archivleser für %{format} ist in diesem Build nicht verfügbar"
+  es: "El lector de archivos %{format} no está disponible en esta compilación"
+  pt-BR: "O leitor de arquivos %{format} não está disponível nesta compilação"
+  ja: "このビルドでは %{format} 用のアーカイブリーダーを利用できません"
+  ru: "Средство чтения архивов %{format} недоступно в этой сборке"
+  fr: "Le lecteur d'archives pour %{format} est indisponible dans cette version"
+  ko: "이 빌드에서는 %{format}용 압축 파일 읽기 기능을 사용할 수 없습니다"
+archive.reader_unsupported:
+  en: "ArkeX cannot read this %{format} file (%{error})"
+  zh-TW: "ArkeX 無法讀取此 %{format} 檔案（%{error}）"
+  zh-CN: "ArkeX 无法读取此 %{format} 文件（%{error}）"
+  de: "ArkeX kann diese %{format}-Datei nicht lesen (%{error})"
+  es: "ArkeX no puede leer este archivo %{format} (%{error})"
+  pt-BR: "O ArkeX não consegue ler este arquivo %{format} (%{error})"
+  ja: "ArkeX はこの %{format} ファイルを読み込めません（%{error}）"
+  ru: "ArkeX не может прочитать этот файл %{format} (%{error})"
+  fr: "ArkeX ne peut pas lire ce fichier %{format} (%{error})"
+  ko: "ArkeX에서 이 %{format} 파일을 읽을 수 없습니다 (%{error})"
 archive.needs_file:
   en: "%{format} archives can only be read from a file on disk"
   zh-TW: "%{format} 壓縮檔只能從磁碟上的檔案讀取"

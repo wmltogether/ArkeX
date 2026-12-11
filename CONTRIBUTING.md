@@ -10,7 +10,7 @@ ArkeX is an independent fork of [Arke](https://github.com/Koimsurai/Arke) develo
 
 ### macOS
 
-Install Xcode with the macOS SDK, Python 3 and the Rust toolchain named in `rust-toolchain.toml`. From the workspace root:
+Install Xcode with the macOS SDK, CMake, Python 3 and the Rust toolchain named in `rust-toolchain.toml`. From the workspace root:
 
 ```sh
 ./script/build_and_run.sh             # build and open ArkeX.app
@@ -36,6 +36,8 @@ iconutil -c icns target/ArkeX.iconset -o crates/app/assets/brand/ArkeX.icns
 ```
 
 ### Windows
+
+Install CMake alongside the MSVC build tools. Linux builds of `arke-core` also need CMake and a C compiler.
 
 ```sh
 cargo arkex
