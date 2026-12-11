@@ -1,7 +1,8 @@
 use serde::Deserialize;
 
 use crate::build_info::{self, Channel};
-use crate::update::{UpdateError, Version};
+use crate::platform::http::{self, HttpError};
+use crate::update::{UpdateError, Version, release_feed_entries};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct DmgRelease {
@@ -33,24 +34,54 @@ pub(crate) fn check() -> Result<Option<DmgRelease>, UpdateError> {
         return Err(UpdateError::NoSource);
     }
     let current = Version::parse(build_info::VERSION).ok_or(UpdateError::BadVersion)?;
-    let json = crate::platform::http::get_text(
-        &build_info::releases_api_url(repo),
-        &["Accept: application/vnd.github+json"],
-    )?;
-    let releases = serde_json::from_str(&json)
-        .map_err(|error| crate::platform::http::HttpError::System(error.to_string()))?;
     let arch = if cfg!(target_arch = "aarch64") {
         "arm64"
     } else {
         "x64"
     };
-    Ok(pick_dmg(
-        releases,
+    check_with(
         repo,
         build_info::built_channel().unwrap_or_default(),
         &current,
         arch,
-    ))
+        http::get_text,
+    )
+}
+
+fn check_with(
+    repo: &str,
+    channel: Channel,
+    current: &Version,
+    arch: &str,
+    mut get: impl FnMut(&str, &[&str]) -> Result<String, HttpError>,
+) -> Result<Option<DmgRelease>, UpdateError> {
+    match get(
+        &build_info::releases_api_url(repo),
+        &["Accept: application/vnd.github+json"],
+    ) {
+        Ok(json) => {
+            let releases = serde_json::from_str(&json)
+                .map_err(|error| HttpError::System(error.to_string()))?;
+            Ok(pick_dmg(releases, repo, channel, current, arch))
+        }
+        Err(HttpError::Status(403 | 429)) => {
+            log::info!("macOS update check: GitHub API limited access, reading the releases feed");
+            let page = build_info::releases_url(repo);
+            let feed = get(&format!("{page}.atom"), &["Accept: application/atom+xml"])?;
+            if !feed.contains("<feed") {
+                return Err(
+                    HttpError::System("GitHub did not return a releases feed".into()).into(),
+                );
+            }
+            pick_dmg_from_feed(&feed, repo, channel, current, arch, |tag| {
+                get(
+                    &format!("{page}/expanded_assets/{tag}"),
+                    &["Accept: text/html"],
+                )
+            })
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn pick_dmg(
@@ -71,28 +102,73 @@ fn pick_dmg(
             {
                 return None;
             }
-            let number = release
-                .tag_name
-                .strip_prefix('v')
-                .unwrap_or(&release.tag_name);
-            let asset = [arch, "universal"].into_iter().find_map(|target| {
-                let name = format!("arkex-{number}-macos-{target}.dmg");
-                let url = build_info::release_asset_url(repo, &release.tag_name, &name);
+            let dmg = dmg_for_release(repo, &release.tag_name, arch, |name, url| {
                 release
                     .assets
                     .iter()
-                    .find(|asset| asset.name == name && asset.browser_download_url == url)
+                    .any(|asset| asset.name == name && asset.browser_download_url == url)
             })?;
-            Some((
-                version,
-                DmgRelease {
-                    version: number.to_owned(),
-                    url: asset.browser_download_url.clone(),
-                },
-            ))
+            Some((version, dmg))
         })
         .max_by(|(left, _), (right, _)| left.cmp(right))
         .map(|(_, release)| release)
+}
+
+fn dmg_for_release(
+    repo: &str,
+    tag: &str,
+    arch: &str,
+    available: impl Fn(&str, &str) -> bool,
+) -> Option<DmgRelease> {
+    let version = tag.strip_prefix('v').unwrap_or(tag);
+    [arch, "universal"].into_iter().find_map(|target| {
+        let name = format!("arkex-{version}-macos-{target}.dmg");
+        let url = build_info::release_asset_url(repo, tag, &name);
+        available(&name, &url).then(|| DmgRelease {
+            version: version.to_owned(),
+            url,
+        })
+    })
+}
+
+fn pick_dmg_from_feed(
+    feed: &str,
+    repo: &str,
+    channel: Channel,
+    current: &Version,
+    arch: &str,
+    mut assets_for: impl FnMut(&str) -> Result<String, HttpError>,
+) -> Result<Option<DmgRelease>, UpdateError> {
+    let mut candidates: Vec<_> = release_feed_entries(feed, repo)
+        .filter_map(|(tag, _)| {
+            let version = Version::parse(tag)?;
+            (version.channel() <= channel && &version > current).then_some((version, tag))
+        })
+        .collect();
+    candidates.sort_unstable_by(|(left, _), (right, _)| right.cmp(left));
+    for (_, tag) in candidates {
+        let assets = match assets_for(tag) {
+            Ok(assets) => assets,
+            Err(HttpError::Status(404)) => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if let Some(dmg) = dmg_for_release(repo, tag, arch, |_, url| assets_link_to(&assets, url)) {
+            return Ok(Some(dmg));
+        }
+    }
+    Ok(None)
+}
+
+fn assets_link_to(html: &str, url: &str) -> bool {
+    let path = url
+        .strip_prefix("https://")
+        .and_then(|rest| rest.find('/').map(|slash| &rest[slash..]));
+    html.split("<a ")
+        .skip(1)
+        .filter_map(|anchor| anchor.split_once('>').map(|(attrs, _)| attrs))
+        .flat_map(str::split_ascii_whitespace)
+        .filter_map(|attr| attr.strip_prefix("href=\"")?.strip_suffix('"'))
+        .any(|href| href == url || Some(href) == path)
 }
 
 #[cfg(test)]
@@ -174,6 +250,89 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn macos_update_checks_published_dmg_links_when_api_is_rate_limited() {
+        let page = build_info::releases_url(TEST_REPO);
+        let entry = |tag: &str| format!("<entry><link href=\"{page}/tag/{tag}\"/></entry>");
+        let feed = format!(
+            "<feed>{}{}{}{}{}{}</feed>",
+            entry("v0.13.0"),
+            entry("v0.15.0"),
+            entry("v0.16.0-rc.1"),
+            entry("v0.14.0"),
+            entry("v0.12.2"),
+            entry("v0.16.0"),
+        );
+        let expected =
+            build_info::release_asset_url(TEST_REPO, "v0.14.0", "arkex-0.14.0-macos-arm64.dmg");
+        let path = format!("/{TEST_REPO}/releases/download/v0.14.0/arkex-0.14.0-macos-arm64.dmg");
+        let universal =
+            build_info::release_asset_url(TEST_REPO, "v0.14.0", "arkex-0.14.0-macos-universal.dmg");
+
+        for status in [403, 429] {
+            let mut requests = Vec::new();
+            let found = check_with(
+                TEST_REPO,
+                Channel::Stable,
+                &Version::parse("0.12.2").unwrap(),
+                "arm64",
+                |url, _| {
+                    requests.push(url.to_owned());
+                    if url == build_info::releases_api_url(TEST_REPO) {
+                        return Err(HttpError::Status(status));
+                    }
+                    if url == format!("{page}.atom") {
+                        return Ok(feed.clone());
+                    }
+                    if url.ends_with("/v0.16.0") {
+                        return Err(HttpError::Status(404));
+                    }
+                    if url.ends_with("/v0.15.0") {
+                        return Ok(format!(
+                            "<a href=\"/wrong-owner/arkex/releases/download/v0.15.0/arkex-0.15.0-macos-arm64.dmg\">Other repository</a>\
+                             <a data-href=\"/{TEST_REPO}/releases/download/v0.15.0/arkex-0.15.0-macos-arm64.dmg\">No download</a>\
+                             <a href=\"/{TEST_REPO}/releases/download/v0.15.0/arkex-0.15.0-macos-x64.dmg\">Intel</a>"
+                        ));
+                    }
+                    assert_eq!(url, format!("{page}/expanded_assets/v0.14.0"));
+                    Ok(format!("<a href=\"{universal}\">Universal</a><a class=\"asset\" href=\"{path}\">Apple Silicon</a>"))
+                },
+            ).unwrap().unwrap();
+            assert_eq!(
+                found,
+                DmgRelease {
+                    version: "0.14.0".into(),
+                    url: expected.clone()
+                }
+            );
+            assert_eq!(
+                requests,
+                [
+                    build_info::releases_api_url(TEST_REPO),
+                    format!("{page}.atom"),
+                    format!("{page}/expanded_assets/v0.16.0"),
+                    format!("{page}/expanded_assets/v0.15.0"),
+                    format!("{page}/expanded_assets/v0.14.0"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn macos_update_does_not_offer_a_guessed_dmg_from_the_feed() {
+        let page = build_info::releases_url(TEST_REPO);
+        let feed = format!("<feed><entry><link href=\"{page}/tag/v0.13.0\"/></entry></feed>");
+        let result = pick_dmg_from_feed(
+            &feed,
+            TEST_REPO,
+            Channel::Stable,
+            &Version::parse("0.12.2").unwrap(),
+            "arm64",
+            |_| Ok("<a href=\"/test-owner/arkex/archive/refs/tags/v0.13.0.zip\">Source</a>".into()),
+        );
+        assert!(result.unwrap().is_none());
     }
 
     #[test]

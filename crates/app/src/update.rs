@@ -344,6 +344,21 @@ fn pick_from_feed(feed: &str, repo: &str, channel: Channel, current: &Version) -
     pick_from_feed_for(feed, repo, channel, current, &asset_suffix())
 }
 
+pub(crate) fn release_feed_entries<'a>(
+    feed: &'a str,
+    repo: &str,
+) -> impl Iterator<Item = (&'a str, &'a str)> {
+    let tag_link = format!("href=\"{}/tag/", build_info::releases_url(repo));
+    feed.split("<entry>").skip(1).filter_map(move |entry| {
+        let entry = entry.split_once("</entry>")?.0;
+        let (_, link) = entry.split_once(&tag_link)?;
+        let (tag, _) = link.split_once('"')?;
+        tag.bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'+'))
+            .then_some((tag, entry))
+    })
+}
+
 fn pick_from_feed_for(
     feed: &str,
     repo: &str,
@@ -353,12 +368,7 @@ fn pick_from_feed_for(
 ) -> Option<Release> {
     let tag_page = format!("{}/tag/", build_info::releases_url(repo));
     let mut best: Option<(Version, Release)> = None;
-    for entry in feed.split("<entry>").skip(1) {
-        let Some(at) = entry.find(&tag_page) else {
-            continue;
-        };
-        let tag = &entry[at + tag_page.len()..];
-        let tag = &tag[..tag.find('"').unwrap_or(tag.len())];
+    for (tag, entry) in release_feed_entries(feed, repo) {
         let Some(version) = Version::parse(tag) else {
             continue;
         };
