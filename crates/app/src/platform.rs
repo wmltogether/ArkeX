@@ -64,6 +64,8 @@ pub(crate) use macos::picker::SaveRequest;
 #[cfg(all(target_os = "macos", not(test)))]
 pub(crate) use macos::picker::{application_request, pick_file, save_file};
 #[cfg(target_os = "macos")]
+pub(crate) use macos::update as macos_update;
+#[cfg(target_os = "macos")]
 pub(crate) use macos::{FileClipboardRevision, observe_clipboard};
 #[cfg(not(windows))]
 mod unported;

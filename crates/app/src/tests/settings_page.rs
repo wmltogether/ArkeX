@@ -698,6 +698,32 @@ fn admin_programs_line_offers_a_fix_while_the_setting_is_on(cx: &mut TestAppCont
     assert!(cx.debug_bounds("takeover-admin-fix").is_none(), "off again");
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_about_links_to_the_fork_releases(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/updates", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (_, cx) = setup_workspace_with(cx, fs, shell, "/updates");
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.about"));
+    cx.run_until_parked();
+
+    let releases = cx
+        .debug_bounds("macos-update-releases")
+        .expect("GitHub Releases button");
+    assert!(cx.debug_bounds("macos-update-check").is_some());
+    cx.simulate_click(releases.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, cx| crate::workspace::update_page::opened_urls_for_test(cx)),
+        [crate::build_info::releases_url(
+            crate::build_info::RELEASES_REPO
+        )]
+    );
+}
+
 /// Settings › About › Show settings file shows the file in Arke, selected, and leaves
 /// File Explorer alone (someone who opens folders in Arke expects Arke there too).
 #[gpui::test]

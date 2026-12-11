@@ -6,6 +6,7 @@ use std::path::PathBuf;
 mod bulk_dir;
 pub mod clipboard;
 pub mod fileops;
+pub mod http;
 mod launch;
 mod search;
 

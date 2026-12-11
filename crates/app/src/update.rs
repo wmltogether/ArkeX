@@ -261,7 +261,7 @@ pub(crate) fn check(channel: Channel) -> Result<Option<Release>, UpdateError> {
     }
     let current = Version::parse(build_info::VERSION).ok_or(UpdateError::BadVersion)?;
     let found = match routed_text(
-        &format!("https://api.github.com/repos/{repo}/releases?per_page=30"),
+        &build_info::releases_api_url(repo),
         &["Accept: application/vnd.github+json"],
     ) {
         Ok(json) => pick(&json, channel, &current),
@@ -269,7 +269,7 @@ pub(crate) fn check(channel: Channel) -> Result<Option<Release>, UpdateError> {
         // where many people share one (a school, an office, a café) (#183).
         Err(crate::platform::http::HttpError::Status(403 | 429)) => {
             log::info!("update check: GitHub API limit reached, reading the releases feed");
-            let feed = routed_text(&format!("https://github.com/{repo}/releases.atom"), &[])?;
+            let feed = routed_text(&format!("{}.atom", build_info::releases_url(repo)), &[])?;
             pick_from_feed(&feed, repo, channel, &current)
         }
         Err(err) => return Err(err.into()),
@@ -286,10 +286,7 @@ fn notes_asset(version: &str) -> String {
 /// nothing vouches for; without a valid signature, no notes (the release page is a click away).
 fn with_signed_notes(mut release: Release, repo: &str) -> Release {
     let asset = notes_asset(&release.version);
-    let url = format!(
-        "https://github.com/{repo}/releases/download/v{}/{asset}",
-        release.version
-    );
+    let url = build_info::release_asset_url(repo, &format!("v{}", release.version), &asset);
     release.notes = match signed_text(&url, &asset, &release.version) {
         Ok(notes) => notes,
         Err(err) => {
@@ -354,7 +351,7 @@ fn pick_from_feed_for(
     current: &Version,
     suffix: &str,
 ) -> Option<Release> {
-    let tag_page = format!("https://github.com/{repo}/releases/tag/");
+    let tag_page = format!("{}/tag/", build_info::releases_url(repo));
     let mut best: Option<(Version, Release)> = None;
     for entry in feed.split("<entry>").skip(1) {
         let Some(at) = entry.find(&tag_page) else {
@@ -373,7 +370,7 @@ fn pick_from_feed_for(
         }
         let number = tag.strip_prefix('v').unwrap_or(tag);
         let exe_name = format!("arkex-{number}{suffix}.exe");
-        let exe_url = format!("https://github.com/{repo}/releases/download/{tag}/{exe_name}");
+        let exe_url = build_info::release_asset_url(repo, tag, &exe_name);
         let content = entry
             .split_once("<content type=\"html\">")
             .and_then(|(_, rest)| rest.split_once("</content>"))
@@ -1210,7 +1207,7 @@ pub(crate) fn channel_changed(channel: Channel, cx: &mut App) {
         .read(cx)
         .settings
         .update_auto;
-    let can_check = auto && !build_info::RELEASES_REPO.is_empty() && package_manager().is_none();
+    let can_check = auto && can_auto_update();
     // A background download the new channel doesn't offer is dropped; one it does stays.
     if crate::update_quiet::channel_changed(channel, cx) {
         if can_check {
@@ -1266,8 +1263,7 @@ pub(crate) fn auto_check(cx: &mut App) {
         .read(cx)
         .settings
         .clone();
-    if !settings.update_auto || build_info::RELEASES_REPO.is_empty() || package_manager().is_some()
-    {
+    if !settings.update_auto || !can_auto_update() {
         return;
     }
     if check_due(settings.update_checked, unix_now()) {
@@ -1276,6 +1272,13 @@ pub(crate) fn auto_check(cx: &mut App) {
         // Found on a metered connection: download it once the connection allows.
         crate::update_quiet::resume(cx);
     }
+}
+
+pub(crate) fn can_auto_update() -> bool {
+    cfg!(windows)
+        && build_info::built_channel().is_some()
+        && !build_info::RELEASES_REPO.is_empty()
+        && package_manager().is_none()
 }
 
 /// Whether an automatic check is due at `now`, the last one having been at `last` (Unix seconds).
@@ -1428,11 +1431,12 @@ mod tests {
     /// addresses come from the tag, the notes from the feed's HTML (#183).
     #[test]
     fn picks_from_the_releases_feed_when_the_api_is_limited() {
+        let releases = build_info::releases_url("o/r");
         let entry = |tag: &str, content: &str| {
             format!(
                 "<entry>\n<id>tag:github.com,2008:Repository/1/{tag}</id>\n\
                  <link rel=\"alternate\" type=\"text/html\" \
-                 href=\"https://github.com/o/r/releases/tag/{tag}\"/>\n<title>Arke {tag}</title>\n\
+                 href=\"{releases}/tag/{tag}\"/>\n<title>Arke {tag}</title>\n\
                  <content type=\"html\">{content}</content>\n</entry>\n"
             )
         };
@@ -1441,7 +1445,7 @@ mod tests {
              href=&quot;https://github.com/o/r/issues/183&quot;&gt;#183&lt;/a&gt;)&lt;/li&gt;\n\
              &lt;li&gt;Tom &amp;amp; Jerry &amp;lt;3&lt;/li&gt;\n&lt;/ul&gt;";
         let feed = format!(
-            "<?xml version=\"1.0\"?>\n<feed>\n<link href=\"https://github.com/o/r/releases\"/>\n{}{}{}{}</feed>",
+            "<?xml version=\"1.0\"?>\n<feed>\n<link href=\"{releases}\"/>\n{}{}{}{}</feed>",
             entry("v0.6.2-rc.1", "rc"),
             entry("v0.6.1", notes),
             entry("v0.6.0", "old"),
@@ -1454,13 +1458,13 @@ mod tests {
         assert_eq!(stable.exe_name, "arkex-0.6.1.exe");
         assert_eq!(
             stable.exe_url,
-            "https://github.com/o/r/releases/download/v0.6.1/arkex-0.6.1.exe"
+            format!("{releases}/download/v0.6.1/arkex-0.6.1.exe")
         );
         assert_eq!(
             stable.sha_url.as_deref(),
-            Some("https://github.com/o/r/releases/download/v0.6.1/arkex-0.6.1.exe.sha256")
+            Some(format!("{releases}/download/v0.6.1/arkex-0.6.1.exe.sha256").as_str())
         );
-        assert_eq!(stable.page, "https://github.com/o/r/releases/tag/v0.6.1");
+        assert_eq!(stable.page, format!("{releases}/tag/v0.6.1"));
         assert_eq!(
             stable.notes,
             "### Fixes\n\n- Updates work behind a shared address (#183)\n- Tom & Jerry <3\n"
@@ -1470,7 +1474,7 @@ mod tests {
         assert_eq!(rc.version, "0.6.2-rc.1");
         assert_eq!(
             rc.exe_url,
-            "https://github.com/o/r/releases/download/v0.6.2-rc.1/arkex-0.6.2-rc.1-arm64-setup.exe"
+            format!("{releases}/download/v0.6.2-rc.1/arkex-0.6.2-rc.1-arm64-setup.exe")
         );
         assert!(pick_from_feed_for(&feed, "o/r", Channel::Stable, &v("0.6.1"), "").is_none());
         assert!(pick_from_feed_for("<html>", "o/r", Channel::Stable, &current, "").is_none());
@@ -1535,13 +1539,14 @@ mod tests {
     #[test]
     #[ignore = "network"]
     fn live_channels() {
+        let repo = build_info::RELEASES_REPO;
         let json = crate::platform::http::get_text(
-            "https://api.github.com/repos/wmltogether/ArkeX/releases?per_page=30",
+            &build_info::releases_api_url(repo),
             &["Accept: application/vnd.github+json"],
         )
         .unwrap();
         let feed = crate::platform::http::get_text(
-            "https://github.com/wmltogether/ArkeX/releases.atom",
+            &format!("{}.atom", build_info::releases_url(repo)),
             &[],
         )
         .unwrap();
@@ -1551,9 +1556,7 @@ mod tests {
             (v("0.5.2"), Channel::Stable),
         ] {
             let api = pick_for(&json, channel, &current, "-setup").unwrap();
-            let from_feed =
-                pick_from_feed_for(&feed, "wmltogether/ArkeX", channel, &current, "-setup")
-                    .unwrap();
+            let from_feed = pick_from_feed_for(&feed, repo, channel, &current, "-setup").unwrap();
             assert_eq!(
                 (&from_feed.version, &from_feed.exe_url, &from_feed.sha_url),
                 (&api.version, &api.exe_url, &api.sha_url),
@@ -1562,9 +1565,7 @@ mod tests {
             assert!(!from_feed.notes.is_empty());
         }
         assert!(pick(&json, Channel::Stable, &v("0.3.0")).is_none_or(|r| !r.version.contains('-')));
-        let latest =
-            pick_from_feed_for(&feed, "wmltogether/ArkeX", Channel::Stable, &v("0.5.2"), "")
-                .unwrap();
+        let latest = pick_from_feed_for(&feed, repo, Channel::Stable, &v("0.5.2"), "").unwrap();
         let sha = crate::platform::http::get_text(latest.sha_url.as_deref().unwrap(), &[]).unwrap();
         assert_eq!(sha.split_whitespace().next().map(str::len), Some(64));
         assert!(latest.notes.starts_with("### ") && latest.notes.contains("\n\n### "));

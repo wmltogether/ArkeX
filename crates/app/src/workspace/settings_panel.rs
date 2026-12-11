@@ -169,6 +169,8 @@ pub(crate) struct SettingsPanel {
     accent_input: Entity<TextInput>,
     /// Expanded cards.
     expanded: HashSet<&'static str>,
+    #[cfg(target_os = "macos")]
+    macos_update: about::MacUpdate,
     /// Background image path input.
     image_input: Entity<TextInput>,
     /// Installed fonts, listed in the background when the page opens.
@@ -792,6 +794,8 @@ impl SettingsPanel {
             } else {
                 HashSet::new()
             },
+            #[cfg(target_os = "macos")]
+            macos_update: about::MacUpdate::default(),
             image_input,
             fonts: Rc::default(),
             category: 0,

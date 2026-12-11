@@ -1287,6 +1287,13 @@ pub(super) static ROWS: &[Row] = &[
         about::update,
     )
     .hidden_on_macos(),
+    #[cfg(target_os = "macos")]
+    Row::new(
+        (P::About, G::AboutRows, 10),
+        "macos-update",
+        "update.title",
+        about::macos_update,
+    ),
     Row::new(
         (P::About, G::AboutRows, 20),
         "whats-new",

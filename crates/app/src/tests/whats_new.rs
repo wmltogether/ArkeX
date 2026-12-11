@@ -897,7 +897,8 @@ fn corner_cards_stay_in_the_corner_with_motion_on(cx: &mut TestAppContext) {
 
 /// Picking another channel in Settings drops the old channel's answer right away; before, the
 /// page kept saying "up to date" until the next check, so switching seemed to do nothing.
-/// (Test builds have no releases repo, so this takes the no-check path.)
+/// Development builds only check when requested.
+#[cfg(windows)]
 #[gpui::test]
 fn switching_the_channel_drops_the_old_answer(cx: &mut TestAppContext) {
     let fs = FakeFs::new();

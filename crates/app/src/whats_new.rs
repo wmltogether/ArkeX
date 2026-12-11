@@ -197,10 +197,8 @@ fn localized_changelog_asset(lang: &str, version: &str) -> Option<String> {
 #[cfg(not(test))]
 pub(crate) fn fetch_localized_changelog(lang: &str, version: &str) -> Option<String> {
     let asset = localized_changelog_asset(lang, version)?;
-    let url = format!(
-        "https://github.com/{}/releases/download/v{version}/{asset}",
-        build_info::RELEASES_REPO
-    );
+    let url =
+        build_info::release_asset_url(build_info::RELEASES_REPO, &format!("v{version}"), &asset);
     crate::update::signed_text(&url, &asset, version)
         .map_err(|err| log::info!("{lang} notes not shown: {err}"))
         .ok()

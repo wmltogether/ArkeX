@@ -785,7 +785,7 @@ impl Host for RealHost {
     }
 
     fn can_update(&self) -> bool {
-        !build_info::RELEASES_REPO.is_empty() && update::package_manager().is_none()
+        update::can_auto_update()
     }
 
     fn download(&self, release: Release, stop: Arc<AtomicBool>, tx: flume::Sender<Report>) {

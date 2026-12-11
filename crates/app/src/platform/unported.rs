@@ -237,6 +237,7 @@ pub(crate) mod http {
     }
 
     /// GETs `url` as text: fails, see the module.
+    #[cfg(not(target_os = "macos"))]
     pub(crate) fn get_text(_url: &str, _headers: &[&str]) -> Result<String, HttpError> {
         Err(unsupported())
     }

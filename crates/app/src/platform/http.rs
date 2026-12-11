@@ -1,23 +1,29 @@
 //! HTTPS GETs for update checks and downloads, through the system's own HTTP stack so its
-//! certificate store and proxy settings apply (Windows: WinHTTP, `platform/src/windows/http.rs`).
+//! certificate store and proxy settings apply (WinHTTP on Windows, URLSession on macOS).
 //! Call from a background thread.
 
 pub(crate) use arke_platform::http::HttpError;
 
 /// What Arke's requests call themselves (the User-Agent): `Arke/<version>`.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn user_agent() -> String {
     format!("ArkeX/{}", crate::build_info::VERSION)
 }
 
-// Where Arke isn't ported: every request fails.
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(crate) use super::unported::http::get_text;
 #[cfg(not(windows))]
-pub(crate) use super::unported::http::{get_resumed_via, get_text, get_text_via};
+pub(crate) use super::unported::http::{get_resumed_via, get_text_via};
 
 /// GETs `url` and returns the body as text.
 #[cfg(windows)]
 pub(crate) fn get_text(url: &str, headers: &[&str]) -> Result<String, HttpError> {
     super::windows::http::get_text(&user_agent(), url, headers)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn get_text(url: &str, headers: &[&str]) -> Result<String, HttpError> {
+    arke_platform::macos::http::get_text(&user_agent(), url, headers)
 }
 
 /// [`get_text`] through the HTTP proxy `proxy` (`host:port`) when given.

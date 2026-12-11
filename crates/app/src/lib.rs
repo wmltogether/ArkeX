@@ -612,7 +612,7 @@ fn app_main(mut args: Args) {
             })
             .detach();
         }
-        if !cfg!(target_os = "macos") && bench.is_none() {
+        if cfg!(windows) && bench.is_none() && build_info::built_channel().is_some() {
             let (pending_tx, pending_rx) = flume::bounded(1);
             explorer::spawn_thread("update-cleanup", move || {
                 let _ = pending_tx.send(update::clean_up_old());

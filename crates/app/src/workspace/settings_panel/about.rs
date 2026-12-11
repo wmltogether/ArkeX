@@ -44,6 +44,97 @@ pub(super) fn update(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElemen
     )
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+pub(super) enum MacUpdate {
+    #[default]
+    Idle,
+    Checking,
+    Available(crate::platform::macos_update::DmgRelease),
+    NoNewDmg,
+    Failed(String),
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn macos_update(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    use super::super::update_page::{button, open_url};
+    use crate::platform::macos_update;
+
+    let state = &p.panel.macos_update;
+    let status = match state {
+        MacUpdate::Idle => t!("update.never_checked"),
+        MacUpdate::Checking => t!("update.checking"),
+        MacUpdate::Available(release) => t!("update.available", version = release.version),
+        MacUpdate::NoNewDmg => t!("update.no_new_dmg"),
+        MacUpdate::Failed(error) => t!("update.failed", error = error),
+    };
+    let releases = macos_update::releases_page();
+    let action = match state {
+        MacUpdate::Available(release) => {
+            let download = release.url.clone();
+            Some(button(
+                "macos-update-download",
+                t!("update.download_dmg"),
+                true,
+                move |_, _, cx| {
+                    open_url(&download, cx);
+                },
+            ))
+        }
+        MacUpdate::Checking => None,
+        _ => Some(button(
+            "macos-update-check",
+            t!("update.check"),
+            true,
+            cx.listener(|panel, _, _, cx| {
+                panel.check_macos_update(cx);
+            }),
+        )),
+    };
+    let controls = div()
+        .flex()
+        .gap(theme::s_8())
+        .child(button(
+            "macos-update-releases",
+            t!("update.github_releases"),
+            false,
+            move |_, _, cx| {
+                open_url(&releases, cx);
+            },
+        ))
+        .children(action)
+        .into_any_element();
+    card(Icon::Update, t!("update.title"), Some(status), controls)
+}
+
+#[cfg(target_os = "macos")]
+impl SettingsPanel {
+    fn check_macos_update(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.macos_update, MacUpdate::Checking) {
+            return;
+        }
+        self.macos_update = MacUpdate::Checking;
+        cx.notify();
+        let (send, receive) = flume::bounded(1);
+        crate::explorer::spawn_thread("macos-update-check", move || {
+            let _ = send.send(crate::platform::macos_update::check());
+        });
+        cx.spawn(async move |panel, cx| {
+            let state = match receive.recv_async().await {
+                Ok(Ok(Some(release))) => MacUpdate::Available(release),
+                Ok(Ok(None)) => MacUpdate::NoNewDmg,
+                Ok(Err(error)) => MacUpdate::Failed(error.to_string()),
+                Err(_) => MacUpdate::Failed(t!("update.failed_short").into_owned()),
+            };
+            let _ = panel.update(cx, |panel, cx| {
+                panel.macos_update = state;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
 /// The download route, a row of the "Network and file locations" group (it was inside the update
 /// card). Hidden while a package manager owns the exe, as the rest of the update card is.
 pub(super) fn update_route(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {

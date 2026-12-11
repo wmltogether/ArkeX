@@ -1,3 +1,5 @@
-# Release settings read by `cargo xtask`.
-# repo: GitHub repo (owner/name) that hosts releases; builds check it for updates.
+# The GitHub repository that hosts the source and releases.
 repo = "wmltogether/ArkeX"
+# Base URLs used by the app to find and open GitHub releases.
+github_web = "https://github.com"
+github_api = "https://api.github.com"

@@ -6,7 +6,7 @@
 //!     the Cargo version
 //!   - `ARKE_CHANNEL`: `stable`, `rc`, `nightly`; defaults to `dev`
 //!   - `ARKE_COMMIT`: short commit hash; defaults to asking git
-//!   - `ARKE_RELEASES_REPO`: GitHub repo with releases (`owner/name`); empty disables update checks
+//!   - `ARKE_RELEASES_REPO`: GitHub repo with releases (`owner/name`), defaults to `release.toml`.
 //! - Icon and file version info (`arke.rc` template). The icon is generated from SVG by
 //!   `cargo run -p genicon`.
 
@@ -24,6 +24,24 @@ fn env_or(name: &str, default: impl FnOnce() -> String) -> String {
         .ok()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(default)
+}
+
+fn release_setting(key: &str) -> &'static str {
+    include_str!("../../release.toml")
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .find(|(name, _)| name.trim() == key)
+        .map_or("", |(_, value)| value.trim().trim_matches('"'))
+}
+
+fn release_base(key: &str) -> &'static str {
+    let base = release_setting(key).trim_end_matches('/');
+    assert!(
+        base.strip_prefix("https://")
+            .is_some_and(|host| !host.is_empty()),
+        "{key} in release.toml must be an HTTPS base URL"
+    );
+    base
 }
 
 fn git_commit() -> String {
@@ -314,11 +332,27 @@ fn main() {
     });
     let channel = env_or("ARKE_CHANNEL", || "dev".into());
     let commit = env_or("ARKE_COMMIT", git_commit);
-    let repo = env_or("ARKE_RELEASES_REPO", String::new);
+    println!("cargo:rerun-if-changed=../../release.toml");
+    let source_repo = release_setting("repo");
+    let repo = env_or("ARKE_RELEASES_REPO", || {
+        if matches!(
+            std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
+            Ok("windows" | "macos")
+        ) {
+            source_repo.to_owned()
+        } else {
+            String::new()
+        }
+    });
+    let github_web = release_base("github_web");
+    let github_api = release_base("github_api");
     println!("cargo:rustc-env=ARKE_VERSION={version}");
     println!("cargo:rustc-env=ARKE_CHANNEL={channel}");
     println!("cargo:rustc-env=ARKE_COMMIT={commit}");
     println!("cargo:rustc-env=ARKE_RELEASES_REPO={repo}");
+    println!("cargo:rustc-env=ARKE_SOURCE_REPO={source_repo}");
+    println!("cargo:rustc-env=ARKE_GITHUB_WEB={github_web}");
+    println!("cargo:rustc-env=ARKE_GITHUB_API={github_api}");
     // Rerun on a new commit so dev builds don't show a stale hash. A path that doesn't exist would
     // rerun the script on every build, so outside a checkout nothing is watched.
     if let Some(git) = git_dir(&manifest.join("../..")) {

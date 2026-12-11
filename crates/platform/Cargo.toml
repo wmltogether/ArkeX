@@ -131,9 +131,10 @@ arke-core = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+block2 = "0.6"
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem", "NSWorkspace"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "FoundationErrors", "NSDictionary", "NSEnumerator", "NSError", "NSFileManager", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "FoundationErrors", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSFileManager", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSURLSession"] }
 tempfile.workspace = true
 
 # Tests that list a process's threads (the menu host's leftover threads)

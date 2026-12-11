@@ -131,6 +131,16 @@ Keep fork identity, macOS adapters and shared behavior changes in reviewable com
 
 ## Releases
 
+Change `repo` in `release.toml` to point an ArkeX build at another GitHub repository. The
+`github_web` and `github_api` settings control the app's web and API base URLs. On macOS,
+Settings › About checks that
+repository and opens the matching disk image download in the default browser. Attach signed and
+notarized images to the GitHub Release as `arkex-<version>-macos-arm64.dmg` for Apple Silicon,
+`arkex-<version>-macos-x64.dmg` for Intel, or `arkex-<version>-macos-universal.dmg` for both.
+Use the release tag's version without the leading `v`. Users install the downloaded bundle manually.
+Windows uses the same repository for its signed EXE and installer updates. Windows development
+builds check on request, while release-channel builds can also update automatically.
+
 The Windows release workflow builds the executable and installer for three channels:
 
 | Channel | Version | When |

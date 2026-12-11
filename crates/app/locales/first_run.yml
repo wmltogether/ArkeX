@@ -159,6 +159,39 @@ update.install:
   ru: "Скачать и обновить"
   fr: "Télécharger et mettre à jour"
   ko: "다운로드 및 업데이트"
+update.download_dmg:
+  en: Download DMG
+  zh-TW: 下載 DMG
+  zh-CN: 下载 DMG
+  de: DMG herunterladen
+  es: Descargar DMG
+  pt-BR: Baixar DMG
+  ja: DMG をダウンロード
+  ru: Скачать DMG
+  fr: Télécharger le DMG
+  ko: DMG 다운로드
+update.github_releases:
+  en: GitHub Releases
+  zh-TW: GitHub 發布頁
+  zh-CN: GitHub 发布页
+  de: GitHub-Veröffentlichungen
+  es: Versiones en GitHub
+  pt-BR: Versões no GitHub
+  ja: GitHub リリース
+  ru: Выпуски на GitHub
+  fr: Versions sur GitHub
+  ko: GitHub 릴리스
+update.no_new_dmg:
+  en: No newer macOS DMG is available.
+  zh-TW: 目前沒有較新版本的 macOS DMG。
+  zh-CN: 目前没有较新版本的 macOS DMG。
+  de: Kein neueres macOS-DMG verfügbar.
+  es: No hay un DMG de macOS más reciente.
+  pt-BR: Não há um DMG mais recente para macOS.
+  ja: 新しい macOS 用 DMG はありません。
+  ru: Более новый DMG для macOS недоступен.
+  fr: Aucun DMG plus récent pour macOS n’est disponible.
+  ko: 더 최신 macOS DMG가 없습니다.
 update.downloading:
   en: "Downloading %{version}: %{got} / %{total} MB"
   zh-TW: 下載 %{version} 中：%{got} / %{total} MB
