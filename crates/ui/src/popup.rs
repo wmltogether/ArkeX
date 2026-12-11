@@ -364,13 +364,7 @@ impl PopupState {
         #[cfg(target_os = "macos")]
         let _ = window.update(cx, |_, window, cx| self.native.place(window, moved, cx));
         #[cfg(windows)]
-        if let Ok(Some(hwnd)) = window.update(cx, |_, window, _| platform_popup::hwnd_of(window)) {
-            // Not now: the window answers the move at once, while the app is busy with the event
-            // that moved it.
-            cx.foreground_executor()
-                .spawn(async move { platform_popup::move_popup(hwnd, moved) })
-                .detach();
-        }
+        platform_popup::move_to(window, moved, cx);
     }
 
     /// Whether it opened to the left of its parent level.
@@ -489,21 +483,7 @@ impl PopupState {
         #[cfg(target_os = "macos")]
         self.native.place(window, frame, cx);
         #[cfg(windows)]
-        if let Some(hwnd) = platform_popup::hwnd_of(window) {
-            // Only the panel takes the mouse: a press on the room around it for the shadow
-            // reaches what is below, as beside a File Explorer menu (#600).
-            let area = ScreenRect {
-                left: panel.left - frame.left,
-                top: panel.top - frame.top,
-                right: panel.right - frame.left,
-                bottom: panel.bottom - frame.top,
-            };
-            platform_popup::set_hit_area(hwnd, area);
-            // Not now: the window answers the move at once, and GPUI is drawing it.
-            cx.foreground_executor()
-                .spawn(async move { platform_popup::move_popup(hwnd, frame) })
-                .detach();
-        }
+        platform_popup::place(window, frame, panel, cx);
         self.group.refresh(cx);
     }
 

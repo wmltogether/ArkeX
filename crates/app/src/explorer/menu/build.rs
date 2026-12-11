@@ -15,6 +15,7 @@ use super::{
     ContextMenu, EarlyMenu, Label, MenuCommand, MenuEntry, MenuItem, OpenContextMenu,
     OpenExtendedContextMenu, OpenWithApp, ShellMenuEvent, action, checked_item, decorate,
     glyph_for, item, item_if, item_with_shortcut, lab, lab_with, open_with_list, placeholder,
+    plain,
 };
 use crate::assets::Icon;
 use crate::explorer::drop_policy::{Choice, Offers, Transfer};
@@ -553,22 +554,23 @@ impl Explorer {
             // Folder, Shortcut and the file types programs register, as in File Explorer (#735).
             let none = NewList::default();
             let new = new_rows(new_list.unwrap_or(&none));
+            let has_undo = undo.is_some();
             let mut entries = vec![
                 Self::new_submenu(new),
-                item_if(
-                    self.can_paste_here(),
+                plain(
                     lab("paste", t!("menu.paste")),
-                    Some("Ctrl+V"),
+                    command_hint("paste", cx),
                     C::Paste,
+                    self.can_paste_here(),
                 ),
-                item_if(
-                    undo.is_some(),
+                plain(
                     lab(
-                        if undo.is_some() { "undo_op" } else { "undo" },
+                        if has_undo { "undo_op" } else { "undo" },
                         undo.unwrap_or_else(|| t!("menu.undo").into_owned()),
                     ),
-                    Some("Ctrl+Z"),
+                    command_hint("undo", cx),
                     C::Undo,
+                    has_undo,
                 ),
                 MenuEntry::Separator,
                 // Icon size, grouping and the other view switches are in the view options flyout.
@@ -581,7 +583,7 @@ impl Explorer {
             entries.extend([
                 item_with_shortcut(
                     lab("refresh", t!("menu.refresh")),
-                    explorer_menu_hint("refresh", "F5", cx),
+                    command_hint("refresh", cx),
                     C::Refresh,
                 ),
                 MenuEntry::Separator,
@@ -810,7 +812,7 @@ impl Explorer {
         }
         entries.push(item_with_shortcut(
             lab("shelf", t!("menu.add_to_shelf")),
-            explorer_menu_hint("add_to_shelf", "Ctrl+Shift+A", cx),
+            command_hint("add_to_shelf", cx),
             C::AddToShelf,
         ));
         entries.push(item(
@@ -890,12 +892,12 @@ impl Explorer {
             ),
             item_with_shortcut(
                 lab("copy_as_path", t!("menu.copy_as_path")),
-                explorer_menu_hint("copy_as_path", "Ctrl+Shift+C", cx),
+                command_hint("copy_as_path", cx),
                 C::CopyPath,
             ),
             item_with_shortcut(
                 lab("edit_address", t!("menu.edit_address")),
-                crate::commands::hint("focus_path_bar", cx).map(gpui::SharedString::from),
+                command_hint("focus_path_bar", cx),
                 C::EditAddress,
             ),
             MenuEntry::Separator,
@@ -1072,16 +1074,8 @@ impl Explorer {
     }
 }
 
-fn explorer_menu_hint(
-    id: &str,
-    fallback: &'static str,
-    cx: &gpui::App,
-) -> Option<gpui::SharedString> {
-    if cfg!(target_os = "macos") {
-        crate::commands::hint(id, cx).map(gpui::SharedString::from)
-    } else {
-        Some(fallback.into())
-    }
+fn command_hint(id: &str, cx: &gpui::App) -> Option<gpui::SharedString> {
+    crate::commands::hint(id, cx).map(gpui::SharedString::from)
 }
 
 /// Which "Context menu" setting toggles this entry (`workspace/menuprefs.rs`). Basic entries have

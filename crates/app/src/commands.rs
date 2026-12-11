@@ -566,7 +566,7 @@ fn yielded_default(command: &Command, overrides: &Overrides) -> Option<&'static 
         .iter()
         .any(|(other_id, keys)| {
             other_id != command.id
-                && find(other_id).is_some()
+                && find(other_id).is_some_and(Command::available)
                 && keys
                     .iter()
                     .any(|k| canonical(k).as_deref() == Some(reserved))
@@ -703,7 +703,8 @@ pub(crate) fn assignable_to(command: &Command, key: &Keystroke) -> bool {
 /// The command whose keys include `chord`, other than `except`.
 pub(crate) fn holder(chord: &str, except: &str, overrides: &Overrides) -> Option<&'static Command> {
     COMMANDS.iter().find(|c| {
-        c.id != except
+        c.available()
+            && c.id != except
             && keys_of(c, overrides)
                 .iter()
                 .any(|k| canonical(k).as_deref() == Some(chord))
@@ -1078,6 +1079,33 @@ mod focus_tests {
             holder("win-l", "refresh", &claimed).map(|c| c.id),
             Some("toggle_sidebar")
         );
+
+        // Unavailable commands' persisted overrides neither steal platform defaults nor conflict.
+        let unavailable = Overrides::from([
+            ("open_terminal".to_owned(), vec!["win-f".to_owned()]),
+            ("global_search".to_owned(), vec!["win-l".to_owned()]),
+        ]);
+        if cfg!(target_os = "macos") {
+            assert_eq!(keys_of(filter, &unavailable), vec!["win-f"]);
+            assert_eq!(keys_of(path_bar, &unavailable), vec!["win-l"]);
+            assert_eq!(
+                holder("win-f", "refresh", &unavailable).map(|c| c.id),
+                Some("focus_filter")
+            );
+            assert_eq!(
+                holder("win-l", "refresh", &unavailable).map(|c| c.id),
+                Some("focus_path_bar")
+            );
+        } else {
+            assert_eq!(
+                holder("win-f", "refresh", &unavailable).map(|c| c.id),
+                Some("open_terminal")
+            );
+            assert_eq!(
+                holder("win-l", "refresh", &unavailable).map(|c| c.id),
+                Some("global_search")
+            );
+        }
     }
 }
 

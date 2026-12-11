@@ -568,11 +568,7 @@ fn toggle_row(
             "vo-show-hidden",
             t!("settings.show_hidden"),
             None,
-            if cfg!(target_os = "macos") {
-                crate::commands::hint("toggle_hidden", cx)
-            } else {
-                Some("Ctrl+H".to_owned())
-            },
+            crate::commands::hint("toggle_hidden", cx),
         ),
         ViewSwitch::ShowExtensions => (
             "vo-show-extensions",

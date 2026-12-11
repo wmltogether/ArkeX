@@ -2,7 +2,7 @@
 //! moving a popup window, and letting the mouse through one that is fading out or beside its
 //! panel.
 
-use gpui::Window;
+use gpui::{AnyWindowHandle, App, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -16,7 +16,35 @@ use windows::core::BOOL;
 
 use crate::popup::{Monitor, ScreenRect};
 
-pub(crate) fn hwnd_of(window: &Window) -> Option<isize> {
+pub(crate) fn move_to(window: AnyWindowHandle, frame: ScreenRect, cx: &mut App) {
+    if let Ok(Some(hwnd)) = window.update(cx, |_, window, _| hwnd_of(window)) {
+        queue_move(hwnd, frame, cx);
+    }
+}
+
+pub(crate) fn place(window: &Window, frame: ScreenRect, panel: ScreenRect, cx: &App) {
+    if let Some(hwnd) = hwnd_of(window) {
+        set_hit_area(
+            hwnd,
+            ScreenRect {
+                left: panel.left - frame.left,
+                top: panel.top - frame.top,
+                right: panel.right - frame.left,
+                bottom: panel.bottom - frame.top,
+            },
+        );
+        queue_move(hwnd, frame, cx);
+    }
+}
+
+fn queue_move(hwnd: isize, frame: ScreenRect, cx: &App) {
+    // The window answers the move synchronously, so defer it until GPUI can dispatch it.
+    cx.foreground_executor()
+        .spawn(async move { move_popup(hwnd, frame) })
+        .detach();
+}
+
+fn hwnd_of(window: &Window) -> Option<isize> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get()),
         _ => None,
@@ -76,7 +104,7 @@ pub(crate) fn monitors() -> Vec<Monitor> {
 /// Puts popup window `hwnd` at `frame` (physical screen pixels) and shows it, without activating
 /// it. Run from a task, not while GPUI is drawing or dispatching: the window answers the move
 /// right away.
-pub(crate) fn move_popup(hwnd: isize, frame: ScreenRect) {
+fn move_popup(hwnd: isize, frame: ScreenRect) {
     // SAFETY: a stale handle only makes the call fail.
     let moved = unsafe {
         SetWindowPos(
@@ -104,6 +132,6 @@ pub(crate) fn pass_mouse_through(window: &Window) {
 /// Makes only `area` of popup window `hwnd` (its client area's physical pixels, here the panel)
 /// take the mouse: presses and moves on the rest of it (the room around the panel for its
 /// shadow) go to the window below it, as if the popup weren't there.
-pub(crate) fn set_hit_area(hwnd: isize, area: ScreenRect) {
+fn set_hit_area(hwnd: isize, area: ScreenRect) {
     gpui_windows::set_popup_hit_area(hwnd, Some((area.left, area.top, area.right, area.bottom)));
 }
