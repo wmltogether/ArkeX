@@ -44,13 +44,39 @@ fn is_missing(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
+/// The folders in the temp folder the items are in, not the temp folder itself: a program that
+/// brings them over may write them there under another name and rename them once done, so the
+/// items stay missing all along while their folder fills (#678).
+fn staging_folders(paths: &[PathBuf]) -> Vec<PathBuf> {
+    use arke_core::path::{is_within, same};
+    let temp = std::env::temp_dir();
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for parent in paths.iter().filter_map(|p| p.parent()) {
+        if is_within(parent, &temp)
+            && !same(parent, &temp)
+            && !folders.iter().any(|f| same(f, parent))
+        {
+            folders.push(parent.to_path_buf());
+        }
+    }
+    folders
+}
+
 /// Waits until `paths` are there and complete; `false` when they don't come or `cancel` is set.
+/// Anything written in their folders ([`staging_folders`]) counts as them coming.
 fn wait(paths: &[PathBuf], cancel: &AtomicBool) -> bool {
     let started = Instant::now();
-    let (mut seen, mut since) = (measure(paths), Instant::now());
+    let folders = staging_folders(paths);
+    log::info!("paste: waiting for the files in {folders:?}");
+    let watched = || {
+        let (items, bytes) = measure(paths);
+        let (in_items, in_bytes) = measure_folders(&folders);
+        (items, bytes, in_items, in_bytes)
+    };
+    let (mut seen, mut since) = (watched(), Instant::now());
     while !cancel.load(Ordering::Relaxed) {
         std::thread::sleep(SETTLED / 10);
-        let now = measure(paths);
+        let now = watched();
         if now != seen {
             (seen, since) = (now, Instant::now());
         } else if since.elapsed() >= SETTLED
@@ -69,6 +95,20 @@ fn wait(paths: &[PathBuf], cancel: &AtomicBool) -> bool {
         }
     }
     false
+}
+
+/// Items and bytes right in `folders` (one level): what the program writes before it renames.
+fn measure_folders(folders: &[PathBuf]) -> (u64, u64) {
+    let mut total = (0, 0);
+    for entry in folders
+        .iter()
+        .flat_map(|f| std::fs::read_dir(f).into_iter().flatten().flatten())
+    {
+        total.0 += 1;
+        // Asked of the file itself: the listing's size of a file being written lags behind.
+        total.1 += std::fs::metadata(entry.path()).map_or(0, |m| m.len());
+    }
+    total
 }
 
 /// Items and bytes there so far.
@@ -154,6 +194,30 @@ mod tests {
         assert_eq!(std::fs::metadata(&paths[0]).unwrap().len(), 10_000);
         writer.join().unwrap();
         assert!(!are_late(&paths), "there now");
+    }
+
+    /// #678: the file is written under another name beside it for longer than the patience, then
+    /// renamed: it is waited for while its folder fills.
+    #[test]
+    fn a_file_written_under_another_name_first_is_waited_for() {
+        let dir = temp();
+        let path = dir.path().join("setup.exe");
+        let paths = [path.clone()];
+        let writer = std::thread::spawn(move || {
+            let part = path.with_extension("part");
+            let mut file = std::fs::File::create(&part).unwrap();
+            let until = Instant::now() + PATIENCE + PATIENCE / 2;
+            while Instant::now() < until {
+                file.write_all(&[7; 1000]).unwrap();
+                file.flush().unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            drop(file);
+            std::fs::rename(part, path).unwrap();
+        });
+        assert!(wait(&paths, &AtomicBool::new(false)), "waited for");
+        writer.join().unwrap();
+        assert!(std::fs::metadata(&paths[0]).unwrap().len() > 0);
     }
 
     #[test]

@@ -188,6 +188,14 @@ impl Selection {
         self.bump_revision();
     }
 
+    /// Ctrl+arrow: puts the cursor on `ix` and leaves the selection and the range anchor as they
+    /// are.
+    pub fn move_cursor(&mut self, entries: &[Entry], ix: usize) {
+        let Some(entry) = entries.get(ix) else { return };
+        self.cursor = Some(Arc::clone(&entry.name));
+        self.bump_revision();
+    }
+
     /// Shift+click / Shift+arrow: select from the anchor to `ix`. With `additive` (Ctrl+Shift)
     /// the existing selection is kept. If the anchor is gone, `ix` becomes the anchor.
     pub fn extend_to(&mut self, entries: &[Entry], ix: usize, additive: bool) {
@@ -323,6 +331,24 @@ mod tests {
         assert_eq!(selected(&sel, &list), ["a", "b", "d"]);
         sel.extend_to(&list, 4, true);
         assert_eq!(selected(&sel, &list), ["a", "b", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn the_cursor_moves_without_changing_the_selection() {
+        let list = entries(&["a", "b", "c", "d"]);
+        let mut sel = Selection::default();
+        sel.select_only(&list, 0);
+        let before = sel.revision();
+        sel.move_cursor(&list, 2);
+        assert_ne!(sel.revision(), before);
+        assert_eq!(selected(&sel, &list), ["a"]);
+        assert_eq!(sel.cursor_index(&list, None), Some(2));
+        // Ctrl+Space then picks the item the cursor is on.
+        sel.toggle(&list, 2);
+        assert_eq!(selected(&sel, &list), ["a", "c"]);
+        // Past the end nothing moves.
+        sel.move_cursor(&list, 9);
+        assert_eq!(sel.cursor_index(&list, None), Some(2));
     }
 
     #[test]

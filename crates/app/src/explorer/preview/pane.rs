@@ -262,6 +262,9 @@ pub(crate) struct Previewer {
     pub(super) look_card_press: bool,
     /// The size of everything in the folder on screen, worked out in the background.
     pub(super) folder_total: super::folder_total::FolderTotal,
+    /// The picture shown before the item now loading: Quick Look keeps drawing it while the next
+    /// one loads, rather than a blank stage between them (#1184). Until anything else is shown.
+    pub(super) leaving: Option<Preview>,
 }
 
 impl Previewer {
@@ -289,6 +292,7 @@ impl Previewer {
             look_drag: None,
             look_card_press: false,
             folder_total: super::folder_total::FolderTotal::default(),
+            leaving: None,
         }
     }
 

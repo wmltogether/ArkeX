@@ -483,7 +483,7 @@ pub(crate) fn download_to(
     // Through the route first; a route that hands out something else (a mirror's error page
     // with status 200) gets one more try straight from GitHub.
     let mut direct = false;
-    let bytes = loop {
+    let (bytes, signature) = loop {
         {
             let mut file = std::fs::OpenOptions::new()
                 .create(true)
@@ -512,7 +512,7 @@ pub(crate) fn download_to(
         };
         let bytes = std::fs::read(&part)?;
         match crate::update_sig::verify(&bytes, &signature, &release.exe_name, &release.version) {
-            Ok(()) => break bytes,
+            Ok(()) => break (bytes, signature),
             Err(err) => {
                 log::warn!("{}: {err}", release.exe_name);
                 let _ = std::fs::remove_file(&part);
@@ -539,20 +539,98 @@ pub(crate) fn download_to(
             return Err(UpdateError::BadHash);
         }
     }
+    // The signature stays with the file: it is checked again before the file goes in or runs
+    // ([`check_download`]), however long it waits here.
     let _ = std::fs::remove_file(&target);
+    std::fs::write(signature_path(&target), signature)?;
     std::fs::rename(&part, &target)?;
     Ok(target)
+}
+
+/// Where a download's signature is kept with it: `<file>.minisig`.
+pub(crate) fn signature_path(file: &Path) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(".minisig");
+    PathBuf::from(name)
+}
+
+/// Deletes a download and the signature kept with it.
+pub(crate) fn remove_download(file: &Path) {
+    let _ = std::fs::remove_file(file);
+    let _ = std::fs::remove_file(signature_path(file));
+}
+
+/// A download that passed [`check_download`], held open until this is dropped: while it is,
+/// nothing can write, rename or delete the file, so what goes in or runs is what was checked.
+pub(crate) struct Checked {
+    _file: std::fs::File,
+}
+
+/// Checks the download `file` against the signature kept with it, right before it goes in or runs
+/// (and at startup, for one kept from before), as when it was downloaded: Arke's own, for the
+/// version its name says. A file that doesn't pass is deleted. Reads the whole file: background
+/// thread.
+pub(crate) fn check_download(file: &Path) -> Result<Checked, UpdateError> {
+    check_download_with(file, &asset_suffix(), &crate::update_sig::verify)
+}
+
+/// What [`crate::update_sig::verify`] does: whether a signature is for these bytes, asset and
+/// version.
+type Verify<'a> = &'a dyn Fn(&[u8], &str, &str, &str) -> Result<(), crate::update_sig::SigError>;
+
+/// [`check_download`] for downloads named with `suffix`, signatures checked by `verify`.
+fn check_download_with(file: &Path, suffix: &str, verify: Verify) -> Result<Checked, UpdateError> {
+    use std::io::Read as _;
+    let checked = (|| {
+        let name = file.file_name().and_then(|n| n.to_str())?;
+        let version = downloaded_number(name, suffix)?;
+        let signature = std::fs::read_to_string(signature_path(file)).ok()?;
+        let mut held = open_held(file).ok()?;
+        let mut bytes = Vec::new();
+        held.read_to_end(&mut bytes).ok()?;
+        match verify(&bytes, &signature, name, version) {
+            Ok(()) => Some(held),
+            Err(err) => {
+                log::warn!("update: {name} kept for later isn't signed for it: {err}");
+                None
+            }
+        }
+    })();
+    if let Some(held) = checked {
+        Ok(Checked { _file: held })
+    } else {
+        remove_download(file);
+        Err(UpdateError::BadSignature)
+    }
+}
+
+/// `file` open for reading, which others may do too (Windows does to run it), but not write,
+/// rename or delete it while it is open.
+fn open_held(file: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        /// `FILE_SHARE_READ`, and no other sharing.
+        const SHARE_READ: u32 = 1;
+        options.share_mode(SHARE_READ);
+    }
+    options.open(file)
 }
 
 /// Replace the running exe (background thread): `arkex.exe` -> `arkex.exe.old`, the new one becomes
 /// `arkex.exe`. Returns the new exe's path.
 pub(crate) fn install(new_exe: &Path) -> Result<PathBuf, UpdateError> {
-    // The installer replaces the exe itself when it runs (`restart`).
+    // The installer replaces the exe itself when it runs (`restart`), checked then.
     if is_setup(new_exe) {
         return Ok(new_exe.to_path_buf());
     }
     let me = std::env::current_exe()?;
+    let checked = check_download(new_exe)?;
     swap_in(new_exe, &me)?;
+    drop(checked);
+    remove_download(new_exe);
     Ok(me)
 }
 
@@ -576,7 +654,6 @@ fn swap_in(new_exe: &Path, exe: &Path) -> Result<(), UpdateError> {
         let _ = std::fs::remove_file(&staged);
         return Err(UpdateError::Replace(e));
     }
-    let _ = std::fs::remove_file(new_exe);
     Ok(())
 }
 
@@ -594,7 +671,9 @@ pub(crate) fn clean_up_old() -> Option<PathBuf> {
         let _ = std::fs::remove_file(old_path(&me));
     }
     let current = Version::parse(build_info::VERSION)?;
-    keep_pending(&updates_dir()?, &current, &asset_suffix())
+    let pending = keep_pending(&updates_dir()?, &current, &asset_suffix())?;
+    // Waits for a restart only if it is still what was downloaded.
+    check_download(&pending).ok().map(|_| pending)
 }
 
 /// The asset name suffix this copy updates from: the installer's when the installer put it here.
@@ -651,7 +730,8 @@ fn keep_pending(dir: &Path, current: &Version, suffix: &str) -> Option<PathBuf> 
                 .and_then(|s| s.to_str())
                 .and_then(|s| downloaded_version(&format!("{s}.exe"), suffix))
                 .is_some_and(|v| v > *current);
-        if newest.as_ref() != Some(path) && !partial_newer {
+        let kept_signature = newest.as_ref().is_some_and(|n| *path == signature_path(n));
+        if newest.as_ref() != Some(path) && !partial_newer && !kept_signature {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -979,17 +1059,35 @@ fn run_setup(exe: &Path, cx: &mut App) {
         return;
     }
     let per_user = crate::update_quiet::RealHost.installs_silently();
-    match std::process::Command::new(exe)
-        .args(setup_flags(per_user))
-        .arg(SETUP_LAUNCH)
-        .spawn()
-    {
-        Ok(child) => watch_setup(child, cx),
-        Err(e) => {
-            SETUP_RUNNING.store(false, Ordering::SeqCst);
-            UpdateState::set(cx, UpdateState::Failed(e.to_string()));
-        }
-    }
+    let exe = exe.to_path_buf();
+    // Checking reads the whole installer: not on the UI thread.
+    let (tx, rx) = flume::bounded(1);
+    crate::explorer::spawn_thread("update-setup-start", move || {
+        let started = check_download(&exe).and_then(|checked| {
+            let child = std::process::Command::new(&exe)
+                .args(setup_flags(per_user))
+                .arg(SETUP_LAUNCH)
+                .spawn()?;
+            Ok((child, checked))
+        });
+        let _ = tx.send(started);
+    });
+    cx.spawn(async move |cx| {
+        let started = rx.recv_async().await.unwrap_or_else(|_| {
+            Err(
+                std::io::Error::other("The installer worker stopped before reporting a result")
+                    .into(),
+            )
+        });
+        cx.update(|cx| match started {
+            Ok((child, checked)) => watch_setup(child, Some(checked), cx),
+            Err(e) => {
+                SETUP_RUNNING.store(false, Ordering::SeqCst);
+                UpdateState::set(cx, UpdateState::Failed(e.to_string()));
+            }
+        });
+    })
+    .detach();
 }
 
 /// The installer's flags for an update: no wizard, no questions (`installer/arke.iss`).
@@ -1018,18 +1116,25 @@ pub(crate) const SETUP_BACKGROUND: &str = "/BACKGROUND";
 /// An installer's exit code once it ends, from a background thread.
 pub(crate) type SetupExit = flume::Receiver<std::io::Result<Option<i32>>>;
 
-/// Waits for `child` on a background thread.
-pub(crate) fn wait_for_setup(mut child: std::process::Child) -> SetupExit {
+/// Waits for `child` on a background thread, holding its file (`checked`, none in tests) until it
+/// ends: the installer reads itself while it runs.
+pub(crate) fn wait_for_setup(
+    mut child: std::process::Child,
+    checked: Option<Checked>,
+) -> SetupExit {
     let (tx, rx) = flume::bounded(1);
     crate::explorer::spawn_thread("update-setup", move || {
-        let _ = tx.send(child.wait().map(|status| status.code()));
+        let exit = child.wait().map(|status| status.code());
+        drop(checked);
+        let _ = tx.send(exit);
     });
     rx
 }
 
-/// Waits for the installer [`run_setup`] started. Normally this copy is closed before it exits.
-pub(crate) fn watch_setup(child: std::process::Child, cx: &mut App) {
-    watch_installer(wait_for_setup(child), cx);
+/// Waits for the installer [`run_setup`] started, holding its file. Normally this copy is closed
+/// before it exits.
+pub(crate) fn watch_setup(child: std::process::Child, checked: Option<Checked>, cx: &mut App) {
+    watch_installer(wait_for_setup(child, checked), cx);
 }
 
 /// [`watch_setup`] for an installer that reports on `rx`.
@@ -1624,6 +1729,8 @@ mod tests {
             "arkex-0.4.0.exe",
             "arkex-0.5.0.exe",
             "arkex-0.6.0.exe",
+            "arkex-0.6.0.exe.minisig",
+            "arkex-0.5.0.exe.minisig",
             "arkex-0.7.0.part",
             "arkex-0.2.0.part",
             "arkex-0.6.0-setup.exe",
@@ -1637,7 +1744,14 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         left.sort();
-        assert_eq!(left, ["arkex-0.6.0.exe", "arkex-0.7.0.part"]);
+        assert_eq!(
+            left,
+            [
+                "arkex-0.6.0.exe",
+                "arkex-0.6.0.exe.minisig",
+                "arkex-0.7.0.part"
+            ]
+        );
         assert_eq!(keep_pending(&dir, &v("0.7.0"), ""), None, "all went in");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     }
@@ -1654,7 +1768,74 @@ mod tests {
         swap_in(&new, &exe).unwrap();
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         assert_eq!(std::fs::read(old_path(&exe)).unwrap(), b"old");
-        assert!(!new.exists() && !dir.join("arkex.exe.new").exists());
+        assert!(!dir.join("arkex.exe.new").exists());
+    }
+
+    /// A download kept for later goes in or runs only while it is still what was downloaded:
+    /// signed for the version its name says, with the signature kept beside it. While it goes in
+    /// it can't be changed, moved or deleted. Anything else is deleted, signature and all.
+    #[test]
+    fn a_download_is_checked_again_before_it_goes_in() {
+        let key = crate::update_sig::tests::TestKey::new();
+        let public = key.public();
+        let verify = |data: &[u8], sig: &str, asset: &str, version: &str| {
+            crate::update_sig::verify_with(&[&public], data, sig, asset, version)
+        };
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let dir = tmp_dir.path();
+        let signed = |name: &str, data: &[u8], signed_as: (&str, &str)| {
+            let file = dir.join(name);
+            std::fs::write(&file, data).unwrap();
+            std::fs::write(
+                signature_path(&file),
+                key.sign(data, signed_as.0, signed_as.1),
+            )
+            .unwrap();
+            file
+        };
+        let gone = |file: &Path| !file.exists() && !signature_path(file).exists();
+
+        let good = signed("arkex-0.9.0.exe", b"new arke", ("arkex-0.9.0.exe", "0.9.0"));
+        let held = check_download_with(&good, "", &verify).unwrap();
+        #[cfg(windows)]
+        {
+            assert!(std::fs::OpenOptions::new().write(true).open(&good).is_err());
+            assert!(std::fs::rename(&good, dir.join("moved.exe")).is_err());
+            assert!(std::fs::remove_file(&good).is_err());
+        }
+        // Others may still read it, as Windows does to run it.
+        assert_eq!(std::fs::read(&good).unwrap(), b"new arke");
+        drop(held);
+        let setup = signed(
+            "arkex-0.9.0-setup.exe",
+            b"installer",
+            ("arkex-0.9.0-setup.exe", "0.9.0"),
+        );
+        assert!(check_download_with(&setup, "-setup", &verify).is_ok());
+
+        // Without its signature.
+        let bare = dir.join("arkex-1.0.0.exe");
+        std::fs::write(&bare, b"x").unwrap();
+        assert!(matches!(
+            check_download_with(&bare, "", &verify),
+            Err(UpdateError::BadSignature)
+        ));
+        assert!(gone(&bare));
+        // Changed after it was downloaded.
+        std::fs::write(&good, b"other").unwrap();
+        assert!(check_download_with(&good, "", &verify).is_err());
+        assert!(gone(&good));
+        // Signed, but for another version than its name says.
+        let renamed = signed("arkex-2.0.0.exe", b"new arke", ("arkex-0.9.0.exe", "0.9.0"));
+        assert!(check_download_with(&renamed, "", &verify).is_err());
+        assert!(gone(&renamed));
+        // Not a download of this copy's kind.
+        let other = signed(
+            "arkex-0.9.0-arm64.exe",
+            b"arm",
+            ("arkex-0.9.0-arm64.exe", "0.9.0"),
+        );
+        assert!(check_download_with(&other, "", &verify).is_err());
     }
 
     #[test]

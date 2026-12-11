@@ -728,6 +728,18 @@ pub(crate) const ATTR_READONLY: u32 = 0x1;
 /// `FILE_ATTRIBUTE_HIDDEN`.
 pub(crate) const ATTR_HIDDEN: u32 = 0x2;
 
+/// The verbs of a Windows menu's items, submenus' too: what a log line says the menu held.
+fn menu_verbs(entries: &[ShellMenuEntry]) -> Vec<String> {
+    entries
+        .iter()
+        .flat_map(|e| match e {
+            ShellMenuEntry::Item { verb: Some(v), .. } => vec![v.clone()],
+            ShellMenuEntry::Submenu { children, .. } => menu_verbs(children),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
 /// Runs the item with `verb` ("properties", ...) from the classic Windows menu of `paths`. The
 /// menu process reads the menu, finds the item (including in submenus) and runs it, so third-party
 /// code stays in that process. `Ok(false)` when the menu has no such item. Background thread.
@@ -748,6 +760,16 @@ pub(crate) fn run_menu_verb(
     }
     let menu = shell.shell_menu(paths, false, false)?;
     let Some(id) = find(&menu.entries, verb) else {
+        // Logged: the click does nothing then, and only the log can say why (#1188).
+        let verbs = menu_verbs(&menu.entries);
+        log::info!(
+            "the Windows menu of {} has no \"{verb}\" item ({} items; verbs: {})",
+            paths
+                .first()
+                .map_or_else(String::new, |p| p.display().to_string()),
+            menu.entries.len(),
+            verbs.join(", ")
+        );
         shell.release_shell_menu(menu.session);
         return Ok(false);
     };
@@ -1405,6 +1427,13 @@ pub(crate) trait Shell: Send + Sync + 'static {
     }
     /// Ejects a drive (Safely Remove Hardware). Returns the reason if it is in use. Background thread.
     fn eject_drive(&self, root: &Path) -> Result<(), ShellError> {
+        let _ = root;
+        Err(ShellError::Unsupported)
+    }
+    /// Ejects a drive with the shell's own `eject` verb, as File Explorer's menu does, after
+    /// [`Self::eject_drive`] was refused: when a program holds the drive Windows asks itself
+    /// (Retry, Continue), and forcing it is its call, not Arke's. Background thread.
+    fn eject_with_windows(&self, root: &Path) -> Result<(), ShellError> {
         let _ = root;
         Err(ShellError::Unsupported)
     }

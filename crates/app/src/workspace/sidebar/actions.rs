@@ -342,6 +342,15 @@ impl Workspace {
     /// Moves tabs on this drive to the user folder first (Arke's own watchers must not block the eject),
     /// then asks Windows to eject. Reports who holds the drive if it is in use.
     fn eject_drive(&mut self, drive: PathBuf, cx: &mut Context<Self>) {
+        self.eject_drive_by(drive, false, cx);
+    }
+
+    /// [`Self::eject_drive`], by Arke (`windows` false) or by the shell's own eject verb, as File
+    /// Explorer's menu does (`windows`). Arke never forces an eject: refused because a program
+    /// holds the drive, the notice offers Retry and "Eject with Windows", where Windows asks itself
+    /// whether to force it. After Windows' own eject the drive is either gone (ejected) or still
+    /// there (its dialog was cancelled, which it doesn't report): only the first is said.
+    fn eject_drive_by(&mut self, drive: PathBuf, windows: bool, cx: &mut Context<Self>) {
         self.leave_drive(&drive, cx);
         let shell = Arc::clone(&self.active_view().read(cx).services.shell);
         let view = self.active_view().clone();
@@ -350,33 +359,76 @@ impl Workspace {
         crate::explorer::spawn_thread("eject", move || {
             // Give tabs time to drop their watchers on this drive.
             std::thread::sleep(std::time::Duration::from_millis(300));
-            let _ = tx.send(shell.eject_drive(&target));
+            let result = if windows {
+                shell.eject_with_windows(&target).map(|()| !target.exists())
+            } else {
+                shell.eject_drive(&target).map(|()| true)
+            };
+            let _ = tx.send(result);
         });
         cx.spawn(async move |this, cx| {
-            // Shown in the notice as is; no reply (thread gone) has no reason.
-            let result = match rx.recv_async().await {
-                Ok(result) => result.map_err(|e| e.to_string()),
-                Err(_) => Err(String::new()),
-            };
+            // No reply (thread gone) has no reason.
+            let result = rx
+                .recv_async()
+                .await
+                .unwrap_or(Err(crate::shell::ShellError::Unsupported));
             let name = drive.display().to_string();
             let _ = this.update(cx, |this, cx| {
+                let busy = matches!(
+                    &result,
+                    Err(crate::shell::ShellError::Eject(
+                        crate::shell::EjectError::Busy | crate::shell::EjectError::BusyBy { .. }
+                    ))
+                );
                 let notice = match result {
-                    Ok(()) => {
+                    Ok(true) => {
                         this.reload_all_places(cx);
                         t!("eject.done", name = name).into_owned()
                     }
+                    // Windows' own dialog was cancelled: nothing happened.
+                    Ok(false) => return,
                     Err(error) => {
                         log::info!("eject {name} failed: {error}");
                         t!("eject.failed", name = name, error = error).into_owned()
                     }
                 };
+                let actions = if busy && !windows {
+                    Self::eject_actions(&drive, &notice, cx)
+                } else {
+                    Vec::new()
+                };
                 view.update(cx, |v, cx| {
                     v.notice.text = Some(notice);
+                    v.notice.actions = actions;
                     cx.notify();
                 });
             });
         })
         .detach();
+    }
+
+    /// Retry and "Eject with Windows" on the notice that `drive` is in use (`notice`).
+    fn eject_actions(
+        drive: &std::path::Path,
+        notice: &str,
+        cx: &Context<Self>,
+    ) -> Vec<crate::explorer::NoticeAction> {
+        let action = |label: String, windows: bool| {
+            let workspace = cx.entity().downgrade();
+            let drive = drive.to_path_buf();
+            crate::explorer::NoticeAction {
+                text: notice.to_owned(),
+                label: label.into(),
+                run: std::rc::Rc::new(move |cx: &mut gpui::App| {
+                    let drive = drive.clone();
+                    let _ = workspace.update(cx, |ws, cx| ws.eject_drive_by(drive, windows, cx));
+                }),
+            }
+        };
+        vec![
+            action(t!("toast.retry").into_owned(), false),
+            action(t!("eject.with_windows").into_owned(), true),
+        ]
     }
 
     fn disconnect_drive(&mut self, drive: PathBuf, cx: &mut Context<Self>) {

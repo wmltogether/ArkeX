@@ -904,6 +904,73 @@ fn folders_visited_before_the_file_is_read_are_written_with_it(cx: &mut TestAppC
     );
 }
 
+/// #1107: a tab pinned in the window, which is then closed, comes back in the next window with
+/// "The last folder" as the start location, in single window mode, and so after every close.
+#[gpui::test]
+fn a_tab_pinned_then_closed_with_the_window_comes_back(cx: &mut TestAppContext) {
+    let fs = fake_fs();
+    no_window_yet(cx);
+    settings(cx, |s| {
+        s.start_location = StartLocation::LastFolder;
+        s.single_window = true;
+    });
+    let services = services(&fs);
+    let open = |cx: &mut TestAppContext, at: Option<&str>| {
+        assert!(cx.update(|cx| crate::app_windows::open_explorer(
+            cx,
+            &services,
+            at.map(p),
+            None,
+            Instant::now()
+        )));
+        settle(cx);
+        workspaces(cx)[0]
+    };
+    let window = open(cx, Some(r"C:\a"));
+    window
+        .update(cx, |ws, window, cx| {
+            ws.open_tab(p(r"C:\b"), 1, true, window, cx);
+        })
+        .unwrap();
+    settle(cx);
+    window.update(cx, |ws, _, cx| ws.toggle_pin(1, cx)).unwrap();
+    settle(cx);
+    for round in 0..2 {
+        let _ = window_close(cx);
+        assert!(workspaces(cx).is_empty());
+        let reopened = open(cx, None);
+        let tabs = tabs_of(reopened, cx);
+        // The last folder is the pinned tab's: one tab, pinned.
+        assert_eq!(tabs, [Some(p(r"C:\b"))], "round {round}");
+        cx.update(|cx| {
+            let ws = reopened.read(cx).unwrap();
+            assert!(
+                pinned_tabs(ws, cx).contains(&true),
+                "round {round}: still pinned"
+            );
+        });
+    }
+    // The last folder is another one: it opens beside the pinned tab, which stays in front.
+    window_close(cx);
+    settings(cx, |s| s.recent.insert(0, p(r"C:\c")));
+    let reopened = open(cx, None);
+    assert_eq!(
+        tabs_of(reopened, cx),
+        [Some(p(r"C:\b")), Some(p(r"C:\c"))],
+        "the pinned tab, then the last folder"
+    );
+}
+
+/// Closes every window, as their close buttons do.
+fn window_close(cx: &mut TestAppContext) -> usize {
+    let windows = workspaces(cx);
+    for window in &windows {
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+    }
+    settle(cx);
+    windows.len()
+}
+
 /// A saved window whose tabs are the given folders, the ones in `pinned` pinned.
 fn saved_window_with_pins(paths: &[&str], pinned: &[&str]) -> SessionWindow {
     SessionWindow {

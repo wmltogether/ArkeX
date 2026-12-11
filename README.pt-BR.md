@@ -261,4 +261,6 @@ O nome vem da mitologia grega: Arke é a irmã gêmea de Íris, ambas mensageira
 [AGPL-3.0](LICENSE). Os avisos de terceiros estão em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md),
 e os textos de licença das dependências em [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))
+
 </details>

@@ -45,8 +45,9 @@ Moving and selecting:
 | Page Up, Page Down | Move a page up or down |
 | Home, End | First or last item |
 | Shift+Up, Down, Page Up, Page Down, Home, End | Extend the selection |
-| Ctrl+A | Select all |
-| Ctrl+Space or Ctrl+Alt+Space | Add or remove the item under the cursor from the selection. Use Ctrl+Alt+Space where Ctrl+Space turns a Chinese input method on and off |
+| Ctrl+Up, Ctrl+Down, Ctrl+Home, Ctrl+End on Windows · ⌘↑, ⌘↓, ⌘↖, ⌘↘ on macOS | Move the cursor without changing the selection. In icon views, Ctrl+Left and Ctrl+Right or ⌘← and ⌘→ move sideways. A screen reader announces the item under the cursor and whether it is selected |
+| Ctrl+A on Windows · ⌘A on macOS | Select all |
+| Ctrl+Space or Ctrl+Alt+Space on Windows · ⇧⌘Space on macOS | Add or remove the item under the cursor from the selection. Use Ctrl+Alt+Space where Ctrl+Space switches input methods |
 | Type letters | Jump to the next item whose name starts with what you typed (type-to-jump). Space is part of the name while you are typing. With a Chinese, Japanese or Korean input method, the jump comes when you commit what you composed; the composition shows in a small box under the selected item |
 | Esc | Close Quick look if it is open, otherwise clear the filter, otherwise clear the selection |
 

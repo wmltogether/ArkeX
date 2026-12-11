@@ -158,6 +158,14 @@ actions!(
         ExtendPageDown,
         ExtendFirst,
         ExtendLast,
+        /// Ctrl+arrows, Ctrl+Home and Ctrl+End: move the cursor and leave the selection as it is,
+        /// to pick items that aren't next to each other with Ctrl+Space (D#1160).
+        CursorPrev,
+        CursorNext,
+        CursorLeft,
+        CursorRight,
+        CursorFirst,
+        CursorLast,
         SelectAll,
         ToggleCursor,
         /// Space: Quick Look (or the external preview program), a command like the others so its
@@ -247,10 +255,6 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("shift-pagedown", ExtendPageDown, list),
         KeyBinding::new("shift-home", ExtendFirst, list),
         KeyBinding::new("shift-end", ExtendLast, list),
-        KeyBinding::new("ctrl-a", SelectAll, list),
-        KeyBinding::new("ctrl-space", ToggleCursor, list),
-        // Where Ctrl+Space turns the Chinese input method on and off (#944).
-        KeyBinding::new("ctrl-alt-space", ToggleCursor, list),
         KeyBinding::new("space", SpacePreview, list),
         KeyBinding::new("shift-space", SpacePreview, list),
         KeyBinding::new("escape", Escape, list),
@@ -279,6 +283,30 @@ pub(crate) fn bind_keys(cx: &mut App) {
         // Down in the filter box moves focus to the list.
         KeyBinding::new("down", SelectNext, filter),
         KeyBinding::new("alt-up", GoUp, root),
+    ]);
+    #[cfg(not(target_os = "macos"))]
+    cx.bind_keys([
+        KeyBinding::new("ctrl-up", CursorPrev, list),
+        KeyBinding::new("ctrl-down", CursorNext, list),
+        KeyBinding::new("ctrl-left", CursorLeft, list),
+        KeyBinding::new("ctrl-right", CursorRight, list),
+        KeyBinding::new("ctrl-home", CursorFirst, list),
+        KeyBinding::new("ctrl-end", CursorLast, list),
+        KeyBinding::new("ctrl-a", SelectAll, list),
+        KeyBinding::new("ctrl-space", ToggleCursor, list),
+        // Where Ctrl+Space turns the Chinese input method on and off (#944).
+        KeyBinding::new("ctrl-alt-space", ToggleCursor, list),
+    ]);
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([
+        KeyBinding::new("cmd-up", CursorPrev, list),
+        KeyBinding::new("cmd-down", CursorNext, list),
+        KeyBinding::new("cmd-left", CursorLeft, list),
+        KeyBinding::new("cmd-right", CursorRight, list),
+        KeyBinding::new("cmd-home", CursorFirst, list),
+        KeyBinding::new("cmd-end", CursorLast, list),
+        KeyBinding::new("cmd-a", SelectAll, list),
+        KeyBinding::new("cmd-shift-space", ToggleCursor, list),
     ]);
     crate::commands::bind_explorer_defaults(cx);
     // Same as Explorer: Ctrl+Shift+6 details, Ctrl+Shift+1/2/3/4 extra large, large, medium and

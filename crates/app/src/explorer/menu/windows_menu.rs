@@ -809,7 +809,7 @@ fn without_duplicates(
 
 /// Whether a submenu only repeats rows that are beside it, as Bandizip adds its commands both ways
 /// (#941): then the rows are enough. Not when something in it is pinned, which is read from it.
-fn repeats_rows(
+pub(super) fn repeats_rows(
     label: &str,
     children: &[ShellMenuEntry],
     rows: &[String],
@@ -967,20 +967,18 @@ impl ContextMenu {
                         item.verb.as_deref().is_some_and(|verb| {
                             covered.iter().any(|v| v.eq_ignore_ascii_case(verb))
                                 || has_verb_in(children, verb)
-                        }) || children.iter().any(|c| match c {
-                            // The classic row of the same program (#941).
-                            MenuEntry::Item(i) => {
-                                i.enabled
-                                    && !is_class_id(i.verb.as_deref())
-                                    && same_label(&i.label, &item.label)
-                            }
-                            _ => false,
-                        })
+                        }) || has_classic_row(children, &item.label)
                     }
-                    MenuEntry::Submenu { label, .. } => children.iter().any(|c| match c {
-                        MenuEntry::Submenu { label: l, .. } => same_label(l, label),
-                        _ => false,
-                    }),
+                    MenuEntry::Submenu {
+                        label,
+                        children: inside,
+                        ..
+                    } => {
+                        children.iter().any(|c| match c {
+                            MenuEntry::Submenu { label: l, .. } => same_label(l, label),
+                            _ => false,
+                        }) || repeats_classic_rows(inside, children)
+                    }
                     MenuEntry::Actions(_) | MenuEntry::Separator => true,
                 };
                 if !there {
@@ -1009,6 +1007,48 @@ impl ContextMenu {
         };
         children.splice(end..end, std::iter::once(MenuEntry::Separator).chain(added));
     }
+}
+
+/// Whether `row` of the Windows menu is a classic row (not a packaged command) that can be run.
+fn is_classic(row: &MenuEntry) -> bool {
+    matches!(row, MenuEntry::Item(i) if i.enabled && !is_class_id(i.verb.as_deref()))
+}
+
+/// Whether the Windows menu's `rows` have a classic row named `label`: the same program adds its
+/// command both ways (#941).
+fn has_classic_row(rows: &[MenuEntry], label: &str) -> bool {
+    rows.iter().any(|row| match row {
+        MenuEntry::Item(i) => is_classic(row) && same_label(&i.label, label),
+        _ => false,
+    })
+}
+
+/// The labels of the classic rows among the Windows menu's `rows`, which [`repeats_rows`] looks
+/// for in a submenu filled after the menu came.
+pub(super) fn classic_labels(rows: &[MenuEntry]) -> Vec<String> {
+    rows.iter()
+        .filter_map(|row| match row {
+            MenuEntry::Item(i) if is_classic(row) => Some(i.label.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether a packaged app's submenu read on its own only repeats classic rows of the Windows
+/// menu (`rows`), as [`repeats_rows`] finds in the whole menu: Bandizip's submenu, which the
+/// first menu after Arke starts reads on its own, came at the bottom beside its own rows (#941).
+/// One still to be filled, or with a submenu inside, isn't.
+fn repeats_classic_rows(submenu: &[MenuEntry], rows: &[MenuEntry]) -> bool {
+    let mut items = 0;
+    let repeated = submenu.iter().all(|child| match child {
+        MenuEntry::Item(item) => {
+            items += 1;
+            has_classic_row(rows, &item.label)
+        }
+        MenuEntry::Separator => true,
+        MenuEntry::Submenu { .. } | MenuEntry::Actions(_) => false,
+    });
+    repeated && items > 0
 }
 
 impl Explorer {

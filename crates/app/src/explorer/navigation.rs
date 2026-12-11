@@ -378,7 +378,11 @@ impl Explorer {
                     let up = probe
                         .unc(&target)
                         .and_then(|unc| arke_core::net::server_of(&unc))
-                        .is_some_and(|server| probe.reach(&server) == arke_core::net::Reach::Up);
+                        .is_some_and(|server| {
+                            // A server the probe misjudged (#1161) is tried again as it is.
+                            !arke_core::net::probe_trusted(&server)
+                                || probe.reach(&server) == arke_core::net::Reach::Up
+                        });
                     let _ = tx.send(up);
                 });
                 if rx.recv_async().await.unwrap_or(false) {

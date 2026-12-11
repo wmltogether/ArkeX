@@ -1,0 +1,21 @@
+Restore pointer hit testing for external file drops after keyboard input.
+
+
+diff --git a/src/window.rs b/src/window.rs
+index f95e008014daa36a7e5e35c1617823ade1eb1ed8..c536a207f5082fd41640a8a4e02650b291647f9c 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -6189,6 +6189,13 @@ impl Window {
+         self.last_input_modality = match &event {
+             PlatformInput::KeyDown(_) => InputModality::Keyboard,
+             PlatformInput::MouseMove(_) | PlatformInput::MouseDown(_) => InputModality::Mouse,
++            // A drag from another program moves the pointer too, without mouse moves of this
++            // window's own: else a drop right after typing hovers nothing and lands nowhere.
++            PlatformInput::FileDrop(
++                FileDropEvent::Entered { .. }
++                | FileDropEvent::Pending { .. }
++                | FileDropEvent::Submit { .. },
++            ) => InputModality::Mouse,
+             PlatformInput::Touch(_) => InputModality::Touch,
+             _ => self.last_input_modality,
+         };

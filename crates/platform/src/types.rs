@@ -351,6 +351,18 @@ impl FileOp {
             Self::NewFile { .. } => "op.new_file",
         }
     }
+
+    /// The items it takes away from where they are: moved, renamed or deleted. Arke closes its
+    /// own folder watches inside them first (`arke_core::watches::hold`, #1131).
+    pub fn leaving(&self) -> Vec<&Path> {
+        match self {
+            Self::Move { sources, .. } => sources.iter().map(PathBuf::as_path).collect(),
+            Self::Delete { paths, .. } => paths.iter().map(PathBuf::as_path).collect(),
+            Self::Rename { path, .. } => vec![path.as_path()],
+            Self::RenameMany { items } => items.iter().map(|(path, _)| path.as_path()).collect(),
+            Self::Copy { .. } | Self::NewFolder { .. } | Self::NewFile { .. } => Vec::new(),
+        }
+    }
 }
 
 /// How to undo a file operation (Ctrl+Z). Built from the per-item results reported by the copy engine,
@@ -394,6 +406,18 @@ impl Undo {
         match self {
             Self::PutBack(items) => items.first().map(|i| i.parent.as_path()),
             Self::Remove(paths) => paths.first().and_then(|p| p.parent()),
+        }
+    }
+
+    /// The items it moves (where they are now, and where they go back to) or recycles, as
+    /// [`FileOp::leaving`]: a watch left closed where an item was is opened again once it is back.
+    pub fn touched(&self) -> Vec<PathBuf> {
+        match self {
+            Self::PutBack(items) => items
+                .iter()
+                .flat_map(|item| [PathBuf::from(&item.now), item.parent.join(&item.name)])
+                .collect(),
+            Self::Remove(paths) => paths.clone(),
         }
     }
 }

@@ -66,6 +66,8 @@ pub(super) struct Search {
     hits: Rc<RefCell<Vec<Row>>>,
     flash: Option<Flash>,
     jumps: usize,
+    /// Where a press began that may still turn into moving the window ([`press_moved`]).
+    press: Option<gpui::Point<gpui::Pixels>>,
 }
 
 impl Search {
@@ -81,6 +83,7 @@ impl Search {
             hits: Rc::default(),
             flash: None,
             jumps: 0,
+            press: None,
         }
     }
 
@@ -310,7 +313,14 @@ fn matches(rows: &[Row], query: &str, english: &dyn Fn(&str) -> Vec<String>) -> 
         }
         for word in row.keywords {
             all.push('\n');
-            all.push_str(word);
+            // A locale key: its words in the UI language, and in English (#1118).
+            if word.starts_with("settings.") {
+                all.push_str(&rust_i18n::t!(*word).to_lowercase());
+                all.push('\n');
+                all.push_str(&rust_i18n::t!(*word, locale = "en").to_lowercase());
+            } else {
+                all.push_str(word);
+            }
         }
         if has_all(&all) {
             found.push((false, row.clone()));
@@ -447,6 +457,31 @@ fn hit_row(
         .into_any_element()
 }
 
+/// The pointer moved with a press on the box that may move the window: past the system's drag
+/// threshold it does, and the keyboard leaves the box the press put it in.
+fn press_moved(
+    search: &mut Search,
+    e: &gpui::MouseMoveEvent,
+    window: &mut Window,
+    cx: &mut Context<SettingsPanel>,
+) {
+    let Some(start) = search.press else {
+        return;
+    };
+    if e.pressed_button != Some(gpui::MouseButton::Left) {
+        search.press = None;
+        return;
+    }
+    let moved = e.position - start;
+    let threshold = cx.drag_threshold();
+    if moved.x.abs() <= threshold.width && moved.y.abs() <= threshold.height {
+        return;
+    }
+    search.press = None;
+    window.blur(cx);
+    window.start_window_move();
+}
+
 /// The box in the Settings title bar, drawn like the folder search box. It fills the slot it is
 /// put in: as wide as a folder tab's path box with the tabs in the title bar
 /// (`explorer::page_search_row`), as the other pages' in their title row otherwise
@@ -460,6 +495,27 @@ pub(super) fn search_box(
     let typed = !search.input.read(cx).text().is_empty();
     crate::components::search_frame(focused, typed)
         .debug_selector(|| "settings-search".to_owned())
+        // In the window's title row (the tabs not in the title bar), dragging the box moves the
+        // window, as a folder's does there. Whether it was being typed in is read before the
+        // press reaches the text box, which takes the keyboard on it.
+        .capture_any_mouse_down(cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
+            if e.button == gpui::MouseButton::Left {
+                let in_title_row = !crate::explorer::tabs_in_title_bar(cx);
+                let typing = this.search.input.focus_handle(cx).is_focused(window);
+                this.search.press = (in_title_row && !typing).then_some(e.position);
+            }
+        }))
+        .on_mouse_move(cx.listener(|this, e: &gpui::MouseMoveEvent, window, cx| {
+            press_moved(&mut this.search, e, window, cx);
+        }))
+        .on_mouse_up(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _: &gpui::MouseUpEvent, _, _| this.search.press = None),
+        )
+        .on_mouse_up_out(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _: &gpui::MouseUpEvent, _, _| this.search.press = None),
+        )
         // Its slot sizes it: the path box's, or the title row's as on the other pages.
         .w_full()
         .child(

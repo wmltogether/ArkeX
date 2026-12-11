@@ -357,6 +357,73 @@ fn tree_expands_and_collapses_with_arrows(cx: &mut TestAppContext) {
     assert!(view.update(cx, |v, _| v.tree_expanded().is_empty()));
 }
 
+/// #1193: folders inside an expanded folder show their own size, not a blank or the size of the
+/// folder shown's subfolder of the same name. Deeper than the walk of the folder above keeps,
+/// they are walked once they are on screen.
+#[gpui::test]
+fn folders_in_expanded_folders_show_their_sizes(cx: &mut TestAppContext) {
+    use crate::explorer::FolderSize;
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\t",
+        vec![dir("alpha"), dir("inner"), file("top.txt", 1)],
+    );
+    fs.insert_dir(r"C:\t\alpha", vec![dir("inner"), file("a1.txt", 1)]);
+    fs.insert_dir(
+        r"C:\t\alpha\inner",
+        vec![dir("deeper"), file("deep.md", 30)],
+    );
+    fs.insert_dir(
+        r"C:\t\alpha\inner\deeper",
+        vec![dir("deepest"), file("d.bin", 200)],
+    );
+    fs.insert_dir(
+        r"C:\t\alpha\inner\deeper\deepest",
+        vec![file("e.bin", 4000)],
+    );
+    fs.insert_dir(r"C:\t\inner", vec![file("other", 7)]);
+    let (view, cx) = setup_tree(cx, fs, Arc::default());
+    let known = |name: String, bytes: u64| {
+        move |v: &Explorer| v.folder_size(&name) == FolderSize::Known { bytes, fresh: true }
+    };
+    wait_until(cx, &view, "alpha's size", known("alpha".into(), 4231));
+
+    cx.simulate_keystrokes("home right");
+    wait_until(
+        cx,
+        &view,
+        "alpha\\inner's size",
+        known(sep(&["alpha", "inner"]), 4230),
+    );
+    assert_eq!(
+        view.update(cx, |v, _| v.folder_size("inner")),
+        FolderSize::Known {
+            bytes: 7,
+            fresh: true
+        },
+        "the subfolder of the same name keeps its own"
+    );
+
+    // Onto alpha\inner and open it, then onto its first row (deeper) and open that.
+    cx.simulate_keystrokes("right right");
+    wait_until(cx, &view, "alpha\\inner listed", |v| {
+        view_names(v).contains(&sep(&["alpha", "inner", "deeper"]))
+    });
+    wait_until(
+        cx,
+        &view,
+        "deeper's size",
+        known(sep(&["alpha", "inner", "deeper"]), 4200),
+    );
+    cx.simulate_keystrokes("right right");
+    wait_until(
+        cx,
+        &view,
+        "deepest's size, walked",
+        known(sep(&["alpha", "inner", "deeper", "deepest"]), 4000),
+    );
+}
+
 /// #260: a file inside an expanded folder passes drops to that folder (where it sits), not to the
 /// folder shown; only folders draw themselves as the target. A file of the folder shown takes no
 /// drop of its own (the list's folder does).

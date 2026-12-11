@@ -13,6 +13,10 @@ const COPILOT: &str = "{CB3B0003-8088-4EDE-8769-8B354AB2FF8C}";
 const EVERY_FILE: &str = "{11111111-2222-3333-4444-555555555555}";
 /// For every file too, but not in the classic menu.
 const LEFT_OUT: &str = "{11111111-2222-3333-4444-66666666666A}";
+/// A packaged submenu of the commands its program also adds as rows (Bandizip's, #941).
+const REPEATS: &str = "{11111111-2222-3333-4444-77777777777B}";
+/// A packaged submenu with more than those rows.
+const MORE: &str = "{11111111-2222-3333-4444-88888888888C}";
 
 fn shell_item(id: u32, label: &str, verb: Option<&str>) -> ShellMenuEntry {
     ShellMenuEntry::Item {
@@ -455,4 +459,55 @@ fn packaged_commands_come_once_and_blocked_ones_stay_out(cx: &mut TestAppContext
         !shell.shell_invoked.lock().is_empty()
     });
     assert_eq!(*shell.shell_invoked.lock(), [(100, 1)]);
+}
+
+/// #941: Bandizip adds its commands as rows and, as a packaged app, as a submenu of them too.
+/// The whole menu's copy of that submenu stays out, but the first menu after Arke starts also
+/// reads the packaged command on its own, and that copy came at the bottom, beside the rows it
+/// repeats. It stays out too. A packaged submenu with more than the rows still comes.
+#[gpui::test]
+fn a_packaged_submenu_that_only_repeats_rows_stays_out(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\z", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let rows = || {
+        vec![
+            shell_item(60, "Extract here", None),
+            shell_item(61, "Extract to folder", None),
+        ]
+    };
+    let mut whole = rows();
+    whole.push(shell_submenu("Bandizip", rows()));
+    *shell.extra_menu.lock() = whole;
+    *shell.packaged_types.lock() = vec![
+        (REPEATS.into(), vec![".txt".into()]),
+        (MORE.into(), vec![".txt".into()]),
+    ];
+    let mut more = rows();
+    more.push(shell_item(62, "Test archive", None));
+    shell.extensions.lock().extend([
+        (
+            MenuHandler::command(REPEATS),
+            vec![shell_submenu("Bandizip", rows())],
+        ),
+        (
+            MenuHandler::command(MORE),
+            vec![shell_submenu("Other tool", more)],
+        ),
+    ]);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\z");
+    wait_until(cx, &view, "load", loaded(r"C:\z"));
+
+    right_click(&view, cx, Some(0));
+    wait_whole(&view, cx);
+    wait_until(cx, &view, "both packaged commands read", |v| {
+        v.context_menu
+            .open
+            .as_ref()
+            .is_some_and(|m| m.parts_read() >= 2)
+    });
+    let rows = more_options(&view, cx);
+    assert_eq!(count(&rows, "Bandizip ›"), 0, "{rows:?}");
+    assert_eq!(count(&rows, "Extract here"), 1, "{rows:?}");
+    assert_eq!(count(&rows, "Other tool ›"), 1, "{rows:?}");
 }

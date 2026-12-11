@@ -991,7 +991,7 @@ fn an_installer_that_stops_early_leaves_arke_open(cx: &mut TestAppContext) {
         .args(["/c", "exit 1223"])
         .spawn()
         .unwrap();
-    cx.update(|_, cx| crate::update::watch_setup(child, cx));
+    cx.update(|_, cx| crate::update::watch_setup(child, None, cx));
     let deadline = Instant::now() + Duration::from_secs(20);
     while !matches!(
         cx.update(|_, cx| UpdateState::get(cx)),
@@ -1027,7 +1027,7 @@ fn a_declined_installer_keeps_the_notice_with_a_retry(cx: &mut TestAppContext) {
         .args(["/c", "exit 1223"])
         .spawn()
         .unwrap();
-    cx.update(|_, cx| crate::update::watch_setup(child, cx));
+    cx.update(|_, cx| crate::update::watch_setup(child, None, cx));
     let deadline = Instant::now() + Duration::from_secs(20);
     while !matches!(
         cx.update(|_, cx| UpdateState::get(cx)),

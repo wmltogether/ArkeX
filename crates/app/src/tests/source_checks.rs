@@ -1177,6 +1177,18 @@ fn shared_state_is_listed() {
 /// refreshed anyway. Keys are `path Type`.
 const NOT_DRAWN: &[(&str, &str)] = &[
     (
+        "platform/macos/app_menu.rs Installed",
+        "marks lifecycle action registration on the native menu",
+    ),
+    (
+        "platform/macos/finder_service.rs Installed",
+        "keeps the native Services provider and request task alive",
+    ),
+    (
+        "platform/macos/finder_shelf.rs Installed",
+        "keeps the background Finder inbox task alive",
+    ),
+    (
         "finish_first.rs Waiting",
         "a quit waiting for file operations; nothing draws from it",
     ),
@@ -1415,7 +1427,10 @@ fn global_impl(code: &str) -> Option<String> {
 /// Whether the attribute on `code` (a trimmed line) keeps the item after it to test builds.
 fn is_test_attr(code: &str) -> bool {
     code.starts_with("#[test]")
-        || (code.starts_with("#[cfg(") && code.contains("test") && !code.contains("not(test)"))
+        || code == "#[cfg(test)]"
+        || code.strip_prefix("#[cfg(all(").is_some_and(|criteria| {
+            criteria.starts_with("test,") || criteria.ends_with(", test))]")
+        })
 }
 
 /// The lines of `source` that are code outside tests: no comment lines, no `#[test]` or
@@ -1551,6 +1566,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/dnd.rs drop_hover_for_test", INSIDE),
     ("app/explorer/dnd.rs on_row_mouse_down_for_test", OUTSIDE),
     ("app/explorer/filters.rs panel_geometry_for_test", DRAWN),
+    ("app/explorer/marquee.rs grid_left_for_test", DRAWN),
     ("app/explorer/marquee.rs header_offset_for_test", DRAWN),
     ("app/explorer/marquee.rs list_bounds_for_test", DRAWN),
     ("app/explorer/marquee.rs list_scroll_for_test", DRAWN),
@@ -1673,7 +1689,15 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "app/workspace/settings_panel.rs dropdown_placed_for_test",
         DRAWN,
     ),
+    (
+        "app/workspace/settings_panel.rs list_scroll_for_test",
+        DRAWN,
+    ),
     ("app/workspace/settings_panel.rs scroll_for_test", DRAWN),
+    (
+        "app/workspace/settings_panel.rs set_fonts_for_test",
+        SETS_UP,
+    ),
     (
         "app/workspace/settings_panel.rs settings_panel_for_test",
         REACHES,

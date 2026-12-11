@@ -1035,6 +1035,55 @@ fn a_submenu_left_filling_with_nothing_goes(cx: &mut TestAppContext) {
     });
 }
 
+/// #941: a submenu left filling that comes back with only the rows beside it (Bandizip's, still
+/// filling in the first menu after Arke starts) goes, as it does when the whole menu brings it
+/// filled. The rows stay.
+#[gpui::test]
+fn a_submenu_left_filling_that_repeats_rows_goes(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\p", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let item = |id, label: &str| ShellMenuEntry::Item {
+        access: None,
+        id,
+        verb: None,
+        label: label.into(),
+        enabled: true,
+        checked: false,
+        default: false,
+        icon: None,
+    };
+    *shell.extra_menu.lock() = vec![item(60, "Extract here"), item(61, "Extract to folder")];
+    *shell.lazy_submenus.lock() = vec![(
+        "Bandizip".into(),
+        vec![item(70, "Extract here"), item(71, "Extract to folder")],
+    )];
+    *shell.filling_menu.lock() = vec![(0, "Bandizip".into())];
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
+    wait_until(cx, &view, "load", loaded(r"C:\p"));
+    right_click(&view, cx, Some(0));
+    wait_until(cx, &view, "more options in", |v| {
+        v.context_menu
+            .open
+            .as_ref()
+            .is_some_and(|m| m.shell_state().0)
+    });
+    wait_for(cx, "filled", |_| !shell.submenus_filled.lock().is_empty());
+    wait_until(cx, &view, "gone", |v| {
+        v.context_menu
+            .open
+            .as_ref()
+            .is_some_and(|m| m.shell_submenu_for_test("Bandizip").is_none())
+    });
+    let rows = view.update(cx, |v, _| {
+        v.context_menu
+            .open
+            .as_ref()
+            .map(|m| m.more_options_command("Extract here").is_some())
+    });
+    assert_eq!(rows, Some(true), "the rows stay");
+}
+
 /// #325: "Run as administrator" has no label in the registry (Windows names it), so read on its
 /// own it comes back called by its verb. It is still the pinned command: its row stays when that
 /// answer comes, and it is noted to show for the kind of item, to be drawn as the menu opens.

@@ -1750,9 +1750,31 @@ settings.start:
   es: Las ventanas nuevas abren en
   pt-BR: Novas janelas abrem em
   ja: 新しいウィンドウで開く場所
-  ru: "Новые окна открываются в"
+  ru: "При открытии окна показывать"
   fr: "Les nouvelles fenêtres s'ouvrent sur"
   ko: "새 창에서 열 위치"
+settings.keep_running_alone:
+  en: "Not while Arke runs as administrator or as another account: it then quits with its last window"
+  zh-TW: "以系統管理員或其他帳號執行時不適用：關掉最後一個視窗就會結束"
+  zh-CN: "以管理员或其他账户运行时不适用：关闭最后一个窗口就会退出"
+  de: "Nicht, solange Arke als Administrator oder unter einem anderen Konto läuft: Es beendet sich dann mit dem letzten Fenster"
+  es: "No mientras Arke se ejecute como administrador o con otra cuenta: entonces se cierra con su última ventana"
+  pt-BR: "Não enquanto o Arke roda como administrador ou com outra conta: ele fecha junto com a última janela"
+  ja: "管理者または別のアカウントで実行中は使えません。最後のウィンドウを閉じると終了します"
+  ru: "Не работает, пока Arke запущен от имени администратора или другой учётной записи: он закрывается вместе с последним окном"
+  fr: "Pas tant qu'Arke s'exécute en tant qu'administrateur ou sous un autre compte : il se ferme alors avec sa dernière fenêtre"
+  ko: "관리자나 다른 계정으로 실행 중일 때는 적용되지 않습니다. 마지막 창을 닫으면 종료됩니다"
+settings.start_words:
+  en: "startup, session, restore, reopen, previous tabs, last tabs"
+  zh-TW: "啟動, 開啟時, 工作階段, 還原, 恢復, 上次的分頁"
+  zh-CN: "启动, 打开时, 会话, 还原, 恢复, 上次的标签页"
+  de: "Start, Sitzung, wiederherstellen, letzte Tabs"
+  es: "inicio, sesión, restaurar, reabrir, pestañas anteriores"
+  pt-BR: "inicialização, sessão, restaurar, reabrir, guias anteriores"
+  ja: "起動, セッション, 復元, 前回のタブ"
+  ru: "запуск, при запуске, сеанс, сессия, восстановить, вкладки"
+  fr: "démarrage, session, restaurer, rouvrir, onglets précédents"
+  ko: "시작, 세션, 복원, 이전 탭"
 settings.start_home:
   en: User folder
   zh-TW: 使用者資料夾
@@ -1761,7 +1783,7 @@ settings.start_home:
   es: Carpeta de usuario
   pt-BR: Pasta do usuário
   ja: ユーザーフォルダー
-  ru: "Папке пользователя"
+  ru: "Папку пользователя"
   fr: "Dossier utilisateur"
   ko: "사용자 폴더"
 settings.start_last:
@@ -1772,7 +1794,7 @@ settings.start_last:
   es: Última ubicación
   pt-BR: Último local
   ja: 前回の場所
-  ru: "Последнем расположении"
+  ru: "Последнее расположение"
   fr: "Dernier emplacement"
   ko: "마지막 위치"
 settings.search:
@@ -2216,27 +2238,27 @@ settings.dates:
   fr: "Format de date"
   ko: "날짜 형식"
 settings.dates_short:
-  en: "Short (Today 07:49)"
-  zh-TW: "簡短（今天 07:49）"
-  zh-CN: "简短（今天 07:49）"
-  de: Kurz (Heute 07:49)
-  es: Corto (Hoy 07:49)
-  pt-BR: Curto (Hoje 07:49)
-  ja: 短い (今日 07:49)
-  ru: "Краткий (Сегодня 07:49)"
-  fr: "Court (Aujourd'hui 07:49)"
-  ko: "짧게 (오늘 07:49)"
+  en: "Short (%{example})"
+  zh-TW: "簡短（%{example}）"
+  zh-CN: "简短（%{example}）"
+  de: "Kurz (%{example})"
+  es: "Corto (%{example})"
+  pt-BR: "Curto (%{example})"
+  ja: "短い (%{example})"
+  ru: "Краткий (%{example})"
+  fr: "Court (%{example})"
+  ko: "짧게 (%{example})"
 settings.dates_full:
-  en: "Full (2026/11/11 07:49)"
-  zh-TW: "完整（2026/11/11 07:49）"
-  zh-CN: "完整（2026/11/11 07:49）"
-  de: Vollständig (11.11.2026 07:49)
-  es: Completo (11/11/2026 07:49)
-  pt-BR: Completo (11/11/2026 07:49)
-  ja: 完全 (2026/11/11 07:49)
-  ru: "Полный (11.11.2026 07:49)"
-  fr: "Complet (11/11/2026 07:49)"
-  ko: "전체 (2026/11/11 07:49)"
+  en: "Full (%{example})"
+  zh-TW: "完整（%{example}）"
+  zh-CN: "完整（%{example}）"
+  de: "Vollständig (%{example})"
+  es: "Completo (%{example})"
+  pt-BR: "Completo (%{example})"
+  ja: "完全 (%{example})"
+  ru: "Полный (%{example})"
+  fr: "Complet (%{example})"
+  ko: "전체 (%{example})"
 settings.size_units:
   en: "File size units"
   zh-TW: "檔案大小單位"
@@ -2652,7 +2674,7 @@ settings.start_session:
   es: Últimas pestañas
   pt-BR: Últimas guias
   ja: 前回のタブ
-  ru: "Последние вкладки"
+  ru: "Вкладки прошлого сеанса"
   fr: "Derniers onglets"
   ko: "마지막 탭"
 settings.confirm_recycle:

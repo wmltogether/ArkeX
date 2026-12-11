@@ -599,6 +599,55 @@ fn multi_select_survives_sort_and_watcher(cx: &mut TestAppContext) {
     assert!(view.update(cx, |v, _| v.selection.is_empty()));
 }
 
+/// D#1160: Ctrl+arrows, Ctrl+Home and Ctrl+End move the cursor and leave the selection as it is,
+/// so Ctrl+Space can pick items that aren't next to each other from the keyboard.
+#[cfg(windows)]
+#[gpui::test]
+fn ctrl_arrows_move_the_cursor_without_selecting(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        Path::new(r"C:\c"),
+        vec![
+            file("a.txt", 1),
+            file("b.txt", 1),
+            file("c.txt", 1),
+            file("d.txt", 1),
+            file("e.txt", 1),
+        ],
+    );
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\c");
+    wait_until(cx, &view, "load", loaded(r"C:\c"));
+
+    cx.simulate_keystrokes("down");
+    assert_eq!(view.update(cx, |v, _| selected_names(v)), ["a.txt"]);
+    cx.simulate_keystrokes("ctrl-down ctrl-down");
+    assert_eq!(view.update(cx, |v, _| v.cursor), Some(2));
+    assert_eq!(view.update(cx, |v, _| selected_names(v)), ["a.txt"]);
+    // Ctrl+Space picks the item the cursor is on, and only it.
+    cx.simulate_keystrokes("ctrl-space");
+    assert_eq!(
+        view.update(cx, |v, _| selected_names(v)),
+        ["a.txt", "c.txt"]
+    );
+    cx.simulate_keystrokes("ctrl-end");
+    assert_eq!(view.update(cx, |v, _| v.cursor), Some(4));
+    cx.simulate_keystrokes("ctrl-up");
+    assert_eq!(view.update(cx, |v, _| v.cursor), Some(3));
+    cx.simulate_keystrokes("ctrl-home ctrl-up");
+    assert_eq!(view.update(cx, |v, _| v.cursor), Some(0));
+    // Ctrl+Left and Ctrl+Right do nothing in the details view.
+    cx.simulate_keystrokes("ctrl-right ctrl-left");
+    assert_eq!(view.update(cx, |v, _| v.cursor), Some(0));
+    assert_eq!(
+        view.update(cx, |v, _| selected_names(v)),
+        ["a.txt", "c.txt"]
+    );
+    // A plain arrow goes on from the cursor and selects as before.
+    cx.simulate_keystrokes("ctrl-down down");
+    assert_eq!(view.update(cx, |v, _| selected_names(v)), ["c.txt"]);
+    assert_eq!(view.update(cx, |v, _| v.cursor), Some(2));
+}
+
 /// The profile folder under This PC is named after the account, so it isn't a second "Home".
 #[cfg(windows)]
 #[test]
@@ -848,6 +897,67 @@ fn item_checkboxes_add_to_the_selection(cx: &mut TestAppContext) {
     assert_eq!(view.update(cx, |v, _| selected_names(v)).len(), 5);
     cx.simulate_click(header, Modifiers::none());
     assert!(view.update(cx, |v, _| v.selection.is_empty()));
+}
+
+/// A marquee in grouped Icons view, scrolled far down, takes the tiles drawn under it: the one a
+/// click there picks, and others of its row (#1182). It used to take a row above, more so the
+/// further down.
+#[gpui::test]
+fn a_marquee_in_grouped_icons_takes_the_tiles_under_it(cx: &mut TestAppContext) {
+    use crate::settings::SettingsStore;
+    use gpui::{Modifiers, MouseButton, point, px};
+    let fs = FakeFs::new();
+    let names: Vec<String> = (b'a'..=b'z')
+        .flat_map(|c| (0..20).map(move |i| format!("{}{i:02}.txt", c as char)))
+        .collect();
+    fs.insert_dir(r"C:\g", names.iter().map(|n| file(n, 1)).collect());
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\g");
+    wait_until(cx, &view, "load", loaded(r"C:\g"));
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.group_rows = true, cx));
+    });
+    // At 125% a tile is 245 px tall: a quarter of it isn't a whole pixel.
+    crate::theme::set_scale(125);
+    view.update(cx, |v, cx| {
+        v.pick_icon_size(crate::explorer::IconSize::LADDER[7], cx);
+    });
+    cx.run_until_parked();
+    // Far down: End goes to the last item.
+    cx.simulate_keystrokes("end");
+    for _ in 0..3 {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    let (bounds, tile, left) = view.update(cx, |v, _| {
+        (v.list_bounds_for_test(), v.tile(), v.grid_left_for_test())
+    });
+    let mut checked = 0;
+    for step in 1..16 {
+        // Down the second column.
+        let at = point(
+            bounds.left() + left + tile.w * 1.5,
+            bounds.top() + bounds.size.height * (step as f32 / 16.),
+        );
+        cx.simulate_click(at, Modifiers::none());
+        let clicked = view.update(cx, |v, _| selected_names(v));
+        if clicked.len() != 1 {
+            // A header or the space after a short row.
+            continue;
+        }
+        // From the empty margin left of the grid to that point.
+        let from = point(bounds.left() + left / 2., at.y - px(2.));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        let boxed = view.update(cx, |v, _| selected_names(v));
+        assert!(
+            boxed.contains(&clicked[0]) && boxed.len() == 2,
+            "the box takes the clicked tile and the one before it: {boxed:?}, clicked {clicked:?}"
+        );
+        checked += 1;
+    }
+    assert!(checked > 3, "enough tiles were under the points: {checked}");
+    crate::theme::set_scale(100);
 }
 
 /// Grouped details: sections by sort column; headers take rows but aren't items. Clicking a header

@@ -8,10 +8,12 @@
 //!
 //! Only on those PCs, and only while Arke keeps running in the background, a low-level keyboard
 //! hook takes Win+E before Explorer sees it and opens an Arke window instead. Nothing flashes:
-//! Explorer never gets the key. The hook acts on nothing but the E key while a Windows key is
-//! held; every other key goes straight on, and what is typed is never recorded. A Windows key
-//! counts as held when Windows says so, or when the hook itself saw it go down a moment ago with no
-//! other key since: on one PC the hook got the Windows key and File Explorer opened, yet no Win+E
+//! Explorer never gets the key. Other programs' keyboard hooks still see it, only see it, so a
+//! launcher that opens on the Windows key alone knows it wasn't alone (`answer`, #1143); the
+//! Start menu gets an unassigned key instead (`mask_start_menu`). The hook acts on nothing but
+//! the E key while a Windows key is held; every other key goes straight on, and what is typed is
+//! never recorded. A Windows key counts as held when Windows says so, or when the hook itself saw
+//! it go down a moment ago with no other key since: on one PC the hook got the Windows key and File Explorer opened, yet no Win+E
 //! was recognized (`win_seen`). It remembers only when a key last reached it, when a Windows key
 //! was pressed, and when an E right after one went on to Windows, with Shift, Ctrl or Alt or
 //! without, for one log line when File Explorer opens anyway (`Seen`). When Arke
@@ -29,7 +31,9 @@
 //! - It installs the hook again (the new one first, then the old one is removed, so no key slips
 //!   between them) when a key event reached it late, when File Explorer opened at Home or This PC
 //!   while it runs (what a missed Win+E looks like, `refresh`), and every few minutes as a
-//!   backstop. Installing a hook is two cheap system calls; nothing polls.
+//!   backstop. Installing a hook is two cheap system calls; nothing polls. Windows always puts a
+//!   new hook first in line, so this moves Arke's ahead of hooks other programs installed since;
+//!   that changes nothing for them, since they see every key event either way (`answer`).
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -577,26 +581,43 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
         let verdict = decide(vk, down, key_held, seen, &mut taken);
         E_TAKEN.store(taken, Ordering::SeqCst);
         SEEN.note(vk, down, verdict, key_held, now);
-        match verdict {
-            Verdict::Pass => {}
-            Verdict::Swallow => return LRESULT(1),
-            Verdict::Open => {
-                if !key_held(VK_LWIN) && !key_held(VK_RWIN) {
-                    BY_SEEN.store(true, Ordering::Relaxed);
-                }
-                mask_start_menu();
-                if let Some(tx) = target().lock().as_ref() {
-                    let _ = tx.try_send(());
-                }
-                return LRESULT(1);
+        if verdict == Verdict::Open {
+            if !key_held(VK_LWIN) && !key_held(VK_RWIN) {
+                BY_SEEN.store(true, Ordering::Relaxed);
+            }
+            mask_start_menu();
+            if let Some(tx) = target().lock().as_ref() {
+                let _ = tx.try_send(());
             }
         }
+        let later_hooks = || {
+            // SAFETY: passes the event on unchanged.
+            unsafe { CallNextHookEx(None, code, wparam, lparam) }
+        };
+        return answer(verdict, later_hooks);
     }
     // SAFETY: passes the event on unchanged.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
-/// Presses and releases an unassigned key so releasing Win after Win+E doesn't open Start.
+/// What the hook answers Windows for a key event it decided on. `later_hooks` passes the event to
+/// the hooks after Arke's in the chain (`CallNextHookEx`), and every event goes there, the keys
+/// Arke takes too. Windows asks the hook installed last first, and the hook is installed again
+/// every few minutes, so other programs' hooks usually come after Arke's. One that tells the
+/// Windows key pressed alone from a shortcut, like a launcher opening on the Windows key, must see
+/// the E of Win+E, or releasing Windows looks like a lone press to it (#1143); many such hooks
+/// ignore injected keys, so [`mask_start_menu`] doesn't tell them. They only watch a key Arke
+/// took: whatever they answer, it stops here, so neither Explorer nor the program in front gets it.
+pub(crate) fn answer(verdict: Verdict, later_hooks: impl FnOnce() -> LRESULT) -> LRESULT {
+    let later = later_hooks();
+    match verdict {
+        Verdict::Pass => later,
+        Verdict::Open | Verdict::Swallow => LRESULT(1),
+    }
+}
+
+/// Presses and releases an unassigned key so releasing Win after Win+E doesn't open Start: Windows
+/// never gets the E, so without it the Start menu would see the Windows key go down and up alone.
 fn mask_start_menu() {
     let key = |flags| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -799,6 +820,112 @@ mod tests {
             decide(VK_E, true, |_| false, false, &mut taken),
             Verdict::Pass,
             "next E is typing"
+        );
+    }
+
+    #[test]
+    fn every_key_event_reaches_the_later_hooks() {
+        use Verdict::{Open, Pass, Swallow};
+        // The later hooks let each key on; Windows gets the taken ones blocked all the same.
+        for (verdict, windows_gets) in [
+            (Pass, LRESULT(0)),
+            (Open, LRESULT(1)),
+            (Swallow, LRESULT(1)),
+        ] {
+            let mut asked = 0;
+            let got = answer(verdict, || {
+                asked += 1;
+                LRESULT(0)
+            });
+            assert_eq!(asked, 1, "{verdict:?} goes to the later hooks once");
+            assert_eq!(got, windows_gets, "{verdict:?}");
+        }
+        assert_eq!(
+            answer(Pass, || LRESULT(1)),
+            LRESULT(1),
+            "a later hook may block a key Arke leaves alone"
+        );
+    }
+
+    /// A hook after Arke's that opens something on the Windows key pressed alone, as a launcher
+    /// does: the Windows key went down and up with no other key pressed in between. Injected keys
+    /// don't count, as with many such hooks, so Arke's `VK_MASK` doesn't tell it.
+    #[derive(Default)]
+    struct LoneWin {
+        down: bool,
+        other: bool,
+        opened: u32,
+    }
+
+    impl LoneWin {
+        fn key(&mut self, vk: u16, down: bool, injected: bool) -> LRESULT {
+            if injected {
+                return LRESULT(0);
+            }
+            let win = vk == VK_LWIN || vk == VK_RWIN;
+            if win && down {
+                // A held Windows key repeats: still the same press.
+                if !self.down {
+                    (self.down, self.other) = (true, false);
+                }
+            } else if win {
+                if self.down && !self.other {
+                    self.opened += 1;
+                }
+                self.down = false;
+            } else if down {
+                self.other = true;
+            }
+            LRESULT(0)
+        }
+    }
+
+    /// Key events (when, key, pressed, injected) through Arke's hook first, then the launcher's:
+    /// what Windows gets for each, and how often the launcher opened.
+    fn arke_then_launcher(events: &[(u32, u16, bool, bool)]) -> (Vec<LRESULT>, u32) {
+        let (mut at, mut taken, mut launcher) = (0, false, LoneWin::default());
+        let answers: Vec<LRESULT> = events
+            .iter()
+            .map(|&(now, vk, down, injected)| {
+                let seen = win_seen(vk, down, &mut at, now);
+                let verdict = decide(vk, down, |_| false, seen, &mut taken);
+                answer(verdict, || launcher.key(vk, down, injected))
+            })
+            .collect();
+        (answers, launcher.opened)
+    }
+
+    /// #1143: Arke's hook, installed again every few minutes, comes before a launcher that opens
+    /// on the Windows key alone. The launcher still sees the E, so Win+E isn't the Windows key
+    /// alone to it.
+    #[test]
+    fn a_launcher_after_arke_sees_win_e_is_no_lone_windows_key() {
+        let (on, blocked) = (LRESULT(0), LRESULT(1));
+        let win_e = [
+            (5_000, VK_LWIN, true, false),
+            (5_100, VK_E, true, false),
+            // Arke's mask key, injected while it takes the E.
+            (5_101, VK_MASK, true, true),
+            (5_101, VK_MASK, false, true),
+            (5_180, VK_E, false, false),
+            (5_300, VK_LWIN, false, false),
+        ];
+        let (answers, opened) = arke_then_launcher(&win_e);
+        assert_eq!(
+            answers,
+            [on, blocked, on, on, blocked, on],
+            "Windows gets no E"
+        );
+        assert_eq!(opened, 0, "releasing Win after Win+E opens nothing");
+        let alone = [
+            (5_000, VK_LWIN, true, false),
+            (5_900, VK_LWIN, true, false),
+            (6_000, VK_LWIN, false, false),
+        ];
+        assert_eq!(
+            arke_then_launcher(&alone),
+            (vec![on, on, on], 1),
+            "the Windows key alone still opens the launcher"
         );
     }
 

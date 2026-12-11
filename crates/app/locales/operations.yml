@@ -1703,6 +1703,17 @@ eject.busy_by:
   ru: "его использует %{name}"
   fr: "%{name} l'utilise"
   ko: "%{name}에서 사용 중입니다"
+eject.with_windows:
+  en: "Eject with Windows…"
+  zh-TW: 改用 Windows 退出…
+  zh-CN: 改用 Windows 弹出…
+  de: "Mit Windows auswerfen…"
+  es: "Expulsar con Windows…"
+  pt-BR: "Ejetar com o Windows…"
+  ja: "Windows で取り出す…"
+  ru: "Извлечь средствами Windows…"
+  fr: "Éjecter avec Windows…"
+  ko: "Windows로 꺼내기…"
 eject.not_found:
   en: couldn't find the device for this drive
   zh-TW: "找不到這個磁碟機對應的裝置"

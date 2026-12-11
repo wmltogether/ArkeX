@@ -214,9 +214,120 @@ fn process_elevated(process: HANDLE) -> Option<bool> {
     Some(elevation.TokenIsElevated != 0)
 }
 
+/// The string form (`S-1-5-21-…`) of the SID at `sid`, a valid SID.
+fn sid_text(sid: windows::Win32::Security::PSID) -> Option<String> {
+    use windows::Win32::Foundation::{HLOCAL, LocalFree};
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    let mut text = windows::core::PWSTR::null();
+    // SAFETY: `sid` is valid (the caller's word); `text` is a valid out pointer.
+    unsafe { ConvertSidToStringSidW(sid, &raw mut text) }.ok()?;
+    // SAFETY: the call returned a NUL-terminated string, freed below once read.
+    let out = unsafe { text.to_string() }.ok();
+    // SAFETY: the string was allocated by the call with LocalAlloc; freed once.
+    let _ = unsafe { LocalFree(Some(HLOCAL(text.0.cast()))) };
+    out
+}
+
+/// The SID (string form) of the account signed in to this session's desktop, when it isn't the
+/// one this process runs as (an administrator's typed into the UAC prompt, #1036); `None`
+/// otherwise or when it can't be told. Read once.
+fn other_desktop_user() -> Option<&'static str> {
+    use windows::Win32::Security::{LookupAccountNameW, PSID, SID_NAME_USE};
+    use windows::Win32::System::RemoteDesktop::{
+        WTS_CURRENT_SESSION, WTSDomainName, WTSFreeMemory, WTSQuerySessionInformationW, WTSUserName,
+    };
+    static SID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    SID.get_or_init(|| {
+        let query = |class| {
+            let mut text = windows::core::PWSTR::null();
+            let mut len = 0u32;
+            // SAFETY: this session on this server; both out pointers are valid.
+            unsafe {
+                WTSQuerySessionInformationW(
+                    None,
+                    WTS_CURRENT_SESSION,
+                    class,
+                    &raw mut text,
+                    &raw mut len,
+                )
+            }
+            .ok()?;
+            // SAFETY: the call returned a NUL-terminated string, freed below once read.
+            let out = unsafe { text.to_string() }.ok();
+            // SAFETY: allocated by the call; freed once.
+            unsafe { WTSFreeMemory(text.0.cast()) };
+            out.filter(|s| !s.is_empty())
+        };
+        let user = query(WTSUserName)?;
+        let name = match query(WTSDomainName) {
+            Some(domain) => format!(r"{domain}\{user}"),
+            None => user,
+        };
+        let name = arke_core::wide(&name);
+        // Room for the largest SID (68 bytes); u64s keep it aligned.
+        let mut sid = [0u64; 16];
+        let mut sid_len = size_of_val(&sid) as u32;
+        let mut domain = [0u16; 256];
+        let mut domain_len = domain.len() as u32;
+        let mut kind = SID_NAME_USE::default();
+        // SAFETY: every buffer is valid for the length passed with it.
+        unsafe {
+            LookupAccountNameW(
+                None,
+                windows::core::PCWSTR(name.as_ptr()),
+                Some(PSID(sid.as_mut_ptr().cast())),
+                &raw mut sid_len,
+                Some(windows::core::PWSTR(domain.as_mut_ptr())),
+                &raw mut domain_len,
+                &raw mut kind,
+            )
+        }
+        .ok()?;
+        let desktop = PSID(sid.as_mut_ptr().cast());
+        // SAFETY: the call filled `sid` with a valid SID.
+        let size = unsafe { GetLengthSid(desktop) } as usize;
+        // SAFETY: as above; it is `size` bytes long.
+        let bytes = unsafe { std::slice::from_raw_parts(desktop.0.cast::<u8>(), size) };
+        // SAFETY: GetCurrentProcess returns a pseudo handle that needs no closing.
+        let ours = process_user(unsafe { GetCurrentProcess() })?;
+        (ours != bytes).then(|| sid_text(desktop)).flatten()
+    })
+    .as_deref()
+}
+
+/// Whether the desktop's account has its apps in light mode (`AppsUseLightTheme`), when Arke runs
+/// as another account: "System" then follows the desktop it is drawn on, not its own account's
+/// profile, which nobody signs in to (#1118). `None` when Arke runs as the desktop's account, or
+/// that profile can't be read. Read at most every two seconds; registry reads only.
+pub fn desktop_user_light_theme() -> Option<bool> {
+    use std::time::{Duration, Instant};
+    use windows::Win32::System::Registry::HKEY_USERS;
+    static READ: parking_lot::Mutex<Option<(Instant, Option<bool>)>> =
+        parking_lot::Mutex::new(None);
+    let sid = other_desktop_user()?;
+    let mut read = READ.lock();
+    if let Some((at, light)) = *read
+        && at.elapsed() < Duration::from_secs(2)
+    {
+        return light;
+    }
+    let key = format!(r"{sid}\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let light =
+        crate::windows::read_reg_dword(HKEY_USERS, &key, "AppsUseLightTheme").map(|v| v != 0);
+    *read = Some((Instant::now(), light));
+    light
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Run as the desktop's own account (the tests' case), "System" follows Arke's own profile.
+    #[test]
+    fn the_desktops_own_account_has_no_other_theme() {
+        assert_eq!(other_desktop_user(), None);
+        assert_eq!(desktop_user_light_theme(), None);
+    }
 
     const SHELLS: [Shell; 4] = [
         Shell::Standard,

@@ -27,6 +27,23 @@ const OPEN_IN_MEMORY_MAX: u64 = 64 * 1024 * 1024;
 /// Watch event handler; called on the watcher's background thread.
 pub type WatchCallback = Box<dyn Fn(WatchEvent) + Send + Sync>;
 
+/// Bytes available to the current user on the filesystem containing an existing path.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub fn available_space(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: The path is NUL-terminated and stats points to writable storage.
+    if unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    // SAFETY: statvfs initialized stats on success.
+    let stats = unsafe { stats.assume_init() };
+    let bytes = u128::from(stats.f_bavail) * u128::from(stats.f_frsize);
+    Some(u64::try_from(bytes).unwrap_or(u64::MAX))
+}
+
 /// Change notification from [`Fs::watch`] / [`Fs::watch_tree`].
 #[derive(Debug, Clone)]
 pub enum WatchEvent {
@@ -587,6 +604,66 @@ mod tests {
                 "the watch stopped after the overflow"
             );
             std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(watch);
+    }
+
+    /// #1131: a watch inside a folder keeps Windows from moving the folder ("in use"), even
+    /// though its handle shares delete. Held for the move ([`crate::watches::hold`]), the folder
+    /// moves, and the watch left behind stays closed. A held folder that stays where it is is
+    /// watched again once the hold ends, and its owner is told to relist what it missed.
+    #[test]
+    fn a_held_folder_moves_and_one_that_stays_is_watched_again() {
+        const WAIT: Duration = Duration::from_secs(10);
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let base = tmp_dir.path().to_path_buf();
+        let folder = base.join("FolderA");
+        std::fs::create_dir_all(folder.join("dev")).unwrap();
+        let inside = RealFs
+            .watch_changes(&folder.join("dev"), Box::new(|_: ChangeEvent| {}))
+            .unwrap();
+        let done = base.join("Done");
+        assert!(
+            std::fs::rename(&folder, &done).is_err(),
+            "the watch inside keeps the folder where it is"
+        );
+        let hold = crate::watches::hold([folder.as_path()]);
+        std::fs::rename(&folder, &done).unwrap();
+        drop(hold);
+        assert!(done.join("dev").is_dir());
+        drop(inside);
+
+        let stays = done.join("dev");
+        let (tx, rx) = flume::unbounded();
+        let watch = RealFs
+            .watch_changes(
+                &stays,
+                Box::new(move |event: ChangeEvent| {
+                    let _ = tx.send(event);
+                }),
+            )
+            .unwrap();
+        let hold = crate::watches::hold([done.as_path()]);
+        std::fs::write(stays.join("while-held.txt"), b"x").unwrap();
+        drop(hold);
+        let rescanned = rx
+            .recv_timeout(WAIT)
+            .is_ok_and(|event| matches!(event, ChangeEvent::Rescan));
+        assert!(rescanned, "what changed while held is relisted");
+        std::fs::write(stays.join("after.txt"), b"y").unwrap();
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let event = rx
+                .recv_timeout(left)
+                .expect("the folder is watched again after the hold");
+            if let ChangeEvent::Changed(changes) = event
+                && changes
+                    .iter()
+                    .any(|c| c.path().file_name() == Some(std::ffi::OsStr::new("after.txt")))
+            {
+                break;
+            }
         }
         drop(watch);
     }

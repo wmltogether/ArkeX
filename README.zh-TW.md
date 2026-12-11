@@ -224,4 +224,6 @@ Arke 登上了[阮一峰《科技愛好者週刊》第 420 期](https://www.ruan
 [AGPL-3.0](LICENSE)。第三方授權聲明見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，相依套件的授權條款見
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
 
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))
+
 </details>

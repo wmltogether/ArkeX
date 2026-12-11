@@ -571,13 +571,13 @@ impl Workspace {
         let text = t!("sidebar.favorite_removed").into_owned();
         self.active_view().update(cx, |view, cx| {
             view.notice.text = Some(text.clone());
-            view.notice.action = Some(crate::explorer::NoticeAction {
+            view.notice.actions = vec![crate::explorer::NoticeAction {
                 text,
                 label: t!("toast.undo").into_owned().into(),
                 run: std::rc::Rc::new(move |cx| {
                     let _ = workspace.update(cx, |ws, cx| ws.undo_favorite_removal(&removed, cx));
                 }),
-            });
+            }];
             cx.notify();
         });
         cx.notify();

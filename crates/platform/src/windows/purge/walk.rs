@@ -8,11 +8,23 @@
 //! Every folder is a [`Node`] that counts what is left in it; whoever removes the last of it
 //! removes the folder and goes on with its parent. Nothing recurses, so a folder nested thousands
 //! of levels deep (which `\\?\` paths allow) can't overflow a thread's stack.
+//!
+//! How many threads remove at once follows how long a removal takes ([`pace`]). The walk starts
+//! with one and adds more only while a removal takes at most twice as long as with one alone.
+//! Where removals don't slow down (a fast SSD) every thread works, as before; where they do, the
+//! file system (or antivirus, which looks at every file deleted) is only queuing them up: more
+//! threads then delete little faster, but the queue makes every other program wait on the same
+//! drive, which stalled a whole PC while a `node_modules` was deleted (#1032).
+//!
+//! Every thread of a walk runs in Windows' background mode ([`Background`]): its disk reads and
+//! writes, and its CPU time, come after the other programs', so they stay responsive while a big
+//! folder goes (#1032). With nothing else using the drive this costs nothing.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 
@@ -23,6 +35,15 @@ use crate::types::OpProgress;
 
 /// How many files a thread takes of a big folder at a time.
 const CHUNK: usize = 16;
+
+/// Removals timed together before the number of threads at work is looked at again.
+const WINDOW: u32 = 32;
+/// One more thread may work while a removal takes at most this many times as long as with one
+/// thread at work (twice: half of its time is spent queuing behind the others)...
+const GROW_BELOW: u32 = 2;
+/// ...and one fewer while it takes more than this many times as long. Neither is measured on the
+/// PC of #1032; they are where queuing starts to dominate, by reasoning alone.
+const SHRINK_ABOVE: u32 = 3;
 
 /// A folder being emptied.
 struct Node {
@@ -51,8 +72,30 @@ struct Queue {
     files: Vec<(usize, Vec<Child>)>,
     /// Threads busy with a task, which may add more.
     active: usize,
+    /// Threads that may be busy at once ([`pace`]).
+    allowed: usize,
     failed: Vec<(PathBuf, io::Error)>,
     cancelled: bool,
+}
+
+/// How many threads may work, kept over the folders of one operation, so each one after the first
+/// starts where the last left off ([`pace`]).
+#[derive(Default)]
+pub(super) struct Pace(Mutex<Timing>);
+
+/// The removals of the window going on, and what earlier ones found ([`pace`]).
+#[derive(Default)]
+struct Timing {
+    /// Mean time of a removal with one thread at work: the shortest window seen so.
+    alone: Option<Duration>,
+    /// Removals timed in this window, and their total time.
+    count: u32,
+    total: Duration,
+    /// A window was slower than [`SHRINK_ABOVE`] allows: threads now come one at a time, no
+    /// longer doubling.
+    settled: bool,
+    /// Threads that may work, as the last window found; 0 before the first.
+    allowed: usize,
 }
 
 struct Walk<'a> {
@@ -63,6 +106,9 @@ struct Walk<'a> {
     patience: &'a Patience,
     /// Every thread takes folders, not only the calling one.
     across: bool,
+    pace: &'a Pace,
+    /// Threads in all.
+    most: usize,
 }
 
 /// Which thread asks for work.
@@ -75,15 +121,18 @@ enum Who {
 }
 
 /// Removes the folder `path` (not a link) and everything in it. What couldn't be removed goes to
-/// `failed`, by path. Returns true if cancelled. `across`: folders side by side.
+/// `failed`, by path. Returns true if cancelled. `across`: folders side by side. `pace` carries
+/// how many threads may work from one folder of the operation to the next.
 pub(super) fn remove_folder(
     path: &Path,
     readonly: bool,
     across: bool,
     progress: &OpProgress,
     patience: &Patience,
+    pace: &Pace,
     failed: &mut Vec<(PathBuf, io::Error)>,
 ) -> bool {
+    let allowed = pace.0.lock().allowed.max(1);
     let walk = Walk {
         queue: Mutex::new(Queue {
             nodes: vec![Node {
@@ -94,21 +143,29 @@ pub(super) fn remove_folder(
                 failed: false,
             }],
             folders: vec![0],
+            allowed,
             ..Queue::default()
         }),
         changed: Condvar::new(),
         progress,
         patience,
         across,
+        pace,
+        most: workers(),
     };
+    let caller = Background::begin();
     if walk.work(Who::Alone) {
         std::thread::scope(|scope| {
-            for _ in 1..workers() {
-                scope.spawn(|| walk.work(Who::Helper));
+            for _ in 1..walk.most {
+                scope.spawn(|| {
+                    let _helper = Background::begin();
+                    walk.work(Who::Helper)
+                });
             }
             walk.work(Who::Caller);
         });
     }
+    drop(caller);
     let mut queue = walk.queue.into_inner();
     queue.failed.sort_by(|a, b| a.0.cmp(&b.0));
     failed.append(&mut queue.failed);
@@ -152,7 +209,9 @@ impl Walk<'_> {
             if queue.cancelled {
                 return None;
             }
-            let task = if let Some((node, files)) = queue.files.pop() {
+            let task = if queue.active >= queue.allowed {
+                None
+            } else if let Some((node, files)) = queue.files.pop() {
                 Some(Task::Files(node, files))
             } else if self.across || who != Who::Helper {
                 queue.folders.pop().map(Task::Folder)
@@ -245,7 +304,12 @@ impl Walk<'_> {
             if self.cancelled() {
                 break;
             }
-            if let Some(e) = account(remove_child(child, self.patience), self.progress) {
+            let started = Instant::now();
+            let result = remove_child(child, self.patience);
+            if result.is_ok() {
+                self.paced(started.elapsed());
+            }
+            if let Some(e) = account(result, self.progress) {
                 self.report(child.path.clone(), e);
                 failed = true;
             }
@@ -274,11 +338,15 @@ impl Walk<'_> {
             let remove = || remove_writable(&path, readonly, |p| fs::remove_dir(p));
             // A folder that stays for a child already reported isn't tried again, which would only
             // spend the waiting budget, and isn't reported itself.
+            let started = Instant::now();
             let result = if failed {
                 remove()
             } else {
                 self.patience.run(remove)
             };
+            if result.is_ok() {
+                self.paced(started.elapsed());
+            }
             if (!failed || result.is_ok())
                 && let Some(e) = account(result, self.progress)
             {
@@ -296,5 +364,148 @@ impl Walk<'_> {
         if let Some(parent) = parent {
             self.done(parent, failed);
         }
+    }
+
+    /// A removal took `took`; after each [`WINDOW`] of them, how many threads may work is looked
+    /// at again ([`pace`]). Timing costs next to nothing beside a removal.
+    fn paced(&self, took: Duration) {
+        let mut timing = self.pace.0.lock();
+        timing.count += 1;
+        timing.total = timing.total.saturating_add(took);
+        if timing.count < WINDOW {
+            return;
+        }
+        let mean = timing.total / timing.count;
+        timing.count = 0;
+        timing.total = Duration::ZERO;
+        let mut queue = self.queue.lock();
+        let allowed = pace(&mut timing, queue.allowed, self.most, mean);
+        timing.allowed = allowed;
+        drop(timing);
+        let more = allowed > queue.allowed;
+        queue.allowed = allowed;
+        drop(queue);
+        if more {
+            self.changed.notify_all();
+        }
+    }
+}
+
+/// How many threads may work after a window of removals that took `mean` each with `allowed`
+/// threads at work (`most` at most), `timing` holding what the windows before found. The walk
+/// starts with one thread, which gives the time of a removal alone. Then the count doubles after
+/// each window whose removals took at most [`GROW_BELOW`] times that, until one takes more than
+/// [`SHRINK_ABOVE`] times; from then on it goes up or down one at a time.
+fn pace(timing: &mut Timing, allowed: usize, most: usize, mean: Duration) -> usize {
+    if allowed <= 1 {
+        timing.alone = Some(timing.alone.map_or(mean, |alone| alone.min(mean)));
+    }
+    let Some(alone) = timing.alone else {
+        return allowed;
+    };
+    if mean > alone.saturating_mul(SHRINK_ABOVE) {
+        timing.settled = true;
+        allowed.saturating_sub(1).max(1)
+    } else if mean <= alone.saturating_mul(GROW_BELOW) {
+        let more = if timing.settled {
+            allowed + 1
+        } else {
+            allowed * 2
+        };
+        more.min(most)
+    } else {
+        allowed
+    }
+}
+
+/// The calling thread in Windows' background mode until dropped: lowest I/O priority, low memory
+/// priority and a low scheduling priority, so a big delete gives way to the other programs. A
+/// thread already in that mode is left as it is. Not `Send`: the mode is the thread's own.
+struct Background(bool, std::marker::PhantomData<*const ()>);
+
+impl Background {
+    fn begin() -> Self {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+        };
+        // SAFETY: a pseudo handle for this thread, valid while it runs; nothing to close.
+        let this = unsafe { GetCurrentThread() };
+        // SAFETY: `this` is the calling thread's pseudo handle.
+        let began = unsafe { SetThreadPriority(this, THREAD_MODE_BACKGROUND_BEGIN) }.is_ok();
+        Self(began, std::marker::PhantomData)
+    }
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_END,
+        };
+        if self.0 {
+            // SAFETY: as in `begin`, on the same thread: the guard isn't sent elsewhere.
+            let this = unsafe { GetCurrentThread() };
+            // SAFETY: `this` is the calling thread's pseudo handle.
+            let _ = unsafe { SetThreadPriority(this, THREAD_MODE_BACKGROUND_END) };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    /// #1032: a walk's thread goes into background mode and comes out of it after; a thread
+    /// already there is left there by an inner one.
+    #[test]
+    fn a_thread_is_in_background_mode_only_while_it_removes() {
+        std::thread::spawn(|| {
+            let outer = Background::begin();
+            assert!(outer.0, "in background mode");
+            let inner = Background::begin();
+            assert!(!inner.0, "already there");
+            drop(inner);
+            drop(outer);
+            let again = Background::begin();
+            assert!(again.0, "out of it once dropped, so it can go in again");
+        })
+        .join()
+        .unwrap();
+    }
+
+    /// #1032: threads are added while removals take as long as with one thread, and taken away
+    /// while they only queue up.
+    #[test]
+    fn threads_are_added_only_while_removals_dont_slow_down() {
+        let mut timing = Timing::default();
+        assert_eq!(pace(&mut timing, 1, 8, ms(1)), 2, "1 ms alone");
+        assert_eq!(pace(&mut timing, 2, 8, ms(1)), 4);
+        assert_eq!(pace(&mut timing, 4, 8, ms(2)), 8);
+        assert_eq!(
+            pace(&mut timing, 8, 8, ms(1)),
+            8,
+            "a drive that keeps up: all of them"
+        );
+        assert_eq!(pace(&mut timing, 8, 8, ms(6)), 7, "only queuing");
+        assert_eq!(pace(&mut timing, 7, 8, ms(4)), 6);
+        assert_eq!(pace(&mut timing, 6, 8, ms(3)), 6, "in between: kept");
+        assert_eq!(pace(&mut timing, 6, 8, ms(2)), 7, "one at a time now");
+        assert_eq!(pace(&mut timing, 1, 8, ms(9)), 1, "never fewer than one");
+    }
+
+    /// A slow first window (a cold disk) doesn't make every later one look fast: a faster window
+    /// on one thread takes its place.
+    #[test]
+    fn the_time_alone_is_the_fastest_seen_alone() {
+        let mut timing = Timing::default();
+        assert_eq!(pace(&mut timing, 1, 8, ms(10)), 2);
+        assert_eq!(timing.alone, Some(ms(10)));
+        timing.settled = true;
+        assert_eq!(pace(&mut timing, 1, 8, ms(2)), 2);
+        assert_eq!(timing.alone, Some(ms(2)));
+        assert_eq!(pace(&mut timing, 2, 8, ms(9)), 1, "measured against 2 ms");
     }
 }

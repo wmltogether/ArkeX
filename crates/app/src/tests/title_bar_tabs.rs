@@ -477,6 +477,89 @@ fn the_pages_search_where_the_folders_search_is(cx: &mut TestAppContext) {
     check(cx, "page-search", "Home");
 }
 
+/// A press at the middle of what `selector` draws, a move by `by` with the button down, and the
+/// release.
+fn drag_by(cx: &mut VisualTestContext, selector: &'static str, by: f32) {
+    cx.set_drag_threshold(size(px(4.), px(4.)));
+    let at = bounds(cx, selector).center();
+    let to = at + gpui::point(px(by), px(0.));
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    settle(cx);
+}
+
+/// Whether the keyboard is in a search box, as a screen reader tells it: on a text box named
+/// "Search…".
+fn page_searching(cx: &mut VisualTestContext) -> bool {
+    super::screen::connect(cx);
+    super::screen::Screen::read(cx)
+        .focused()
+        .is_some_and(|n| n.label().starts_with("Search"))
+}
+
+/// Home's search box in the window's title row moves the window when dragged, as a folder's
+/// does there; a small move is still a click into it.
+#[gpui::test]
+fn dragging_homes_search_box_moves_the_window(cx: &mut TestAppContext) {
+    let (_ws, _view, cx) = open(cx, 1500.);
+    open_home(cx, false);
+    settle(cx);
+    drag_by(cx, "page-search", 20.);
+    assert_eq!(cx.window_moves(), 1);
+    assert!(!page_searching(cx), "the drag doesn't enter the search");
+    drag_by(cx, "page-search", 3.);
+    assert_eq!(cx.window_moves(), 1, "a small move is a click");
+    assert!(page_searching(cx), "the click enters the search");
+}
+
+/// Settings' search box in the window's title row moves the window when dragged too; once it is
+/// being typed in, a drag there doesn't.
+#[gpui::test]
+fn dragging_settings_search_box_moves_the_window(cx: &mut TestAppContext) {
+    let (_ws, _view, cx) = open(cx, 1500.);
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    settle(cx);
+    drag_by(cx, "settings-search", 20.);
+    assert_eq!(cx.window_moves(), 1);
+    drag_by(cx, "settings-search", 3.);
+    cx.simulate_input("theme");
+    settle(cx);
+    drag_by(cx, "settings-search", -20.);
+    assert_eq!(cx.window_moves(), 1, "typing, a drag selects text");
+}
+
+/// With the tabs in the title bar the pages' search box is in the paper, not the window's title
+/// row: a drag on it doesn't move the window.
+#[gpui::test]
+fn a_page_search_box_under_the_title_row_does_not_move_the_window(cx: &mut TestAppContext) {
+    let (_ws, _view, cx) = open_in_title(cx, 1500., NavPlace::SidebarTop);
+    open_home(cx, false);
+    settle(cx);
+    drag_by(cx, "page-search", 20.);
+    assert_eq!(cx.window_moves(), 0);
+}
+
+/// A window resized on Home (maximized there) keeps Home's search box where a folder's is at the
+/// new size, centered as before, not where the folder's was before the resize.
+#[gpui::test]
+fn a_page_search_box_follows_the_window_resized_on_the_page(cx: &mut TestAppContext) {
+    let (_ws, _view, cx) = open(cx, 1200.);
+    settle(cx);
+    open_home(cx, false);
+    settle(cx);
+    cx.simulate_resize(size(px(1800.), px(900.)));
+    settle(cx);
+    let home = bounds(cx, "page-search");
+    cx.simulate_keystrokes("alt-left");
+    settle(cx);
+    let folder = bounds(cx, "filter-box");
+    assert!(
+        near(home.left(), folder.left(), 2.) && near(home.size.width, folder.size.width, 2.),
+        "Home's {home:?}, the folder's {folder:?}"
+    );
+}
+
 /// Outside the title bar the pages keep their search box in their own title row.
 #[gpui::test]
 fn the_pages_keep_their_search_in_the_title_row_otherwise(cx: &mut TestAppContext) {

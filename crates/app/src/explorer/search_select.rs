@@ -192,6 +192,19 @@ impl Explorer {
         self.similar.unfocus();
     }
 
+    /// Ctrl+arrows: the cursor goes to hit `ix`, and what is selected stays as it is. The hit the
+    /// cursor was on, which counted as selected until the user chose, becomes the real selection
+    /// first.
+    pub(super) fn search_move_cursor(&mut self, ix: usize) {
+        let Some(keys) = self.search_keys() else {
+            return;
+        };
+        self.adopt_implicit(&keys);
+        self.search_pick.selection.move_cursor(&keys, ix);
+        self.search.cursor = Some(ix);
+        self.similar.unfocus();
+    }
+
     /// Right press on hit `ix`: selects only it unless it is selected already.
     pub(super) fn search_right_press(&mut self, ix: usize) {
         if !self.hit_ix_selected(ix) {

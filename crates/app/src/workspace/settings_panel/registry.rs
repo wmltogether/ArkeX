@@ -367,7 +367,8 @@ pub(super) struct Row {
     pub(super) sub: bool,
     /// Its name (a locale key), for the resets' words.
     pub(super) title: &'static str,
-    /// More words the search finds it by, besides its name and second line.
+    /// More words the search finds it by, besides its name and second line; one that is a locale
+    /// key (`settings.…`) stands for its words in the UI language.
     pub(super) keywords: &'static [&'static str],
     pub(super) holds: Holds,
     /// Changes Windows itself (registry, shortcuts, what runs at sign-in): "Reset all" leaves it
@@ -1005,7 +1006,7 @@ pub(super) static ROWS: &[Row] = &[
         "settings.start",
         startup::start_location,
     )
-    .words(&["startup", "session"])
+    .words(&["startup", "session", "settings.start_words"])
     .holds(plain!(start_location, |s| label_of(
         &startup::start_options(),
         &s.start_location

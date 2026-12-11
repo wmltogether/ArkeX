@@ -1341,6 +1341,7 @@ pub(crate) mod tests {
         Privacy {
             profiles: Some(PathBuf::from(r"C:\Users")),
             mine: Some(PathBuf::from(r"C:\Users\Me")),
+            everything: false,
         }
     }
 

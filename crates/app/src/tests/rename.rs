@@ -222,10 +222,42 @@ fn new_folder_gets_unique_name_and_starts_rename(cx: &mut TestAppContext) {
     );
 }
 
-/// Multi-item rename: items renamed in display order to "name (1)", "name (2)", ... keeping
-/// extensions, sent as one operation.
+/// A folder made here shows, and goes into rename mode, even when the folder's watch tells of
+/// nothing: soon after the operation the folder is listed again (#1130).
 #[gpui::test]
-fn renaming_several_items_numbers_them(cx: &mut TestAppContext) {
+fn a_new_folder_shows_without_a_change_notice(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let dir_path = Path::new(r"C:\quiet");
+    fs.insert_dir(dir_path, vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    // The folder is made, and the watch hears nothing of it.
+    let made = Arc::clone(&fs);
+    *shell.on_op.lock() = Some(Box::new(move |op| {
+        if let FileOp::NewFolder { parent, name } = op {
+            made.add_entry(
+                parent,
+                Entry::new(name.as_str(), EntryKind::Dir, 0, None, 0),
+            );
+        }
+    }));
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\quiet");
+    wait_until(cx, &view, "load", loaded(r"C:\quiet"));
+    wait_watcher(&fs, dir_path);
+    cx.simulate_keystrokes("ctrl-shift-n");
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    let name = t!("ops.new_folder_name").into_owned();
+    wait_until(cx, &view, "the new folder shows, in rename mode", |v| {
+        v.renaming.as_ref().is_some_and(|r| *r.name == *name)
+    });
+}
+
+/// Multi-item rename: items keep their extensions and are sent as one operation. A folder, a
+/// .jpg and a .png can all take the name, so none is numbered, as in File Explorer (#1173); the
+/// numbering itself is `ops::batch_names`'s test.
+#[gpui::test]
+fn renaming_several_items_names_them_all(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let dir_path = Path::new(r"C:b");
     fs.insert_dir(
@@ -252,9 +284,9 @@ fn renaming_several_items_numbers_them(cx: &mut TestAppContext) {
         shell.ops(),
         [FileOp::RenameMany {
             items: vec![
-                (b.join("album"), "trip (1)".into()),
-                (b.join("a.jpg"), "trip (2).jpg".into()),
-                (b.join("b.png"), "trip (3).png".into()),
+                (b.join("album"), "trip".into()),
+                (b.join("a.jpg"), "trip.jpg".into()),
+                (b.join("b.png"), "trip.png".into()),
             ],
         }]
     );

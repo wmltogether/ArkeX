@@ -12,7 +12,8 @@
 //! - Paths are used in their `\\?\` form, so long paths and names Windows normally mangles (a
 //!   trailing period or space, `con`, `nul`) are deleted too instead of "not found".
 //! - Folders are listed once (large fetches) and their attributes used as listed, with no stat per
-//!   item; a folder is emptied on 4 to 8 threads, bottom-up ([`walk`]).
+//!   item; a folder is emptied bottom-up on up to 4 to 8 threads, as many as don't make each
+//!   removal slower, so the drive stays usable for other programs ([`walk`]).
 //! - Cancel is checked before each item; progress goes to `OpProgress`.
 //!
 //! Call from a background thread.
@@ -128,12 +129,14 @@ pub(crate) fn purge(paths: &[PathBuf], progress: &OpProgress) -> Result<OpOutcom
     // Told once the walk is over, or cancelled.
     let mut gone = Pending::default();
     let patience = Patience::none();
+    let pace = walk::Pace::default();
     for path in paths {
         let failed_before = failed.len();
         match remove_tree(
             &arke_core::path::verbatim(path),
             progress,
             &patience,
+            &pace,
             &mut failed,
         ) {
             Walked::Cancelled => return Ok(OpOutcome::Cancelled),
@@ -196,11 +199,13 @@ pub(crate) fn purge_bin(
     let mut partial = None;
     // Waits for files the shell or a scanner still holds, over the whole bin at most (#899).
     let patience = Patience::bin();
+    let pace = walk::Pace::default();
     for (ix, item) in items.iter().enumerate() {
         let data = arke_core::path::verbatim(&item.data);
         let done_before = progress.done.load(Ordering::Relaxed);
         let mut here: Vec<(PathBuf, io::Error)> = Vec::new();
-        cancelled = remove_tree(&data, progress, &patience, &mut here) == Walked::Cancelled;
+        let walked = remove_tree(&data, progress, &patience, &pace, &mut here);
+        cancelled = walked == Walked::Cancelled;
         let mut here: Vec<ItemFailure> = here
             .into_iter()
             .map(|(path, e)| ItemFailure::io(arke_core::path::unverbatim(&path), &e))
@@ -386,8 +391,9 @@ fn list_dir_std(dir: &Path) -> io::Result<Vec<Child>> {
 /// saves.
 const PARALLEL_MIN: usize = 64;
 
-/// How many threads empty a folder: the machine's, within 4 to 8. Deleting is
-/// mostly waiting on the file system (and antivirus), so more than the cores still helps.
+/// How many threads may empty a folder: the machine's, within 4 to 8. Deleting is
+/// mostly waiting on the file system (and antivirus), so more than the cores still helps where
+/// the drive keeps up; how many of them work at once follows that ([`walk`]).
 fn workers() -> usize {
     static WORKERS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *WORKERS.get_or_init(|| std::thread::available_parallelism().map_or(4, |n| n.get().clamp(4, 8)))
@@ -431,11 +437,13 @@ enum Walked {
     },
 }
 
-/// Deletes `path` and everything below it, a folder on several threads ([`walk`]).
+/// Deletes `path` and everything below it, a folder on several threads ([`walk`]). The waiting
+/// and the number of threads are the operation's, shared by all of its items.
 fn remove_tree(
     path: &Path,
     progress: &OpProgress,
     patience: &Patience,
+    pace: &walk::Pace,
     failed: &mut Vec<(PathBuf, io::Error)>,
 ) -> Walked {
     const FILE: Walked = Walked::Done { is_dir: false };
@@ -478,7 +486,7 @@ fn remove_tree(
         return FILE;
     }
     let across = crate::windows::fast_copy::solid_state_at(path);
-    if walk::remove_folder(path, readonly, across, progress, patience, failed) {
+    if walk::remove_folder(path, readonly, across, progress, patience, pace, failed) {
         return Walked::Cancelled;
     }
     FOLDER

@@ -655,6 +655,28 @@ fn snapshots_are_skipped_wherever_they_appear() {
     }
 }
 
+/// A file in a share's previous version (#1125): its path has Windows' `@GMT-` token, without
+/// a zone; a folder named like a Synology snapshot or a look-alike isn't one.
+#[test]
+fn previous_versions_are_told_by_their_gmt_folder() {
+    use crate::index::in_previous_version;
+    use std::path::Path;
+    assert!(in_previous_version(Path::new(
+        r"\\nas\share\@GMT-2026.12.01-10.00.00\docs\plan.pdf"
+    )));
+    assert!(in_previous_version(Path::new(
+        r"\\nas\share\docs\@gmt-2026.12.01-10.00.00\plan.pdf"
+    )));
+    for not in [
+        r"\\nas\share\docs\plan.pdf",
+        r"\\nas\share\GMT+08-2026.10.13-08.00.02\plan.pdf",
+        r"\\nas\share\@GMT-2026\plan.pdf",
+        r"C:\notes\@GMT-plan.pdf",
+    ] {
+        assert!(!in_previous_version(Path::new(not)), "{not}");
+    }
+}
+
 /// With a limit, the walk stops entering folders once the index is that big, so a huge share
 /// can't keep growing the index for hours.
 #[test]

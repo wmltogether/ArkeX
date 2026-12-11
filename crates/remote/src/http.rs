@@ -10,11 +10,12 @@ use std::io::Write;
 use arke_core::wide;
 use windows::Win32::Networking::WinHttp::{
     WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ACCESS_TYPE_NAMED_PROXY, WINHTTP_ADDREQ_FLAG_ADD,
-    WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_QUERY_CONTENT_LENGTH,
-    WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders,
+    WINHTTP_FLAG_SECURE, WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_REDIRECT_POLICY,
+    WINHTTP_OPTION_REDIRECT_POLICY_NEVER, WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER,
+    WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders,
     WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
-    WinHttpWriteData,
+    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
+    WinHttpSetTimeouts, WinHttpWriteData,
 };
 use windows::core::{PCWSTR, w};
 
@@ -299,7 +300,43 @@ impl Exchange {
         }
     }
 
-    /// Waits for the response headers (redirects are followed by WinHTTP itself).
+    /// Leaves redirects to the caller rather than WinHTTP following them itself.
+    pub fn no_redirects(&self) -> windows::core::Result<()> {
+        let never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes();
+        // SAFETY: valid request handle; the option's value is the four bytes passed.
+        unsafe {
+            WinHttpSetOption(
+                Some(self.request.0),
+                WINHTTP_OPTION_REDIRECT_POLICY,
+                Some(&never),
+            )
+        }
+    }
+
+    /// The response's `Location` header, when it has one.
+    #[must_use]
+    pub fn location(&self) -> Option<String> {
+        let mut buf = [0u16; 2048];
+        let mut size = u32::try_from(size_of_val(&buf)).unwrap_or(0);
+        // SAFETY: valid request handle; `buf` is the `size` bytes of buffer passed.
+        unsafe {
+            WinHttpQueryHeaders(
+                self.request.0,
+                WINHTTP_QUERY_LOCATION,
+                PCWSTR::null(),
+                Some(buf.as_mut_ptr().cast()),
+                &raw mut size,
+                std::ptr::null_mut(),
+            )
+        }
+        .ok()?;
+        Some(String::from_utf16_lossy(
+            &buf[..(size as usize / 2).min(buf.len())],
+        ))
+    }
+
+    /// Waits for the response headers (redirects are followed by WinHTTP itself, unless
+    /// [`Self::no_redirects`] said not to).
     pub fn receive(&self) -> windows::core::Result<()> {
         // SAFETY: valid request handle; the request was sent.
         unsafe { WinHttpReceiveResponse(self.request.0, std::ptr::null_mut()) }
@@ -360,6 +397,41 @@ pub struct WinHttp {
 /// Chunk size for uploads and downloads.
 const CHUNK: usize = 256 * 1024;
 
+/// Redirects one WebDAV request follows at most.
+const MAX_REDIRECTS: usize = 5;
+
+/// Where a redirect from `from` to `location` (a URL, or a path on the same server) goes, and
+/// whether the request's sign-in goes along: only to the same scheme, host and port. `None` when
+/// it isn't followed: from https to http, or to anything else.
+#[must_use]
+pub fn redirect_target(from: &str, location: &str) -> Option<(String, bool)> {
+    let origin = split_url(from)?;
+    let scheme = if origin.secure { "https" } else { "http" };
+    let location = location.trim();
+    let target = if location.starts_with("https://") || location.starts_with("http://") {
+        location.to_owned()
+    } else if let Some(rest) = location.strip_prefix("//") {
+        format!("{scheme}://{rest}")
+    } else if location.starts_with('/') {
+        let host = if origin.host.contains(':') {
+            format!("[{}]", origin.host)
+        } else {
+            origin.host.to_owned()
+        };
+        format!("{scheme}://{host}:{}{location}", origin.port)
+    } else {
+        return None;
+    };
+    let next = split_url(&target)?;
+    if origin.secure && !next.secure {
+        return None;
+    }
+    let same = next.secure == origin.secure
+        && next.host.eq_ignore_ascii_case(origin.host)
+        && next.port == origin.port;
+    Some((target, same))
+}
+
 impl WinHttp {
     /// Opens the session (no network access yet).
     pub fn new() -> RemoteResult<Self> {
@@ -370,26 +442,65 @@ impl WinHttp {
 }
 
 impl Transport for WinHttp {
+    /// Follows redirects within the same server itself ([`redirect_target`]); one to another
+    /// server is the caller's to decide on (its status comes back), and an upload's isn't
+    /// followed, its body being sent already.
     fn send(
         &self,
         request: Request<'_>,
         out: &mut dyn Write,
         progress: Progress<'_>,
     ) -> RemoteResult<u16> {
-        let url = split_url(&request.url)
-            .ok_or_else(|| RemoteError::Server(format!("bad URL {}", request.url)))?;
+        let Request {
+            method,
+            mut url,
+            headers,
+            mut body,
+        } = request;
+        let headers: Vec<&(&'static str, String)> = headers.iter().collect();
+        let mut redirects = 0;
+        loop {
+            let (status, location) = self.once(method, &url, &headers, &mut body, out, progress)?;
+            let again = !matches!(body, Body::Stream { .. }) && redirects < MAX_REDIRECTS;
+            let next = location
+                .filter(|_| again && (300..400).contains(&status))
+                .and_then(|location| redirect_target(&url, &location));
+            match next {
+                Some((next, true)) => {
+                    url = next;
+                    redirects += 1;
+                }
+                _ => return Ok(status),
+            }
+        }
+    }
+}
+
+impl WinHttp {
+    /// One request without following a redirect: its status, and where a redirect points.
+    fn once(
+        &self,
+        method: &'static str,
+        url: &str,
+        headers: &[&(&'static str, String)],
+        body: &mut Body<'_>,
+        out: &mut dyn Write,
+        progress: Progress<'_>,
+    ) -> RemoteResult<(u16, Option<String>)> {
+        let url = split_url(url).ok_or_else(|| RemoteError::Server(format!("bad URL {url}")))?;
         let fail = |e: windows::core::Error| describe(&e, url.host);
-        let exchange = self.session.exchange(&url, request.method).map_err(fail)?;
-        for (name, value) in &request.headers {
+        let exchange = self.session.exchange(&url, method).map_err(fail)?;
+        exchange.no_redirects().map_err(fail)?;
+        for (name, value) in headers {
             exchange
                 .add_header(&format!("{name}: {value}"))
                 .map_err(fail)?;
         }
-        match request.body {
+        match body {
             Body::Empty => exchange.send_empty().map_err(fail)?,
             Body::Bytes(bytes) => exchange.send_bytes(bytes).map_err(fail)?,
             Body::Stream { reader, len } => {
-                let total = u32::try_from(len).map_err(|_too_big| {
+                let total = u32::try_from(*len).map_err(|_too_big| {
                     RemoteError::Server("files over 4 GB can't be uploaded over WebDAV".into())
                 })?;
                 exchange.send_streamed(total).map_err(fail)?;
@@ -410,9 +521,12 @@ impl Transport for WinHttp {
         }
         exchange.receive().map_err(fail)?;
         let status = u16::try_from(exchange.status().map_err(fail)?).unwrap_or(0);
+        if (300..400).contains(&status) {
+            return Ok((status, exchange.location()));
+        }
         // Error bodies are HTML pages: not worth reading.
         if !(200..300).contains(&status) {
-            return Ok(status);
+            return Ok((status, None));
         }
         let mut buf = vec![0u8; CHUNK];
         let mut done = 0u64;
@@ -427,13 +541,53 @@ impl Transport for WinHttp {
                 return Err(RemoteError::Cancelled);
             }
         }
-        Ok(status)
+        Ok((status, None))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A redirect is followed to an http(s) URL or a path on the same server, never from https to
+    /// http; the sign-in goes along only to the same scheme, host and port.
+    #[test]
+    fn where_a_redirect_goes() {
+        let from = "https://nas.example.com/dav/a/";
+        assert_eq!(
+            redirect_target(from, "https://NAS.example.com:443/dav/b/"),
+            Some(("https://NAS.example.com:443/dav/b/".into(), true))
+        );
+        assert_eq!(
+            redirect_target(from, "/dav/b/"),
+            Some(("https://nas.example.com:443/dav/b/".into(), true))
+        );
+        assert_eq!(
+            redirect_target(from, "https://elsewhere.example.com/dav/b/"),
+            Some(("https://elsewhere.example.com/dav/b/".into(), false))
+        );
+        assert_eq!(
+            redirect_target(from, "//elsewhere.example.com/b"),
+            Some(("https://elsewhere.example.com/b".into(), false))
+        );
+        assert_eq!(
+            redirect_target(from, "https://nas.example.com:8443/dav/"),
+            Some(("https://nas.example.com:8443/dav/".into(), false)),
+            "another port"
+        );
+        assert_eq!(redirect_target(from, "http://nas.example.com/dav/"), None);
+        assert_eq!(redirect_target(from, "ftp://nas.example.com/"), None);
+        assert_eq!(redirect_target(from, "b/"), None);
+        // http to https is fine; the sign-in stays behind (another scheme and port).
+        assert_eq!(
+            redirect_target("http://127.0.0.1:8080/dav/", "https://127.0.0.1/dav/"),
+            Some(("https://127.0.0.1/dav/".into(), false))
+        );
+        assert_eq!(
+            redirect_target("http://[::1]:8080/dav/", "/x"),
+            Some(("http://[::1]:8080/x".into(), true))
+        );
+    }
 
     fn parts(url: &str) -> Option<(bool, &str, u16, Cow<'_, str>)> {
         split_url(url).map(|u| (u.secure, u.host, u.port, u.path))

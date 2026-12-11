@@ -290,6 +290,13 @@ pub(crate) fn open_explorer_window(
         focus: true,
     };
     let handle = open_workspace_window(cx, services, start, bench, started_at, received)?;
+    // The pinned tabs in front of the last folder (#1107); a start on Home gets them as it
+    // switches there (`restore.rs`).
+    if let Some(pinned) = pinned.filter(|_| !start_default) {
+        let _ = handle.update(cx, |workspace, window, cx| {
+            workspace.restore_session_before(&pinned, window, cx);
+        });
+    }
     if let Some(asked) = as_tab {
         let _ = handle.update(cx, |workspace, window, cx| {
             workspace.open_external(asked.target, asked.select, window, cx);

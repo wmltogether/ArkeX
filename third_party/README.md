@@ -479,6 +479,8 @@ for (its `CHANGELOG.md` is left out):
 - `App::has_platform_owned_drag` lets ArkeX keep the original file selection while AppKit
   owns the gesture. The test context exposes the handoff result and the paths sent to its
   backend so the file-list drag can be verified without a desktop session.
+- `Window::dispatch_event` restores pointer hit testing on an incoming file drag, including a
+  drop received immediately after keyboard input (Koimsurai/Arke@6f5c9c0).
 
 Zed's GPUI (Apache-2.0), unchanged except for:
 

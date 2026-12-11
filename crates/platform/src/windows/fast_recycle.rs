@@ -48,7 +48,18 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::windows::bin_evict::{Evicted, Evictor, delete_for_good};
-use crate::windows::bin_usage::{Stamp, tracker};
+use crate::windows::bin_usage::{Stamp, Usage, tracker};
+
+/// How long a delete waits at most for its drive's bin to be counted the first time
+/// (`windows/bin_usage.rs`), and only while the count would be done by then; past that it goes
+/// through Windows (#1163). Waiting is only worth it when the fast path saves more than this,
+/// which it does for a folder of many files; a few files take Windows a fraction of a second.
+/// Tests wait as long as before, so the live ones still find the fast path on a big bin.
+const COUNT_PATIENCE: std::time::Duration = if cfg!(any(test, feature = "test-support")) {
+    std::time::Duration::from_secs(600)
+} else {
+    std::time::Duration::from_secs(5)
+};
 
 /// The setting, mirrored for the file operation threads.
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -125,6 +136,8 @@ pub(crate) struct Batch {
     drives: std::collections::HashMap<PathBuf, Option<Drive>>,
     /// Items moved, and whether each was a folder, for Explorer's change notifications.
     moved: Vec<(PathBuf, bool)>,
+    /// The progress of the delete, whose Cancel ends a wait for a bin to be counted.
+    progress: Option<std::sync::Arc<crate::types::OpProgress>>,
 }
 
 struct Drive {
@@ -150,6 +163,15 @@ struct Drive {
 }
 
 impl Batch {
+    /// A batch for a delete whose Cancel is `progress.cancel`; `None` with the fast Recycle Bin
+    /// off.
+    pub(crate) fn tracked(progress: &std::sync::Arc<crate::types::OpProgress>) -> Option<Self> {
+        enabled().then(|| Self {
+            progress: Some(std::sync::Arc::clone(progress)),
+            ..Self::default()
+        })
+    }
+
     /// One item of the batch: in the bin, too big for it, or for the engine.
     pub(crate) fn recycle(&mut self, path: &Path) -> Outcome {
         let Some(sid) = self
@@ -169,10 +191,12 @@ impl Batch {
             declined(|| format!("{}: no drive letter", path.display()));
             return Outcome::UNMEASURED;
         };
+        let progress = self.progress.as_deref();
+        let stop = || progress.is_some_and(|p| p.cancel.load(Ordering::Relaxed));
         let Some(drive) = self
             .drives
             .entry(root.clone())
-            .or_insert_with(|| Drive::check(&root, &sid))
+            .or_insert_with(|| Drive::check(&root, &sid, &stop))
             .as_mut()
         else {
             declined(|| format!("{}: the drive isn't taken (Drive::check)", path.display()));
@@ -290,7 +314,8 @@ impl Batch {
 
 impl Drive {
     /// The drive's bin, if it can take items directly; `None` leaves the drive to the engine.
-    fn check(root: &Path, sid: &str) -> Option<Self> {
+    /// `stop` says the delete was cancelled, which ends a wait for the bin to be counted.
+    fn check(root: &Path, sid: &str, stop: &dyn Fn() -> bool) -> Option<Self> {
         if !local_ntfs(root) {
             return None;
         }
@@ -302,7 +327,20 @@ impl Drive {
         if nuke {
             return None;
         }
-        let used = tracker().bytes(&bin)?;
+        // A big bin on a slow disk can take many minutes to be counted the first time (#1163):
+        // only waited for while it would be counted soon, else this delete goes through Windows.
+        let deadline = std::time::Instant::now() + COUNT_PATIENCE;
+        let used = match tracker().usage(&bin, deadline, stop) {
+            Usage::Known(used) => used,
+            Usage::Counting => {
+                log::info!(
+                    "fast recycle: {} is still being counted; this delete goes through Windows",
+                    bin.display()
+                );
+                return None;
+            }
+            Usage::Unknown => return None,
+        };
         let unconfirmed = if counted().confirmed() {
             None
         } else {
@@ -1575,10 +1613,15 @@ pub mod test_support {
         );
         let _ = write!(out, "\n  declined: {:#?}", super::DECLINES.lock());
         let _ = write!(out, "\n  count checks: {:#?}", super::COUNT_CHECKS.lock());
+        let usage = super::tracker().usage(
+            &bin,
+            std::time::Instant::now() + super::COUNT_PATIENCE,
+            &|| false,
+        );
         let _ = write!(
             out,
-            "\n  tracker bytes: {:?}\n  bin_state (SHQueryRecycleBin bytes, items): {:?}\n  counted confirmed: {}",
-            super::tracker().bytes(&bin),
+            "\n  tracker usage: {:?}\n  bin_state (SHQueryRecycleBin bytes, items): {:?}\n  counted confirmed: {}",
+            usage,
             super::bin_state(&root),
             super::counted().confirmed()
         );

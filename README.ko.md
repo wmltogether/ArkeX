@@ -252,4 +252,6 @@ Arke는 [阮一峰의 기술 주간지 #420](https://www.ruanyifeng.com/blog/202
 [AGPL-3.0](LICENSE). 서드파티 고지는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에, 의존성의
 라이선스 전문은 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)에 있습니다.
 
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))
+
 </details>

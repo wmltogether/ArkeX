@@ -125,11 +125,7 @@ impl Explorer {
             .undo
             .as_ref()
             .is_some_and(|(text, _)| *text == notice)
-            || self
-                .notice
-                .action
-                .as_ref()
-                .is_some_and(|a| a.text == notice)
+            || self.notice.actions.iter().any(|a| a.text == notice)
         {
             NOTICE_UNDO_TTL
         } else {
@@ -275,13 +271,13 @@ impl Explorer {
                 })),
             ));
         }
-        if let Some(action) = self.notice.action.as_ref().filter(|a| a.text == notice) {
+        for action in self.notice.actions.iter().filter(|a| a.text == notice) {
             let run = std::rc::Rc::clone(&action.run);
             actions.push((
                 std::borrow::Cow::Owned(action.label.to_string()),
                 Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.notice.text = None;
-                    this.notice.action = None;
+                    this.notice.actions.clear();
                     // After this view's update: the action may read it (the sidebar does).
                     let run = std::rc::Rc::clone(&run);
                     cx.defer(move |cx| run(cx));
@@ -503,11 +499,7 @@ impl Explorer {
         let undo =
             self.notice.undo.as_ref().is_some_and(|(text, id)| {
                 text == notice && super::super::UndoHistory::has(cx, *id)
-            }) || self
-                .notice
-                .action
-                .as_ref()
-                .is_some_and(|a| &a.text == notice);
+            }) || self.notice.actions.iter().any(|a| &a.text == notice);
         Some((notice.clone(), undo))
     }
 
@@ -628,7 +620,7 @@ impl Explorer {
     }
 
     /// The toasts up now, or else a notice that is fading out.
-    pub(super) fn render_toast_stack(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_toast_stack(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.render_toasts(cx)
             .or_else(|| self.render_leaving_notice())
     }
@@ -1083,9 +1075,10 @@ pub(crate) struct Notice {
     /// Undo offered on the notice: the notice text it belongs to and the undo id. Ignored once
     /// the notice shows something else.
     pub(crate) undo: Option<(String, u64)>,
-    /// Another action offered on the notice (e.g. the sidebar's Undo for a removed favorite):
-    /// ignored once the notice shows something else.
-    pub(crate) action: Option<super::super::NoticeAction>,
+    /// Other actions offered on the notice, in order (the sidebar's Undo for a removed favorite;
+    /// Retry and "Eject with Windows" for a drive in use): ignored once the notice shows
+    /// something else.
+    pub(crate) actions: Vec<super::super::NoticeAction>,
     /// The toast's timer and fade.
     pub(crate) toast: NoticeToast,
 }
@@ -1095,7 +1088,7 @@ impl Notice {
         Self {
             text: None,
             undo: None,
-            action: None,
+            actions: Vec::new(),
             toast: NoticeToast::new(),
         }
     }

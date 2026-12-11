@@ -842,6 +842,7 @@ impl Host for RealHost {
 
     fn apply(&self, file: &Path, launch: Launch) -> Result<Applied, UpdateError> {
         if update::is_setup(file) {
+            let checked = update::check_download(file)?;
             let mut setup = std::process::Command::new(file);
             setup.args(update::setup_flags(self.installs_silently()));
             match launch {
@@ -857,7 +858,7 @@ impl Host for RealHost {
             return Ok(if launch == Launch::Nothing {
                 Applied::Quit
             } else {
-                Applied::Installer(update::wait_for_setup(child))
+                Applied::Installer(update::wait_for_setup(child, Some(checked)))
             });
         }
         let exe = update::install(file)?;
@@ -884,7 +885,7 @@ impl Host for RealHost {
     fn discard(&self, file: &Path) {
         let file = file.to_path_buf();
         crate::explorer::spawn_thread("update-discard", move || {
-            let _ = std::fs::remove_file(file);
+            update::remove_download(&file);
         });
     }
 }

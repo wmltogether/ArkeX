@@ -77,7 +77,7 @@ impl Workspace {
         window: &Window,
         cx: &App,
     ) -> Vec<AnyElement> {
-        let place = crate::explorer::title_search_place(cx);
+        let place = crate::explorer::title_search_place(window, cx);
         // The name's room: its padding, the icon, the gap and the text.
         let name_w =
             theme::s_8() * 3. + theme::icon() + crate::explorer::title_name_width(&name, window);

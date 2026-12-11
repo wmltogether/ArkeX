@@ -280,6 +280,12 @@ pub(crate) fn is_network_path(_path: &Path) -> bool {
     false
 }
 
+/// The room left on the drive holding `dir`: not known here.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn free_space(_dir: &Path) -> Option<u64> {
+    None
+}
+
 /// Network paths: no mapped drives to resolve, and whether a server answers isn't known.
 pub(crate) struct SystemNetProbe;
 
@@ -424,6 +430,19 @@ pub(crate) fn remembered_redirection_policy(stored: bool) -> bool {
 
 /// Starts Arke again without RedirectionGuard: no such mitigation here, so it runs on.
 pub(crate) fn restart_unguarded(_by_policy: impl FnOnce() -> bool) -> bool {
+    false
+}
+
+/// The desktop's account's light or dark mode when Arke runs as another account: not known here.
+pub(crate) fn desktop_user_light_theme() -> Option<bool> {
+    None
+}
+
+/// Marks an Arke the installer starts; the same as on Windows, so it never reads as a path.
+pub(crate) const FROM_SETUP_ARG: &str = "--from-setup";
+
+/// Starts Arke again outside the installer: no installer here, so it runs on.
+pub(crate) fn restart_outside_setup(_from_setup: bool) -> bool {
     false
 }
 

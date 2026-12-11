@@ -251,7 +251,7 @@ impl Workspace {
                 cx,
             ),
             ExplorerEvent::ToggleSync => self.toggle_sync(tab_ix, cx),
-            ExplorerEvent::RenamePlace(path) => self.start_place_rename(path, window, cx),
+            ExplorerEvent::RenamePlace(path) => self.rename_shown_place(path, window, cx),
             ExplorerEvent::FolderMenu { path, position } => {
                 self.show_folder_menu(path, *position, cx);
             }

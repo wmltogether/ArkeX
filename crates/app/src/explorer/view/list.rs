@@ -905,12 +905,7 @@ impl Explorer {
         // explorer/groups.rs.
         let (count, item_h) = self.grid_groups().map_or_else(
             || (len.div_ceil(self.measured.grid_cols), tile.h),
-            |g| {
-                (
-                    g.slots.len(),
-                    tile.h / super::super::groups::TILE_SLOTS as f32,
-                )
-            },
+            |g| (g.slots.len(), super::super::groups::slot_height(tile.h)),
         );
         let list = uniform_list(
             "grid",
@@ -1457,6 +1452,10 @@ impl Explorer {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the list's key actions, one line each, then its parts"
+    )]
     pub(super) fn render_list(
         &mut self,
         window: &mut Window,
@@ -1530,6 +1529,12 @@ impl Explorer {
             .on_action(cx.listener(Self::extend_page_down))
             .on_action(cx.listener(Self::extend_first))
             .on_action(cx.listener(Self::extend_last))
+            .on_action(cx.listener(Self::cursor_prev))
+            .on_action(cx.listener(Self::cursor_next))
+            .on_action(cx.listener(Self::cursor_left))
+            .on_action(cx.listener(Self::cursor_right))
+            .on_action(cx.listener(Self::cursor_first))
+            .on_action(cx.listener(Self::cursor_last))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::toggle_cursor))
             .on_action(cx.listener(Self::space_preview_action))

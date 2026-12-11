@@ -266,4 +266,6 @@ geflügelte Götterboten.
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), die Lizenztexte der Abhängigkeiten in
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))
+
 </details>

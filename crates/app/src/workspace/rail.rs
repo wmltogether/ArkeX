@@ -475,9 +475,19 @@ impl Sidebar {
             .flex()
             .items_center()
             .gap(theme::s_2())
-            .pl(left)
+            .when(cfg!(target_os = "macos"), |d| d.pl(left))
+            // The mark and the space around it drag the window too, as File Explorer's top
+            // left does: a window pushed mostly off the right edge shows only this part
+            // (#1116). Same left edge as the sidebar items below.
             .when(!cfg!(target_os = "macos"), |d| {
-                d.child(crate::brand::sidebar_mark())
+                d.child(
+                    super::drag_area_of("brand-mark", self.workspace.clone())
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .pl(theme::s_12())
+                        .child(crate::brand::sidebar_mark()),
+                )
             })
             .children(inline)
             .child(

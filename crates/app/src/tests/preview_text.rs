@@ -145,6 +145,29 @@ fn one_long_line_scrolls_to_its_end(cx: &mut TestAppContext) {
     assert_eq!(text, Some(body));
 }
 
+/// #1167: a 214 KB C header that is a few lines and then one array literal on a single line, a
+/// byte table with thousands of colored numbers. Previewing it lays out only the rows on screen.
+#[gpui::test]
+fn a_byte_table_header_lays_out_only_the_rows_on_screen(cx: &mut TestAppContext) {
+    let body = format!(
+        "#ifndef TABLE_H\n#define TABLE_H\nconst unsigned char table[] PROGMEM =\n{{ {}0x00 }};\n#endif\n",
+        "0xFF,".repeat(42_800)
+    );
+    assert!(body.len() > 214_000);
+    let (view, cx) = previewed(cx, r"C:\h", "table.h", body);
+    let frame = cx.debug_bounds("preview-text").expect("the text is drawn");
+    let line = line_bounds(cx, 3).expect("the long line is drawn");
+    assert!(
+        line.size.height > frame.size.height * 5.,
+        "as tall as its rows: {line:?}"
+    );
+    let built = rows_of_a_frame(cx, &view);
+    assert!(
+        built > 0 && built < ON_SCREEN_MAX,
+        "{built} rows laid out for one frame"
+    );
+}
+
 /// A 200,000-line log: only the lines on screen are laid out; scrolled past the head, the file is
 /// indexed and its last line can be reached, still laying out only a screenful.
 #[gpui::test]

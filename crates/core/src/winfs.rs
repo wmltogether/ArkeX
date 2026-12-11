@@ -594,7 +594,8 @@ impl Slot {
                 Read::Rescan
             }
             Err(err) => {
-                log::debug!("stopped watching {}: {err}", self.root.display());
+                // Logged where a reporter's log shows it: changes there go unseen from now on.
+                log::info!("stopped watching {}: {err}", self.root.display());
                 return false;
             }
         };
@@ -603,14 +604,14 @@ impl Slot {
             && let Err(err) = self.switch_to_plain(port, confirmed, refused.as_ref())
         {
             self.deliver(read);
-            log::debug!("stopped watching {}: {err}", self.root.display());
+            log::info!("stopped watching {}: {err}", self.root.display());
             return false;
         }
         // The records are copied out, so the buffer can take the next ones while they're handled.
         let issued = self.issue();
         self.deliver(read);
         if let Err(err) = issued {
-            log::debug!("stopped watching {}: {err}", self.root.display());
+            log::info!("stopped watching {}: {err}", self.root.display());
             return false;
         }
         true

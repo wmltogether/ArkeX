@@ -268,4 +268,6 @@ Le nom vient de la mythologie grecque : Arke est la sœur jumelle d'Iris, toutes
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), les textes des licences des dépendances dans
 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))
+
 </details>

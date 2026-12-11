@@ -205,6 +205,8 @@ pub(crate) struct SettingsPanel {
     dropdown: Option<rows::Dropdown>,
     /// Scroll position of a long dropdown list (fonts), so the open list can show the selection.
     list_scroll: UniformListScrollHandle,
+    /// The scrollbar of that list.
+    list_scrollbar: ScrollbarDrag,
     /// The open dropdown's list, as last drawn, for the window it is shown in.
     dropdown_panel: Rc<RefCell<Option<rows::PanelBuilder>>>,
     /// Which dropdown it is (`Single::serial`), 0 while none is open.
@@ -809,6 +811,7 @@ impl SettingsPanel {
             finder_shelf: finder_shelf::Scope::load(cx),
             dropdown: None,
             list_scroll: UniformListScrollHandle::new(),
+            list_scrollbar: ScrollbarDrag::default(),
             dropdown_panel: Rc::default(),
             dropdown_shown: Rc::default(),
             dropdown_buttons: Rc::default(),
@@ -1194,6 +1197,7 @@ impl SettingsPanel {
             view: cx.entity().downgrade(),
             viewport: window.viewport_size(),
             list_scroll: self.list_scroll.clone(),
+            list_scrollbar: Rc::clone(&self.list_scrollbar),
             panel: Rc::clone(&self.dropdown_panel),
             buttons: Rc::clone(&self.dropdown_buttons),
         };
@@ -1420,6 +1424,17 @@ impl SettingsPanel {
     /// The open dropdown's list as last drawn on the screen (physical pixels).
     pub(crate) fn dropdown_drawn_for_test(&self) -> Option<crate::popup::ScreenRect> {
         self.dropdown.as_ref()?.popup.drawn_on_screen()
+    }
+
+    /// Lists these as the installed fonts (the real list comes from the system).
+    pub(crate) fn set_fonts_for_test(&mut self, names: &[String]) {
+        self.fonts = Rc::new(names.iter().cloned().map(SharedString::from).collect());
+    }
+
+    /// Scroll offset and the most it can scroll, of the long dropdown list (fonts).
+    pub(crate) fn list_scroll_for_test(&self) -> (Pixels, Pixels) {
+        let handle = self.list_scroll.0.borrow().base_handle.clone();
+        (-handle.offset().y, handle.max_offset().y)
     }
 
     /// The open dropdown's keyboard cursor and whether it is shown.

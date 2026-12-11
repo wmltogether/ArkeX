@@ -264,6 +264,9 @@ pub(crate) struct FolderSizes {
     seen: HashMap<Arc<str>, Option<SystemTime>>,
     /// Listing version at the last recompute check
     checked_version: u64,
+    /// Tree revision and listing version when the expanded folders were last looked at
+    /// ([`Explorer::track_expanded_folders`])
+    tree_checked: Option<(u64, u64)>,
 }
 
 /// Subfolders for one tab's worker thread to compute, in order. The thread runs while there is
@@ -357,6 +360,7 @@ impl FolderSizes {
         self.pending.clear();
         self.waiting.clear();
         self.seen.clear();
+        self.tree_checked = None;
         if !self.sizes.is_empty() {
             self.sizes = Arc::default();
             self.rev += 1;
@@ -432,6 +436,7 @@ impl Explorer {
             && !self.folder_sizes.stale
         {
             self.refresh_changed_sizes();
+            self.track_expanded_folders(cx);
             self.request_needed_sizes(cx);
             return;
         }
@@ -468,6 +473,7 @@ impl Explorer {
         self.folder_sizes.pending.clear();
         self.folder_sizes.waiting = waiting;
         self.folder_sizes.seen = dirs.into_iter().collect();
+        self.folder_sizes.tree_checked = None;
         self.folder_sizes.dir = Some(path.clone());
         self.folder_sizes.queue = Some(Arc::new(SizeQueue {
             dir: path,
@@ -475,6 +481,7 @@ impl Explorer {
             cancel: AtomicBool::new(false),
             todo: Mutex::default(),
         }));
+        self.track_expanded_folders(cx);
         // With previous values, sort by them first when sorting by size.
         self.ensure_sorted(cx);
         self.request_needed_sizes(cx);
@@ -497,13 +504,14 @@ impl Explorer {
                     .map(|e| Arc::clone(&e.name))
                     .collect()
             });
-            // Anything waiting that the listing no longer has goes last.
+            // Anything waiting that the listing no longer has goes last. Not the rows of expanded
+            // folders: the sort doesn't use them, so they are computed once on screen.
             let listed: std::collections::HashSet<&Arc<str>> = in_list.iter().collect();
             let rest: Vec<Arc<str>> = self
                 .folder_sizes
                 .waiting
                 .keys()
-                .filter(|n| !listed.contains(n))
+                .filter(|n| !listed.contains(n) && arke_core::tree::parent(n).is_none())
                 .cloned()
                 .collect();
             drop(listed);
@@ -605,6 +613,57 @@ impl Explorer {
         self.folder_sizes.seen.extend(changed.iter().cloned());
         // Like the rest: computed once on screen (or needed by the sort or the selection).
         self.folder_sizes.waiting.extend(changed);
+    }
+
+    /// The folders inside expanded folders (the Details view's tree, #1193) get sizes too, like
+    /// the folder's own subfolders: their rows are named by their path from the folder shown, so
+    /// they go in the same tables without meeting a subfolder's name. What the cache knows is shown
+    /// at once (a walk of the subfolder above already kept the levels below it); the rest is
+    /// computed once on screen or selected. Looked at only when an expansion or a listing changes,
+    /// not on every render.
+    fn track_expanded_folders(&mut self, cx: &mut App) {
+        let Some(version) = self.model.as_ref().map(|m| m.version) else {
+            return;
+        };
+        let mark = (self.tree_revision(), version);
+        if self.folder_sizes.tree_checked == Some(mark) {
+            return;
+        }
+        self.folder_sizes.tree_checked = Some(mark);
+        let (Some(dir), Some(queue)) = (
+            self.folder_sizes.dir.clone(),
+            self.folder_sizes.queue.clone(),
+        ) else {
+            return;
+        };
+        let Some(entries) = self.tree_view() else {
+            return;
+        };
+        let shared = shared(cx);
+        let mut changed = false;
+        for entry in entries
+            .iter()
+            .filter(|e| e.kind == EntryKind::Dir && arke_core::tree::parent(&e.name).is_some())
+        {
+            if self.folder_sizes.seen.get(&entry.name) == Some(&entry.modified) {
+                continue;
+            }
+            let name = Arc::clone(&entry.name);
+            self.folder_sizes
+                .seen
+                .insert(Arc::clone(&name), entry.modified);
+            let known = shared.get(&dir.join(&*name));
+            if let Some(known) = known {
+                Arc::make_mut(&mut self.folder_sizes.sizes).insert(Arc::clone(&name), known.bytes);
+                changed = true;
+            }
+            if !(queue.reuse && known.is_some_and(|k| k.reusable(entry.modified))) {
+                self.folder_sizes.waiting.insert(name, entry.modified);
+            }
+        }
+        if changed {
+            self.folder_sizes.rev += 1;
+        }
     }
 
     /// Computes the queued subfolders on a background thread, from the index when it covers the

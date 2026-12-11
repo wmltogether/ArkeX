@@ -320,7 +320,7 @@ impl Workspace {
         let text = t!("workspaces.deleted", name = saved.name.as_str()).into_owned();
         self.active_view().update(cx, |view, cx| {
             view.notice.text = Some(text.clone());
-            view.notice.action = Some(crate::explorer::NoticeAction {
+            view.notice.actions = vec![crate::explorer::NoticeAction {
                 text,
                 label: t!("toast.undo").into_owned().into(),
                 run: std::rc::Rc::new(move |cx: &mut App| {
@@ -328,7 +328,7 @@ impl Workspace {
                         store.update(|w| w.restore(ix, saved.clone()), cx);
                     });
                 }),
-            });
+            }];
             cx.notify();
         });
     }
@@ -339,7 +339,7 @@ impl Workspace {
         let text = t!("workspaces.updated", name = before.name.as_str()).into_owned();
         self.active_view().update(cx, |view, cx| {
             view.notice.text = Some(text.clone());
-            view.notice.action = Some(crate::explorer::NoticeAction {
+            view.notice.actions = vec![crate::explorer::NoticeAction {
                 text,
                 label: t!("toast.undo").into_owned().into(),
                 run: std::rc::Rc::new(move |cx: &mut App| {
@@ -347,7 +347,7 @@ impl Workspace {
                         store.update(|w| w.put_back(before.clone()), cx);
                     });
                 }),
-            });
+            }];
             cx.notify();
         });
     }

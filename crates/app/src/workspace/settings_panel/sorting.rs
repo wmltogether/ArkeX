@@ -221,11 +221,11 @@ pub(super) fn columns(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElemen
     )
 }
 
-/// Short or full dates.
+/// Short or full dates, each with the time now written that way.
 pub(super) fn dates_options() -> [(bool, Cow<'static, str>); 2] {
     [
-        (false, t!("settings.dates_short")),
-        (true, t!("settings.dates_full")),
+        (false, crate::prefs::dates_label(false)),
+        (true, crate::prefs::dates_label(true)),
     ]
 }
 

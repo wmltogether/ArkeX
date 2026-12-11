@@ -97,16 +97,48 @@ pub(crate) fn tabs_in_title_bar_of(settings: &crate::settings::Settings) -> bool
 struct PathBoxSlot {
     path: Rc<Cell<Bounds<Pixels>>>,
     bar: Rc<Cell<Bounds<Pixels>>>,
-    title: Rc<Cell<Option<(Pixels, Pixels)>>>,
+    title: Rc<Cell<Option<TitlePlace>>>,
 }
 
 impl gpui::Global for PathBoxSlot {}
 
+/// Where a folder tab drew its search box in the title row, and how wide the row and the window
+/// were then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TitlePlace {
+    /// From the row's start.
+    inset: Pixels,
+    width: Pixels,
+    row: Pixels,
+    window: Pixels,
+}
+
 /// Where a page's own title row puts its search box: as far into the row (from where the page's
 /// name starts) and as wide as a folder tab's search box was drawn last, so switching between
 /// them leaves it in place. `None` before a folder's title row was drawn.
-pub(crate) fn title_search_place(cx: &gpui::App) -> Option<(Pixels, Pixels)> {
-    cx.try_global::<PathBoxSlot>()?.title.get()
+///
+/// A window resized on a page since (maximized there) has a wider or narrower row than the
+/// folder's was: the box keeps to its middle as the folder's would, at the width the folder's
+/// would have at rest, rather than stay where the old row had it.
+pub(crate) fn title_search_place(window: &Window, cx: &gpui::App) -> Option<(Pixels, Pixels)> {
+    let place = cx.try_global::<PathBoxSlot>()?.title.get()?;
+    Some(place.resized(window.viewport_size().width))
+}
+
+impl TitlePlace {
+    /// The place in a window `window` wide, the row wider or narrower by as much.
+    fn resized(self, window: Pixels) -> (Pixels, Pixels) {
+        let grown = window - self.window;
+        if grown == px(0.) {
+            return (self.inset, self.width);
+        }
+        let rest = |row: Pixels| (row * SEARCH_SHARE).clamp(search_rest_min(), search_rest_max());
+        let row = (self.row + grown).max(px(0.));
+        let at_rest = (self.width - rest(self.row)).abs() < px(0.5);
+        let width = if at_rest { rest(row) } else { self.width };
+        let inset = self.inset + (grown - (width - self.width)) / 2.;
+        (inset.max(px(0.)), width)
+    }
 }
 
 /// How wide a page's name is drawn in its title row (strong, at the row's text size).
@@ -409,7 +441,12 @@ impl Explorer {
         });
         // Where the pages put their search box in their own title row (`title_search_place`).
         if let Some(lead) = lead {
-            let place = (middle.left() - row.left() + lead, width);
+            let place = TitlePlace {
+                inset: middle.left() - row.left() + lead,
+                width,
+                row: row.size.width,
+                window: window.viewport_size().width,
+            };
             cx.default_global::<PathBoxSlot>().title.set(Some(place));
         }
         let mut controls: Vec<AnyElement> = Vec::new();

@@ -29,6 +29,29 @@ pub enum Reach {
     Unknown,
 }
 
+/// Servers the probe found down while Windows listed them all the same: a firewall or a proxy
+/// that refuses Arke's own connections but not Windows' SMB client (#1161). They aren't probed
+/// again until Arke restarts; their listings decide, as for any other folder.
+static MISJUDGED: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+
+/// Notes that the probe found `server` down while Windows reached it (see [`probe_trusted`]).
+pub fn probe_misjudged(server: &str) {
+    let mut misjudged = MISJUDGED.lock();
+    if !misjudged.iter().any(|s| s.eq_ignore_ascii_case(server)) {
+        log::info!("{server} answered though the probe found it down: not probing it again");
+        misjudged.push(server.to_owned());
+    }
+}
+
+/// Whether the probe's word on `server` counts: not once it found the server down while Windows
+/// reached it.
+pub fn probe_trusted(server: &str) -> bool {
+    !MISJUDGED
+        .lock()
+        .iter()
+        .any(|s| s.eq_ignore_ascii_case(server))
+}
+
 /// Probes network locations. Implemented in the app, since mapped drives need Windows to
 /// tell which share they point to.
 pub trait NetProbe: Send + Sync + 'static {

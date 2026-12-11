@@ -301,7 +301,7 @@ impl Workspace {
         let text = area.reset_done().into_owned();
         self.active_view().update(cx, |view, cx| {
             view.notice.text = Some(text.clone());
-            view.notice.action = Some(crate::explorer::NoticeAction {
+            view.notice.actions = vec![crate::explorer::NoticeAction {
                 text: text.clone(),
                 label: t!("toast.undo").into_owned().into(),
                 run: Rc::new(move |cx: &mut App| {
@@ -309,7 +309,7 @@ impl Workspace {
                         s.update(|st| saved.restore(st), cx);
                     });
                 }),
-            });
+            }];
             cx.notify();
         });
         // Screen readers hear it from the sidebar or the pane bar, whichever was reset.

@@ -142,12 +142,14 @@ Root: HKLM; Subkey: "Software\Classes\CLSID\{{CB343625-940D-4FF9-934E-BF699D729E
 Root: HKLM; Subkey: "Software\Classes\AppID\{{CB343625-940D-4FF9-934E-BF699D729ED6}"; ValueType: string; ValueName: "RunAs"; ValueData: "Interactive User"; Flags: uninsdeletekey; Check: IsAdminInstallMode
 
 [Run]
-Filename: "{app}\arkex.exe"; Description: "{cm:LaunchProgram,ArkeX}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; Each ArkeX started here says so (`--from-setup`, and 0 in `--after-update 0`): it starts itself
+; again through the desktop shell, or the programs it opens stay tied to Setup (#414).
+Filename: "{app}\arkex.exe"; Parameters: "--from-setup"; Description: "{cm:LaunchProgram,ArkeX}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 ; After an update ArkeX reopens the tabs that were open (`--after-update`; 0: the old process is
 ; already gone, there is nothing to wait for).
 Filename: "{app}\arkex.exe"; Parameters: "--after-update 0"; Check: LaunchAfterUpdate; Flags: nowait runasoriginaluser
 ; Updated while ArkeX ran in the background with no window open: back in the background.
-Filename: "{app}\arkex.exe"; Parameters: "--background"; Check: LaunchInBackground; Flags: nowait runasoriginaluser
+Filename: "{app}\arkex.exe"; Parameters: "--from-setup --background"; Check: LaunchInBackground; Flags: nowait runasoriginaluser
 
 [Code]
 var

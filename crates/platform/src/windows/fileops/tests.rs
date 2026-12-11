@@ -886,6 +886,53 @@ fn tracked_move_renames_and_undoes() {
     assert_eq!(sb.names("dst"), Vec::<String>::new());
 }
 
+/// #1131: a folder whose subfolder Arke watches (a tab still showing it) moves, renames and is
+/// put back, though the watch's handle keeps Windows from moving it otherwise. A folder still
+/// shown in its place is watched again once it is back.
+#[test]
+fn folders_arke_watches_inside_move_and_come_back() {
+    use arke_core::fs::{ChangeEvent, Fs as _, RealFs};
+    let sb = Sandbox::new("watched");
+    sb.file(r"src\FolderA\dev\a.txt", "aaa");
+    fs::create_dir_all(sb.0.join("Done")).unwrap();
+    let rescans = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = Arc::clone(&rescans);
+    let dev = sb.0.join(r"src\FolderA\dev");
+    let watch = RealFs
+        .watch_changes(
+            &dev,
+            Box::new(move |event: ChangeEvent| {
+                if matches!(event, ChangeEvent::Rescan) {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                }
+            }),
+        )
+        .unwrap();
+
+    let (result, undo_step) = tracked(FileOp::Move {
+        sources: vec![sb.0.join(r"src\FolderA")],
+        dest: sb.0.join("Done"),
+    });
+    assert_eq!(result.map_err(|e| e.to_string()), Ok(OpOutcome::Done));
+    assert_eq!(sb.names("Done"), ["FolderA"]);
+    assert_eq!(rescans.load(Ordering::SeqCst), 0, "gone: not watched there");
+
+    let step = undo_step.expect("a move has an undo step");
+    assert_eq!(
+        undo(&step, None, true).map_err(|e| e.to_string()),
+        Ok(OpOutcome::Done)
+    );
+    assert!(dev.join("a.txt").is_file());
+    assert_eq!(rescans.load(Ordering::SeqCst), 1, "back: watched again");
+
+    run(&FileOp::Rename {
+        path: sb.0.join(r"src\FolderA"),
+        new_name: "FolderB".into(),
+    });
+    assert_eq!(sb.names("src"), ["FolderB"]);
+    drop(watch);
+}
+
 /// Items the fast path leaves alone (a junction) still go through the engine, and the undo of
 /// both kinds is one list.
 #[test]

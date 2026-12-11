@@ -263,4 +263,6 @@ El nombre viene de la mitología griega: Arke es la hermana gemela de Iris, amba
 [AGPL-3.0](LICENSE). Los avisos de terceros están en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md),
 y los textos de licencia de las dependencias en [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))
+
 </details>

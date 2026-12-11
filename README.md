@@ -250,4 +250,6 @@ The name comes from Greek myth: Arke is the twin sister of Iris, both winged mes
 [AGPL-3.0](LICENSE). Third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), the
 dependencies' license texts in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))
+
 </details>

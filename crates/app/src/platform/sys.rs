@@ -204,6 +204,14 @@ pub(crate) use super::unported::sys::cloud_files_available;
 #[cfg(windows)]
 pub(crate) use super::windows::cloud::available as cloud_files_available;
 
+// The room left on the drive holding a folder (extracting stops before it fills a drive)
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub(crate) use super::unported::sys::free_space;
+#[cfg(windows)]
+pub(crate) use super::windows::free_space;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use arke_core::fs::available_space as free_space;
+
 // Tests: a temp folder whose path is longer than `MAX_PATH`, and the profile folder's label.
 #[cfg(all(windows, test))]
 pub(crate) use super::windows::{long_tempdir, profile_label};
@@ -227,18 +235,22 @@ pub(crate) use super::windows::run_helper;
 // programs don't have (Windows: as administrator alone, or with the RedirectionGuard an installer
 // passed on) starts again through the desktop shell; `RELAUNCHED_ARG` marks that copy.
 #[cfg(not(windows))]
-pub(crate) use super::unported::sys::{ElevationPlan, elevation_plan, start_unelevated};
+pub(crate) use super::unported::sys::{
+    ElevationPlan, desktop_user_light_theme, elevation_plan, start_unelevated,
+};
 #[cfg(not(windows))]
 pub(crate) use super::unported::sys::{
-    RELAUNCHED_ARG, remembered_redirection_policy, restart_unguarded,
+    FROM_SETUP_ARG, RELAUNCHED_ARG, remembered_redirection_policy, restart_outside_setup,
+    restart_unguarded,
 };
 #[cfg(windows)]
 pub(crate) use super::windows::elevation::{
-    Plan as ElevationPlan, plan as elevation_plan, start_unelevated,
+    Plan as ElevationPlan, desktop_user_light_theme, plan as elevation_plan, start_unelevated,
 };
 #[cfg(windows)]
 pub(crate) use super::windows::redirection_guard::{
-    RELAUNCHED_ARG, remembered_policy as remembered_redirection_policy, restart_unguarded,
+    FROM_SETUP_ARG, RELAUNCHED_ARG, remembered_policy as remembered_redirection_policy,
+    restart_outside_setup, restart_unguarded,
 };
 
 // Arke's processes: priority and memory while waiting in the background, and starting helpers

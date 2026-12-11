@@ -40,12 +40,17 @@ pub(super) fn tray_icon(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElem
     )
 }
 
-pub(super) fn keep_running(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+pub(super) fn keep_running(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    // Run as administrator or another account alone, this copy never stays in the background
+    // (#1118): said, so the switch doesn't seem to do nothing.
+    let alone = cx.has_global::<crate::explorer::AdminAlone>();
     card(
         Icon::Power,
         t!("settings.keep_running"),
         // Said before it happens, while it would (#34).
-        Some(if p.s.open_folders_in_arke {
+        Some(if alone {
+            t!("settings.keep_running_alone")
+        } else if p.s.open_folders_in_arke {
             t!("settings.keep_running_takeover")
         } else {
             t!("settings.keep_running_desc")

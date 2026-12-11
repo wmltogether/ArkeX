@@ -1,6 +1,6 @@
 //! Undoing an operation: moving items back where they were, or recycling the items it created.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use arke_core::wide;
@@ -75,6 +75,9 @@ fn undo_with(
     silent: bool,
     sink: Option<&IFileOperationProgressSink>,
 ) -> Result<OpOutcome, PlatformError> {
+    // Arke's own folder watches inside the items would keep them where they are (#1131).
+    let touched = undo.touched();
+    let _watches = arke_core::watches::hold(touched.iter().map(PathBuf::as_path));
     match undo {
         // Created items already gone count as undone.
         Undo::Remove(paths) => run(

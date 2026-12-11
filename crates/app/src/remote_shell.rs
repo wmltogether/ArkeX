@@ -745,11 +745,18 @@ pub(crate) fn start(
         transport,
         portable: Arc::new(crate::platform::sys::SystemPortable::new()),
     });
+    let mut places = Vec::new();
     for place in &store.read(cx).settings.remote_places {
         if let Some(url) = remote(&place.url) {
             remotes.set_key_file(&url, place.key_file.clone());
+            places.push(url);
         }
     }
+    // Passwords saved by host alone, before 0.12.3, go under their location's name.
+    crate::explorer::spawn_thread("remote-saved-passwords", move || {
+        use arke_remote::creds::SecretStore as _;
+        crate::platform::sys::SystemSecrets.adopt_host_passwords(&places);
+    });
     for origin in &store.read(cx).settings.insecure_http {
         if let Some(url) = remote(Path::new(origin)) {
             remotes.set_insecure_allowed(&url, true);
@@ -1674,6 +1681,9 @@ impl Shell for RemoteShell {
     }
     fn eject_drive(&self, root: &Path) -> Result<(), ShellError> {
         self.inner.eject_drive(root)
+    }
+    fn eject_with_windows(&self, root: &Path) -> Result<(), ShellError> {
+        self.inner.eject_with_windows(root)
     }
     fn format_drive(&self, root: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
         if remote(root).is_some() {
