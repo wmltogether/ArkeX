@@ -21,7 +21,9 @@ it that way. [CONTRIBUTING.md](../CONTRIBUTING.md) has the ground rules for the 
 tests and benchmarks use the same code.
 
 Dependencies only point down the table. Nothing depends on `arke-app`, and only `arke-app` and
-`arke-ui` depend on GPUI. Cargo enforces both: a crate can't name what it doesn't depend on.
+`arke-ui` depend on GPUI. Cargo rejects dependency cycles; `node tools/check-architecture.mjs`
+checks the allowed internal dependencies and GPUI ownership, including dev, build, optional and
+target-specific declarations. New workspace members need an explicit boundary in that check.
 
 GPUI and its Windows platform are patched copies of the crates.io packages in `third_party/`;
 the changes are kept as patch files there, and `cargo xtask gpui-patches check` compares the
@@ -36,9 +38,10 @@ system shares.
 
 The app sees the platform through `crates/app/src/platform.rs`:
 
-- `crate::shell::Shell`, the trait for everything tests replace with a fake (file operations,
-  menus, places, icons...). `SystemShell` is the real one; its implementation is glue in
-  `crates/app/src/platform/windows.rs`, because it combines the platform with app state.
+- `crate::shell::Shell` is the boundary for operations tests replace with a fake, including file
+  operations, menus and places. `platform::SystemShell` selects `WinShell` from
+  `crates/app/src/platform/windows.rs` or `MacShell` from `crates/app/src/platform/macos/shell.rs`
+  at compile time. The unported Shell implementation serves the remaining targets.
 - `platform::sys`, plain functions for system queries tests don't replace, with the same
   signatures on every system.
 - Facades (`takeover`, `tray`, `http`, `context_menu`) for the larger pieces.
@@ -97,7 +100,9 @@ it can't be used; the others take `wash` under the pointer and `wash_strong` whi
 
 ## What checks this
 
-- **Cargo:** the dependency direction above.
+- **Dependency check** (`tools/check-architecture.mjs`, run in CI): the allowed internal edges
+  and GPUI ownership above, using offline Cargo metadata without building dependencies.
+- **Cargo:** dependency cycles and access to undeclared dependencies.
 - **Lints** (workspace `Cargo.toml`, `clippy.toml`): every `unsafe` block does one operation and
   has a `// SAFETY:` comment; modules are `foo.rs` beside `foo/` (no `mod.rs`); std's locks are
   disallowed in favor of `parking_lot`.

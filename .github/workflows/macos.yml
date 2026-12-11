@@ -15,6 +15,8 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install the pinned Rust compiler
         run: |
           channel=$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)
@@ -41,9 +43,16 @@ jobs:
           for feature in font-kit runtime_shaders; do
             grep -E "^.*gpui-pre-macos v[^ ]+ .*\b${feature}\b" <<< "$features" >/dev/null
           done
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-nextest
       - name: Check macOS paths, browsing, settings and appearance
-        run: cargo test --locked -p arke-core -p arke-platform -p arke-app -p arke-ui --lib macos_
+        run: cargo nextest run --locked -p arke-core -p arke-platform -p arke-app -p arke-ui --lib -E 'test(macos_)'
       - name: Check matching and ranking on native paths
         run: cargo test --locked -p arke-core --lib index::tests::search
+      - name: Check archive readers and POSIX links
+        run: |
+          cargo test --locked -p arke-core --lib archive::tests
+          cargo test --locked -p arke-core --lib link::tests
       - name: Check native filesystem events
         run: cargo test --locked -p arke-core --lib macos_index_service_follows_native_renames -- --ignored

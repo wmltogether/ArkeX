@@ -152,7 +152,7 @@ jobs:
         run: >
           sudo apt-get update && sudo apt-get install -y --no-install-recommends
           libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev
-          libxcb1-dev libvulkan-dev libssl-dev libzstd-dev pkg-config
+          libxcb1-dev libvulkan-dev libssl-dev libzstd-dev pkg-config cmake
       - name: check
         run: >
           cargo check --locked -p arke-core -p arke-formats -p arke-notes -p arke-remote
@@ -161,6 +161,10 @@ jobs:
         env:
           ARKE_UNPORTED: "1"
         run: cargo check --locked -p arke-app
+      - name: test archive readers and POSIX links
+        run: |
+          cargo test --locked -p arke-core --lib archive::tests
+          cargo test --locked -p arke-core --lib link::tests
 
   # The `#[ignore]` tests don't run in `test`. These do: the fast Recycle Bin writes the
   # undocumented `$I` records itself, so a Windows update that changes them must turn this red.
@@ -263,6 +267,10 @@ jobs:
           tool: zizmor
       - name: zizmor
         run: zizmor .github/workflows/
+      - name: dependency boundaries
+        run: node tools/check-architecture.mjs
+      - name: dependency boundary tests
+        run: node --test tools/check-architecture.test.mjs
       - name: comment guard tests
         run: node --test .github/comment-guard.test.mjs
 
