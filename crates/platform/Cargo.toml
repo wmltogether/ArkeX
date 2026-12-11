@@ -134,7 +134,7 @@ libc = "0.2"
 block2 = "0.6"
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem", "NSWorkspace"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "FoundationErrors", "NSData", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSFileManager", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSURLSession"] }
+objc2-foundation = "0.3.2"
 tempfile.workspace = true
 
 # Tests that list a process's threads (the menu host's leftover threads)

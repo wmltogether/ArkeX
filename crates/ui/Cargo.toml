@@ -18,7 +18,7 @@ unicode-segmentation.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSGraphics", "NSPanel", "NSResponder", "NSScreen", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSEnumerator", "NSGeometry"] }
+objc2-foundation = "0.3.2"
 raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dependencies]
