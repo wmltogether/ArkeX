@@ -228,6 +228,266 @@ fn trash_returns_the_location_and_undo_restores_the_item() {
     assert_eq!(fs::read(file).unwrap(), b"disposable fixture");
 }
 
+fn large_fixture(path: &Path, length: usize) {
+    use std::io::Write as _;
+
+    let mut file = fs::File::create(path).unwrap();
+    let chunk = vec![0x5A; 1024 * 1024];
+    let mut written = 0;
+    while written < length {
+        let take = (length - written).min(chunk.len());
+        file.write_all(&chunk[..take]).unwrap();
+        written += take;
+    }
+    file.sync_all().unwrap();
+}
+
+fn different_devices(first: &Path, second: &Path) -> bool {
+    fs::metadata(first).unwrap().dev() != fs::metadata(second).unwrap().dev()
+}
+
+fn staging_entries(folder: &Path) -> Vec<String> {
+    fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(".arkex-fileop-"))
+        .collect()
+}
+
+/// A large source on this disk and a private destination folder on the disposable volume.
+/// The caller owns `source_folder` so the source survives the assertions.
+struct StagedMove {
+    destination_folder: tempfile::TempDir,
+    source: PathBuf,
+    progress: OpProgress,
+}
+
+impl StagedMove {
+    fn new(source_folder: &Path, length: usize) -> Self {
+        let volume = std::env::var_os("ARKEX_FILEOPS_TEST_VOLUME").expect("disposable volume path");
+        let destination_folder = tempfile::tempdir_in(volume).unwrap();
+        assert!(different_devices(source_folder, destination_folder.path()));
+        let source = source_folder.join("payload.bin");
+        large_fixture(&source, length);
+        Self {
+            destination_folder,
+            source,
+            progress: OpProgress::default(),
+        }
+    }
+
+    fn destination(&self) -> PathBuf {
+        self.destination_folder.path().join("payload.bin")
+    }
+
+    fn op(&self) -> SettledOp {
+        SettledOp::unchecked(FileOp::Move {
+            sources: vec![self.source.clone()],
+            dest: self.destination_folder.path().to_path_buf(),
+        })
+    }
+
+    /// Runs the move and calls `mutate` once the native copy is writing.
+    fn run(&self, op: &SettledOp, mutate: impl FnOnce(&Path)) -> (Outcome, Option<Undo>) {
+        use std::time::{Duration, Instant};
+
+        std::thread::scope(|scope| {
+            let moving = scope.spawn(|| perform(op, &self.progress));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while self.progress.bytes.load(Relaxed) == 0
+                && !moving.is_finished()
+                && Instant::now() < deadline
+            {
+                std::thread::yield_now();
+            }
+            assert!(
+                self.progress.bytes.load(Relaxed) > 0 && !moving.is_finished(),
+                "native copy must still be writing"
+            );
+            mutate(&self.source);
+            moving.join().unwrap()
+        })
+    }
+}
+
+#[test]
+#[ignore = "requires a disposable 32 MB APFS image in ARKEX_FILEOPS_TEST_VOLUME"]
+fn cross_volume_move_to_a_full_destination_keeps_the_source_and_existing_target() {
+    use std::io::Read as _;
+
+    let source_folder = tempfile::tempdir().unwrap();
+    let volume = std::env::var_os("ARKEX_FILEOPS_TEST_VOLUME").expect("disposable volume path");
+    let destination_folder = tempfile::tempdir_in(volume).unwrap();
+    assert!(different_devices(
+        source_folder.path(),
+        destination_folder.path()
+    ));
+    let target = destination_folder.path().join("payload.bin");
+    fs::write(&target, b"existing").unwrap();
+
+    // Physically written, and larger than the disposable image, so the copy cannot fit.
+    let source = source_folder.path().join("payload.bin");
+    let length = 56 * 1024 * 1024;
+    large_fixture(&source, length);
+
+    let seen = fs::metadata(&target).unwrap();
+    let mut op = SettledOp::unchecked(FileOp::Move {
+        sources: vec![source.clone()],
+        dest: destination_folder.path().to_path_buf(),
+    });
+    op.items[0].landing = Landing::Replaces;
+    op.replaced.push(Seen {
+        path: target.clone(),
+        size: seen.len(),
+        modified: seen.modified().ok(),
+    });
+
+    let (result, undo) = perform(&op, &OpProgress::default());
+    assert!(
+        matches!(&result, Err(PlatformError::Items { failed }) if failed.len() == 1 && failed[0].reason == FailReason::DiskFull),
+        "unexpected outcome: {result:?}"
+    );
+    assert!(undo.is_none());
+    assert_eq!(fs::metadata(&source).unwrap().len(), length as u64);
+    let mut sample = [0u8; 1024];
+    fs::File::open(&source)
+        .unwrap()
+        .read_exact(&mut sample)
+        .unwrap();
+    assert!(sample.iter().all(|byte| *byte == 0x5A));
+    assert_eq!(fs::read(&target).unwrap(), b"existing");
+    let staging = staging_entries(destination_folder.path());
+    assert!(staging.is_empty(), "staging left behind: {staging:?}");
+}
+
+#[test]
+#[ignore = "writes a large disposable fixture to exercise native in-flight revalidation"]
+fn changing_a_source_during_a_cross_volume_move_keeps_it_and_publishes_nothing() {
+    use std::io::Write as _;
+
+    let source_folder = tempfile::tempdir().unwrap();
+    let fixture = StagedMove::new(source_folder.path(), 256 * 1024 * 1024);
+    let op = fixture.op();
+    let (result, undo) = fixture.run(&op, |source| {
+        fs::OpenOptions::new()
+            .append(true)
+            .open(source)
+            .unwrap()
+            .write_all(b"changed")
+            .unwrap();
+    });
+    assert!(
+        matches!(&result, Err(PlatformError::Items { failed }) if failed.len() == 1 && failed[0].reason == FailReason::Other),
+        "unexpected outcome: {result:?}"
+    );
+    assert!(undo.is_none());
+    assert_eq!(
+        fs::metadata(&fixture.source).unwrap().len(),
+        256 * 1024 * 1024 + 7
+    );
+    assert!(!fixture.destination().exists());
+    assert!(staging_entries(fixture.destination_folder.path()).is_empty());
+}
+
+#[test]
+#[ignore = "writes a large disposable fixture to exercise native in-flight revalidation"]
+fn moving_the_source_away_during_a_cross_volume_move_publishes_nothing() {
+    use std::io::Read as _;
+
+    let source_folder = tempfile::tempdir().unwrap();
+    let fixture = StagedMove::new(source_folder.path(), 256 * 1024 * 1024);
+    let target = fixture.destination();
+    fs::write(&target, b"existing").unwrap();
+    let seen = fs::metadata(&target).unwrap();
+    let mut op = fixture.op();
+    op.items[0].landing = Landing::Replaces;
+    op.replaced.push(Seen {
+        path: target.clone(),
+        size: seen.len(),
+        modified: seen.modified().ok(),
+    });
+
+    let moved_folder = tempfile::tempdir().unwrap();
+    let moved_to = moved_folder.path().join("payload.bin");
+    let (result, undo) = fixture.run(&op, |source| {
+        fs::rename(source, &moved_to).unwrap();
+    });
+    assert!(
+        matches!(&result, Err(PlatformError::Items { failed }) if failed.len() == 1 && failed[0].reason == FailReason::Gone),
+        "unexpected outcome: {result:?}"
+    );
+    assert!(undo.is_none());
+    // The authorized replacement waits for a validated copy, so it is untouched.
+    assert_eq!(fs::read(&target).unwrap(), b"existing");
+    // The source that moved away keeps its bytes.
+    assert_eq!(fs::metadata(&moved_to).unwrap().len(), 256 * 1024 * 1024);
+    let mut sample = [0u8; 1024];
+    fs::File::open(&moved_to)
+        .unwrap()
+        .read_exact(&mut sample)
+        .unwrap();
+    assert!(sample.iter().all(|byte| *byte == 0x5A));
+    assert!(staging_entries(fixture.destination_folder.path()).is_empty());
+}
+
+#[test]
+#[ignore = "requires a disposable mounted volume in ARKEX_FILEOPS_TEST_VOLUME"]
+fn a_complete_destination_is_kept_when_the_source_cannot_be_retired() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let source_folder = tempfile::tempdir().unwrap();
+    let volume = std::env::var_os("ARKEX_FILEOPS_TEST_VOLUME").expect("disposable volume path");
+    let destination_folder = tempfile::tempdir_in(volume).unwrap();
+    assert!(different_devices(
+        source_folder.path(),
+        destination_folder.path()
+    ));
+    let frozen = source_folder.path().join("frozen");
+    fs::create_dir(&frozen).unwrap();
+    let source = frozen.join("payload.bin");
+    fs::write(&source, b"payload").unwrap();
+    fs::set_permissions(&frozen, fs::Permissions::from_mode(0o500)).unwrap();
+
+    let (result, undo) = run(FileOp::Move {
+        sources: vec![source.clone()],
+        dest: destination_folder.path().to_path_buf(),
+    });
+    fs::set_permissions(&frozen, fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert!(
+        matches!(&result, Err(PlatformError::Items { failed }) if failed.len() == 1 && failed[0].reason == FailReason::Other && failed[0].detail.contains("destination copy was kept")),
+        "unexpected outcome: {result:?}"
+    );
+    assert!(undo.is_none());
+    assert_eq!(fs::read(&source).unwrap(), b"payload");
+    assert_eq!(
+        fs::read(destination_folder.path().join("payload.bin")).unwrap(),
+        b"payload"
+    );
+    let entries: Vec<_> = fs::read_dir(destination_folder.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(entries, ["payload.bin"]);
+}
+
+#[test]
+#[ignore = "writes a large disposable fixture to exercise native in-flight cancellation"]
+fn cancelling_a_cross_volume_move_keeps_the_source_and_publishes_nothing() {
+    let source_folder = tempfile::tempdir().unwrap();
+    let fixture = StagedMove::new(source_folder.path(), 256 * 1024 * 1024);
+    let op = fixture.op();
+    let (result, undo) = fixture.run(&op, |_| fixture.progress.cancel.store(true, Relaxed));
+    assert_eq!(result.unwrap(), OpOutcome::Cancelled);
+    assert!(undo.is_none());
+    assert!(!fixture.destination().exists());
+    assert_eq!(
+        fs::metadata(&fixture.source).unwrap().len(),
+        256 * 1024 * 1024
+    );
+    assert!(staging_entries(fixture.destination_folder.path()).is_empty());
+}
+
 #[test]
 #[ignore = "requires a disposable mounted volume in ARKEX_FILEOPS_TEST_VOLUME"]
 fn cross_volume_move_keeps_the_source_on_failed_copy_and_can_be_undone() {
