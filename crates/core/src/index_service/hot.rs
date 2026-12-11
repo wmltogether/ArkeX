@@ -146,7 +146,7 @@ pub struct RootStatus {
 impl Shared {
     /// Counts the changes in one batch (each path once) for the hot folders table and notes
     /// which roots they were under.
-    pub(super) fn count_changes(&self, paths: &[(PathBuf, bool)]) {
+    pub(super) fn count_changes(&self, paths: &[(PathBuf, super::PendingKind)]) {
         if paths.is_empty() {
             return;
         }

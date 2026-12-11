@@ -346,16 +346,16 @@ struct Shared {
     removals_looked_at: AtomicUsize,
     /// When each folder listed to find what left it may be listed again ([`RELIST_COST_FACTOR`]).
     relist_after: Mutex<std::collections::HashMap<PathBuf, Instant>>,
-    /// Folders waiting for that, with when they are due.
-    relist_waiting: Mutex<std::collections::HashMap<PathBuf, Instant>>,
+    /// Folders waiting for that, with when they are due and whether the retry is shallow or coarse.
+    relist_waiting: Mutex<std::collections::HashMap<PathBuf, (Instant, RelistMode)>>,
     /// A thread hands the waiting folders back in when due (one for all of them).
     relist_timer: AtomicBool,
     /// Rebuilds (walks or MFT listings) started so far.
     rebuilds: std::sync::atomic::AtomicU64,
     /// Cache of which folders are Rust projects (their `target` is build output).
     cargo_targets: Mutex<std::collections::HashMap<PathBuf, bool>>,
-    /// Changed paths waiting for stat (`true`: moved-in folder, list its contents too).
-    pending: Mutex<Vec<(PathBuf, bool)>>,
+    /// Changed paths waiting for stat, with their queued intent.
+    pending: Mutex<Vec<(PathBuf, PendingKind)>>,
     draining: AtomicBool,
     watchers: Mutex<Vec<Box<dyn Send>>>,
     /// Whether each root uses the journal (same order as `opts.roots`).
@@ -712,6 +712,29 @@ impl Drop for IndexService {
         self.shared.watchers.lock().clear();
         self.shared.followers.lock().clear();
     }
+}
+
+/// Intent carried by a queued path change in [`Shared::pending`].
+///
+/// Ordered by dedup precedence when the same path appears multiple times in one batch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum PendingKind {
+    /// Deferred shallow relist retried after cooldown; must not trigger a coarse subtree walk.
+    ShallowRetry,
+    /// Ordinary watcher or journal change.
+    Normal,
+    /// Deferred coarse subtree walk retried after cooldown; stays coarse even if a child event
+    /// arrives in the same batch.
+    CoarseRetry,
+    /// Moved-in directory whose full contents must be recorded.
+    MovedIn,
+}
+
+/// Whether a directory deferred by its relist cooldown should retry shallowly or coarsely.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum RelistMode {
+    Shallow,
+    Coarse,
 }
 
 /// How to start up.

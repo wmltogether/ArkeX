@@ -930,3 +930,493 @@ fn moved_in_partial_read_dir_preserves_unseen_entries_until_complete_relist() {
         [dir.join("moved-readable.txt").display().to_string()]
     );
 }
+
+/// Coalesced same-name nested directory replacement: when an opt-in watcher reports only an outer
+/// directory whose nested directory names survived while their contents changed, old nested hits
+/// are pruned, current nested hits are indexed, exclusions/build dirs are preserved, and
+/// unrelated sibling subtrees are not walked.
+#[test]
+fn opt_in_watch_coalesced_same_name_nested_replacement_reconciles_subtree() {
+    let fake = FakeFs::new();
+    let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/fake" });
+    let me = root.join("Users").join("me");
+    let outer = me.join("outer");
+    let sub = outer.join("sub");
+    let deeper = sub.join("deeper");
+    let vanished = sub.join("vanished");
+    let excluded = outer.join("secret");
+    let build_dir = outer.join("node_modules");
+    let sibling = me.join("sibling");
+    let sibling_sub = sibling.join("stay");
+    let file = |name: &str| Entry::new(name, EntryKind::File, 1, None, 0);
+
+    fake.insert_dir(&deeper, vec![file("old-deep-item.txt")]);
+    fake.insert_dir(&vanished, vec![file("old-vanished-item.txt")]);
+    fake.insert_dir(&sub, vec![file("old-nested-item.txt")]);
+    fake.insert_dir(&excluded, vec![file("secret-old-item.txt")]);
+    fake.insert_dir(&build_dir, vec![file("pkg-old-item.js")]);
+    fake.insert_dir(&outer, vec![file("keep-outer-item.txt")]);
+    fake.insert_dir(&sibling_sub, vec![file("sibling-item.txt")]);
+
+    let fs: Arc<dyn Fs> = Arc::new(DiscoveringFs(Arc::clone(&fake)));
+    let o = IndexOptions {
+        roots: vec![root.clone()],
+        excluded: vec![excluded.clone()],
+        skip_build_dirs: true,
+        refresh_after: Duration::from_hours(24),
+        ..opts(None)
+    };
+    let svc = IndexService::start(fs, o, || {});
+    wait("index built", || ready(&svc));
+
+    // Add a live overlay entry under `sub` so pruning covers both base-indexed and overlay hits.
+    fake.add_file(&sub, "overlay-old-item.txt", 1);
+    fake.emit(
+        &root,
+        &WatchEvent::Changed(vec![sub.join("overlay-old-item.txt")]),
+    );
+    wait("overlay nested entry indexed", || {
+        found(&svc, "overlay-old-item") == [sub.join("overlay-old-item.txt").display().to_string()]
+            && !svc.shared.draining.load(Ordering::Acquire)
+    });
+
+    let mut initial_hits = found(&svc, "item");
+    initial_hits.sort();
+    let mut expected_initial = vec![
+        deeper.join("old-deep-item.txt").display().to_string(),
+        outer.join("keep-outer-item.txt").display().to_string(),
+        sibling_sub.join("sibling-item.txt").display().to_string(),
+        sub.join("old-nested-item.txt").display().to_string(),
+        sub.join("overlay-old-item.txt").display().to_string(),
+        vanished.join("old-vanished-item.txt").display().to_string(),
+    ];
+    expected_initial.sort();
+    assert_eq!(initial_hits, expected_initial);
+
+    // Replace `outer` with a new tree reusing the exact nested directory names `sub` and `deeper`
+    // while changing their contents; emit only the coalesced outer directory event.
+    fake.remove_dir(&outer);
+    fake.insert_dir(&deeper, vec![file("new-deep-item.txt")]);
+    fake.insert_dir(&sub, vec![file("new-nested-item.txt")]);
+    fake.insert_dir(&excluded, vec![file("secret-new-item.txt")]);
+    fake.insert_dir(&build_dir, vec![file("pkg-new-item.js")]);
+    fake.insert_dir(&outer, vec![file("keep-outer-item.txt")]);
+
+    let calls_before = fake.read_dir_calls();
+    fake.emit(&root, &WatchEvent::Changed(vec![outer.clone()]));
+    wait("coalesced outer replacement converged", || {
+        found(&svc, "new-nested-item") == [sub.join("new-nested-item.txt").display().to_string()]
+            && found(&svc, "new-deep-item")
+                == [deeper.join("new-deep-item.txt").display().to_string()]
+            && found(&svc, "old-nested-item").is_empty()
+            && found(&svc, "overlay-old-item").is_empty()
+            && found(&svc, "old-deep-item").is_empty()
+            && found(&svc, "old-vanished-item").is_empty()
+            && !svc.shared.draining.load(Ordering::Acquire)
+    });
+
+    let mut final_hits = found(&svc, "item");
+    final_hits.sort();
+    let mut expected_final = vec![
+        deeper.join("new-deep-item.txt").display().to_string(),
+        outer.join("keep-outer-item.txt").display().to_string(),
+        sibling_sub.join("sibling-item.txt").display().to_string(),
+        sub.join("new-nested-item.txt").display().to_string(),
+    ];
+    expected_final.sort();
+    assert_eq!(final_hits, expected_final);
+    assert!(found(&svc, "secret-new-item").is_empty());
+    assert!(found(&svc, "pkg-new-item").is_empty());
+    assert_eq!(
+        fake.read_dir_calls() - calls_before,
+        3,
+        "only outer, sub, and deeper are listed (not excluded, build_dir, or sibling trees)"
+    );
+
+    // A bare event on an indexed root itself must stay bounded to listing only the root, not
+    // walking the entire root tree.
+    let calls_before_root = fake.read_dir_calls();
+    fake.emit(&root, &WatchEvent::Changed(vec![root.clone()]));
+    wait("root bare event relisted", || {
+        fake.read_dir_calls() > calls_before_root && !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        fake.read_dir_calls() - calls_before_root,
+        1,
+        "bare root event lists only the root itself, not existing subdirectories"
+    );
+}
+
+/// A pending synthetic `ShallowRetry` on a nested directory in the same drain batch must not
+/// downgrade an actual coalesced `Changed(outer)` event to shallow; deep same-name replacements
+/// still converge without double-listing the nested directory.
+#[test]
+fn opt_in_watch_coalesced_outer_replacement_ignores_pending_shallow_retry() {
+    let fake = FakeFs::new();
+    let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/fake" });
+    let outer = root.join("Users").join("me").join("outer");
+    let sub = outer.join("sub");
+    let deeper = sub.join("deeper");
+    let excluded = outer.join("secret");
+    let build_dir = outer.join("node_modules");
+    let file = |name: &str| Entry::new(name, EntryKind::File, 1, None, 0);
+
+    fake.insert_dir(&deeper, vec![file("old-deep-item.txt")]);
+    fake.insert_dir(&sub, vec![file("old-nested-item.txt")]);
+    fake.insert_dir(&excluded, vec![file("secret-old-item.txt")]);
+    fake.insert_dir(&build_dir, vec![file("pkg-old-item.js")]);
+    fake.insert_dir(&outer, vec![file("keep-outer-item.txt")]);
+
+    let fs: Arc<dyn Fs> = Arc::new(DiscoveringFs(Arc::clone(&fake)));
+    let o = IndexOptions {
+        roots: vec![root.clone()],
+        excluded: vec![excluded.clone()],
+        skip_build_dirs: true,
+        refresh_after: Duration::from_hours(24),
+        ..opts(None)
+    };
+    let svc = IndexService::start(fs, o, || {});
+    wait("index built", || ready(&svc));
+
+    fake.remove_dir(&outer);
+    fake.insert_dir(&deeper, vec![file("retry-deep-item.txt")]);
+    fake.insert_dir(&sub, vec![file("retry-nested-item.txt")]);
+    fake.insert_dir(&excluded, vec![file("secret-retry-item.txt")]);
+    fake.insert_dir(&build_dir, vec![file("pkg-retry-item.js")]);
+    fake.insert_dir(&outer, vec![file("keep-outer-item.txt")]);
+
+    let calls_before_retry = fake.read_dir_calls();
+    svc.shared
+        .pending
+        .lock()
+        .push((sub.clone(), PendingKind::ShallowRetry));
+    fake.emit(&root, &WatchEvent::Changed(vec![outer]));
+    wait(
+        "coalesced outer replacement converged despite pending shallow retry on sub",
+        || {
+            found(&svc, "retry-nested-item")
+                == [sub.join("retry-nested-item.txt").display().to_string()]
+                && found(&svc, "retry-deep-item")
+                    == [deeper.join("retry-deep-item.txt").display().to_string()]
+                && found(&svc, "old-nested-item").is_empty()
+                && found(&svc, "old-deep-item").is_empty()
+                && !svc.shared.draining.load(Ordering::Acquire)
+        },
+    );
+    assert!(found(&svc, "secret-retry-item").is_empty());
+    assert!(found(&svc, "pkg-retry-item").is_empty());
+    assert_eq!(
+        fake.read_dir_calls() - calls_before_retry,
+        3,
+        "outer, sub, and deeper are each listed once even with sub's synthetic ShallowRetry queued"
+    );
+}
+
+/// An incomplete or unreadable nested directory listing during a coalesced outer directory
+/// replacement must preserve last-known nested hits while recording readable siblings, and a
+/// subsequent complete listing must prune genuine absences.
+#[test]
+fn opt_in_watch_coalesced_replacement_preserves_hits_on_partial_nested_listing() {
+    let fake = FakeFs::new();
+    let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/fake" });
+    let outer = root.join("Users").join("me").join("outer");
+    let sub = outer.join("sub");
+    let file = |name: &str| Entry::new(name, EntryKind::File, 1, None, 0);
+
+    fake.insert_dir(&sub, vec![file("keep-nested.txt"), file("gone-nested.txt")]);
+    fake.insert_dir(&outer, vec![file("outer-keep.txt")]);
+
+    let partial = Arc::new(PartialReadFs::new(Arc::clone(&fake), true));
+    let o = IndexOptions {
+        roots: vec![root.clone()],
+        refresh_after: Duration::from_hours(24),
+        ..opts(None)
+    };
+    let svc = IndexService::start(Arc::clone(&partial) as Arc<dyn Fs>, o, || {});
+    wait("index built", || ready(&svc));
+
+    // Replace `outer` reusing `sub`, with a per-entry read error omitting `keep-nested.txt` and
+    // removing `gone-nested.txt`: readable new sibling is indexed while existing nested hits stay.
+    fake.remove_dir(&outer);
+    fake.insert_dir(
+        &sub,
+        vec![file("keep-nested.txt"), file("readable-new-nested.txt")],
+    );
+    fake.insert_dir(&outer, vec![file("outer-keep.txt")]);
+    partial.inject_partial_error(&sub, "keep-nested.txt");
+
+    let attempts = partial.read_dir_attempts();
+    fake.emit(&root, &WatchEvent::Changed(vec![outer.clone()]));
+    wait("partial nested listing drained", || {
+        found(&svc, "readable-new-nested")
+            == [sub.join("readable-new-nested.txt").display().to_string()]
+            && partial.read_dir_attempts() >= attempts + 2
+            && !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        found(&svc, "keep-nested"),
+        [sub.join("keep-nested.txt").display().to_string()],
+        "partial nested listing must preserve omitted existing hit"
+    );
+    assert_eq!(
+        found(&svc, "gone-nested"),
+        [sub.join("gone-nested.txt").display().to_string()],
+        "partial nested listing must not prune unseen nested hits"
+    );
+
+    // An open error on the nested directory also preserves last-known hits.
+    partial.clear_partial_error(&sub);
+    partial.inject_open_error(&sub);
+    let attempts = partial.read_dir_attempts();
+    fake.emit(&root, &WatchEvent::Changed(vec![outer.clone()]));
+    wait("nested open-error relist drained", || {
+        partial.read_dir_attempts() >= attempts + 2 && !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        found(&svc, "keep-nested"),
+        [sub.join("keep-nested.txt").display().to_string()]
+    );
+    assert_eq!(
+        found(&svc, "gone-nested"),
+        [sub.join("gone-nested.txt").display().to_string()]
+    );
+
+    // Once the nested directory lists cleanly, genuine absences are pruned.
+    partial.clear_open_error(&sub);
+    fake.emit(&root, &WatchEvent::Changed(vec![outer]));
+    wait("complete nested listing prunes gone-nested", || {
+        found(&svc, "gone-nested").is_empty() && !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        found(&svc, "keep-nested"),
+        [sub.join("keep-nested.txt").display().to_string()]
+    );
+    assert_eq!(
+        found(&svc, "readable-new-nested"),
+        [sub.join("readable-new-nested.txt").display().to_string()]
+    );
+}
+
+/// A coalesced replacement of an already-known directory whose subtree exceeds `MOVED_IN_MAX`
+/// stays bounded and falls back to `Rebuild::LargeMoveIn`.
+#[test]
+fn opt_in_watch_large_coalesced_replacement_falls_back_to_rebuild() {
+    let fake = FakeFs::new();
+    let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/fake" });
+    let outer = root.join("Users").join("me").join("outer");
+    let sub = outer.join("sub");
+    fake.insert_dir(
+        &sub,
+        vec![Entry::new("old-nested.txt", EntryKind::File, 1, None, 0)],
+    );
+
+    let fs: Arc<dyn Fs> = Arc::new(DiscoveringFs(Arc::clone(&fake)));
+    let o = IndexOptions {
+        roots: vec![root.clone()],
+        refresh_after: Duration::from_hours(24),
+        ..opts(None)
+    };
+    let svc = IndexService::start(fs, o, || {});
+    wait("index built", || ready(&svc));
+    assert_eq!(
+        found(&svc, "old-nested"),
+        [sub.join("old-nested.txt").display().to_string()]
+    );
+
+    fake.remove_dir(&outer);
+    fake.insert_many(&sub, MOVED_IN_MAX + 2);
+    fake.emit(&root, &WatchEvent::Changed(vec![outer]));
+    wait("large coalesced replacement triggered rebuild", || {
+        svc.last_rebuild() == Some(Rebuild::LargeMoveIn(MOVED_IN_MAX))
+            && ready(&svc)
+            && found(&svc, "old-nested").is_empty()
+            && found(&svc, "file_000011").len() == 1
+    });
+}
+
+/// A shallow directory+leaf relist deferred by `relist_after` must stay shallow when retried by
+/// `hand_back_relists` (listing only the affected directory, not unrelated descendant subtrees),
+/// while a deferred coarse directory walk must stay coarse on retry.
+#[test]
+fn opt_in_watch_deferred_shallow_relist_stays_shallow_on_retry() {
+    let fake = FakeFs::new();
+    let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/fake" });
+    let outer = root.join("Users").join("me").join("outer");
+    let sub = outer.join("sub");
+    let deeper = sub.join("deeper");
+    let file = |name: &str| Entry::new(name, EntryKind::File, 1, None, 0);
+
+    fake.insert_dir(&deeper, vec![file("deep-keep.txt")]);
+    fake.insert_dir(&sub, vec![file("nested-keep.txt")]);
+    fake.insert_dir(&outer, vec![file("outer-keep.txt"), file("outer-gone.txt")]);
+
+    let fs: Arc<dyn Fs> = Arc::new(DiscoveringFs(Arc::clone(&fake)));
+    let o = IndexOptions {
+        roots: vec![root.clone()],
+        refresh_after: Duration::from_hours(24),
+        ..opts(None)
+    };
+    let svc = IndexService::start(fs, o, || {});
+    wait("index built", || ready(&svc));
+
+    // Put `outer` in cooldown, then deliver an ordinary directory+leaf event: the initial drain
+    // indexes the leaf and defers the shallow relist; when the timer retries `outer`, only
+    // `outer` itself is listed (never `sub` or `deeper`).
+    svc.shared
+        .relist_after
+        .lock()
+        .insert(outer.clone(), Instant::now() + Duration::from_millis(120));
+    let calls_before = fake.read_dir_calls();
+    fake.remove(&outer, "outer-gone.txt");
+    fake.add_file(&outer, "ordinary-leaf.txt", 1);
+    fake.emit(
+        &root,
+        &WatchEvent::Changed(vec![outer.clone(), outer.join("ordinary-leaf.txt")]),
+    );
+    wait("leaf indexed while relist is deferred", || {
+        found(&svc, "ordinary-leaf") == [outer.join("ordinary-leaf.txt").display().to_string()]
+            && !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        fake.read_dir_calls(),
+        calls_before,
+        "deferred shallow relist must wait for cooldown"
+    );
+    assert_eq!(
+        found(&svc, "outer-gone").len(),
+        1,
+        "deferred shallow relist has not run yet"
+    );
+
+    wait("deferred shallow relist ran on timer retry", || {
+        found(&svc, "outer-gone").is_empty() && !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        fake.read_dir_calls() - calls_before,
+        1,
+        "deferred shallow retry must list only outer, not unrelated descendant subtrees"
+    );
+    assert_eq!(
+        found(&svc, "nested-keep"),
+        [sub.join("nested-keep.txt").display().to_string()]
+    );
+    assert_eq!(
+        found(&svc, "deep-keep"),
+        [deeper.join("deep-keep.txt").display().to_string()]
+    );
+
+    // Conversely, a coalesced outer-only event deferred by cooldown preserves coarse retry intent
+    // (even if a direct child event arrives in the same retry batch) and reconciles nested hits.
+    svc.shared
+        .relist_after
+        .lock()
+        .insert(outer.clone(), Instant::now() + Duration::from_millis(120));
+    let calls_before_coarse = fake.read_dir_calls();
+    fake.remove_dir(&outer);
+    fake.insert_dir(&deeper, vec![file("deep-swapped.txt")]);
+    fake.insert_dir(&sub, vec![file("nested-swapped.txt")]);
+    fake.insert_dir(&outer, vec![file("outer-keep.txt")]);
+    fake.emit(&root, &WatchEvent::Changed(vec![outer]));
+    wait("deferred coarse event drained without listing yet", || {
+        !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        fake.read_dir_calls(),
+        calls_before_coarse,
+        "deferred coarse walk must wait for cooldown"
+    );
+
+    wait(
+        "deferred coarse retry reconciled nested replacement",
+        || {
+            found(&svc, "nested-swapped") == [sub.join("nested-swapped.txt").display().to_string()]
+                && found(&svc, "deep-swapped")
+                    == [deeper.join("deep-swapped.txt").display().to_string()]
+                && found(&svc, "nested-keep").is_empty()
+                && found(&svc, "deep-keep").is_empty()
+                && !svc.shared.draining.load(Ordering::Acquire)
+        },
+    );
+}
+
+/// Multiple disjoint isolated known-directory events in one drained batch share a batch-level
+/// `MOVED_IN_MAX` budget: once combined walks exceed the budget, a rebuild is requested once,
+/// unfinished and remaining subtrees are not immediately shallow-relisted, and the rebuild
+/// converges all affected subtrees.
+#[test]
+fn opt_in_watch_coalesced_batch_budget_caps_combined_walks_and_rebuilds() {
+    let fake = FakeFs::new();
+    let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/fake" });
+    let me = root.join("Users").join("me");
+    let outer_a = me.join("outer-a");
+    let outer_b = me.join("outer-b");
+    let outer_c = me.join("outer-c");
+    let sub_a = outer_a.join("sub");
+    let sub_b = outer_b.join("sub");
+    let sub_c = outer_c.join("sub");
+    let file = |name: &str| Entry::new(name, EntryKind::File, 1, None, 0);
+
+    fake.insert_dir(&sub_a, vec![file("old-a.txt")]);
+    fake.insert_dir(&sub_b, vec![file("old-b.txt")]);
+    fake.insert_dir(&sub_c, vec![file("old-c.txt")]);
+
+    let allow_build = Arc::new(AtomicBool::new(true));
+    let can_build = Arc::clone(&allow_build);
+    let fs: Arc<dyn Fs> = Arc::new(DiscoveringFs(Arc::clone(&fake)));
+    let o = IndexOptions {
+        roots: vec![root.clone()],
+        refresh_after: Duration::from_hours(24),
+        can_build: Arc::new(move || can_build.load(Ordering::Acquire)),
+        ..opts(None)
+    };
+    let svc = IndexService::start(fs, o, || {});
+    wait("index built", || ready(&svc));
+
+    // Pause rebuild execution so we can observe the drain batch's exact read_dir work and
+    // deferred rebuild request before the rebuild runs.
+    allow_build.store(false, Ordering::Release);
+
+    // Each subtree individually has 6 entries (1 subdir + 5 files <= MOVED_IN_MAX = 10),
+    // while `outer_a` + `outer_b` combined exceed `MOVED_IN_MAX` (12 > 10).
+    let five_files = |prefix: &str| {
+        (0..5)
+            .map(|i| file(&format!("{prefix}-new-{i}.txt")))
+            .collect::<Vec<_>>()
+    };
+    fake.remove_dir(&outer_a);
+    fake.insert_dir(&sub_a, five_files("batcha"));
+    fake.remove_dir(&outer_b);
+    fake.insert_dir(&sub_b, five_files("batchb"));
+    fake.remove_dir(&outer_c);
+    fake.insert_dir(&sub_c, vec![file("batchc-new-0.txt")]);
+
+    let calls_before = fake.read_dir_calls();
+    fake.emit(&root, &WatchEvent::Changed(vec![outer_a, outer_b, outer_c]));
+    wait(
+        "combined-budget drain finished and deferred rebuild",
+        || svc.status().waiting && !svc.shared.draining.load(Ordering::Acquire),
+    );
+    assert_eq!(
+        *svc.shared.deferred_reason.lock(),
+        Some(Rebuild::LargeMoveIn(MOVED_IN_MAX))
+    );
+    assert_eq!(
+        fake.read_dir_calls() - calls_before,
+        4,
+        "only outer-a, outer-a/sub, outer-b, and outer-b/sub are read; unfinished outer-b/sub and remaining outer-c are not shallow-relisted"
+    );
+
+    // Resume builds: the queued rebuild converges all three subtrees cleanly.
+    allow_build.store(true, Ordering::Release);
+    wait("rebuild converged all subtrees", || {
+        svc.last_rebuild() == Some(Rebuild::LargeMoveIn(MOVED_IN_MAX))
+            && ready(&svc)
+            && !svc.status().waiting
+            && found(&svc, "old-a").is_empty()
+            && found(&svc, "old-b").is_empty()
+            && found(&svc, "old-c").is_empty()
+            && found(&svc, "batcha-new-4").len() == 1
+            && found(&svc, "batchb-new-4").len() == 1
+            && found(&svc, "batchc-new-0").len() == 1
+    });
+}

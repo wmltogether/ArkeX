@@ -9,8 +9,8 @@ use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use super::{
-    MOVED_IN_MAX, NEEDLESS_REMOVALS_EVERY, OVERLAY_MAX, RELIST_COST_FACTOR, RELIST_KEPT,
-    RELIST_WAIT_MAX, RESCAN_MIN_GAP, Rebuild, SETTLE, Shared, spawn,
+    MOVED_IN_MAX, NEEDLESS_REMOVALS_EVERY, OVERLAY_MAX, PendingKind, RELIST_COST_FACTOR,
+    RELIST_KEPT, RELIST_WAIT_MAX, RESCAN_MIN_GAP, Rebuild, RelistMode, SETTLE, Shared, spawn,
 };
 use crate::entry::Entry;
 use crate::fs::WatchEvent;
@@ -129,6 +129,26 @@ impl Shared {
         None
     }
 
+    /// Whether `path` is one of this service's configured roots.
+    fn is_root(&self, path: &Path) -> bool {
+        self.opts
+            .roots
+            .iter()
+            .any(|root| crate::path::same(root, path))
+    }
+
+    /// Records the relist cooldown for `dir` based on how long listing or walking it took.
+    fn record_relist_wait(&self, dir: &Path, elapsed: std::time::Duration) {
+        let wait = elapsed.saturating_mul(RELIST_COST_FACTOR);
+        let now = Instant::now();
+        let mut after = self.relist_after.lock();
+        // Only folders still waiting matter: the rest go once there are many.
+        if after.len() >= RELIST_KEPT {
+            after.retain(|_, at| *at > now);
+        }
+        after.insert(dir.to_path_buf(), now + wait.min(RELIST_WAIT_MAX));
+    }
+
     /// Whether `dir`'s contents are skipped by exclusion or build-folder rules (the folder itself
     /// stays findable).
     fn skips_contents_of(&self, dir: &Path) -> bool {
@@ -177,6 +197,19 @@ impl Shared {
     ///
     /// [`SkippedChanges`]: super::SkippedChanges
     pub(super) fn enqueue(self: &Arc<Self>, paths: impl Iterator<Item = (PathBuf, bool)>) {
+        self.enqueue_with_kind(paths.map(|(path, moved_in)| {
+            (
+                path,
+                if moved_in {
+                    PendingKind::MovedIn
+                } else {
+                    PendingKind::Normal
+                },
+            )
+        }));
+    }
+
+    fn enqueue_with_kind(self: &Arc<Self>, paths: impl Iterator<Item = (PathBuf, PendingKind)>) {
         let roots = &self.opts.roots;
         let mut skipped: Vec<PathBuf> = Vec::new();
         let too_many = {
@@ -221,7 +254,46 @@ impl Shared {
         }
     }
 
+    /// Decides how an opted-in directory event should be reconciled in `drain`.
+    fn opt_in_subtree_action(
+        self: &Arc<Self>,
+        path: &Path,
+        base_index: &Index,
+        allow_coarse_walk: bool,
+        coalesced_budget_exhausted: bool,
+    ) -> SubtreeAction {
+        if !self.is_known_visible_dir(path, Some(base_index)) {
+            return SubtreeAction::Walk {
+                respect_skips: true,
+                shared_budget: false,
+                record_wait: false,
+            };
+        }
+        if !allow_coarse_walk || self.is_root(path) {
+            return SubtreeAction::Relist;
+        }
+        if coalesced_budget_exhausted {
+            return SubtreeAction::SkipRebuildPending;
+        }
+        // A coalesced event reporting only a known non-root directory (or a deferred coarse retry)
+        // can represent a same-name nested replacement with no inner event; bound and throttle the
+        // walk so hot folders and root events stay bounded.
+        if self.relist_due(path, Instant::now(), RelistMode::Coarse) {
+            SubtreeAction::Walk {
+                respect_skips: true,
+                shared_budget: true,
+                record_wait: true,
+            }
+        } else {
+            SubtreeAction::Defer
+        }
+    }
+
     /// Stats accumulated paths one by one into the overlay.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "batched change draining, subtree walk budgeting, and overlay reconciliation"
+    )]
     fn drain(self: &Arc<Self>) {
         loop {
             std::thread::sleep(SETTLE);
@@ -235,12 +307,11 @@ impl Shared {
                 continue;
             }
             paths.sort_unstable();
-            // One record per path; if any was a move-in it counts as one (after sorting, true comes
-            // last).
+            // One record per path, keeping the highest-precedence intent.
             paths.dedup_by(|later, earlier| {
                 let same = later.0 == earlier.0;
                 if same {
-                    earlier.1 |= later.1;
+                    earlier.1 = earlier.1.max(later.1);
                 }
                 same
             });
@@ -259,7 +330,16 @@ impl Shared {
                 .then(|| self.index.read().clone())
                 .flatten();
             let discover_subtrees = base_index.is_some();
-            for (path, moved_in) in paths {
+            // Precomputed opt-in ancestor bits so `paths` is consumed without cloning on the
+            // default/Windows route.
+            let has_descendant = if discover_subtrees {
+                batch_has_descendant(&paths)
+            } else {
+                Vec::new()
+            };
+            let mut coalesced_walk_budget = MOVED_IN_MAX;
+            let mut coalesced_budget_exhausted = false;
+            for (idx, (path, kind)) in paths.into_iter().enumerate() {
                 if self.stopped.load(Ordering::Relaxed) {
                     return;
                 }
@@ -275,35 +355,93 @@ impl Shared {
                 // Found under another spelling (the case changed, or a short 8.3 name): nothing is
                 // left under this one, and the item is recorded under the name it has (#310).
                 let path = match self.fs.listed_name(&path) {
-                    Some(listed) => {
+                    Some(listed_name) => {
                         self.overlay.lock().record(path.clone(), None);
-                        path.with_file_name(listed)
+                        path.with_file_name(listed_name)
                     }
                     None => path,
                 };
                 let descends = descends_into(&entry);
-                let (walk, respect_skips) = if moved_in && descends {
-                    (true, false)
-                } else if discover_subtrees
+                let skip_contents = discover_subtrees && self.skips_contents_of(&path);
+                let action = if kind == PendingKind::MovedIn && descends {
+                    SubtreeAction::Walk {
+                        respect_skips: false,
+                        shared_budget: false,
+                        record_wait: false,
+                    }
+                } else if let Some(base) = base_index.as_deref()
                     && descends
-                    && !self.skips_contents_of(&path)
-                    && !self.is_known_visible_dir(&path, base_index.as_deref())
+                    && !skip_contents
+                    && !listed.contains_key(&path)
                 {
-                    (true, true)
+                    let allow_coarse_walk = match kind {
+                        PendingKind::ShallowRetry => false,
+                        PendingKind::CoarseRetry => true,
+                        PendingKind::Normal | PendingKind::MovedIn => {
+                            !has_descendant.get(idx).copied().unwrap_or(false)
+                        }
+                    };
+                    self.opt_in_subtree_action(
+                        &path,
+                        base,
+                        allow_coarse_walk,
+                        coalesced_budget_exhausted,
+                    )
                 } else {
-                    (false, false)
+                    SubtreeAction::Relist
                 };
-                self.overlay
-                    .lock()
-                    .record(path.clone(), Some(Seen::of(&entry)));
-                if descends && (!discover_subtrees || !self.skips_contents_of(&path)) {
-                    dirs.push(path.clone());
-                }
-                if walk && !self.record_tree(&path, respect_skips, &mut dirs, &mut listed) {
-                    self.request_build(Rebuild::LargeMoveIn(MOVED_IN_MAX));
+                let push_dir = descends
+                    && !skip_contents
+                    && !matches!(
+                        action,
+                        SubtreeAction::Defer | SubtreeAction::SkipRebuildPending
+                    );
+                if let SubtreeAction::Walk {
+                    respect_skips,
+                    shared_budget,
+                    record_wait,
+                } = action
+                {
+                    self.overlay
+                        .lock()
+                        .record(path.clone(), Some(Seen::of(&entry)));
+                    if push_dir {
+                        dirs.push(path.clone());
+                    }
+                    let started = record_wait.then(Instant::now);
+                    let mut per_dir_budget = MOVED_IN_MAX;
+                    let budget = if shared_budget {
+                        &mut coalesced_walk_budget
+                    } else {
+                        &mut per_dir_budget
+                    };
+                    let complete =
+                        self.record_tree(&path, respect_skips, budget, &mut dirs, &mut listed);
+                    if let Some(started) = started {
+                        self.record_relist_wait(&path, started.elapsed());
+                    }
+                    if !complete {
+                        let already_requested = shared_budget && coalesced_budget_exhausted;
+                        if shared_budget {
+                            coalesced_budget_exhausted = true;
+                        }
+                        if !already_requested {
+                            self.request_build(Rebuild::LargeMoveIn(MOVED_IN_MAX));
+                        }
+                    }
+                } else if push_dir {
+                    self.overlay
+                        .lock()
+                        .record(path.clone(), Some(Seen::of(&entry)));
+                    dirs.push(path);
+                } else {
+                    self.overlay.lock().record(path, Some(Seen::of(&entry)));
                 }
             }
-            self.forget_what_is_gone(&dirs, &listed, discover_subtrees);
+            if self.stopped.load(Ordering::Relaxed) {
+                return;
+            }
+            self.forget_what_is_gone(&dirs, &listed, discover_subtrees, base_index.as_ref());
             self.drop_needless_removals();
             let recorded = self.overlay.lock().len();
             if recorded > OVERLAY_MAX {
@@ -387,16 +525,16 @@ impl Shared {
 
     /// Moved-in (or newly visible) folder: record its contents in the overlay too (the index has
     /// the old paths), add the folders inside to `dirs` and complete listings to `listed`.
-    /// Returns `false` if there are too many (left to a rebuild).
+    /// Returns `false` if the remaining `budget` is exhausted (left to a rebuild).
     fn record_tree(
         &self,
         dir: &Path,
         respect_skips: bool,
+        budget: &mut usize,
         dirs: &mut Vec<PathBuf>,
         listed: &mut HashMap<PathBuf, HashSet<String>>,
     ) -> bool {
         let mut stack = vec![dir.to_path_buf()];
-        let mut count = 0usize;
         while let Some(dir) = stack.pop() {
             if respect_skips && self.skips_contents_of(&dir) {
                 continue;
@@ -417,12 +555,18 @@ impl Shared {
                 };
                 names.insert(index_name_key(&entry.name).into_owned());
                 if self.stopped.load(Ordering::Relaxed) {
+                    if respect_skips {
+                        drop_unfinished_dirs(dirs, &dir, &stack);
+                    }
                     return true;
                 }
-                count += 1;
-                if count > MOVED_IN_MAX {
+                if *budget == 0 {
+                    if respect_skips {
+                        drop_unfinished_dirs(dirs, &dir, &stack);
+                    }
                     return false;
                 }
+                *budget -= 1;
                 let path = dir.join(&*entry.name);
                 if descends_into(&entry) && (!respect_skips || !self.skips_contents_of(&path)) {
                     stack.push(path.clone());
@@ -440,9 +584,9 @@ impl Shared {
     }
 
     /// Whether `dir` may be listed again now. If not, it is handed back in as a change when it is
-    /// due (however many changes come meanwhile), so what left it is still found, only later. One
-    /// timer thread hands back all the folders waiting.
-    fn relist_due(self: &Arc<Self>, dir: &Path, now: Instant) -> bool {
+    /// due (however many changes come meanwhile), preserving whether the deferred retry is shallow
+    /// or coarse. One timer thread hands back all the folders waiting.
+    fn relist_due(self: &Arc<Self>, dir: &Path, now: Instant, mode: RelistMode) -> bool {
         let Some(at) = self
             .relist_after
             .lock()
@@ -455,7 +599,13 @@ impl Shared {
         self.relist_waiting
             .lock()
             .entry(dir.to_path_buf())
-            .or_insert(at);
+            .and_modify(|(due, existing)| {
+                if at < *due {
+                    *due = at;
+                }
+                *existing = (*existing).max(mode);
+            })
+            .or_insert((at, mode));
         if !self.relist_timer.swap(true, Ordering::AcqRel) {
             let weak = Arc::downgrade(self);
             spawn("index-relist", &self.opts.thread_init, move || {
@@ -475,15 +625,15 @@ impl Shared {
             let now = Instant::now();
             let (due, next) = {
                 let mut waiting = shared.relist_waiting.lock();
-                let due: Vec<PathBuf> = waiting
+                let due: Vec<(PathBuf, RelistMode)> = waiting
                     .iter()
-                    .filter(|&(_, &at)| at <= now)
-                    .map(|(dir, _)| dir.clone())
+                    .filter(|&(_, &(at, _))| at <= now)
+                    .map(|(dir, &(_, mode))| (dir.clone(), mode))
                     .collect();
-                for dir in &due {
+                for (dir, _) in &due {
                     waiting.remove(dir);
                 }
-                let next = waiting.values().min().copied();
+                let next = waiting.values().map(|&(at, _)| at).min();
                 if next.is_none() {
                     // Let go under the lock: a folder added after this starts a new timer.
                     shared.relist_timer.store(false, Ordering::Release);
@@ -492,7 +642,15 @@ impl Shared {
                 (due, next)
             };
             if !due.is_empty() {
-                shared.enqueue(due.into_iter().map(|dir| (dir, false)));
+                shared.enqueue_with_kind(due.into_iter().map(|(dir, mode)| {
+                    (
+                        dir,
+                        match mode {
+                            RelistMode::Shallow => PendingKind::ShallowRetry,
+                            RelistMode::Coarse => PendingKind::CoarseRetry,
+                        },
+                    )
+                }));
             }
             let Some(next) = next else {
                 return;
@@ -523,12 +681,21 @@ impl Shared {
         dirs: &[PathBuf],
         listed: &HashMap<PathBuf, HashSet<String>>,
         discover_subtrees: bool,
+        listed_for: Option<&Arc<Index>>,
     ) {
         if dirs.is_empty() {
             return;
         }
         let Some(index) = self.index.read().clone() else {
             return;
+        };
+        // If a rebuild or merge replaced the index while `listed` was collected, ignore the
+        // pre-swap listings so they cannot prune entries from the newer index.
+        let empty_listed = HashMap::new();
+        let listed = if listed_for.is_some_and(|base| !Arc::ptr_eq(base, &index)) {
+            &empty_listed
+        } else {
+            listed
         };
         // The same folder can come in many times (once per change inside it).
         let mut seen: HashSet<&Path> = HashSet::with_capacity(dirs.len());
@@ -543,7 +710,9 @@ impl Shared {
         let now = Instant::now();
         let dirs: Vec<PathBuf> = dirs
             .into_iter()
-            .filter(|dir| listed.contains_key(dir) || self.relist_due(dir, now))
+            .filter(|dir| {
+                listed.contains_key(dir) || self.relist_due(dir, now, RelistMode::Shallow)
+            })
             .collect();
         if dirs.is_empty() {
             return;
@@ -594,15 +763,7 @@ impl Shared {
                             Err(_) => complete = false,
                         }
                     }
-                    let wait = start.elapsed().saturating_mul(RELIST_COST_FACTOR);
-                    let now = Instant::now();
-                    let mut after = self.relist_after.lock();
-                    // Only folders still waiting matter: the rest go once there are many.
-                    if after.len() >= RELIST_KEPT {
-                        after.retain(|_, at| *at > now);
-                    }
-                    after.insert(dir.to_path_buf(), now + wait.min(RELIST_WAIT_MAX));
-                    drop(after);
+                    self.record_relist_wait(dir, start.elapsed());
                     (here, entries, complete)
                 };
             if can_prune {
@@ -635,15 +796,60 @@ impl Shared {
                     .record(child.clone(), Some(Seen::of(&entry)));
                 if descends_into(&entry) && !self.skips_contents_of(&child) {
                     discovered_dirs.push(child.clone());
-                    if !self.record_tree(&child, true, &mut discovered_dirs, &mut discovered_listed)
-                    {
+                    let mut budget = MOVED_IN_MAX;
+                    if !self.record_tree(
+                        &child,
+                        true,
+                        &mut budget,
+                        &mut discovered_dirs,
+                        &mut discovered_listed,
+                    ) {
                         self.request_build(Rebuild::LargeMoveIn(MOVED_IN_MAX));
                     }
                 }
             }
         }
         if !discovered_dirs.is_empty() {
-            self.forget_what_is_gone(&discovered_dirs, &discovered_listed, false);
+            self.forget_what_is_gone(&discovered_dirs, &discovered_listed, false, Some(&index));
         }
     }
+}
+
+enum SubtreeAction {
+    Relist,
+    Defer,
+    SkipRebuildPending,
+    Walk {
+        respect_skips: bool,
+        shared_budget: bool,
+        record_wait: bool,
+    },
+}
+
+/// For each entry in `paths`, whether any actual reported path (`Normal` or `MovedIn`, excluding
+/// synthetic timer retries) in `paths` is a proper descendant of it.
+fn batch_has_descendant(paths: &[(PathBuf, PendingKind)]) -> Vec<bool> {
+    let mut ancestors: HashSet<&Path> = HashSet::new();
+    for (path, kind) in paths {
+        if !matches!(kind, PendingKind::Normal | PendingKind::MovedIn) {
+            continue;
+        }
+        for ancestor in path.ancestors().skip(1) {
+            if !ancestors.insert(ancestor) {
+                break;
+            }
+        }
+    }
+    paths
+        .iter()
+        .map(|(path, _)| ancestors.contains(path.as_path()))
+        .collect()
+}
+
+/// Removes the directory currently being listed and any unvisited subdirectories from `dirs`
+/// when an opt-in subtree walk stops early, so `forget_what_is_gone` does not re-read them.
+fn drop_unfinished_dirs(dirs: &mut Vec<PathBuf>, current: &Path, stack: &[PathBuf]) {
+    let mut unfinished: HashSet<&Path> = stack.iter().map(PathBuf::as_path).collect();
+    unfinished.insert(current);
+    dirs.retain(|candidate| !unfinished.contains(candidate.as_path()));
 }

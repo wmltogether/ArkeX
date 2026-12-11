@@ -484,4 +484,164 @@ mod tests {
         // Restore permissions so tempfile cleanup succeeds cleanly.
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+
+    /// Direct traversal oracle over `home_index_fs`, returning sorted visible file paths whose
+    /// names contain `needle` (respecting `excluded` directories and symlink boundaries).
+    fn oracle_matching_files(
+        fs: &Arc<dyn Fs>,
+        root: &Path,
+        excluded: &[PathBuf],
+        needle: &str,
+    ) -> Vec<PathBuf> {
+        let mut stack = vec![root.to_path_buf()];
+        let mut out = Vec::new();
+        while let Some(dir) = stack.pop() {
+            for item in fs.read_dir(&dir).unwrap() {
+                let entry = item.unwrap();
+                let path = dir.join(&*entry.name);
+                if entry.kind == arke_core::EntryKind::Dir {
+                    if !excluded.iter().any(|ex| ex == &path) {
+                        stack.push(path);
+                    }
+                } else if entry.name.contains(needle) {
+                    out.push(path);
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Deterministic coalesced event injection on a real macOS APFS temp tree: replacing `Outer`
+    /// with a new physical directory that reuses `Sub` and `Sub/Deeper` reconciles all nested
+    /// paths against a fresh traversal oracle when only `Outer` is reported.
+    #[test]
+    fn home_index_reconciles_coalesced_same_name_nested_replacement() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let outer = home.join("Outer");
+        let sub = outer.join("Sub");
+        let deeper = sub.join("Deeper");
+        let excluded = outer.join("Excluded");
+        let sibling = home.join("Sibling/Stay");
+        let staging = home.join(".staging");
+        let retired = home.join(".retired");
+
+        for dir in [&deeper, &excluded, &sibling] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(outer.join("keep-oracle.txt"), "fixture").unwrap();
+        std::fs::write(sub.join("old-nested-oracle.txt"), "fixture").unwrap();
+        std::fs::write(deeper.join("old-deep-oracle.txt"), "fixture").unwrap();
+        std::fs::write(excluded.join("excluded-old-oracle.txt"), "fixture").unwrap();
+        std::fs::write(sibling.join("sibling-oracle.txt"), "fixture").unwrap();
+
+        let controlled = Arc::new(ControlledWatchFs::default());
+        let fs = home_index_fs(Arc::clone(&controlled) as Arc<dyn Fs>, home.clone());
+        let opts = IndexOptions {
+            roots: vec![home.clone()],
+            cache: None,
+            threads: 2,
+            thread_init: Arc::new(|| {}),
+            refresh_after: Duration::from_hours(24),
+            journal: None,
+            can_build: Arc::new(|| true),
+            skip_build_dirs: true,
+            passive: false,
+            excluded: vec![excluded.clone()],
+            max_items: None,
+            incremental: false,
+        };
+        let service = IndexService::start(Arc::clone(&fs), opts, || {});
+        wait_for("initial home index ready", || {
+            let status = service.status();
+            status.count.is_some() && status.scanning.is_none()
+        });
+        assert_eq!(
+            found_paths(&service, "oracle"),
+            oracle_matching_files(&fs, &home, std::slice::from_ref(&excluded), "oracle")
+        );
+
+        // Prepare replacement tree under a hidden dot-directory, then swap it into `Outer` so
+        // `Sub` and `Sub/Deeper` keep their names while their physical dirs and contents change.
+        std::fs::create_dir_all(staging.join("Sub/Deeper")).unwrap();
+        std::fs::create_dir_all(staging.join("Excluded")).unwrap();
+        std::fs::write(staging.join("keep-oracle.txt"), "fixture").unwrap();
+        std::fs::write(staging.join("Sub/new-nested-oracle.txt"), "fixture").unwrap();
+        std::fs::write(staging.join("Sub/Deeper/new-deep-oracle.txt"), "fixture").unwrap();
+        std::fs::write(staging.join("Sub/.dot-hidden-oracle.txt"), "fixture").unwrap();
+        let bsd_hidden_file = staging.join("Sub/bsd-hidden-oracle.txt");
+        std::fs::write(&bsd_hidden_file, "fixture").unwrap();
+        chflags("hidden", &bsd_hidden_file);
+        std::fs::write(staging.join("Excluded/excluded-new-oracle.txt"), "fixture").unwrap();
+
+        std::fs::rename(&outer, &retired).unwrap();
+        std::fs::rename(&staging, &outer).unwrap();
+
+        // Inject only the coalesced outer directory event (no inner `Sub` or `Deeper` event).
+        controlled.emit(vec![outer]);
+        let expected = oracle_matching_files(&fs, &home, std::slice::from_ref(&excluded), "oracle");
+        wait_for("coalesced replacement matches traversal oracle", || {
+            found_paths(&service, "oracle") == expected
+        });
+    }
+
+    /// Native macOS FSEvents fixture: performs a real same-name nested directory replacement under
+    /// a temporary home directory and verifies the live index converges to the traversal oracle.
+    #[test]
+    #[ignore = "requires delivery from the native macOS event stream"]
+    fn macos_home_index_reconciles_native_same_name_nested_replacement() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap().join("home");
+        let outer = home.join("Outer");
+        let sub = outer.join("Sub");
+        let deeper = sub.join("Deeper");
+        let staging = home.join(".staging");
+        let retired = home.join(".retired");
+
+        std::fs::create_dir_all(&deeper).unwrap();
+        std::fs::write(sub.join("old-native-oracle.txt"), "fixture").unwrap();
+        std::fs::write(deeper.join("old-deep-native-oracle.txt"), "fixture").unwrap();
+
+        let fs = home_index_fs(Arc::new(arke_core::RealFs), home.clone());
+        let opts = IndexOptions {
+            roots: vec![home.clone()],
+            cache: None,
+            threads: 2,
+            thread_init: Arc::new(|| {}),
+            refresh_after: Duration::from_hours(24),
+            journal: None,
+            can_build: Arc::new(|| true),
+            skip_build_dirs: true,
+            passive: false,
+            excluded: Vec::new(),
+            max_items: None,
+            incremental: false,
+        };
+        let service = IndexService::start(Arc::clone(&fs), opts, || {});
+        wait_for("initial native home index ready", || {
+            let status = service.status();
+            status.count.is_some() && status.scanning.is_none()
+        });
+        assert_eq!(
+            found_paths(&service, "native-oracle"),
+            oracle_matching_files(&fs, &home, &[], "native-oracle")
+        );
+
+        std::fs::create_dir_all(staging.join("Sub/Deeper")).unwrap();
+        std::fs::write(staging.join("Sub/new-native-oracle.txt"), "fixture").unwrap();
+        std::fs::write(
+            staging.join("Sub/Deeper/new-deep-native-oracle.txt"),
+            "fixture",
+        )
+        .unwrap();
+        std::fs::rename(&outer, &retired).unwrap();
+        std::fs::rename(&staging, &outer).unwrap();
+
+        let expected = oracle_matching_files(&fs, &home, &[], "native-oracle");
+        wait_for(
+            "native FSEvents replacement matches traversal oracle",
+            || found_paths(&service, "native-oracle") == expected,
+        );
+    }
 }
