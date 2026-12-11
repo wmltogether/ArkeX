@@ -11,6 +11,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use arke_core::Fs;
@@ -232,17 +233,33 @@ pub(crate) fn default_path() -> Option<PathBuf> {
     crate::paths::roaming_file("shelf.json")
 }
 
+/// One queued persistence request for the background shelf writer.
+struct SaveRequest {
+    items: Vec<ShelfItem>,
+    acks: Vec<flume::Sender<bool>>,
+}
+
 /// The app-wide shelf, shared by every window and tab.
 pub(crate) struct ShelfStore {
     shelf: Shelf,
     path: Option<PathBuf>,
     /// The file has been read
     loaded: bool,
+    /// A change arrived before the file finished loading; schedule the save once merged
+    pending_save: bool,
+    /// A debounced save timer is currently armed
+    save_scheduled: bool,
     /// Cleared or removed before the file arrived: those changes win over the file
     edited: bool,
     /// Keys of items being moved out; they leave once gone from their old place
     moving: HashSet<String>,
-    writer: Option<flume::Sender<Vec<ShelfItem>>>,
+    /// Callers waiting for the next debounced write to succeed or fail on disk
+    pending_save_acks: Vec<flume::Sender<bool>>,
+    /// Number of save requests currently queued or writing on the background worker
+    in_flight_saves: Arc<AtomicUsize>,
+    /// Last persistence attempt failed; a retry must write even if items are already in memory
+    save_failed: Arc<AtomicBool>,
+    writer: Option<flume::Sender<SaveRequest>>,
     save_task: Option<Task<()>>,
     check_task: Option<Task<()>>,
 }
@@ -259,8 +276,13 @@ impl ShelfStore {
             shelf: Shelf::default(),
             path: path.clone(),
             loaded: path.is_none(),
+            pending_save: false,
+            save_scheduled: false,
             edited: false,
             moving: HashSet::new(),
+            pending_save_acks: Vec::new(),
+            in_flight_saves: Arc::new(AtomicUsize::new(0)),
+            save_failed: Arc::new(AtomicBool::new(false)),
             writer: None,
             save_task: None,
             check_task: None,
@@ -307,7 +329,15 @@ impl ShelfStore {
             self.shelf = loaded;
         }
         self.loaded = true;
+        if self.pending_save {
+            self.pending_save = false;
+            self.schedule_save(cx);
+        }
         cx.notify();
+    }
+
+    pub(crate) const fn is_loaded(&self) -> bool {
+        self.loaded
     }
 
     pub(crate) const fn shelf(&self) -> &Shelf {
@@ -326,6 +356,34 @@ impl ShelfStore {
             cx.notify();
         }
         added
+    }
+
+    /// Adds items and returns `(added_count, durable_rx)`.
+    ///
+    /// When backed by a file and a save is required or already in flight, `durable_rx` resolves to
+    /// `true` once the debounced write lands on disk (or `false` if writing failed).
+    #[cfg(target_os = "macos")]
+    pub(crate) fn add_and_track_save(
+        &mut self,
+        paths: impl IntoIterator<Item = (PathBuf, bool)>,
+        cx: &mut Context<Self>,
+    ) -> (usize, flume::Receiver<bool>) {
+        let added = self.add(paths, cx);
+        let (tx, rx) = flume::bounded(1);
+        let needs_save = added > 0
+            || self.pending_save
+            || self.save_scheduled
+            || self.in_flight_saves.load(Ordering::Acquire) > 0
+            || self.save_failed.load(Ordering::Acquire);
+        if self.path.is_none() || !needs_save {
+            let _ = tx.send(true);
+        } else {
+            self.pending_save_acks.push(tx);
+            if self.loaded && !self.save_scheduled {
+                self.schedule_save(cx);
+            }
+        }
+        (added, rx)
     }
 
     pub(crate) fn remove(&mut self, path: &Path, cx: &mut Context<Self>) {
@@ -403,6 +461,12 @@ impl ShelfStore {
         if self.path.is_none() {
             return;
         }
+        if !self.loaded {
+            self.pending_save = true;
+            return;
+        }
+        self.pending_save = false;
+        self.save_scheduled = true;
         self.save_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
             let _ = this.update(cx, |store, _| store.send_to_writer());
@@ -410,25 +474,52 @@ impl ShelfStore {
     }
 
     fn send_to_writer(&mut self) {
+        self.save_scheduled = false;
+        let acks = std::mem::take(&mut self.pending_save_acks);
         let Some(path) = self.path.clone() else {
+            for ack in acks {
+                let _ = ack.send(true);
+            }
             return;
         };
         let items = self.shelf.items.clone();
+        let in_flight = Arc::clone(&self.in_flight_saves);
+        let save_failed = Arc::clone(&self.save_failed);
         let writer = self.writer.get_or_insert_with(|| {
-            let (tx, rx) = flume::unbounded::<Vec<ShelfItem>>();
+            let (tx, rx) = flume::unbounded::<SaveRequest>();
+            let in_flight = Arc::clone(&in_flight);
+            let save_failed = Arc::clone(&save_failed);
             crate::explorer::spawn_thread("shelf-save", move || {
-                while let Ok(mut items) = rx.recv() {
-                    while let Ok(newer) = rx.try_recv() {
-                        items = newer;
+                while let Ok(mut req) = rx.recv() {
+                    let mut drained = 1usize;
+                    while let Ok(mut newer) = rx.try_recv() {
+                        req.items = newer.items;
+                        req.acks.append(&mut newer.acks);
+                        drained += 1;
                     }
-                    if let Err(err) = save(&path, items) {
-                        log::warn!("{err}");
+                    let ok = match save(&path, req.items) {
+                        Ok(()) => true,
+                        Err(err) => {
+                            log::warn!("{err}");
+                            false
+                        }
+                    };
+                    save_failed.store(!ok, Ordering::Release);
+                    in_flight.fetch_sub(drained, Ordering::AcqRel);
+                    for ack in req.acks {
+                        let _ = ack.send(ok);
                     }
                 }
             });
             tx
         });
-        if writer.send(items).is_err() {
+        self.in_flight_saves.fetch_add(1, Ordering::AcqRel);
+        if let Err(err) = writer.send(SaveRequest { items, acks }) {
+            self.in_flight_saves.fetch_sub(1, Ordering::AcqRel);
+            self.save_failed.store(true, Ordering::Release);
+            for ack in err.0.acks {
+                let _ = ack.send(false);
+            }
             self.writer = None;
         }
     }
@@ -442,6 +533,7 @@ mod tests {
         PathBuf::from(s)
     }
 
+    #[cfg(windows)]
     #[test]
     fn adds_once_in_order() {
         let mut shelf = Shelf::default();
@@ -465,6 +557,116 @@ mod tests {
         assert_eq!(shelf.len(), 2);
         shelf.clear();
         assert!(shelf.is_empty());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn adds_once_in_order() {
+        let mut shelf = Shelf::default();
+        assert_eq!(shelf.add([(p("/a/x.txt"), false), (p("/b/dir"), true)]), 2);
+        // Trailing separator or dot-segments refer to the same path; distinct case stays distinct.
+        assert_eq!(
+            shelf.add([
+                (p("/a/./x.txt"), false),
+                (p("/b/dir/"), true),
+                (p("/a/X.txt"), false),
+                (p("/c"), false),
+            ]),
+            2
+        );
+        let paths: Vec<_> = shelf.items().iter().map(|i| i.path.clone()).collect();
+        assert_eq!(paths, [p("/a/x.txt"), p("/b/dir"), p("/a/X.txt"), p("/c")]);
+        assert!(shelf.remove(Path::new("/b/dir/")));
+        assert!(!shelf.remove(Path::new("/b/dir")));
+        assert!(!shelf.remove(Path::new("/A/x.txt")));
+        assert!(shelf.remove(Path::new("/a/x.txt")));
+        assert_eq!(shelf.len(), 2);
+        shelf.clear();
+        assert!(shelf.is_empty());
+    }
+
+    #[gpui::test]
+    fn add_before_load_defers_save_until_merged_with_disk_entries(cx: &mut gpui::TestAppContext) {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let file = tmp_dir.path().join("shelf.json");
+        let old_first = tmp_dir.path().join("old-one.txt");
+        let old_second = tmp_dir.path().join("old-dir");
+        let new_item = tmp_dir.path().join("new-from-finder.txt");
+        let mut initial = Shelf::default();
+        initial.add([(old_first.clone(), false), (old_second.clone(), true)]);
+        save(&file, initial.items().to_vec()).unwrap();
+
+        let store = cx.new(|_| ShelfStore {
+            shelf: Shelf::default(),
+            path: Some(file.clone()),
+            loaded: false,
+            pending_save: false,
+            save_scheduled: false,
+            edited: false,
+            moving: HashSet::new(),
+            pending_save_acks: Vec::new(),
+            in_flight_saves: Arc::new(AtomicUsize::new(0)),
+            save_failed: Arc::new(AtomicBool::new(false)),
+            writer: None,
+            save_task: None,
+            check_task: None,
+        });
+
+        let added = store.update(cx, |s, cx| {
+            s.add([(new_item.clone(), false), (old_first.clone(), false)], cx)
+        });
+        assert_eq!(added, 2);
+
+        cx.background_executor.advance_clock(SAVE_DELAY * 2);
+        cx.run_until_parked();
+
+        // Must not schedule or write before disk contents have been loaded and merged.
+        store.read_with(cx, |s, _| {
+            assert!(!s.loaded);
+            assert!(s.pending_save);
+            assert!(s.save_task.is_none());
+            assert!(s.writer.is_none());
+        });
+        assert_eq!(load(&file).unwrap(), initial);
+
+        let disk = load(&file).unwrap();
+        store.update(cx, |s, cx| s.finish_loading(disk, cx));
+        store.read_with(cx, |s, _| {
+            assert!(s.loaded);
+            assert!(!s.pending_save);
+            assert!(s.save_task.is_some());
+            let paths: Vec<_> = s.shelf().items().iter().map(|i| i.path.clone()).collect();
+            assert_eq!(
+                paths,
+                [old_first.clone(), old_second.clone(), new_item.clone()]
+            );
+        });
+
+        cx.background_executor.advance_clock(SAVE_DELAY);
+        cx.run_until_parked();
+        // Drop the writer sender so the save worker flushes and exits cleanly.
+        store.update(cx, |s, _| {
+            let _ = s.writer.take();
+        });
+
+        let expected_paths = [old_first, old_second, new_item];
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let on_disk: Vec<_> = load(&file)
+                .unwrap()
+                .items()
+                .iter()
+                .map(|i| i.path.clone())
+                .collect();
+            if on_disk == expected_paths {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "merged shelf was not persisted in time: got {on_disk:?}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

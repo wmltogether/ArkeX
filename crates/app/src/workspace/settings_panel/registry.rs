@@ -526,6 +526,14 @@ pub(super) static ROWS: &[Row] = &[
         &general::language_options(),
         &s.language
     ))),
+    #[cfg(target_os = "macos")]
+    Row::new(
+        (P::General, G::GeneralTop, 20),
+        "finder-shelf",
+        "finder_shelf.settings_title",
+        super::finder_shelf::draw,
+    )
+    .when(|_| crate::platform::finder_shelf_available()),
     Row::new(
         (P::General, G::Startup, 10),
         "autostart",

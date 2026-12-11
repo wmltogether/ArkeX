@@ -455,6 +455,12 @@ fn app_main(mut args: Args) {
     let app = application()
         .with_assets(Assets)
         .with_quit_mode(QuitMode::Explicit);
+    #[cfg(target_os = "macos")]
+    let finder_shelf = if bench.is_none() {
+        platform::prepare_finder_shelf(&app)
+    } else {
+        None
+    };
     app.run(move |cx: &mut App| {
         if elevated && !resident {
             cx.set_global(explorer::AdminAlone);
@@ -535,6 +541,10 @@ fn app_main(mut args: Args) {
         #[cfg(target_os = "macos")]
         if bench.is_none() {
             platform::init_finder_service(&services, cx);
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(finder_shelf) = finder_shelf {
+            platform::start_finder_shelf(finder_shelf, cx);
         }
         // The integration API (`api.rs`): `WM_COPYDATA` to any window, and the resident pipe.
         let api_queue = start_api(cx, &services);

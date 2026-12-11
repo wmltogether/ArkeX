@@ -564,3 +564,27 @@ finder_service.none_valid:
   ru: "Не удалось открыть ни одну выбранную папку из Finder"
   fr: "Impossible d'ouvrir les dossiers sélectionnés depuis le Finder"
   ko: "Finder에서 선택한 폴더를 열 수 없습니다"
+finder_shelf.settings_title:
+  en: "Finder Shelf integration"
+  zh-TW: "Finder Shelf 整合"
+  zh-CN: "Finder Shelf 集成"
+
+finder_shelf.settings_desc:
+  en: "Choose the folders where Finder shows ArkeX → Add to Shelf. Enable ArkeX under Finder extensions in System Settings."
+  zh-TW: "選擇 Finder 顯示「ArkeX → 加入 Shelf」的資料夾，並在「系統設定」的 Finder 延伸功能中啟用 ArkeX。"
+  zh-CN: "选择 Finder 显示「ArkeX → 添加到 Shelf」的文件夹，并在「系统设置」的 Finder 扩展中启用 ArkeX。"
+
+finder_shelf.settings_choose:
+  en: "Choose folders…"
+  zh-TW: "選擇資料夾…"
+  zh-CN: "选择文件夹…"
+
+finder_shelf.settings_clear:
+  en: "Clear folders"
+  zh-TW: "清空資料夾範圍"
+  zh-CN: "清空文件夹范围"
+
+finder_shelf.settings_error:
+  en: "Could not load or save these folders. Choose accessible folders other than the entire Mac or home folder."
+  zh-TW: "無法載入或儲存資料夾。請選擇可存取的個別資料夾。"
+  zh-CN: "无法加载或保存文件夹。请选择可访问的子文件夹。"

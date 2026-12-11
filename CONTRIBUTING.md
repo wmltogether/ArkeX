@@ -22,6 +22,8 @@ Use the same script for the Codex Run action and local GUI debugging. It builds 
 
 The build targets macOS 13.0. `script/macos/Info.plist` sets the deployment version and declares the permissions described in [system changes](docs/system-changes.md#macos). The development script signs the complete bundle ad hoc by default. Set `ARKEX_MACOS_SIGN_IDENTITY` to an Apple-issued signing identity from your keychain when testing permissions across rebuilds. For distribution outside the Mac App Store, sign with Developer ID and notarize the bundle.
 
+To include the Finder **ArkeX → Add to Shelf** submenu, set `ARKEX_MACOS_FINDER_TEAM_ID` to the team ID matching `ARKEX_MACOS_SIGN_IDENTITY`. The build signs the host and the sandboxed Finder Sync extension with an App Group shared by that team. Enable the extension in macOS System Settings and choose monitored directories in ArkeX Settings. The initial scope is empty. Clearing the scope removes the submenu from those directories.
+
 The development bundle lives under Cargo's target directory at `debug/ArkeX.app`. Its bundle identifier is `com.arkex.app`, and its executable is `Contents/MacOS/arkex`. Settings use `~/Library/Application Support/ArkeX`, and caches use `~/Library/Caches/ArkeX`. Portable installation is Windows-only. This development build has been exercised on Apple Silicon.
 
 On macOS, GPUI needs both `font-kit` for text and `runtime_shaders` for runtime Metal shader compilation. The sidebar and toolbar use AppKit Liquid Glass on macOS 26 and later. Earlier systems use GPUI's blur. The Solid setting and the system's Reduce Transparency preference select an opaque frame. Inspect a real window for legible text, one set of native window controls and a sidebar that responds to the backdrop.
