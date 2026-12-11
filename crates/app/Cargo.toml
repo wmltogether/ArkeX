@@ -51,8 +51,8 @@ gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
 
 block2 = "0.6"
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-uniform-type-identifiers", "NSAccessibility", "NSApplication", "NSGlassEffectView", "NSGraphics", "NSOpenPanel", "NSSavePanel", "NSView", "NSWindow", "NSWorkspace"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-uniform-type-identifiers", "NSAccessibility", "NSApplication", "NSGlassEffectView", "NSGraphics", "NSOpenPanel", "NSPasteboard", "NSSavePanel", "NSView", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSObject", "NSString", "NSURL"] }
 objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
 tempfile.workspace = true
 

@@ -51,6 +51,8 @@ pub(crate) use macos::app_menu::{
 #[cfg(target_os = "macos")]
 pub(crate) use macos::drag::file_drag_payload;
 #[cfg(target_os = "macos")]
+pub(crate) use macos::finder_service::init as init_finder_service;
+#[cfg(target_os = "macos")]
 pub(crate) use macos::material::{apply_window_material, has_liquid_glass};
 #[cfg(target_os = "macos")]
 pub(crate) use macos::picker::SaveRequest;

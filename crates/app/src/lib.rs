@@ -532,6 +532,10 @@ fn app_main(mut args: Args) {
             )),
             remotes,
         };
+        #[cfg(target_os = "macos")]
+        if bench.is_none() {
+            platform::init_finder_service(&services, cx);
+        }
         // The integration API (`api.rs`): `WM_COPYDATA` to any window, and the resident pipe.
         let api_queue = start_api(cx, &services);
         if bench.is_none() {
