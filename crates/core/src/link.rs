@@ -4,7 +4,7 @@
 //! background thread. Nothing here follows a link into its target.
 
 use std::io;
-use std::path::{Component, Path, PathBuf, Prefix};
+use std::path::{Component, Path, PathBuf};
 
 /// The target of the symlink or junction at `link`, as an absolute path without the `\\?\` prefix.
 /// Relative symlink targets are resolved against the link's folder (`..` included, without asking
@@ -20,7 +20,10 @@ pub fn link_target(link: &Path) -> io::Result<PathBuf> {
 /// Turns the raw target read from `link` into what the user should see and where "Go to link
 /// target" goes. Pure: no file system access.
 pub fn resolve_target(link: &Path, raw: &Path) -> PathBuf {
+    #[cfg(windows)]
     let plain = strip_verbatim(raw);
+    #[cfg(not(windows))]
+    let plain = raw.to_path_buf();
     let absolute = if plain.has_root() || plain.components().next().is_some_and(is_prefix) {
         plain
     } else {
@@ -35,7 +38,9 @@ const fn is_prefix(c: Component<'_>) -> bool {
 
 /// `\\?\C:\x` becomes `C:\x`, `\\?\UNC\server\share` becomes `\\server\share` (and the NT form
 /// `\??\` that junctions store the same way). Other paths are returned unchanged.
+#[cfg(windows)]
 fn strip_verbatim(path: &Path) -> PathBuf {
+    use std::path::Prefix;
     if let Some(stripped) = strip_lead(path) {
         return stripped;
     }
@@ -68,18 +73,6 @@ fn strip_lead(path: &Path) -> Option<PathBuf> {
     Some(PathBuf::from(OsString::from_wide(&out)))
 }
 
-#[cfg(not(windows))]
-fn strip_lead(path: &Path) -> Option<PathBuf> {
-    let text = path.to_str()?;
-    let rest = [r"\\?\", r"\??\"]
-        .into_iter()
-        .find_map(|lead| text.strip_prefix(lead))?;
-    Some(match rest.strip_prefix(r"UNC\") {
-        Some(unc) => PathBuf::from(format!(r"\\{unc}")),
-        None => PathBuf::from(rest),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +94,7 @@ mod tests {
         assert_eq!(target.as_os_str().encode_wide().collect::<Vec<u16>>(), want);
     }
 
+    #[cfg(windows)]
     #[test]
     fn targets_lose_the_verbatim_prefix() {
         let link = Path::new(r"C:\work\link");
@@ -123,6 +117,7 @@ mod tests {
     }
 
     /// Relative symlinks point from the link's own folder.
+    #[cfg(windows)]
     #[test]
     fn relative_targets_resolve_from_the_link_folder() {
         let link = Path::new(r"C:\work\sub\link");
@@ -136,13 +131,99 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn unix_symlinks_resolve_relative_dangling_and_windows_like_targets() {
+        let link = Path::new("/work/sub/link");
+        assert_eq!(
+            resolve_target(link, Path::new("../other/file.txt")),
+            PathBuf::from("/work/other/file.txt")
+        );
+        assert_eq!(
+            resolve_target(link, Path::new("sibling")),
+            PathBuf::from("/work/sub/sibling")
+        );
+        assert_eq!(
+            resolve_target(link, Path::new("/var/data/../file.txt")),
+            PathBuf::from("/var/file.txt")
+        );
+        assert_eq!(
+            resolve_target(link, Path::new(r"\\?\D:\data\proj")),
+            PathBuf::from(r"/work/sub/\\?\D:\data\proj")
+        );
+        assert_eq!(
+            resolve_target(link, Path::new(r"\??\D:\data")),
+            PathBuf::from(r"/work/sub/\??\D:\data")
+        );
+        assert_eq!(
+            resolve_target(link, Path::new(r"\\?\UNC\nas\share\x")),
+            PathBuf::from(r"/work/sub/\\?\UNC\nas\share\x")
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let sub = dir.path().join("sub");
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+
+        let real_target = other.join("file.txt");
+        std::fs::write(&real_target, "x").unwrap();
+        let rel_link = sub.join("rel-link");
+        std::os::unix::fs::symlink("../other/file.txt", &rel_link).unwrap();
+        assert_eq!(link_target(&rel_link).unwrap(), real_target);
+        assert!(link_target(&real_target).is_err());
+
+        let dangling_link = sub.join("dangling-link");
+        std::os::unix::fs::symlink("../missing/gone.txt", &dangling_link).unwrap();
+        assert_eq!(
+            link_target(&dangling_link).unwrap(),
+            dir.path().join("missing/gone.txt")
+        );
+
+        let literal_name = Path::new(r"\\?\D:\data\proj");
+        assert!(literal_name.is_relative());
+        let literal_target = sub.join(literal_name);
+        std::fs::write(&literal_target, "x").unwrap();
+        let literal_link = sub.join("win-prefix-link");
+        std::os::unix::fs::symlink(literal_name, &literal_link).unwrap();
+        assert_eq!(link_target(&literal_link).unwrap(), literal_target);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_directory_links_are_browsable_and_remain_links() {
+        use crate::fs::{Fs as _, RealFs};
+
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("folder");
+        let link = temp.path().join("linked-folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::os::unix::fs::symlink("folder", &link).unwrap();
+
+        let listed = RealFs
+            .read_dir(temp.path())
+            .unwrap()
+            .map(Result::unwrap)
+            .find(|entry| &*entry.name == "linked-folder")
+            .unwrap();
+        assert_eq!(listed.kind, crate::EntryKind::Link { is_dir: true });
+        assert_eq!(RealFs.stat(&link).unwrap().kind, listed.kind);
+        std::fs::remove_dir(folder).unwrap();
+        assert_eq!(
+            RealFs.stat(&link).unwrap().kind,
+            crate::EntryKind::Link { is_dir: false }
+        );
+    }
+
     /// Temp folder for link tests, removed afterwards.
+    #[cfg(windows)]
     struct Sandbox(
         PathBuf,
         #[expect(dead_code, reason = "held for its Drop, which deletes the folder")]
         tempfile::TempDir,
     );
 
+    #[cfg(windows)]
     impl Sandbox {
         fn new(tag: &str) -> Self {
             let guard = tempfile::Builder::new()

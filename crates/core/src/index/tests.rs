@@ -167,7 +167,7 @@ fn same_both_ways(index: &Index, query: &Query, show_hidden: bool) -> Vec<IndexH
     assert_eq!(two_pass.matched, per_item.matched, "{:?}", query.text);
     // A small limit keeps the best ones, in the same order (with a folder part a small limit
     // keeps fewer candidates, so it may differ: that's not about the passes).
-    if !query.text.contains('\\') {
+    if split_query(query.text.trim()).0.is_none() {
         let top = index.find(query, 5, show_hidden, 3);
         assert_eq!(top[..], two_pass.hits[..two_pass.hits.len().min(5)]);
     }

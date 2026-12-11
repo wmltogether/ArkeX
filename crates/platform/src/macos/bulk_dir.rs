@@ -70,7 +70,11 @@ fn read_bulk(path: &Path, cancelled: impl Fn() -> bool) -> io::Result<Vec<Entry>
         }
         let mut batch = &buffer[..];
         for _ in 0..count {
-            entries.push(next_entry(&mut batch)?);
+            let mut entry = next_entry(&mut batch)?;
+            if entry.is_link() {
+                entry.kind = arke_core::fs::posix_link_kind(&path.join(&*entry.name));
+            }
+            entries.push(entry);
         }
     }
 }

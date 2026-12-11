@@ -236,6 +236,25 @@ pub(crate) fn debug_assert_not_ui_thread(op: &str, path: &Path) {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RealFs;
 
+/// Classifies a POSIX symlink at `path` by inspecting its target once.
+///
+/// Dangling links, symlink loops, and targets behind unreadable directories stay file-like links so
+/// directory listings still surface them without failing.
+#[cfg(unix)]
+pub fn posix_link_kind(path: &Path) -> EntryKind {
+    let is_dir = std::fs::metadata(path).is_ok_and(|target| target.is_dir());
+    EntryKind::Link { is_dir }
+}
+
+#[cfg(unix)]
+fn posix_entry(name: &str, metadata: &std::fs::Metadata, path: impl FnOnce() -> PathBuf) -> Entry {
+    let mut entry = Entry::from_metadata(name, metadata);
+    if entry.is_link() {
+        entry.kind = posix_link_kind(&path());
+    }
+    entry
+}
+
 impl Fs for RealFs {
     fn read_dir(&self, path: &Path) -> io::Result<DirIter> {
         debug_assert_not_ui_thread("read_dir", path);
@@ -253,7 +272,7 @@ impl Fs for RealFs {
                 let entry = item?;
                 let name = entry.file_name();
                 let name = name.to_str().ok_or(io::ErrorKind::InvalidData)?;
-                Ok(Entry::from_metadata(name, &entry.metadata()?))
+                Ok(posix_entry(name, &entry.metadata()?, || entry.path()))
             })))
         }
 
@@ -277,6 +296,9 @@ impl Fs for RealFs {
         let name = path
             .file_name()
             .map_or_default(|n| n.to_string_lossy().into_owned());
+        #[cfg(unix)]
+        return Ok(posix_entry(&name, &meta, || path.to_path_buf()));
+        #[cfg(not(unix))]
         Ok(Entry::from_metadata(&name, &meta))
     }
 

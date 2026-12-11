@@ -80,10 +80,26 @@ fn macos_bulk_listing_matches_native_entries_across_batches() {
     fs::write(&file, b"metadata fixture").unwrap();
     fs::hard_link(&file, root.join("hard-link.txt")).unwrap();
     fs::write(root.join(".hidden"), b"hidden").unwrap();
+    struct RestoreMode(PathBuf);
+    impl Drop for RestoreMode {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
+        }
+    }
+
     let folder = root.join("資料");
     fs::create_dir(&folder).unwrap();
     symlink(&folder, root.join("dir-link")).unwrap();
+    symlink("資料", root.join("rel-dir-link")).unwrap();
+    symlink("hard-link.txt", root.join("file-link")).unwrap();
     symlink(root.join("missing"), root.join("broken-link")).unwrap();
+    symlink("loop-link", root.join("loop-link")).unwrap();
+    symlink(".", root.join("self-link")).unwrap();
+    let locked = root.join("locked");
+    fs::create_dir_all(locked.join("inside")).unwrap();
+    symlink("locked/inside", root.join("denied-dir-link")).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let restore_locked = RestoreMode(locked);
     assert!(read_bulk(&folder, || false).unwrap().is_empty());
     fs::write(root.join("MiXeD.txt"), b"original spelling").unwrap();
     let alternate = root.join("mixed.txt");
@@ -105,14 +121,34 @@ fn macos_bulk_listing_matches_native_entries_across_batches() {
     for n in 0..1024 {
         File::create_new(root.join(format!("{long}-{n:04}"))).unwrap();
     }
-    assert_entries(
-        read_bulk(root, || false).unwrap(),
-        RealFs
-            .read_dir(root)
+    let bulk_entries = read_bulk(root, || false).unwrap();
+    let native_entries: Vec<Entry> = RealFs
+        .read_dir(root)
+        .unwrap()
+        .collect::<io::Result<_>>()
+        .unwrap();
+    let kind_of = |name: &str| {
+        bulk_entries
+            .iter()
+            .find(|entry| &*entry.name == name)
             .unwrap()
-            .collect::<io::Result<_>>()
-            .unwrap(),
-    );
+            .kind
+    };
+    assert_eq!(kind_of("dir-link"), EntryKind::Link { is_dir: true });
+    assert_eq!(kind_of("rel-dir-link"), EntryKind::Link { is_dir: true });
+    assert_eq!(kind_of("self-link"), EntryKind::Link { is_dir: true });
+    assert_eq!(kind_of("file-link"), EntryKind::Link { is_dir: false });
+    assert_eq!(kind_of("broken-link"), EntryKind::Link { is_dir: false });
+    assert_eq!(kind_of("loop-link"), EntryKind::Link { is_dir: false });
+    assert_entries(bulk_entries, native_entries);
+    drop(restore_locked);
+
+    // Directory symlinks (including a self-cycle) stay links and are never traversed.
+    let bulk_fs = BulkFs::default();
+    let bulk_index = indexed_entries(&build(&bulk_fs, root, 2), root);
+    let native_index = indexed_entries(&build(&RealFs, root, 2), root);
+    assert_eq!(bulk_index, native_index);
+
     let checks = std::cell::Cell::new(0);
     let cancelled = read_bulk(root, || {
         let count = checks.get() + 1;

@@ -386,7 +386,7 @@ impl Shared {
     }
 
     /// Moved-in (or newly visible) folder: record its contents in the overlay too (the index has
-    /// the old paths), add the folders inside to `dirs` and what each folder holds to `listed`.
+    /// the old paths), add the folders inside to `dirs` and complete listings to `listed`.
     /// Returns `false` if there are too many (left to a rebuild).
     fn record_tree(
         &self,
@@ -401,6 +401,7 @@ impl Shared {
             if respect_skips && self.skips_contents_of(&dir) {
                 continue;
             }
+            listed.remove(&dir);
             let Ok(iter) = self.fs.read_dir(&dir) else {
                 if respect_skips {
                     dirs.retain(|candidate| candidate != &dir);
@@ -429,11 +430,10 @@ impl Shared {
                 }
                 self.overlay.lock().record(path, Some(Seen::of(&entry)));
             }
-            if respect_skips && !complete {
-                listed.remove(&dir);
-                dirs.retain(|candidate| candidate != &dir);
-            } else {
+            if complete {
                 listed.insert(dir, names);
+            } else if respect_skips {
+                dirs.retain(|candidate| candidate != &dir);
             }
         }
         true
@@ -509,7 +509,7 @@ impl Shared {
     /// For folders that changed: whatever the index or the overlay still has inside one of them
     /// that's no longer there is recorded as removed. A folder deleted and made again (or replaced
     /// by one moved in) is reported only as the folder itself, so this is where its old contents
-    /// go. Folders that can't be listed are left as they are.
+    /// go. Folders that can't be listed completely are not pruned.
     ///
     /// When `discover_subtrees` is enabled, newly visible direct children observed in the same
     /// listing (e.g. a same-name replacement within one settle batch) are also recorded, and
@@ -602,7 +602,8 @@ impl Shared {
                         after.retain(|_, at| *at > now);
                     }
                     after.insert(dir.to_path_buf(), now + wait.min(RELIST_WAIT_MAX));
-                    (here, entries, !discover_subtrees || complete)
+                    drop(after);
+                    (here, entries, complete)
                 };
             if can_prune {
                 let mut overlay = self.overlay.lock();

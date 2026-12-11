@@ -486,7 +486,7 @@ impl Index {
             /// Index into `dirs` when this step is one of them.
             target: Option<usize>,
         }
-        // The folders as paths of lowercase names under their root's step.
+        // The folders as paths of index name keys under their root's step.
         let mut steps: Vec<Step> = Vec::new();
         let mut root_steps: Vec<(String, usize)> = Vec::new();
         for (target, dir) in dirs.iter().enumerate() {
@@ -507,13 +507,13 @@ impl Index {
                 steps.len() - 1
             };
             for part in rel {
-                let key = part.to_lowercase();
-                cur = if let Some(&next) = steps[cur].next.get(&key) {
+                let key = index_name_key(&part);
+                cur = if let Some(&next) = steps[cur].next.get(key.as_ref()) {
                     next
                 } else {
                     steps.push(Step::default());
                     let next = steps.len() - 1;
-                    steps[cur].next.insert(key, next);
+                    steps[cur].next.insert(key.into_owned(), next);
                     next
                 };
             }
@@ -548,7 +548,10 @@ impl Index {
                 {
                     list.push((name.to_owned(), node.flags() & FLAG_DIR != 0));
                 }
-                steps[parent_step].next.get(&name.to_lowercase()).copied()
+                steps[parent_step]
+                    .next
+                    .get(index_name_key(name).as_ref())
+                    .copied()
             };
             let Some(step) = step else {
                 continue;

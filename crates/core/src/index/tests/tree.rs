@@ -571,6 +571,7 @@ fn items_under_follow_changes_and_name_what_is_not_indexed() {
 /// The contents of several folders in one pass: names in any letter case find the folder,
 /// nested folders and the root work, and folders the index lacks (or holds only as a file or
 /// a link) are left out.
+#[cfg(windows)]
 #[test]
 fn children_of_finds_each_folder_once() {
     let mut index = Index {
@@ -612,4 +613,53 @@ fn children_of_finds_each_folder_once() {
     );
     assert_eq!(names(r"C:\"), Some(vec![("Users".to_owned(), true)]));
     assert_eq!(got.len(), 3, "{got:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn children_of_distinguishes_sibling_directories_differing_only_by_case() {
+    let mut index = Index {
+        roots: vec![PathBuf::from("/root")],
+        ..Index::default()
+    };
+    let root = index.push(NO_PARENT, "/root", FLAG_DIR, 0, 0).unwrap();
+    let upper = index.push(root, "Docs", FLAG_DIR, 0, 0).unwrap();
+    index.push(upper, "upper.txt", 0, 1, 0).unwrap();
+    index.push(upper, "Sub", FLAG_DIR, 0, 0).unwrap();
+    let lower = index.push(root, "docs", FLAG_DIR, 0, 0).unwrap();
+    index.push(lower, "lower.txt", 0, 1, 0).unwrap();
+
+    let cancel = AtomicBool::new(false);
+    let both = index.children_of(
+        &[PathBuf::from("/root/Docs"), PathBuf::from("/root/docs")],
+        &cancel,
+    );
+    assert_eq!(
+        both,
+        vec![
+            (
+                PathBuf::from("/root/Docs"),
+                vec![("upper.txt".to_owned(), false), ("Sub".to_owned(), true)],
+            ),
+            (
+                PathBuf::from("/root/docs"),
+                vec![("lower.txt".to_owned(), false)],
+            ),
+        ]
+    );
+
+    let upper_only = index.children_of(&[PathBuf::from("/root/Docs")], &cancel);
+    assert_eq!(
+        upper_only,
+        vec![(
+            PathBuf::from("/root/Docs"),
+            vec![("upper.txt".to_owned(), false), ("Sub".to_owned(), true)],
+        )]
+    );
+
+    assert!(
+        index
+            .children_of(&[PathBuf::from("/root/DOCS")], &cancel)
+            .is_empty()
+    );
 }

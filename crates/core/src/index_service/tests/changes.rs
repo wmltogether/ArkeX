@@ -1,5 +1,7 @@
 //! Tests of recording changes from folder watches and the journal.
 
+use std::collections::HashSet;
+
 use super::*;
 use crate::fs::WatchEvent;
 
@@ -564,41 +566,65 @@ fn opt_in_watch_large_newly_visible_dir_falls_back_to_rebuild() {
     });
 }
 
-/// Wraps `FakeFs` with opt-in subtree discovery and injectable per-entry `read_dir` errors for
-/// selected directories (omitting one entry and emitting `PermissionDenied` instead).
-struct PartialReadDiscoveringFs {
+/// Wraps `FakeFs` with configurable subtree discovery and injectable `read_dir` open/entry errors
+/// for selected directories.
+struct PartialReadFs {
     inner: Arc<FakeFs>,
-    omit_with_err: Mutex<HashMap<PathBuf, String>>,
+    discover_subtrees: bool,
+    omit_with_err: Mutex<HashMap<PathBuf, HashSet<String>>>,
+    fail_open: Mutex<HashSet<PathBuf>>,
+    read_dir_attempts: AtomicUsize,
 }
 
-impl PartialReadDiscoveringFs {
-    fn new(inner: Arc<FakeFs>) -> Self {
+impl PartialReadFs {
+    fn new(inner: Arc<FakeFs>, discover_subtrees: bool) -> Self {
         Self {
             inner,
+            discover_subtrees,
             omit_with_err: Mutex::new(HashMap::new()),
+            fail_open: Mutex::new(HashSet::new()),
+            read_dir_attempts: AtomicUsize::new(0),
         }
     }
 
     fn inject_partial_error(&self, dir: &Path, omitted_name: &str) {
         self.omit_with_err
             .lock()
-            .insert(dir.to_path_buf(), omitted_name.to_owned());
+            .entry(dir.to_path_buf())
+            .or_default()
+            .insert(omitted_name.to_owned());
     }
 
     fn clear_partial_error(&self, dir: &Path) {
         self.omit_with_err.lock().remove(dir);
     }
+
+    fn inject_open_error(&self, dir: &Path) {
+        self.fail_open.lock().insert(dir.to_path_buf());
+    }
+
+    fn clear_open_error(&self, dir: &Path) {
+        self.fail_open.lock().remove(dir);
+    }
+
+    fn read_dir_attempts(&self) -> usize {
+        self.read_dir_attempts.load(Ordering::SeqCst)
+    }
 }
 
-impl Fs for PartialReadDiscoveringFs {
+impl Fs for PartialReadFs {
     fn read_dir(&self, path: &Path) -> std::io::Result<crate::fs::DirIter> {
+        self.read_dir_attempts.fetch_add(1, Ordering::SeqCst);
+        if self.fail_open.lock().contains(path) {
+            return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        }
         let omitted = self.omit_with_err.lock().get(path).cloned();
         let iter = self.inner.read_dir(path)?;
         let Some(omitted) = omitted else {
             return Ok(iter);
         };
         Ok(Box::new(iter.map(move |item| match item {
-            Ok(entry) if *entry.name == omitted => {
+            Ok(entry) if omitted.contains(&*entry.name) => {
                 Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
             }
             other => other,
@@ -630,7 +656,7 @@ impl Fs for PartialReadDiscoveringFs {
     }
 
     fn watch_discovers_subtrees(&self) -> bool {
-        true
+        self.discover_subtrees
     }
 
     fn read(&self, path: &Path, max_len: u64) -> std::io::Result<Vec<u8>> {
@@ -657,7 +683,7 @@ fn opt_in_watch_partial_read_dir_preserves_existing_entries() {
     fake.insert_dir(&direct_dir, vec![file("payload-oracle.txt")]);
     fake.insert_dir(&tomb_dir, vec![file("tomb-oracle.txt")]);
 
-    let partial = Arc::new(PartialReadDiscoveringFs::new(Arc::clone(&fake)));
+    let partial = Arc::new(PartialReadFs::new(Arc::clone(&fake), true));
     let o = IndexOptions {
         roots: vec![root.clone()],
         refresh_after: Duration::from_hours(24),
@@ -722,5 +748,185 @@ fn opt_in_watch_partial_read_dir_preserves_existing_entries() {
         found(&svc, "tomb-oracle"),
         [tomb_dir.join("tomb-oracle.txt").display().to_string()],
         "partial record_tree listing must not tombstone omitted existing entry"
+    );
+}
+
+/// Without subtree discovery, a partial or failed `read_dir` must not prune unseen baseline or
+/// overlay children while confirmed change events still apply; a subsequent complete relist prunes
+/// actual absences.
+#[test]
+fn non_discovering_partial_read_dir_preserves_unseen_entries_until_complete_relist() {
+    let fake = FakeFs::new();
+    let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/fake" });
+    let dir = root.join("Users").join("me").join("folder");
+    let file = |name: &str| Entry::new(name, EntryKind::File, 1, None, 0);
+
+    fake.insert_dir(
+        &dir,
+        vec![
+            file("baseline-kept.txt"),
+            file("baseline-gone.txt"),
+            file("confirmed-gone.txt"),
+        ],
+    );
+    let partial = Arc::new(PartialReadFs::new(Arc::clone(&fake), false));
+    let o = IndexOptions {
+        roots: vec![root.clone()],
+        refresh_after: Duration::from_hours(24),
+        ..opts(None)
+    };
+    let svc = IndexService::start(Arc::clone(&partial) as Arc<dyn Fs>, o, || {});
+    wait("index built", || ready(&svc));
+
+    // Record overlay children before testing partial relist pruning.
+    fake.add_file(&dir, "overlay-kept.txt", 1);
+    fake.add_file(&dir, "overlay-gone.txt", 1);
+    fake.emit(
+        &root,
+        &WatchEvent::Changed(vec![
+            dir.join("overlay-kept.txt"),
+            dir.join("overlay-gone.txt"),
+        ]),
+    );
+    wait("overlay entries indexed", || {
+        found(&svc, "overlay-kept") == [dir.join("overlay-kept.txt").display().to_string()]
+            && found(&svc, "overlay-gone") == [dir.join("overlay-gone.txt").display().to_string()]
+            && !svc.shared.draining.load(Ordering::Acquire)
+    });
+
+    // Partial iterator error: confirmed deletion applies, unseen baseline & overlay children stay.
+    partial.inject_partial_error(&dir, "baseline-kept.txt");
+    partial.inject_partial_error(&dir, "overlay-kept.txt");
+    fake.remove(&dir, "baseline-gone.txt");
+    fake.remove(&dir, "overlay-gone.txt");
+    fake.remove(&dir, "confirmed-gone.txt");
+    let attempts = partial.read_dir_attempts();
+    fake.emit(
+        &root,
+        &WatchEvent::Changed(vec![dir.clone(), dir.join("confirmed-gone.txt")]),
+    );
+    wait("partial relist drained", || {
+        found(&svc, "confirmed-gone").is_empty()
+            && partial.read_dir_attempts() > attempts
+            && !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        found(&svc, "baseline-kept"),
+        [dir.join("baseline-kept.txt").display().to_string()]
+    );
+    assert_eq!(
+        found(&svc, "baseline-gone"),
+        [dir.join("baseline-gone.txt").display().to_string()]
+    );
+    assert_eq!(
+        found(&svc, "overlay-kept"),
+        [dir.join("overlay-kept.txt").display().to_string()]
+    );
+    assert_eq!(
+        found(&svc, "overlay-gone"),
+        [dir.join("overlay-gone.txt").display().to_string()]
+    );
+
+    // Open error on `read_dir` also preserves all unseen children.
+    partial.clear_partial_error(&dir);
+    partial.inject_open_error(&dir);
+    let attempts = partial.read_dir_attempts();
+    fake.emit(&root, &WatchEvent::Changed(vec![dir.clone()]));
+    wait("open-error relist drained", || {
+        partial.read_dir_attempts() > attempts && !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        found(&svc, "baseline-gone"),
+        [dir.join("baseline-gone.txt").display().to_string()]
+    );
+    assert_eq!(
+        found(&svc, "overlay-gone"),
+        [dir.join("overlay-gone.txt").display().to_string()]
+    );
+
+    // Subsequent complete relist prunes actual baseline and overlay absences while keeping present ones.
+    partial.clear_open_error(&dir);
+    fake.emit(&root, &WatchEvent::Changed(vec![dir.clone()]));
+    wait("complete relist prunes absences", || {
+        found(&svc, "baseline-gone").is_empty()
+            && found(&svc, "overlay-gone").is_empty()
+            && !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        found(&svc, "baseline-kept"),
+        [dir.join("baseline-kept.txt").display().to_string()]
+    );
+    assert_eq!(
+        found(&svc, "overlay-kept"),
+        [dir.join("overlay-kept.txt").display().to_string()]
+    );
+}
+
+/// Move-in (`record_tree` with `respect_skips == false`) must not cache an incomplete listing in
+/// `listed` or prune unseen entries when `read_dir` yields an entry error; a subsequent complete
+/// relist prunes actual absences.
+#[test]
+fn moved_in_partial_read_dir_preserves_unseen_entries_until_complete_relist() {
+    let fake = FakeFs::new();
+    let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/fake" });
+    let dir = root.join("Users").join("me").join("moved");
+    let file = |name: &str| Entry::new(name, EntryKind::File, 1, None, 0);
+
+    fake.insert_dir(&dir, vec![file("moved-kept.txt"), file("moved-gone.txt")]);
+    let partial = Arc::new(PartialReadFs::new(Arc::clone(&fake), false));
+    let o = IndexOptions {
+        roots: vec![root.clone()],
+        refresh_after: Duration::from_hours(24),
+        ..opts(None)
+    };
+    let svc = IndexService::start(Arc::clone(&partial) as Arc<dyn Fs>, o, || {});
+    wait("index built", || ready(&svc));
+
+    // Partial move-in listing records readable siblings without caching partial names or pruning.
+    fake.add_file(&dir, "moved-readable.txt", 1);
+    fake.remove(&dir, "moved-gone.txt");
+    partial.inject_partial_error(&dir, "moved-kept.txt");
+    let attempts = partial.read_dir_attempts();
+    svc.shared.enqueue([(dir.clone(), true)].into_iter());
+    wait("partial move-in drained", || {
+        found(&svc, "moved-readable") == [dir.join("moved-readable.txt").display().to_string()]
+            && partial.read_dir_attempts() >= attempts + 2
+            && !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        found(&svc, "moved-kept"),
+        [dir.join("moved-kept.txt").display().to_string()]
+    );
+    assert_eq!(
+        found(&svc, "moved-gone"),
+        [dir.join("moved-gone.txt").display().to_string()]
+    );
+
+    // A move-in whose folder can't be opened also prunes nothing.
+    partial.inject_open_error(&dir);
+    let attempts = partial.read_dir_attempts();
+    svc.shared.enqueue([(dir.clone(), true)].into_iter());
+    wait("open-error move-in drained", || {
+        partial.read_dir_attempts() >= attempts + 2 && !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        found(&svc, "moved-gone"),
+        [dir.join("moved-gone.txt").display().to_string()]
+    );
+
+    // Subsequent complete relist prunes the genuinely removed entry while keeping present ones.
+    partial.clear_open_error(&dir);
+    partial.clear_partial_error(&dir);
+    fake.emit(&root, &WatchEvent::Changed(vec![dir.clone()]));
+    wait("complete relist prunes moved-gone", || {
+        found(&svc, "moved-gone").is_empty() && !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        found(&svc, "moved-kept"),
+        [dir.join("moved-kept.txt").display().to_string()]
+    );
+    assert_eq!(
+        found(&svc, "moved-readable"),
+        [dir.join("moved-readable.txt").display().to_string()]
     );
 }

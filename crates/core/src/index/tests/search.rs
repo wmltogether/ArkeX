@@ -22,6 +22,14 @@ fn fixture_path(drive_path: &str) -> String {
     }
 }
 
+fn path_query(query: &str) -> String {
+    if cfg!(windows) {
+        query.to_owned()
+    } else {
+        query.replace('\\', "/")
+    }
+}
+
 /// Case is ignored, as in File Explorer, capitals typed or not (小眾軟體 #168): "Heronite"
 /// finds `heronite#2.0.0.zip`, in every way names are matched.
 #[test]
@@ -73,9 +81,9 @@ fn ranks_highlights_hidden_and_folder_queries() {
         paths(&find(&index, "季報告", 10, false)),
         [fixture_path(r"C:\Users\me\Documents\季報告.pdf")]
     );
-    // "folder\name": the last segment matches the name, the rest the containing folder.
+    // The final path component matches the name and the rest matches the containing folder.
     assert_eq!(
-        paths(&find(&index, r"pict\report", 10, false)),
+        paths(&find(&index, &path_query(r"pict\report"), 10, false)),
         [fixture_path(r"C:\Users\me\Pictures\report-cover.png")]
     );
     assert!(find(&index, "", 10, false).is_empty());
@@ -365,6 +373,8 @@ fn queries_find_the_same_on_a_generated_index() {
 #[test]
 fn the_first_pass_over_names_finds_the_same() {
     let (index, _) = generated();
+    let proj3_report = path_query(r"proj3\report");
+    let sub_docx = path_query(r"sub\docx");
     let queries = [
         "report",
         "REPORT",
@@ -372,8 +382,8 @@ fn the_first_pass_over_names_finds_the_same() {
         "季報告",
         "longlong",
         "index.js",
-        r"proj3\report",
-        r"sub\docx",
+        proj3_report.as_str(),
+        sub_docx.as_str(),
         "report ext:txt",
         "ext:vhdx",
         "report size:>1010",
@@ -461,7 +471,7 @@ fn broad_short_queries_match_item_by_item() {
     // Nearly every generated name has an `e` (report-…, index.js, package.json, secret-…).
     assert!(!pays("e"));
     assert!(!pays("re"));
-    assert!(!pays(r"proj\e"));
+    assert!(!pays(&path_query(r"proj\e")));
     // Rare letters, and terms long enough to match fuzzily.
     assert!(pays("z"));
     assert!(pays("vh"));
@@ -476,7 +486,17 @@ fn broad_short_queries_match_item_by_item() {
     assert_eq!(passed, sampled - 1);
     assert_eq!(big.mask_share(Needle::new("z")).0, 0);
 
-    for text in ["e", "re", "E", "e ext:txt", "e !txt", "z", r"proj3\e", "季"] {
+    let proj3_e = path_query(r"proj3\e");
+    for text in [
+        "e",
+        "re",
+        "E",
+        "e ext:txt",
+        "e !txt",
+        "z",
+        proj3_e.as_str(),
+        "季",
+    ] {
         for names in [NameMatch::Any, NameMatch::Exact, NameMatch::Similar] {
             let mut query = q(text);
             query.names = names;
@@ -551,22 +571,24 @@ fn exact_and_similar_searches_split_the_fuzzy_matches() {
     // Short terms are substrings in every mode: nothing similar to add.
     assert!(with("va", NameMatch::Similar).is_empty());
     // The folder part as typed for exact matches, fuzzily for similar ones.
+    let tools_validrive = path_query(r"tools\validrive");
+    let tls_validrive = path_query(r"tls\validrive");
     assert_eq!(
-        with(r"tools\validrive", NameMatch::Exact),
+        with(&tools_validrive, NameMatch::Exact),
         [
             fixture_path(r"C:\tools\ValiDrive-manual.pdf"),
             fixture_path(r"C:\tools\validrive.exe")
         ]
     );
-    assert!(with(r"tls\validrive", NameMatch::Exact).is_empty());
+    assert!(with(&tls_validrive, NameMatch::Exact).is_empty());
     assert_eq!(
-        with(r"tls\validrive", NameMatch::Similar),
+        with(&tls_validrive, NameMatch::Similar),
         [
             fixture_path(r"C:\tools\ValiDrive-manual.pdf"),
             fixture_path(r"C:\tools\validrive.exe")
         ]
     );
-    assert!(with(r"tools\validrive", NameMatch::Similar).is_empty());
+    assert!(with(&tools_validrive, NameMatch::Similar).is_empty());
     // Filters alone have no similar matches.
     assert!(with("ext:exe", NameMatch::Similar).is_empty());
     assert_eq!(with("ext:exe", NameMatch::Exact).len(), 2);
