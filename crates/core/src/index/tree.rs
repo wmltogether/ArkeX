@@ -326,6 +326,14 @@ impl Index {
         self.children.is_some()
     }
 
+    /// Whether `dir` is an entered, non-hidden directory in this index.
+    pub(crate) fn has_entered_dir(&self, dir: &Path, cancel: &AtomicBool) -> bool {
+        self.resolve(dir, cancel).is_some_and(|id| {
+            let flags = self.nodes[id as usize].flags();
+            flags & FLAG_DIR != 0 && flags & FLAG_HIDDEN == 0
+        })
+    }
+
     /// Everything the index has below `dir`, at any depth, with `overlay`'s changes applied, handed
     /// to `found` one item at a time as they are found (nothing is collected first): each item's
     /// path relative to `dir` and an entry like a listing gives (attributes: the ones the

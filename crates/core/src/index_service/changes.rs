@@ -12,8 +12,9 @@ use super::{
     MOVED_IN_MAX, NEEDLESS_REMOVALS_EVERY, OVERLAY_MAX, RELIST_COST_FACTOR, RELIST_KEPT,
     RELIST_WAIT_MAX, RESCAN_MIN_GAP, Rebuild, SETTLE, Shared, spawn,
 };
+use crate::entry::Entry;
 use crate::fs::WatchEvent;
-use crate::index::{Seen, descends_into, index_name_key, is_indexable};
+use crate::index::{Index, Seen, descends_into, index_name_key, is_indexable};
 
 impl Shared {
     /// Watches the roots that don't use the journal.
@@ -98,6 +99,15 @@ impl Shared {
         }
     }
 
+    fn is_cargo_project(&self, dir: &Path) -> bool {
+        let known = self.cargo_targets.lock().get(dir).copied();
+        known.unwrap_or_else(|| {
+            let found = self.fs.stat(&dir.join("Cargo.toml")).is_ok();
+            self.cargo_targets.lock().insert(dir.to_path_buf(), found);
+            found
+        })
+    }
+
     /// With skip-build-dirs: the `node_modules`, Rust project's `target` and the like the path is
     /// inside (the outermost; the last segment itself is still recorded, so a path that is one
     /// isn't inside it). `target` only counts next to a `Cargo.toml`; results are cached.
@@ -110,20 +120,49 @@ impl Shared {
         for part in parts.iter().take(parts.len().saturating_sub(1)) {
             let name = part.as_os_str().to_string_lossy().to_lowercase();
             let build = crate::index::is_named_build_dir(&name)
-                || (name == "target" && {
-                    let known = self.cargo_targets.lock().get(&prefix).copied();
-                    known.unwrap_or_else(|| {
-                        let found = self.fs.stat(&prefix.join("Cargo.toml")).is_ok();
-                        self.cargo_targets.lock().insert(prefix.clone(), found);
-                        found
-                    })
-                });
+                || (name == "target" && self.is_cargo_project(&prefix));
             prefix.push(part);
             if build {
                 return Some(prefix);
             }
         }
         None
+    }
+
+    /// Whether `dir`'s contents are skipped by exclusion or build-folder rules (the folder itself
+    /// stays findable).
+    fn skips_contents_of(&self, dir: &Path) -> bool {
+        if self.rules().excludes(dir) {
+            return true;
+        }
+        if !self.opts.skip_build_dirs {
+            return false;
+        }
+        let Some(name) = dir.file_name() else {
+            return false;
+        };
+        let name = name.to_string_lossy().to_lowercase();
+        crate::index::is_named_build_dir(&name)
+            || (name == "target"
+                && dir
+                    .parent()
+                    .is_some_and(|parent| self.is_cargo_project(parent)))
+    }
+
+    /// Whether `path` is already known as an active, visible directory in the overlay or base
+    /// index. Must be called before recording the new `Seen` entry so a tombstoned directory
+    /// transitioning back to visible is recognized as needing subtree discovery.
+    fn is_known_visible_dir(&self, path: &Path, base_index: Option<&Index>) -> bool {
+        {
+            let overlay = self.overlay.lock();
+            if overlay.is_removed(path) {
+                return false;
+            }
+            if let Some(seen) = overlay.added_seen(path) {
+                return seen.is_dir && !seen.hidden;
+            }
+        }
+        base_index.is_some_and(|index| index.has_entered_dir(path, &self.stopped))
     }
 
     /// The folder the index skips that `path` is inside (a build folder, an exclusion), whose
@@ -214,6 +253,12 @@ impl Shared {
             self.count_changes(&paths);
             // Names in folders already walked in this batch.
             let mut listed: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+            let base_index = self
+                .fs
+                .watch_discovers_subtrees()
+                .then(|| self.index.read().clone())
+                .flatten();
+            let discover_subtrees = base_index.is_some();
             for (path, moved_in) in paths {
                 if self.stopped.load(Ordering::Relaxed) {
                     return;
@@ -236,18 +281,29 @@ impl Shared {
                     }
                     None => path,
                 };
-                let walk = moved_in && descends_into(&entry);
+                let descends = descends_into(&entry);
+                let (walk, respect_skips) = if moved_in && descends {
+                    (true, false)
+                } else if discover_subtrees
+                    && descends
+                    && !self.skips_contents_of(&path)
+                    && !self.is_known_visible_dir(&path, base_index.as_deref())
+                {
+                    (true, true)
+                } else {
+                    (false, false)
+                };
                 self.overlay
                     .lock()
                     .record(path.clone(), Some(Seen::of(&entry)));
-                if descends_into(&entry) {
+                if descends && (!discover_subtrees || !self.skips_contents_of(&path)) {
                     dirs.push(path.clone());
                 }
-                if walk && !self.record_tree(&path, &mut dirs, &mut listed) {
+                if walk && !self.record_tree(&path, respect_skips, &mut dirs, &mut listed) {
                     self.request_build(Rebuild::LargeMoveIn(MOVED_IN_MAX));
                 }
             }
-            self.forget_what_is_gone(&dirs, &listed);
+            self.forget_what_is_gone(&dirs, &listed, discover_subtrees);
             self.drop_needless_removals();
             let recorded = self.overlay.lock().len();
             if recorded > OVERLAY_MAX {
@@ -329,23 +385,35 @@ impl Shared {
             .store(overlay.removed_count(), Ordering::Relaxed);
     }
 
-    /// Moved-in (or renamed) folder: record its contents in the overlay too (the index has the old
-    /// paths), add the folders inside to `dirs` and what each folder holds to `listed`. Returns
-    /// `false` if there are too many (left to a rebuild).
+    /// Moved-in (or newly visible) folder: record its contents in the overlay too (the index has
+    /// the old paths), add the folders inside to `dirs` and what each folder holds to `listed`.
+    /// Returns `false` if there are too many (left to a rebuild).
     fn record_tree(
         &self,
         dir: &Path,
+        respect_skips: bool,
         dirs: &mut Vec<PathBuf>,
         listed: &mut HashMap<PathBuf, HashSet<String>>,
     ) -> bool {
         let mut stack = vec![dir.to_path_buf()];
         let mut count = 0usize;
         while let Some(dir) = stack.pop() {
+            if respect_skips && self.skips_contents_of(&dir) {
+                continue;
+            }
             let Ok(iter) = self.fs.read_dir(&dir) else {
+                if respect_skips {
+                    dirs.retain(|candidate| candidate != &dir);
+                }
                 continue;
             };
-            let names = listed.entry(dir.clone()).or_default();
-            for entry in iter.filter_map(Result::ok) {
+            let mut names = HashSet::new();
+            let mut complete = true;
+            for item in iter {
+                let Ok(entry) = item else {
+                    complete = false;
+                    continue;
+                };
                 names.insert(index_name_key(&entry.name).into_owned());
                 if self.stopped.load(Ordering::Relaxed) {
                     return true;
@@ -355,11 +423,17 @@ impl Shared {
                     return false;
                 }
                 let path = dir.join(&*entry.name);
-                if descends_into(&entry) {
+                if descends_into(&entry) && (!respect_skips || !self.skips_contents_of(&path)) {
                     stack.push(path.clone());
                     dirs.push(path.clone());
                 }
                 self.overlay.lock().record(path, Some(Seen::of(&entry)));
+            }
+            if respect_skips && !complete {
+                listed.remove(&dir);
+                dirs.retain(|candidate| candidate != &dir);
+            } else {
+                listed.insert(dir, names);
             }
         }
         true
@@ -436,10 +510,19 @@ impl Shared {
     /// that's no longer there is recorded as removed. A folder deleted and made again (or replaced
     /// by one moved in) is reported only as the folder itself, so this is where its old contents
     /// go. Folders that can't be listed are left as they are.
+    ///
+    /// When `discover_subtrees` is enabled, newly visible direct children observed in the same
+    /// listing (e.g. a same-name replacement within one settle batch) are also recorded, and
+    /// newly visible subdirectories are walked with [`Self::record_tree`].
+    #[expect(
+        clippy::too_many_lines,
+        reason = "batched folder reconciliation and stale-child pruning"
+    )]
     fn forget_what_is_gone(
         self: &Arc<Self>,
         dirs: &[PathBuf],
         listed: &HashMap<PathBuf, HashSet<String>>,
+        discover_subtrees: bool,
     ) {
         if dirs.is_empty() {
             return;
@@ -478,37 +561,88 @@ impl Shared {
         for (dir, names) in added {
             known.entry(dir).or_default().extend(names);
         }
+        if discover_subtrees {
+            for dir in &dirs {
+                known.entry(dir.as_path()).or_default();
+            }
+        }
+        let mut discovered_dirs: Vec<PathBuf> = Vec::new();
+        let mut discovered_listed: HashMap<PathBuf, HashSet<String>> = HashMap::new();
         for (dir, names) in known {
-            if names.is_empty() || self.stopped.load(Ordering::Relaxed) {
+            if (!discover_subtrees && names.is_empty()) || self.stopped.load(Ordering::Relaxed) {
                 continue;
             }
-            let here: HashSet<String> = if let Some(here) = listed.get(dir) {
-                here.clone()
-            } else {
-                let start = Instant::now();
-                let Ok(iter) = self.fs.read_dir(dir) else {
-                    continue;
+            let (here, fresh_entries, can_prune): (HashSet<String>, Option<Vec<Entry>>, bool) =
+                if let Some(here) = listed.get(dir) {
+                    (here.clone(), None, true)
+                } else {
+                    let start = Instant::now();
+                    let Ok(iter) = self.fs.read_dir(dir) else {
+                        continue;
+                    };
+                    let mut here = HashSet::new();
+                    let mut entries = discover_subtrees.then(Vec::new);
+                    let mut complete = true;
+                    for item in iter {
+                        match item {
+                            Ok(entry) => {
+                                here.insert(index_name_key(&entry.name).into_owned());
+                                if let Some(entries) = &mut entries {
+                                    entries.push(entry);
+                                }
+                            }
+                            Err(_) => complete = false,
+                        }
+                    }
+                    let wait = start.elapsed().saturating_mul(RELIST_COST_FACTOR);
+                    let now = Instant::now();
+                    let mut after = self.relist_after.lock();
+                    // Only folders still waiting matter: the rest go once there are many.
+                    if after.len() >= RELIST_KEPT {
+                        after.retain(|_, at| *at > now);
+                    }
+                    after.insert(dir.to_path_buf(), now + wait.min(RELIST_WAIT_MAX));
+                    (here, entries, !discover_subtrees || complete)
                 };
-                let here = iter
-                    .filter_map(Result::ok)
-                    .map(|e| index_name_key(&e.name).into_owned())
-                    .collect();
-                let wait = start.elapsed().saturating_mul(RELIST_COST_FACTOR);
-                let now = Instant::now();
-                let mut after = self.relist_after.lock();
-                // Only folders still waiting matter: the rest go once there are many.
-                if after.len() >= RELIST_KEPT {
-                    after.retain(|_, at| *at > now);
-                }
-                after.insert(dir.to_path_buf(), now + wait.min(RELIST_WAIT_MAX));
-                here
-            };
-            let mut overlay = self.overlay.lock();
-            for name in names {
-                if !here.contains(index_name_key(&name).as_ref()) {
-                    overlay.record(dir.join(name), None);
+            if can_prune {
+                let mut overlay = self.overlay.lock();
+                for name in &names {
+                    if !here.contains(index_name_key(name).as_ref()) {
+                        overlay.record(dir.join(name), None);
+                    }
                 }
             }
+            let Some(entries) = fresh_entries else {
+                continue;
+            };
+            let known_keys: HashSet<String> = names
+                .iter()
+                .map(|name| index_name_key(name).into_owned())
+                .collect();
+            for entry in entries {
+                if self.stopped.load(Ordering::Relaxed) {
+                    return;
+                }
+                let child = dir.join(&*entry.name);
+                let is_unseen = !known_keys.contains(index_name_key(&entry.name).as_ref())
+                    || self.overlay.lock().is_removed(&child);
+                if !is_unseen {
+                    continue;
+                }
+                self.overlay
+                    .lock()
+                    .record(child.clone(), Some(Seen::of(&entry)));
+                if descends_into(&entry) && !self.skips_contents_of(&child) {
+                    discovered_dirs.push(child.clone());
+                    if !self.record_tree(&child, true, &mut discovered_dirs, &mut discovered_listed)
+                    {
+                        self.request_build(Rebuild::LargeMoveIn(MOVED_IN_MAX));
+                    }
+                }
+            }
+        }
+        if !discovered_dirs.is_empty() {
+            self.forget_what_is_gone(&discovered_dirs, &discovered_listed, false);
         }
     }
 }

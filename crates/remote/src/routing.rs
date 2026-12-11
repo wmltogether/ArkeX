@@ -73,6 +73,10 @@ impl Fs for RoutingFs {
         self.local.watch_tree(path, on_event)
     }
 
+    fn watch_discovers_subtrees(&self) -> bool {
+        self.local.watch_discovers_subtrees()
+    }
+
     fn watch_changes(&self, path: &Path, on_change: ChangeCallback) -> io::Result<Box<dyn Send>> {
         if RemoteUrl::from_path(path).is_some() {
             return Err(unsupported());

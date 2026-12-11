@@ -355,3 +355,372 @@ fn a_folder_changing_all_the_time_is_listed_once_per_wait() {
         "listed once for all the changes"
     );
 }
+
+struct DiscoveringFs(Arc<FakeFs>);
+
+impl Fs for DiscoveringFs {
+    fn read_dir(&self, path: &Path) -> std::io::Result<crate::fs::DirIter> {
+        self.0.read_dir(path)
+    }
+
+    fn stat(&self, path: &Path) -> std::io::Result<Entry> {
+        self.0.stat(path)
+    }
+
+    fn listed_name(&self, path: &Path) -> Option<String> {
+        self.0.listed_name(path)
+    }
+
+    fn watch(
+        &self,
+        path: &Path,
+        on_event: crate::fs::WatchCallback,
+    ) -> std::io::Result<Box<dyn Send>> {
+        self.0.watch(path, on_event)
+    }
+
+    fn watch_tree(
+        &self,
+        path: &Path,
+        on_event: crate::fs::WatchCallback,
+    ) -> std::io::Result<Box<dyn Send>> {
+        self.0.watch_tree(path, on_event)
+    }
+
+    fn watch_discovers_subtrees(&self) -> bool {
+        true
+    }
+
+    fn read(&self, path: &Path, max_len: u64) -> std::io::Result<Vec<u8>> {
+        self.0.read(path, max_len)
+    }
+
+    fn read_head(&self, path: &Path, len: u64) -> std::io::Result<Vec<u8>> {
+        self.0.read_head(path, len)
+    }
+}
+
+/// Opt-in subtree discovery reconciles a newly visible directory from a plain top-dir event,
+/// restores after hide/unhide (tombstone -> visible), handles same-name replacement, respects
+/// exclusions/build dirs and avoids recursing into unchanged existing subdirectories.
+#[test]
+fn opt_in_watch_discovers_newly_visible_subtrees_and_respects_skips() {
+    let fake = FakeFs::new();
+    let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/fake" });
+    let me = root.join("Users").join("me");
+    let existing = me.join("existing");
+    let existing_sub = existing.join("deep");
+    let revealed = me.join("revealed");
+    let excluded = revealed.join("secret");
+    let file = |name: &str| Entry::new(name, EntryKind::File, 1, None, 0);
+
+    fake.insert_dir(&existing_sub, vec![file("keep-deep.txt")]);
+    fake.insert_dir(
+        &existing,
+        vec![
+            file("keep.txt"),
+            Entry::new("deep", EntryKind::Dir, 0, None, 0),
+        ],
+    );
+
+    let fs: Arc<dyn Fs> = Arc::new(DiscoveringFs(Arc::clone(&fake)));
+    let o = IndexOptions {
+        roots: vec![root.clone()],
+        excluded: vec![excluded.clone()],
+        skip_build_dirs: true,
+        refresh_after: Duration::from_hours(24),
+        ..opts(None)
+    };
+    let svc = IndexService::start(fs, o, || {});
+    wait("index built", || ready(&svc));
+    assert_eq!(
+        found(&svc, "keep-deep"),
+        [existing_sub.join("keep-deep.txt").display().to_string()]
+    );
+
+    // Newly visible directory reported only as the top directory: descendants are discovered,
+    // while excluded and build-dir contents stay out (the skipped dirs themselves stay findable).
+    let revealed_sub = revealed.join("sub");
+    fake.insert_dir(&revealed_sub, vec![file("nested-reveal.txt")]);
+    fake.insert_dir(&excluded, vec![file("secret-inside.txt")]);
+    fake.insert_dir(revealed.join("node_modules"), vec![file("pkg-inside.js")]);
+    fake.emit(&root, &WatchEvent::Changed(vec![revealed.clone()]));
+    wait("nested revealed file found", || {
+        found(&svc, "nested-reveal")
+            == [revealed_sub.join("nested-reveal.txt").display().to_string()]
+    });
+    assert!(found(&svc, "secret-inside").is_empty());
+    assert!(found(&svc, "pkg-inside").is_empty());
+    assert_eq!(found(&svc, "secret"), [excluded.display().to_string()]);
+
+    // Ordinary write in an already-known directory does not recurse into existing unchanged subdirs.
+    let calls_before = fake.read_dir_calls();
+    fake.add_file(&existing, "ordinary.txt", 1);
+    fake.emit(
+        &root,
+        &WatchEvent::Changed(vec![existing.clone(), existing.join("ordinary.txt")]),
+    );
+    wait("ordinary file found and changed directory relisted", || {
+        found(&svc, "ordinary") == [existing.join("ordinary.txt").display().to_string()]
+            && fake.read_dir_calls() > calls_before
+    });
+    // Drain finishes after forget_what_is_gone; wait for drain to go idle before asserting count.
+    wait("drain finished", || {
+        !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        fake.read_dir_calls() - calls_before,
+        1,
+        "only the changed directory itself is listed, not existing unchanged subdirs"
+    );
+
+    // Hide (tombstone) suppresses descendants; unhide (tombstone -> visible) reconciles changes
+    // made while hidden.
+    fake.remove_dir(&revealed);
+    fake.emit(&root, &WatchEvent::Changed(vec![revealed.clone()]));
+    wait("hidden descendants suppressed", || {
+        found(&svc, "nested-reveal").is_empty()
+    });
+    fake.insert_dir(&revealed_sub, vec![file("after-unhide.txt")]);
+    fake.emit(&root, &WatchEvent::Changed(vec![revealed.clone()]));
+    wait("unhidden descendants reconciled", || {
+        found(&svc, "after-unhide") == [revealed_sub.join("after-unhide.txt").display().to_string()]
+            && found(&svc, "nested-reveal").is_empty()
+    });
+
+    // Same-name replacement within one settle batch (no intermediate tombstone drain): old child
+    // is dropped and newly revealed child/subdir are discovered.
+    fake.remove_dir(&existing);
+    let existing_fresh = existing.join("fresh");
+    fake.insert_dir(&existing_fresh, vec![file("swapped-nested.txt")]);
+    fake.emit(&root, &WatchEvent::Changed(vec![existing.clone()]));
+    wait("same-name replacement converged", || {
+        found(&svc, "swapped-nested")
+            == [existing_fresh
+                .join("swapped-nested.txt")
+                .display()
+                .to_string()]
+            && found(&svc, "keep.txt").is_empty()
+            && found(&svc, "keep-deep").is_empty()
+    });
+}
+
+/// Without opt-in, a plain watched directory event keeps existing behavior (no subtree walk).
+#[test]
+fn default_watch_does_not_walk_unannounced_subtrees() {
+    let fs = FakeFs::new();
+    let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/fake" });
+    let me = root.join("Users").join("me");
+    fs.insert_dir(
+        &me,
+        vec![Entry::new("initial.txt", EntryKind::File, 1, None, 0)],
+    );
+    let o = IndexOptions {
+        roots: vec![root.clone()],
+        ..opts(None)
+    };
+    let svc = IndexService::start(Arc::clone(&fs) as Arc<dyn Fs>, o, || {});
+    wait("index built", || ready(&svc));
+
+    let added = me.join("added");
+    fs.insert_dir(
+        &added,
+        vec![Entry::new("unannounced.txt", EntryKind::File, 1, None, 0)],
+    );
+    fs.emit(&root, &WatchEvent::Changed(vec![added.clone()]));
+    wait("directory itself indexed", || {
+        found(&svc, "added") == [added.display().to_string()]
+    });
+    assert!(found(&svc, "unannounced").is_empty());
+}
+
+/// Opt-in subtree discovery reuses the bounded `MOVED_IN_MAX` limit and falls back to a rebuild
+/// when a newly visible directory holds too many items.
+#[test]
+fn opt_in_watch_large_newly_visible_dir_falls_back_to_rebuild() {
+    let fake = FakeFs::new();
+    let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/fake" });
+    let me = root.join("Users").join("me");
+    fake.insert_dir(
+        &me,
+        vec![Entry::new("initial.txt", EntryKind::File, 1, None, 0)],
+    );
+    let fs: Arc<dyn Fs> = Arc::new(DiscoveringFs(Arc::clone(&fake)));
+    let o = IndexOptions {
+        roots: vec![root.clone()],
+        refresh_after: Duration::from_hours(24),
+        ..opts(None)
+    };
+    let svc = IndexService::start(fs, o, || {});
+    wait("index built", || ready(&svc));
+
+    let bulk = me.join("bulk");
+    fake.insert_many(&bulk, MOVED_IN_MAX + 2);
+    fake.emit(&root, &WatchEvent::Changed(vec![bulk.clone()]));
+    wait("large newly visible dir triggered rebuild", || {
+        svc.last_rebuild() == Some(Rebuild::LargeMoveIn(MOVED_IN_MAX))
+            && ready(&svc)
+            && found(&svc, "file_000011").len() == 1
+    });
+}
+
+/// Wraps `FakeFs` with opt-in subtree discovery and injectable per-entry `read_dir` errors for
+/// selected directories (omitting one entry and emitting `PermissionDenied` instead).
+struct PartialReadDiscoveringFs {
+    inner: Arc<FakeFs>,
+    omit_with_err: Mutex<HashMap<PathBuf, String>>,
+}
+
+impl PartialReadDiscoveringFs {
+    fn new(inner: Arc<FakeFs>) -> Self {
+        Self {
+            inner,
+            omit_with_err: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn inject_partial_error(&self, dir: &Path, omitted_name: &str) {
+        self.omit_with_err
+            .lock()
+            .insert(dir.to_path_buf(), omitted_name.to_owned());
+    }
+
+    fn clear_partial_error(&self, dir: &Path) {
+        self.omit_with_err.lock().remove(dir);
+    }
+}
+
+impl Fs for PartialReadDiscoveringFs {
+    fn read_dir(&self, path: &Path) -> std::io::Result<crate::fs::DirIter> {
+        let omitted = self.omit_with_err.lock().get(path).cloned();
+        let iter = self.inner.read_dir(path)?;
+        let Some(omitted) = omitted else {
+            return Ok(iter);
+        };
+        Ok(Box::new(iter.map(move |item| match item {
+            Ok(entry) if *entry.name == omitted => {
+                Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            }
+            other => other,
+        })))
+    }
+
+    fn stat(&self, path: &Path) -> std::io::Result<Entry> {
+        self.inner.stat(path)
+    }
+
+    fn listed_name(&self, path: &Path) -> Option<String> {
+        self.inner.listed_name(path)
+    }
+
+    fn watch(
+        &self,
+        path: &Path,
+        on_event: crate::fs::WatchCallback,
+    ) -> std::io::Result<Box<dyn Send>> {
+        self.inner.watch(path, on_event)
+    }
+
+    fn watch_tree(
+        &self,
+        path: &Path,
+        on_event: crate::fs::WatchCallback,
+    ) -> std::io::Result<Box<dyn Send>> {
+        self.inner.watch_tree(path, on_event)
+    }
+
+    fn watch_discovers_subtrees(&self) -> bool {
+        true
+    }
+
+    fn read(&self, path: &Path, max_len: u64) -> std::io::Result<Vec<u8>> {
+        self.inner.read(path, max_len)
+    }
+
+    fn read_head(&self, path: &Path, len: u64) -> std::io::Result<Vec<u8>> {
+        self.inner.read_head(path, len)
+    }
+}
+
+/// An incomplete `read_dir` iterator (yielding an `Err` item) must not tombstone existing entries
+/// absent from that partial listing — neither on a direct changed-folder relist nor during
+/// opt-in `record_tree` discovery — while still discovering readable siblings.
+#[test]
+fn opt_in_watch_partial_read_dir_preserves_existing_entries() {
+    let fake = FakeFs::new();
+    let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/fake" });
+    let me = root.join("Users").join("me");
+    let direct_dir = me.join("direct");
+    let tomb_dir = me.join("tomb");
+    let file = |name: &str| Entry::new(name, EntryKind::File, 1, None, 0);
+
+    fake.insert_dir(&direct_dir, vec![file("payload-oracle.txt")]);
+    fake.insert_dir(&tomb_dir, vec![file("tomb-oracle.txt")]);
+
+    let partial = Arc::new(PartialReadDiscoveringFs::new(Arc::clone(&fake)));
+    let o = IndexOptions {
+        roots: vec![root.clone()],
+        refresh_after: Duration::from_hours(24),
+        ..opts(None)
+    };
+    let svc = IndexService::start(Arc::clone(&partial) as Arc<dyn Fs>, o, || {});
+    wait("index built", || ready(&svc));
+    assert_eq!(
+        found(&svc, "payload-oracle"),
+        [direct_dir.join("payload-oracle.txt").display().to_string()]
+    );
+    assert_eq!(
+        found(&svc, "tomb-oracle"),
+        [tomb_dir.join("tomb-oracle.txt").display().to_string()]
+    );
+
+    // 1. Direct changed-folder relist yields Err for `payload-oracle.txt` while a new sibling is
+    //    readable: the new sibling is discovered and `payload-oracle.txt` is NOT tombstoned.
+    fake.add_file(&direct_dir, "readable-sibling.txt", 1);
+    partial.inject_partial_error(&direct_dir, "payload-oracle.txt");
+    fake.emit(&root, &WatchEvent::Changed(vec![direct_dir.clone()]));
+    wait("readable sibling discovered on direct relist", || {
+        found(&svc, "readable-sibling")
+            == [direct_dir
+                .join("readable-sibling.txt")
+                .display()
+                .to_string()]
+            && !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        found(&svc, "payload-oracle"),
+        [direct_dir.join("payload-oracle.txt").display().to_string()],
+        "partial direct relist must not tombstone omitted existing entry"
+    );
+
+    // Once the listing is complete and the file is genuinely deleted, pruning works normally.
+    partial.clear_partial_error(&direct_dir);
+    fake.remove(&direct_dir, "payload-oracle.txt");
+    fake.emit(&root, &WatchEvent::Changed(vec![direct_dir.clone()]));
+    wait("complete direct relist prunes removed entry", || {
+        found(&svc, "payload-oracle").is_empty()
+    });
+
+    // 2. Tombstone -> visible triggers `record_tree`: an incomplete `read_dir` on `tomb_dir`
+    //    records readable siblings without pruning `tomb-oracle.txt`.
+    fake.remove_dir(&tomb_dir);
+    fake.emit(&root, &WatchEvent::Changed(vec![tomb_dir.clone()]));
+    wait("tombstoned dir suppressed", || {
+        found(&svc, "tomb-oracle").is_empty()
+    });
+    fake.insert_dir(
+        &tomb_dir,
+        vec![file("tomb-oracle.txt"), file("tomb-sibling.txt")],
+    );
+    partial.inject_partial_error(&tomb_dir, "tomb-oracle.txt");
+    fake.emit(&root, &WatchEvent::Changed(vec![tomb_dir.clone()]));
+    wait("record_tree discovers readable sibling", || {
+        found(&svc, "tomb-sibling") == [tomb_dir.join("tomb-sibling.txt").display().to_string()]
+            && !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert_eq!(
+        found(&svc, "tomb-oracle"),
+        [tomb_dir.join("tomb-oracle.txt").display().to_string()],
+        "partial record_tree listing must not tombstone omitted existing entry"
+    );
+}

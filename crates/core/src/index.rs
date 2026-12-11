@@ -428,7 +428,7 @@ impl BuildRules {
     }
 
     /// Whether this folder is one the user excluded (not entered).
-    fn excludes(&self, dir: &Path) -> bool {
+    pub(crate) fn excludes(&self, dir: &Path) -> bool {
         !self.excluded.is_empty() && {
             let key = path_key(dir);
             self.excluded.iter().any(|e| path_key(e) == key)

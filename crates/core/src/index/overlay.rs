@@ -223,8 +223,13 @@ impl Overlay {
         Ok(overlay)
     }
 
-    pub(super) fn is_removed(&self, path: &Path) -> bool {
+    pub(crate) fn is_removed(&self, path: &Path) -> bool {
         !self.removed.is_empty() && path.ancestors().any(|p| self.removed.contains_key(p))
+    }
+
+    /// Direct added record for `path`, if any (without checking ancestor removals).
+    pub(crate) fn added_seen(&self, path: &Path) -> Option<Seen> {
+        self.added.get(path).map(|(seen, _)| *seen)
     }
 
     /// The records at or below `dir` (copied, so a long size pass doesn't hold the overlay's

@@ -173,6 +173,12 @@ pub trait Fs: Send + Sync + 'static {
     fn watch_tree(&self, path: &Path, on_event: WatchCallback) -> io::Result<Box<dyn Send>> {
         self.watch(path, on_event)
     }
+    /// Whether watched directory events may reveal pre-existing descendants without separate
+    /// child notifications (e.g. a filtered home view after unhiding or renaming a directory into
+    /// scope).
+    fn watch_discovers_subtrees(&self) -> bool {
+        false
+    }
 }
 
 thread_local! {
