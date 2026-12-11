@@ -1073,17 +1073,15 @@ fn run_setup(exe: &Path, cx: &mut App) {
         let _ = tx.send(started);
     });
     cx.spawn(async move |cx| {
-        let started = rx.recv_async().await.unwrap_or_else(|_| {
-            Err(
-                std::io::Error::other("The installer worker stopped before reporting a result")
-                    .into(),
-            )
-        });
+        let started = match rx.recv_async().await {
+            Ok(result) => result.map_err(|error| error.to_string()),
+            Err(_) => Err(t!("update.setup_start_failed").into_owned()),
+        };
         cx.update(|cx| match started {
             Ok((child, checked)) => watch_setup(child, Some(checked), cx),
             Err(e) => {
                 SETUP_RUNNING.store(false, Ordering::SeqCst);
-                UpdateState::set(cx, UpdateState::Failed(e.to_string()));
+                UpdateState::set(cx, UpdateState::Failed(e));
             }
         });
     })

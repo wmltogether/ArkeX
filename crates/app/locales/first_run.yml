@@ -291,6 +291,17 @@ update.rolled_back:
   ru: "новая версия не смогла запуститься (возможно, ее заблокировал антивирус), поэтому Arke остается на этой версии. Разрешите arke.exe в антивирусе и обновитесь снова. (%{error})"
   fr: "la nouvelle version n'a pas pu démarrer (un antivirus l'a peut-être bloquée), Arke reste donc sur cette version. Autorisez arke.exe dans votre antivirus et relancez la mise à jour. (%{error})"
   ko: "새 버전을 시작할 수 없어(바이러스 백신 소프트웨어가 차단했을 수 있습니다) Arke는 현재 버전을 유지합니다. 바이러스 백신에서 arke.exe를 허용한 다음 다시 업데이트하세요. (%{error})"
+update.setup_start_failed:
+  en: "the installer couldn't start. Update again to retry."
+  zh-TW: 無法啟動安裝程式。請再更新一次以重試。
+  zh-CN: 无法启动安装程序。请再次更新以重试。
+  de: Das Installationsprogramm konnte nicht gestartet werden. Starten Sie das Update erneut.
+  es: No se pudo iniciar el instalador. Vuelve a intentar la actualización.
+  pt-BR: "Não foi possível iniciar o instalador. Tente atualizar novamente."
+  ja: インストーラーを起動できませんでした。もう一度更新してください。
+  ru: "Не удалось запустить установщик. Попробуйте обновиться ещё раз."
+  fr: "Impossible de lancer le programme d’installation. Relancez la mise à jour."
+  ko: "설치 프로그램을 시작할 수 없습니다. 업데이트를 다시 시도하세요."
 update.setup_canceled:
   en: "the installer stopped before installing (for example, the Windows approval prompt was declined), so Arke stays on this version. Update again to retry."
   zh-TW: 安裝程式在安裝前就結束了（例如在 Windows 的權限確認視窗按了「否」），Arke 維持在目前版本。再更新一次即可重試。
