@@ -111,7 +111,19 @@ pub(super) fn macos_update(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Any
         ))
         .children(action)
         .into_any_element();
-    card(Icon::Update, t!("update.title"), Some(status), controls)
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(theme::s_8())
+        .child(super::super::update_page::status_line(
+            Icon::Update,
+            theme::text_muted(),
+            status.into_owned(),
+            None,
+        ))
+        .child(controls)
+        .into_any_element();
+    card(Icon::Update, t!("update.title"), None, body)
 }
 
 #[cfg(target_os = "macos")]

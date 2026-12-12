@@ -951,6 +951,7 @@ fn switching_the_channel_drops_the_old_answer(cx: &mut TestAppContext) {
 /// the state line under it is a status that is read when it changes and that Tab reaches.
 /// (Test builds have no releases repo, so the line says there is nothing to check.)
 #[gpui::test]
+#[cfg(not(target_os = "macos"))]
 fn a_screen_reader_hears_the_update_state(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
@@ -981,6 +982,30 @@ fn a_screen_reader_hears_the_update_state(cx: &mut TestAppContext) {
         status.actions().contains(&"Focus"),
         "{:?}",
         status.actions()
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_screen_reader_hears_the_macos_dmg_update_state(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/fixture", Vec::new());
+    let (_ws, cx) = setup_workspace(cx, fs, "/fixture");
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(3000.)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.about"));
+    screen::connect(cx);
+    let screen = screen::Screen::read(cx);
+    let status = screen
+        .with_role("Status")
+        .find(|node| node.label() == t!("update.never_checked"))
+        .expect("the DMG update state is announced as a live status");
+    assert!(status.actions().contains(&"Focus"));
+    assert!(
+        screen
+            .with_role("Button")
+            .any(|node| node.label() == t!("update.check"))
     );
 }
 

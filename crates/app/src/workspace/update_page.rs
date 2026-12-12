@@ -513,7 +513,7 @@ fn row(
         .into_any_element()
 }
 
-fn status_line(
+pub(in crate::workspace) fn status_line(
     icon: Icon,
     color: gpui::Rgba,
     text: String,

@@ -1255,7 +1255,7 @@ fn tab_stays_in_the_remove_dialog(cx: &mut TestAppContext) {
     cx.dispatch_action(crate::workspace::OpenSettings);
     let t = tree(cx);
     cx.simulate_a11y_action(
-        node_id(&t, "About and updates"),
+        node_id(&t, &t!("settings.about")),
         gpui::AccessibleAction::Click,
     );
     let t = tree(cx);
@@ -1654,7 +1654,7 @@ fn the_welcome_page_takes_the_focus_and_gives_it_back(cx: &mut TestAppContext) {
     cx.dispatch_action(crate::workspace::OpenSettings);
     let t = tree(cx);
     cx.simulate_a11y_action(
-        node_id(&t, "About and updates"),
+        node_id(&t, &t!("settings.about")),
         gpui::AccessibleAction::Click,
     );
     if !on_categories(&tree(cx)) {
