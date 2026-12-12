@@ -11,8 +11,12 @@ use gpui::{Bounds, Focusable as _, Modifiers, MouseButton, Pixels, Point, point,
 use super::*;
 use crate::theme;
 
-const DEEP: &str = r"C:\top1\projects\clients\acme\reports";
-const OTHER: &str = r"C:\other";
+const DEEP: &str = if cfg!(windows) {
+    r"C:\top1\projects\clients\acme\reports"
+} else {
+    "/top1/projects/clients/acme/reports"
+};
+const OTHER: &str = if cfg!(windows) { r"C:\other" } else { "/other" };
 
 fn settle(cx: &mut VisualTestContext) {
     for _ in 0..4 {
@@ -72,9 +76,17 @@ fn open_deep(
 }
 
 /// The folder of #528's report (`D:\Transfer\Programs\Word\Macros`), five levels deep.
-const ISSUE: &str = r"C:\Transfer\Programs\Word\Macros";
+const ISSUE: &str = if cfg!(windows) {
+    r"C:\Transfer\Programs\Word\Macros"
+} else {
+    "/Transfer/Programs/Word/Macros"
+};
 /// A shallow folder holding the same files as [`ISSUE`], so the pane row has the same to show.
-const SHALLOW: &str = r"C:\shallow";
+const SHALLOW: &str = if cfg!(windows) {
+    r"C:\shallow"
+} else {
+    "/shallow"
+};
 
 /// Like [`open_deep`], on [`ISSUE`], with [`SHALLOW`] and [`OTHER`] beside it.
 fn open_pair(

@@ -542,7 +542,8 @@ fn chinese_file_names_sort_without_panic(cx: &mut TestAppContext) {
 #[gpui::test]
 fn multi_select_survives_sort_and_watcher(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
-    let dir_path = Path::new(r"C:\m");
+    let folder = if cfg!(windows) { r"C:\m" } else { "/m" };
+    let dir_path = Path::new(folder);
     fs.insert_dir(
         dir_path,
         vec![
@@ -552,8 +553,8 @@ fn multi_select_survives_sort_and_watcher(cx: &mut TestAppContext) {
             file("d.txt", 10),
         ],
     );
-    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::default(), r"C:\m");
-    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::default(), folder);
+    wait_until(cx, &view, "load", loaded(folder));
 
     cx.simulate_keystrokes("down shift-down shift-down");
     assert_eq!(
@@ -561,15 +562,27 @@ fn multi_select_survives_sort_and_watcher(cx: &mut TestAppContext) {
         ["a.txt", "b.txt", "c.txt"]
     );
     // Ctrl+Space deselects c under the cursor.
-    cx.simulate_keystrokes("ctrl-space");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-shift-space"
+    } else {
+        "ctrl-space"
+    });
     assert_eq!(
         view.update(cx, |v, _| selected_names(v)),
         ["a.txt", "b.txt"]
     );
     // Ctrl+Alt+Space does the same, for where Ctrl+Space is the input method's (#944).
-    cx.simulate_keystrokes("ctrl-alt-space");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-shift-space"
+    } else {
+        "ctrl-alt-space"
+    });
     assert_eq!(view.update(cx, |v, _| v.selection.len()), 3);
-    cx.simulate_keystrokes("ctrl-alt-space");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-shift-space"
+    } else {
+        "ctrl-alt-space"
+    });
     assert_eq!(
         view.update(cx, |v, _| selected_names(v)),
         ["a.txt", "b.txt"]

@@ -1133,9 +1133,10 @@ fn expanding_a_folder_keeps_the_sections(cx: &mut TestAppContext) {
 fn collapsed_groups_hide_their_items(cx: &mut TestAppContext) {
     use crate::explorer::groups::Row;
     use gpui::SharedString;
+    let folder = if cfg!(windows) { r"C:\g" } else { "/g" };
     let fs = FakeFs::new();
     fs.insert_dir(
-        r"C:\g",
+        folder,
         vec![
             dir("docs"),
             file("apple.txt", 1),
@@ -1144,8 +1145,8 @@ fn collapsed_groups_hide_their_items(cx: &mut TestAppContext) {
             file("cherry.txt", 1),
         ],
     );
-    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\g");
-    wait_until(cx, &view, "load", loaded(r"C:\g"));
+    let (view, cx) = setup(cx, fs, Arc::default(), folder);
+    wait_until(cx, &view, "load", loaded(folder));
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.group_rows = true, cx));
     });
@@ -1210,9 +1211,9 @@ fn collapsed_groups_hide_their_items(cx: &mut TestAppContext) {
 
     // A new folder starts with every section open.
     view.update(cx, |v, cx| {
-        v.navigate(PathBuf::from(r"C:\g"), NavKind::New, cx);
+        v.navigate(PathBuf::from(folder), NavKind::New, cx);
     });
-    wait_until(cx, &view, "reload", loaded(r"C:\g"));
+    wait_until(cx, &view, "reload", loaded(folder));
     assert_eq!(rows(cx), Some(9));
 }
 

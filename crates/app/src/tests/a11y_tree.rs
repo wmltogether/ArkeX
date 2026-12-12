@@ -929,6 +929,29 @@ fn settings_at(cx: &mut VisualTestContext, down: usize) {
     }
 }
 
+fn focus_settings_dropdown(cx: &mut VisualTestContext) {
+    cx.simulate_keystrokes("home");
+    for _ in 0..if cfg!(target_os = "macos") { 1 } else { 5 } {
+        cx.simulate_keystrokes("down");
+    }
+    for _ in 0..40 {
+        cx.simulate_keystrokes("tab");
+        if focus_desc(&tree(cx)).as_deref() == Some(DROPDOWN_COMBO) {
+            return;
+        }
+    }
+    panic!("the supported settings dropdown is keyboard reachable");
+}
+
+fn dropdown_setting(cx: &mut VisualTestContext) -> String {
+    let settings = settings_now(cx);
+    if cfg!(target_os = "macos") {
+        format!("{:?}", settings.density)
+    } else {
+        format!("{:?}", settings.drag_default)
+    }
+}
+
 /// Up and Down on the categories show each page; Space presses a switch; Enter opens a dropdown,
 /// whose arrows and Enter pick (#322).
 #[gpui::test]
@@ -958,77 +981,78 @@ fn settings_work_from_the_keyboard(cx: &mut TestAppContext) {
         on_categories(&tree(cx)),
         "Shift+Tab goes back to the categories"
     );
-    // File operations, whose first control is a dropdown.
-    cx.simulate_keystrokes("down down down tab");
-    assert_eq!(focus_desc(&tree(cx)).as_deref(), Some(DRAG_COMBO));
-    let before = settings_now(cx).drag_default;
+    // Use a supported dropdown: File operations elsewhere, Appearance on macOS.
+    focus_settings_dropdown(cx);
+    assert_eq!(focus_desc(&tree(cx)).as_deref(), Some(DROPDOWN_COMBO));
+    let before = dropdown_setting(cx);
     press(cx, "enter");
     assert_eq!(
-        named(&tree(cx), DRAG)["aria"]["expanded"],
+        named(&tree(cx), DROPDOWN)["aria"]["expanded"],
         Value::Bool(true),
         "Enter opens the list"
     );
     cx.simulate_keystrokes("down");
     press(cx, "enter");
     assert_ne!(
-        settings_now(cx).drag_default,
+        dropdown_setting(cx),
         before,
         "Down and Enter pick the next choice"
     );
     assert_eq!(
         focus_desc(&tree(cx)).as_deref(),
-        Some(DRAG_COMBO),
+        Some(DROPDOWN_COMBO),
         "the focus stays"
     );
 }
 
-/// Settings › File operations' first control: what a drag with no key held does.
-const DRAG: &str = "Dragging files with no key held";
-const DRAG_COMBO: &str = "ComboBox Dragging files with no key held";
+/// The supported settings dropdown exercised by the keyboard tests.
+const DROPDOWN: &str = if cfg!(target_os = "macos") {
+    "List density"
+} else {
+    "Dragging files with no key held"
+};
+const DROPDOWN_COMBO: &str = if cfg!(target_os = "macos") {
+    "ComboBox List density"
+} else {
+    "ComboBox Dragging files with no key held"
+};
 
 /// A closed dropdown changes its value with the arrows, Home and End, as a Windows combo box
 /// does, and Alt+Down opens the list (#322).
 #[gpui::test]
 fn arrows_change_a_closed_dropdown(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
-    settings_at(cx, 5);
-    cx.simulate_keystrokes("tab");
-    assert_eq!(focus_desc(&tree(cx)).as_deref(), Some(DRAG_COMBO));
-    let combo = |t: &Value| named_as(t, "ComboBox", DRAG)["aria"]["value"].clone();
-    let first = settings_now(cx).drag_default;
+    settings_at(cx, 0);
+    focus_settings_dropdown(cx);
+    cx.simulate_keystrokes("home");
+    assert_eq!(focus_desc(&tree(cx)).as_deref(), Some(DROPDOWN_COMBO));
+    let combo = |t: &Value| named_as(t, "ComboBox", DROPDOWN)["aria"]["value"].clone();
+    let first = dropdown_setting(cx);
     cx.simulate_keystrokes("end");
-    let last = settings_now(cx).drag_default;
+    let last = dropdown_setting(cx);
     assert_ne!(last, first, "End picks the last choice");
     let t = tree(cx);
     assert_eq!(
-        named_as(&t, "ComboBox", DRAG)["aria"]["expanded"],
+        named_as(&t, "ComboBox", DROPDOWN)["aria"]["expanded"],
         Value::Bool(false),
         "the list stays closed"
     );
     assert_eq!(
         focus_desc(&t).as_deref(),
-        Some(DRAG_COMBO),
+        Some(DROPDOWN_COMBO),
         "the focus stays"
     );
     let at_end = combo(&t);
     cx.simulate_keystrokes("down");
-    assert_eq!(
-        settings_now(cx).drag_default,
-        last,
-        "Down stops at the last"
-    );
+    assert_eq!(dropdown_setting(cx), last, "Down stops at the last");
     cx.simulate_keystrokes("up");
-    assert_ne!(
-        settings_now(cx).drag_default,
-        last,
-        "Up picks the one before"
-    );
+    assert_ne!(dropdown_setting(cx), last, "Up picks the one before");
     assert_ne!(combo(&tree(cx)), at_end, "and the value is read as it");
     cx.simulate_keystrokes("home");
-    assert_eq!(settings_now(cx).drag_default, first, "Home picks the first");
+    assert_eq!(dropdown_setting(cx), first, "Home picks the first");
     cx.simulate_keystrokes("alt-down");
     assert_eq!(
-        named_as(&tree(cx), "ComboBox", DRAG)["aria"]["expanded"],
+        named_as(&tree(cx), "ComboBox", DROPDOWN)["aria"]["expanded"],
         Value::Bool(true),
         "Alt+Down opens the list"
     );

@@ -418,14 +418,15 @@ fn a_folder_is_counted_in_the_background(cx: &mut TestAppContext) {
 /// While a folder is being walked its size counts up; Stop ends it and what arrives late is
 /// ignored.
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn counting_can_be_stopped(cx: &mut TestAppContext) {
+    let root = if cfg!(windows) { r"C:\big" } else { "/big" };
+    let slow = Path::new(root).join("slow");
     let fs = FakeFs::new();
-    fs.insert_dir(r"C:\big", vec![dir("slow"), file("top", 1000)]);
-    fs.insert_dir(r"C:\big\slow", vec![file("late", 5)]);
-    fs.hang(r"C:\big\slow");
+    fs.insert_dir(root, vec![dir("slow"), file("top", 1000)]);
+    fs.insert_dir(&slow, vec![file("late", 5)]);
+    fs.hang(&slow);
     let shell = Arc::new(FakeShell::default());
-    let (view, cx) = props(cx, &fs, &shell, &[(r"C:\big", true)]);
+    let (view, cx) = props(cx, &fs, &shell, &[(root, true)]);
     wait_screen(cx, "the first count", |cx| counted(cx).is_some());
 
     assert!(view.update(cx, |v, _| v.is_counting_for_test()));
@@ -439,7 +440,7 @@ fn counting_can_be_stopped(cx: &mut TestAppContext) {
     let stopped = counted(cx).unwrap();
     assert!(stopped.starts_with("1000 bytes"), "{stopped}");
 
-    fs.release(Path::new(r"C:\big\slow"));
+    fs.release(&slow);
     std::thread::sleep(Duration::from_millis(100));
     cx.run_until_parked();
     assert_eq!(counted(cx), Some(stopped), "the walk ended");
@@ -451,11 +452,12 @@ fn counting_can_be_stopped(cx: &mut TestAppContext) {
 /// the window: it is built, drawn and takes clicks, and Stop ends the wait.
 #[gpui::test]
 fn a_hung_disk_never_freezes_the_window(cx: &mut TestAppContext) {
+    let root = if cfg!(windows) { r"C:\big" } else { "/big" };
     let fs = FakeFs::new();
-    fs.insert_dir(r"C:\big", vec![file("top", 1000)]);
-    fs.hang(r"C:\big");
+    fs.insert_dir(root, vec![file("top", 1000)]);
+    fs.hang(root);
     let shell = Arc::new(FakeShell::default());
-    let (view, cx) = props(cx, &fs, &shell, &[(r"C:\big", true)]);
+    let (view, cx) = props(cx, &fs, &shell, &[(root, true)]);
     ready(cx, &view);
 
     assert!(view.update(cx, |v, _| v.is_counting_for_test()));
@@ -466,7 +468,7 @@ fn a_hung_disk_never_freezes_the_window(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("props-stop").is_none());
 
     // The listing is let go: the worker ends, and nothing it says changes the window.
-    fs.release(Path::new(r"C:\big"));
+    fs.release(Path::new(root));
     std::thread::sleep(Duration::from_millis(100));
     cx.run_until_parked();
     assert!(view.update(cx, |v, _| v.is_stopped_for_test()));

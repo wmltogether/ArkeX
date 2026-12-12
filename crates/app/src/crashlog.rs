@@ -432,6 +432,19 @@ mod tests {
     fn a_panic_that_ends_the_process_leaves_its_lines_in_the_file() {
         let tmp_dir = tempfile::tempdir().unwrap();
         let dir = tmp_dir.path().to_path_buf();
+        let (root_variable, log) = if cfg!(windows) {
+            (
+                "LOCALAPPDATA",
+                dir.join(crate::paths::APP_DIR).join("arke.log"),
+            )
+        } else if cfg!(target_os = "macos") {
+            ("HOME", dir.join("Library/Caches/ArkeX/arke.log"))
+        } else {
+            (
+                "XDG_STATE_HOME",
+                dir.join(crate::paths::APP_DIR).join("arke.log"),
+            )
+        };
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -440,7 +453,7 @@ mod tests {
                 "--nocapture",
             ])
             // The local folder's root: the log goes in Arke's folder under it.
-            .env(if cfg!(windows) { "LOCALAPPDATA" } else { "XDG_STATE_HOME" }, &dir)
+            .env(root_variable, &dir)
             .env(TEST_CHILD, "1")
             .env_remove("ARKE_LOG_STDERR")
             .env_remove("RUST_LOG")
@@ -448,8 +461,7 @@ mod tests {
             .stderr(std::process::Stdio::null())
             .status()
             .unwrap();
-        let text = std::fs::read_to_string(dir.join(crate::paths::APP_DIR).join("arke.log"))
-            .unwrap_or_default();
+        let text = std::fs::read_to_string(log).unwrap_or_default();
         assert!(!status.success(), "the child should end with the panic");
         assert!(
             text.contains("before the panic 1999"),

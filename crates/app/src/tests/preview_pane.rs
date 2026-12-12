@@ -7,11 +7,12 @@ use crate::explorer::{PreviewBody, PreviewData};
 /// (Esc here), it goes back to its empty state.
 #[gpui::test]
 fn preview_pane_empties_when_the_selection_is_cleared(cx: &mut TestAppContext) {
+    let folder = if cfg!(windows) { r"C:\p" } else { "/p" };
     let fs = FakeFs::new();
-    fs.insert_dir(r"C:\p", vec![file("a.txt", 5), file("b.txt", 5)]);
-    fs.set_content(Path::new(r"C:\p\a.txt"), b"hello".to_vec());
-    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), r"C:\p");
-    wait_until(cx, &view, "load", loaded(r"C:\p"));
+    fs.insert_dir(folder, vec![file("a.txt", 5), file("b.txt", 5)]);
+    fs.set_content(Path::new(folder).join("a.txt"), b"hello".to_vec());
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), folder);
+    wait_until(cx, &view, "load", loaded(folder));
     view.update(cx, |v, cx| {
         v.display.preview_pane = true;
         cx.notify();
@@ -29,7 +30,11 @@ fn preview_pane_empties_when_the_selection_is_cleared(cx: &mut TestAppContext) {
     });
     // The cursor is still on a.txt (arrow keys continue from there); selecting it again brings the
     // preview back.
-    cx.simulate_keystrokes("ctrl-space");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-shift-space"
+    } else {
+        "ctrl-space"
+    });
     wait_until_app(cx, &view, "a.txt previewed again", |v, cx| {
         v.preview
             .read(cx)
