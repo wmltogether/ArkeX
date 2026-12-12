@@ -394,6 +394,14 @@ fn service_control(cx: &App) -> AnyElement {
                 g.service_busy,
             )
         });
+    // NixOS: the description says how to turn it on.
+    if crate::global_search::service_from_config() {
+        return div()
+            .text_size(theme::fs_12())
+            .text_color(theme::text_muted())
+            .child(t!("settings.service_by_config").to_string())
+            .into_any_element();
+    }
     if busy {
         return div()
             .text_size(theme::fs_12())
@@ -435,15 +443,21 @@ fn service_control(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The service row's description: what it does, or that it's from another version of Arke.
+/// The service row's description: what it does, that it's from another version of Arke, or (on
+/// NixOS, until it's on) how the system's configuration turns it on.
 fn service_desc(cx: &App) -> Cow<'static, str> {
-    let outdated = crate::global_search::GlobalSearch::global(cx).and_then(|g| {
-        let g = g.read(cx);
-        (g.service_installed == Some(true))
-            .then(|| g.service_outdated.clone())
-            .flatten()
-    });
-    if outdated.is_some() {
+    let (installed, outdated) =
+        crate::global_search::GlobalSearch::global(cx).map_or_default(|g| {
+            let g = g.read(cx);
+            (
+                g.service_installed == Some(true),
+                g.service_outdated.is_some(),
+            )
+        });
+    let from_config = crate::global_search::service_from_config();
+    if from_config && !installed {
+        t!("settings.service_from_config")
+    } else if installed && outdated && !from_config {
         t!("settings.service_outdated")
     } else {
         t!("settings.service_desc")
@@ -698,6 +712,7 @@ mod tests {
     /// A folder inside an excluded one is left out, an excluded one stays with its way back, and
     /// the order (busiest first) is kept.
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn hot_entries_follow_the_exclusions() {
         let hot = vec![
             (p(r"C:\a\cache"), 900),

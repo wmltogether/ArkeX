@@ -2,7 +2,7 @@ _version: 2
 # UI text: the window around the panes (the sidebar, Home, workspaces, the command palette and
 # its commands, the layout editor, screen reader names). The UI text is split by topic over the
 # files of this folder; rust-i18n reads them all. To add a language, add a line under each key in
-# every file (e.g. ja: ...) and map it in win::locale_for.
+# every file (e.g. ja: ...) and map it in arke_platform::locale::locale_for.
 # %{name} is substituted; %USERPROFILE% (no braces) is left as is.
 
 # ─── Sidebar

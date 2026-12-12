@@ -357,6 +357,8 @@ impl Render for Workspace {
                     }),
             )
             .children(crate::frame_probe::marker())
+            // Linux client-side resize edges sit above the content; native frames need none.
+            .children(crate::chrome::resize_frame(window))
             // Last, so it is what a screen reader finds at the window's bottom edge.
             .children(self.render_status_line(cx))
     }

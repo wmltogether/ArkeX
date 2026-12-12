@@ -489,7 +489,10 @@ fn column_cmp(
         SortColumn::Extension => a.extension().cmp(b.extension()),
         SortColumn::Size => size_a.cmp(&size_b),
         SortColumn::Created => a.created.cmp(&b.created),
-        SortColumn::Attributes => a.attribute_letters().cmp(b.attribute_letters()),
+        // Permissions by their number (`0600` before `0755`), as the column shows them.
+        SortColumn::Attributes => (a.mode & 0o7777)
+            .cmp(&(b.mode & 0o7777))
+            .then_with(|| a.attributes_shown().cmp(b.attributes_shown())),
         SortColumn::Dimensions => pixels_a.cmp(&pixels_b),
     }
 }

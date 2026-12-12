@@ -2575,17 +2575,20 @@ mod tests {
             .iter()
             .map(|n| PathBuf::from(r"C:\o").join(n))
             .collect();
-        let failure = |path: &str| {
+        // Joined rather than spelled out, so the separator is the system's.
+        let failure = |names: &[&str]| {
             ItemFailure::new(
-                PathBuf::from(path),
+                names
+                    .iter()
+                    .fold(PathBuf::from(r"C:\o"), |path, name| path.join(name)),
                 arke_core::failure::FailReason::StillBusy,
                 String::new(),
             )
         };
         let failed = [
-            failure(r"C:\o\b.txt"),
-            failure(r"C:\o\dir\x.txt"),
-            failure(r"C:\o\dir\y.txt"),
+            failure(&["b.txt"]),
+            failure(&["dir", "x.txt"]),
+            failure(&["dir", "y.txt"]),
         ];
         assert_eq!(purge_tally(&origins, &failed), (2, 2));
         assert_eq!(purge_tally(&origins, &[]), (4, 0));

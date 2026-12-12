@@ -9,6 +9,7 @@ use gpui::{
 
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::chrome::ChromeExt as _;
 use crate::motion;
 use crate::theme::{self, UiFont as _};
 
@@ -302,7 +303,8 @@ impl RenderOnce for Dialog {
 }
 
 /// The title bar's height across the top of a veil over the whole window, moving the window. Its
-/// presses must go unhandled, or the system doesn't start the move: the veil leaves them alone.
+/// presses must go unhandled, or the system (or `caption_area` off Windows) doesn't start the
+/// move: the veil leaves them alone.
 fn window_drag_strip() -> gpui::Div {
     div()
         .absolute()
@@ -310,7 +312,7 @@ fn window_drag_strip() -> gpui::Div {
         .left_0()
         .right_0()
         .h(theme::h_bar())
-        .window_control_area(gpui::WindowControlArea::Drag)
+        .caption_area(gpui::WindowControlArea::Drag)
 }
 
 /// A line saying what went wrong (a wrong password, a connection that failed): 12 px in the

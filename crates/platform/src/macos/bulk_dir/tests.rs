@@ -74,18 +74,18 @@ fn assert_entries(actual: Vec<Entry>, expected: Vec<Entry>) {
 
 #[test]
 fn macos_bulk_listing_matches_native_entries_across_batches() {
-    let fixture = tempfile::tempdir().unwrap();
-    let root = fixture.path();
-    let file = root.join(r"café\分析.txt");
-    fs::write(&file, b"metadata fixture").unwrap();
-    fs::hard_link(&file, root.join("hard-link.txt")).unwrap();
-    fs::write(root.join(".hidden"), b"hidden").unwrap();
     struct RestoreMode(PathBuf);
     impl Drop for RestoreMode {
         fn drop(&mut self) {
             let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
         }
     }
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let file = root.join(r"café\分析.txt");
+    fs::write(&file, b"metadata fixture").unwrap();
+    fs::hard_link(&file, root.join("hard-link.txt")).unwrap();
+    fs::write(root.join(".hidden"), b"hidden").unwrap();
 
     let folder = root.join("資料");
     fs::create_dir(&folder).unwrap();

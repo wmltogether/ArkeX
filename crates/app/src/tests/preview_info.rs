@@ -200,6 +200,7 @@ fn wide_preview_pane_keeps_the_name_beside_the_actions(cx: &mut TestAppContext) 
 /// A search hit that came without a creation time gets it from a stat off the UI thread (the
 /// fake file system asserts that), so its Info list has the row too.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_search_hit_reads_its_creation_time(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\proj", vec![dir("docs")]);
@@ -283,7 +284,7 @@ fn a_video_previews_a_frame(cx: &mut TestAppContext) {
         shell
             .video_thumbs
             .lock()
-            .contains(&PathBuf::from(r"C:\clips\trip.mp4"))
+            .contains(&Path::new(dir).join("trip.mp4"))
     );
     let rows = info_rows(cx);
     // The size shown is the video's own, from its details, not the frame's (#574).
@@ -305,7 +306,8 @@ fn video_loading(view: &Entity<Explorer>, cx: &mut VisualTestContext) {
             .checked_sub(Duration::from_secs(5))
             .expect("an instant in the past");
         p.show_loading_for_test(
-            PathBuf::from(r"C:\clips\slow-trip.mp4"),
+            // Joined as the list joins it: on Linux `C:\clips` is a folder name of its own.
+            Path::new(r"C:\clips").join("slow-trip.mp4"),
             Entry::new("slow-trip.mp4", EntryKind::File, 4096, None, 0),
             since,
             cx,
@@ -380,8 +382,10 @@ fn a_folder_keeps_its_details_beside_its_contents(cx: &mut TestAppContext) {
         r"C:\p",
         vec![Entry::new("docs", EntryKind::Dir, 0, Some(at), 0x10).with_created(Some(at))],
     );
+    // Joined as the preview joins it: on Linux `C:\p` is a folder name of its own.
+    let docs = Path::new(r"C:\p").join("docs");
     fs.insert_dir(
-        r"C:\p\docs",
+        &docs,
         vec![Entry::new("a.txt", EntryKind::File, 5, None, 0)],
     );
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::new(FakeShell::default()), r"C:\p");
@@ -391,12 +395,12 @@ fn a_folder_keeps_its_details_beside_its_contents(cx: &mut TestAppContext) {
         v.display.preview_pane = true;
         cx.notify();
     });
-    fs.hang(r"C:\p\docs");
+    fs.hang(&docs);
     cx.simulate_keystrokes("down");
     cx.run_until_parked();
     assert!(view.update(cx, |v, cx| !previewed(v, cx)), "still loading");
     let loading = bounds(cx, "pane-info-value-0");
-    fs.release(Path::new(r"C:\p\docs"));
+    fs.release(&docs);
     wait_until_app(cx, &view, "previewed", previewed);
     cx.run_until_parked();
     assert!(view.update(cx, |v, cx| matches!(
@@ -437,21 +441,24 @@ fn a_previewed_folder_lists_its_total_size(cx: &mut TestAppContext) {
             Entry::new("z.txt", EntryKind::File, 7, None, 0),
         ],
     );
+    // Joined as the walk joins them: on Linux `C:\p` is a folder name of its own.
+    let docs = Path::new(r"C:\p").join("docs");
+    let sub = docs.join("sub");
     fs.insert_dir(
-        r"C:\p\docs",
+        &docs,
         vec![
             Entry::new("a.txt", EntryKind::File, 5, None, 0),
             Entry::new("sub", EntryKind::Dir, 0, None, 0x10),
         ],
     );
     fs.insert_dir(
-        r"C:\p\docs\sub",
+        &sub,
         vec![Entry::new("b.bin", EntryKind::File, 1000, None, 0)],
     );
     // Hung before the window opens: the list's own walk (on by default until it is turned off
     // below) would otherwise have measured "docs" at once and left its size in the cache, which
     // the pane's walk then takes without reading anything.
-    fs.hang(r"C:\p\docs\sub");
+    fs.hang(&sub);
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::new(FakeShell::default()), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
     cx.simulate_resize(gpui::size(px(1200.), px(900.)));
@@ -472,7 +479,7 @@ fn a_previewed_folder_lists_its_total_size(cx: &mut TestAppContext) {
     // Another item is selected: its own size shows, and the walk for the folder is dropped.
     cx.simulate_keystrokes("down");
     wait_info(cx, &size, &arke_core::format::format_size(7));
-    fs.release(Path::new(r"C:\p\docs\sub"));
+    fs.release(&sub);
     cx.run_until_parked();
     assert_eq!(
         info_value(cx, &size).as_deref(),

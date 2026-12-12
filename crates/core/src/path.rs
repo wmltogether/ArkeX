@@ -33,28 +33,25 @@ pub fn resolve_input(current: &Path, input: &str) -> Option<PathBuf> {
     if let Some(here) = crate::remote::RemoteUrl::from_path(current) {
         return Some(here.join(trimmed).to_path());
     }
-    Some(resolve_local(current, trimmed))
-}
-
-#[cfg(not(windows))]
-fn resolve_local(current: &Path, trimmed: &str) -> PathBuf {
-    normalize(&current.join(trimmed))
-}
-
-#[cfg(windows)]
-fn resolve_local(current: &Path, trimmed: &str) -> PathBuf {
-    let mut s = trimmed.replace('/', "\\");
-    // "C:" -> "C:\"; bare "C:" means the drive's current directory, which is surprising.
-    if s.len() == 2 && s.ends_with(':') {
-        s.push('\\');
-    }
+    // Windows takes either slash; a backslash elsewhere is part of a name.
+    #[cfg(windows)]
+    let s = {
+        let mut s = trimmed.replace('/', "\\");
+        // "C:" -> "C:\"; bare "C:" means the drive's current directory, which is surprising.
+        if s.len() == 2 && s.ends_with(':') {
+            s.push('\\');
+        }
+        s
+    };
+    #[cfg(not(windows))]
+    let s = trimmed.to_owned();
     let p = PathBuf::from(&s);
-    let joined = if p.is_absolute() || s.starts_with("\\\\") {
+    let joined = if p.is_absolute() || (cfg!(windows) && s.starts_with("\\\\")) {
         p
     } else {
         current.join(p)
     };
-    normalize(&joined)
+    Some(normalize(&joined))
 }
 
 /// Removes `.` and resolves `..` without following symlinks.
@@ -1077,4 +1074,40 @@ fn posix_paths_keep_native_components() {
         Some(r"\\nas\")
     );
     assert!(path_move(Path::new("/volume/Docs"), Path::new("/volume/docs/sub")).is_none());
+}
+
+/// The same on systems with one kind of slash (the tests above are Windows' paths).
+#[cfg(all(test, not(windows)))]
+mod unix_tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{breadcrumbs, resolve_input};
+
+    #[test]
+    fn crumbs_start_at_the_file_system_root() {
+        let c = breadcrumbs(Path::new("/home/me"));
+        assert_eq!(
+            c,
+            [
+                ("/".to_string(), PathBuf::from("/")),
+                ("home".to_string(), PathBuf::from("/home")),
+                ("me".to_string(), PathBuf::from("/home/me")),
+            ]
+        );
+    }
+
+    /// Typed paths keep their slashes; a backslash is part of a name.
+    #[test]
+    fn typed_paths_resolve_as_unix_paths() {
+        let cur = Path::new("/home/me");
+        let at = |input| resolve_input(cur, input);
+        assert_eq!(at("/etc"), Some(PathBuf::from("/etc")));
+        assert_eq!(at(" \"/mnt/a b\" "), Some(PathBuf::from("/mnt/a b")));
+        assert_eq!(
+            at("Music/../.cache"),
+            Some(PathBuf::from("/home/me/.cache"))
+        );
+        assert_eq!(at("../.."), Some(PathBuf::from("/")));
+        assert_eq!(at(r"a\b"), Some(PathBuf::from(r"/home/me/a\b")));
+    }
 }

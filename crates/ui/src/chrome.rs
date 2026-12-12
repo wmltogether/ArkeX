@@ -1,0 +1,41 @@
+//! Shared caption areas, with native window controls on macOS and Windows.
+//!
+//! Windows answers the system's caption hit test and macOS uses AppKit's window controls.
+//! Linux drives client-side caption actions and resize handles from the mouse events.
+
+use gpui::{InteractiveElement, WindowControlArea};
+
+/// Title bar parts for elements.
+pub trait ChromeExt: InteractiveElement + Sized {
+    /// Marks this element as a caption area, beside other controls rather than around them.
+    #[must_use]
+    fn caption_area(self, area: WindowControlArea) -> Self {
+        #[cfg(target_os = "linux")]
+        let this = crate::platform::chrome::drive_area(self, area);
+        #[cfg(not(target_os = "linux"))]
+        let this = self;
+        this.window_control_area(area)
+    }
+}
+
+impl<E: InteractiveElement> ChromeExt for E {}
+
+/// macOS keeps AppKit's frame and window controls.
+#[cfg(target_os = "macos")]
+pub const DECORATIONS: gpui::WindowDecorations = gpui::WindowDecorations::Server;
+/// Linux draws its title bar and resize handles; Windows retains its native border.
+#[cfg(not(target_os = "macos"))]
+pub const DECORATIONS: gpui::WindowDecorations = gpui::WindowDecorations::Client;
+
+/// Resize handles for Linux client-side decorations, laid over the window's content.
+pub fn resize_frame(window: &gpui::Window) -> Option<gpui::AnyElement> {
+    #[cfg(target_os = "linux")]
+    {
+        crate::platform::chrome::resize_frame(window)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        None
+    }
+}

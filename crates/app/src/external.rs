@@ -982,10 +982,15 @@ mod tests {
             pipe.render(Path::new(r"D:\"), None),
             Err(TemplateError::NoSid)
         );
+        // A lone surrogate on Windows, a byte that isn't UTF-8 elsewhere.
+        #[cfg(windows)]
         let odd = PathBuf::from(crate::platform::sys::os_string_from_wide(&[
             u16::from(b'C'),
             0xD800,
         ]));
+        #[cfg(not(windows))]
+        let odd =
+            PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"C\xFF"));
         let plain = look(r"pipe:\\.\pipe\x {file}").pipe.expect("a pipe");
         assert!(matches!(
             plain.render(&odd, None),

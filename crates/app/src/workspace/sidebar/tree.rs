@@ -1334,6 +1334,7 @@ mod tests {
     /// A server has no folder to list: its shares are what it holds (#938), without the hidden
     /// and the printer ones.
     #[test]
+    #[cfg_attr(not(windows), ignore = "UNC paths")]
     fn a_server_opens_to_its_shares() {
         use arke_core::net::{NetProbe, Share};
         struct Nas;
@@ -1370,6 +1371,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn the_tree_opens_from_the_innermost_root_down_to_the_parent() {
         let places = [
             drive(r"C:\", false),
@@ -1431,6 +1433,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn a_forgotten_folder_leaves_its_parent_and_takes_what_was_under_it() {
         let mut tree = listed_tree();
         assert!(tree.forget(Path::new(r"C:\w\r")));

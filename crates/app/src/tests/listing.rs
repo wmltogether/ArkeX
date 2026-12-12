@@ -5,6 +5,7 @@ use super::*;
 /// A permanently hung network share never blocks the UI: you can navigate elsewhere right away,
 /// and the stale request returning later doesn't overwrite the current view.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn hung_network_share_never_blocks_ui(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\home", 3);
@@ -69,6 +70,7 @@ fn hung_network_share_never_blocks_ui(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn keyboard_navigation_typeahead_and_history(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -449,6 +451,7 @@ fn failed_navigation_keeps_current_directory(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn opening_files_and_loading_places_run_off_ui_thread(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\home", vec![file("readme.md", 1)]);
@@ -471,6 +474,7 @@ fn opening_files_and_loading_places_run_off_ui_thread(cx: &mut TestAppContext) {
 
 /// A file opens in the view's order, so Photos' previous and next follow Arke's sort.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn opened_files_carry_the_view_sort(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\home", vec![file("a.png", 1), file("b.png", 2)]);
@@ -665,6 +669,7 @@ fn profile_folder_is_named_after_the_account() {
 /// A start folder that can't be opened shows an error page instead of a toast. The path bar and
 /// tab title keep the location, and going up works.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn missing_start_folder_shows_error_state(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_many(r"C:\home", 1);
@@ -685,6 +690,7 @@ fn missing_start_folder_shows_error_state(cx: &mut TestAppContext) {
 
 /// Double-clicking empty space goes up a level when the setting is on.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn double_click_on_empty_space_goes_up_when_enabled(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, px};
     let fs = FakeFs::new();
@@ -811,6 +817,7 @@ fn details_rows_end_with_their_columns(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn column_view_moves_with_arrows_and_lists_the_parent(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -1138,6 +1145,7 @@ fn a_name_in_another_case_is_still_selected_after_navigating(cx: &mut TestAppCon
 /// #7: going back to an ancestor more than one level up selects the folder on the way, as
 /// File Explorer does, not only when it is the direct parent.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn going_back_to_an_ancestor_selects_the_folder_on_the_way(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\a", vec![dir("b"), dir("x")]);
@@ -1160,6 +1168,7 @@ fn going_back_to_an_ancestor_selects_the_folder_on_the_way(cx: &mut TestAppConte
 /// A folder named by its desktop.ini sorts and jumps by that name, as in File Explorer, and F2
 /// edits that name (#370).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_localized_folder_sorts_jumps_and_renames_by_its_shown_name(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(

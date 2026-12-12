@@ -8,7 +8,7 @@ use super::{MenuCommand, MenuEntry};
 use crate::shell::Access;
 
 /// Whether `locale` writes the key after the text, as `(C)`, not under a letter of it.
-fn writes_key_after(locale: &str) -> bool {
+pub(super) fn writes_key_after(locale: &str) -> bool {
     locale.starts_with("zh") || locale.starts_with("ja") || locale.starts_with("ko")
 }
 
@@ -35,7 +35,7 @@ fn derive_access(letter: char, label: &str, skip: Option<&str>, after: bool) -> 
 /// The access key of row `name` with `label`, under `locale`'s `access.*` letter; `None` where it
 /// has none.
 fn access_in(locale: &str, name: &str, label: &str, skip: Option<&str>) -> Option<Access> {
-    let key = format!("access.{name}");
+    let key = access_key(name);
     let letter = t!(key.as_str(), locale = locale).chars().next()?;
     letter
         .is_alphanumeric()
@@ -44,6 +44,18 @@ fn access_in(locale: &str, name: &str, label: &str, skip: Option<&str>) -> Optio
 
 pub(super) fn own_access(name: &str, label: &str, skip: Option<&str>) -> Option<Access> {
     access_in(&rust_i18n::locale(), name, label, skip)
+}
+
+/// The `access.*` key that holds row `name`'s letter. The rows naming the system's file manager
+/// take File Explorer's X on Windows, a letter of "Explorer"; on Linux their words name the
+/// desktop's file manager, where an X would trail the text as a stray `(X)`, so their letters
+/// come from those words (`access.reveal_linux`, `access.open_explorer_linux`).
+fn access_key(name: &str) -> String {
+    if cfg!(target_os = "linux") && matches!(name, "reveal" | "open_explorer") {
+        format!("access.{name}_linux")
+    } else {
+        format!("access.{name}")
+    }
 }
 
 /// The access keys of the rows of a menu built outside the file list's (the sidebar's, the tab
@@ -415,11 +427,26 @@ mod access_tests {
     }
 
     fn letter(locale: &str, name: &str) -> Option<char> {
-        let key = format!("access.{name}");
+        let key = access_key(name);
         let text = t!(key.as_str(), locale = locale);
         assert!(text != key.as_str(), "{locale}: {key} is not translated");
         text.chars().next().filter(|c| c.is_alphanumeric())
     }
+
+    /// Row `name`'s label key from [`LABELS`] (`label_key`), or on Linux the file manager rows'
+    /// own words ([`access_key`]).
+    fn label_of(name: &str, label_key: &'static str) -> &'static str {
+        match name {
+            "reveal" if cfg!(target_os = "linux") => "menu.reveal_in_file_manager",
+            "open_explorer" if cfg!(target_os = "linux") => "menu.open_in_file_manager",
+            _ => label_key,
+        }
+    }
+
+    /// On Linux, "Show in File Manager" in the languages where a row of the file menus has every
+    /// letter of it: File Explorer's X, after the text (`access.reveal_linux`).
+    const LINUX_AFTER_THE_TEXT: [(&str, &str); 3] =
+        [("en", "reveal"), ("de", "reveal"), ("fr", "reveal")];
 
     #[test]
     fn no_two_items_of_a_menu_share_an_access_key() {
@@ -473,9 +500,12 @@ mod access_tests {
                 let Some(letter) = letter(locale, name) else {
                     continue;
                 };
-                if AFTER_THE_TEXT.contains(&(locale, name)) {
+                if AFTER_THE_TEXT.contains(&(locale, name))
+                    || cfg!(target_os = "linux") && LINUX_AFTER_THE_TEXT.contains(&(locale, name))
+                {
                     continue;
                 }
+                let label_key = label_of(name, label_key);
                 let label = t!(label_key, locale = locale, name = "", dest = "", op = "");
                 let access = access_in(locale, name, &label, None).expect("a letter");
                 assert!(
@@ -509,6 +539,11 @@ mod access_tests {
         ];
         for locale in ["en", "zh-TW", "zh-CN"] {
             for (name, letter_wanted) in want {
+                // On Linux the row naming the desktop's file manager takes a letter of that
+                // (`access_key`).
+                if cfg!(target_os = "linux") && locale == "en" && name == "open_explorer" {
+                    continue;
+                }
                 assert_eq!(
                     letter(locale, name),
                     Some(letter_wanted),
@@ -523,6 +558,7 @@ mod access_tests {
         for locale in ["zh-TW", "zh-CN", "ja", "ko"] {
             for pair in LABELS.split_whitespace() {
                 let (name, label_key) = pair.split_once('=').expect("name=key");
+                let label_key = label_of(name, label_key);
                 let label = t!(label_key, locale = locale, name = "", dest = "", op = "");
                 let access = access_in(locale, name, &label, None).expect("a letter");
                 assert_eq!(access.at, None, "{locale}: {name}");

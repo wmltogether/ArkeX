@@ -270,6 +270,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn retry_picks_the_selected_items_that_hold_failures() {
         let sel = [
             PathBuf::from(r"C:\t\a.txt"),

@@ -75,10 +75,10 @@ fn response_text(
     let response = response
         .and_then(|response| response.downcast_ref::<NSHTTPURLResponse>())
         .ok_or_else(|| HttpError::System("Missing HTTP response".into()))?;
-    if !response
+    if response
         .URL()
         .and_then(|url| url.scheme())
-        .is_some_and(|scheme| scheme.to_string() == "https")
+        .is_none_or(|scheme| scheme.to_string() != "https")
     {
         return Err(HttpError::System(
             "The server redirected the request away from HTTPS".into(),

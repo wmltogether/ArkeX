@@ -168,6 +168,27 @@ fn the_pages_are_listed_in_order(cx: &mut TestAppContext) {
     assert_eq!(tabs, page_names());
 }
 
+/// The names of the start at login and application menu rows, in each system's words (as
+/// `settings_panel/startup.rs` picks them).
+const AUTOSTART: &str = if cfg!(windows) {
+    "settings.autostart"
+} else {
+    "settings.autostart_linux"
+};
+const START_MENU: &str = if cfg!(windows) {
+    "settings.start_menu"
+} else {
+    "settings.start_menu_linux"
+};
+
+/// The rows that change only what Windows does: other systems don't show them, so their search
+/// doesn't find them either.
+const WINDOWS_ONLY: &[&str] = &[
+    "settings.fast_copy",
+    "settings.fast_recycle",
+    "settings.win_e",
+];
+
 /// Every row the pages had before they were rearranged is found by its name, on the page it
 /// moved to (each page notes its rows under its own index).
 #[gpui::test]
@@ -182,7 +203,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
             0,
             &[
                 "settings.language",
-                "settings.autostart",
+                AUTOSTART,
                 "settings.tray",
                 "settings.keep_running",
                 "backup.title",
@@ -281,7 +302,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
             &[
                 "settings.takeover",
                 "settings.win_e",
-                "settings.start_menu",
+                START_MENU,
                 "settings.external_preview",
                 "settings.external_copy",
             ],
@@ -305,10 +326,11 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
             cx.simulate_input(&title);
             settle(cx);
             let found = hits(cx);
-            let hidden = cfg!(target_os = "macos")
+            let hidden_macos = cfg!(target_os = "macos")
                 && matches!(
                     *key,
                     "settings.autostart"
+                        | "settings.autostart_linux"
                         | "settings.tray"
                         | "settings.keep_running"
                         | "settings.show_protected"
@@ -325,9 +347,11 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                         | "settings.takeover"
                         | "settings.win_e"
                         | "settings.start_menu"
+                        | "settings.start_menu_linux"
                         | "settings.external_preview"
                         | "settings.external_copy"
                 );
+            let hidden = hidden_macos || (!cfg!(windows) && WINDOWS_ONLY.contains(key));
             assert_eq!(
                 found.contains(&(*page, title.clone())),
                 !hidden,

@@ -114,6 +114,7 @@ fn cells(
 /// Each picture keeps its own shape (nothing cropped), the folder is a square tile, nothing
 /// overlaps, and the pictures are drawn.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_wall_lays_a_folder_out_at_its_pictures_shapes(cx: &mut TestAppContext) {
     let (view, cx) = open_wall(cx);
     let (cols, _) = view
@@ -150,6 +151,7 @@ fn the_wall_lays_a_folder_out_at_its_pictures_shapes(cx: &mut TestAppContext) {
 /// Up and Down stay in the column, Left and Right go through the folder's order, Home and End to
 /// the ends, Shift extends, a click picks.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_keyboard_and_clicks_select_on_the_wall(cx: &mut TestAppContext) {
     let (view, cx) = open_wall(cx);
     let cells = cells(&view, cx);
@@ -190,6 +192,7 @@ fn the_keyboard_and_clicks_select_on_the_wall(cx: &mut TestAppContext) {
 
 /// A picture dragged onto the folder's tile moves into it, as in the other views.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_picture_dragged_onto_the_folder_moves_in(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup(cx, wall_fs(), Arc::clone(&shell), r"C:\wall");
@@ -225,6 +228,7 @@ fn a_picture_dragged_onto_the_folder_moves_in(cx: &mut TestAppContext) {
 /// The picture last picked stays on screen, where it was, when the wall gets narrower (a pane
 /// opened beside it, the window made smaller) and its columns change.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_picked_picture_stays_put_when_the_columns_change(cx: &mut TestAppContext) {
     let (view, cx) = open_wall(cx);
     cx.simulate_resize(gpui::size(px(1400.), px(420.)));
@@ -252,6 +256,7 @@ fn the_picked_picture_stays_put_when_the_columns_change(cx: &mut TestAppContext)
 /// time only the column the change is in moves; the others stay where they were, and the one
 /// put back or renamed is where it was.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn only_the_column_that_changed_moves(cx: &mut TestAppContext) {
     let fs = wall_fs();
     let (view, cx) = setup(
@@ -315,6 +320,7 @@ fn only_the_column_that_changed_moves(cx: &mut TestAppContext) {
 /// Many pictures at once at the end (an import), with a document sorted after them: they go
 /// into the shortest columns and nothing on the wall moves.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn many_pictures_at_the_end_leave_the_wall_alone(cx: &mut TestAppContext) {
     let fs = wall_fs();
     fs.add_entry(std::path::Path::new(r"C:\wall"), file("zz notes.txt", 1));
@@ -346,6 +352,7 @@ fn many_pictures_at_the_end_leave_the_wall_alone(cx: &mut TestAppContext) {
 /// Pictures whose names don't follow their days: in the timeline's place the bar offers to sort
 /// by date, and doing so brings the timeline.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn pictures_out_of_time_order_offer_to_sort_by_date(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let mut entries = Vec::new();
@@ -380,6 +387,7 @@ fn pictures_out_of_time_order_offer_to_sort_by_date(cx: &mut TestAppContext) {
 /// A picture whose tile doesn't have its shape (a strip taller than a tile may be) is drawn
 /// inside its tile, letterboxed, not at its own shape spilling over the tiles under it.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_picture_stays_inside_its_tile(cx: &mut TestAppContext) {
     // 3:10, past the 1:3 a tile may take; its thumbnail still wide enough not to pass for an icon.
     picture_fills_its_tile(cx, 600, 2000);
@@ -388,6 +396,7 @@ fn a_picture_stays_inside_its_tile(cx: &mut TestAppContext) {
 /// #962: the whole picture is in its tile, not the top left corner of its thumbnail at the
 /// thumbnail's own size.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_wide_picture_is_shown_whole(cx: &mut TestAppContext) {
     picture_fills_its_tile(cx, 2560, 1600);
 }
@@ -434,6 +443,7 @@ fn picture_fills_its_tile(cx: &mut TestAppContext, w: u32, h: u32) {
 /// In Quick Look over the wall, Up and Down go to the previous and next item in the list, as the
 /// hint says, not to the picture under in the same column.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn quick_look_on_the_wall_goes_through_the_list(cx: &mut TestAppContext) {
     let (view, cx) = open_wall(cx);
     let cursor = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.cursor);
@@ -466,6 +476,7 @@ impl Drop for Motion {
 /// A picture gone (deleted here or elsewhere): the ones after it slide up to their new places
 /// rather than jump; one coming back fades in. Sorted anew, the wall is simply drawn.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_pictures_slide_when_one_goes(cx: &mut TestAppContext) {
     let _motion = Motion::on();
     let fs = wall_fs();
@@ -496,6 +507,7 @@ fn the_pictures_slide_when_one_goes(cx: &mut TestAppContext) {
 
 /// Ctrl+wheel makes the pictures bigger and the wall stays the wall.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn ctrl_wheel_sizes_the_pictures(cx: &mut TestAppContext) {
     let (view, cx) = open_wall(cx);
     let before = view.update(cx, |v, _| v.icons.size);
@@ -518,6 +530,7 @@ fn ctrl_wheel_sizes_the_pictures(cx: &mut TestAppContext) {
 /// The pictures run through December: the timeline bar shows, its period opens the jump list,
 /// and Esc closes it without touching the selection.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_timeline_opens_its_jump_list(cx: &mut TestAppContext) {
     let (view, cx) = open_wall(cx);
     assert!(

@@ -21,20 +21,55 @@ use crate::assets::Icon;
 
 // --- Type ---
 
-/// Default UI font.
+/// Default UI font until [`set_system_fonts`] supplies the desktop setting.
 #[cfg(target_os = "macos")]
 pub const DEFAULT_UI_FONT: &str = ".SystemUIFont";
 #[cfg(not(target_os = "macos"))]
 pub const DEFAULT_UI_FONT: &str = "Segoe UI Variable Text";
+
+/// Desktop UI and monospace font overrides (`None`: the platform default).
+static SYSTEM_FONTS: parking_lot::RwLock<(Option<gpui::SharedString>, Option<gpui::SharedString>)> =
+    parking_lot::RwLock::new((None, None));
+
+/// Sets the desktop's UI and monospace fonts, which the defaults follow (Linux reads them from
+/// the desktop's settings). `None` keeps the platform default. Returns whether they changed.
+pub fn set_system_fonts(ui: Option<&str>, mono: Option<&str>) -> bool {
+    let own = |name: Option<&str>| name.map(|n| gpui::SharedString::from(n.to_owned()));
+    let wanted = (own(ui), own(mono));
+    let mut fonts = SYSTEM_FONTS.write();
+    if *fonts == wanted {
+        return false;
+    }
+    *fonts = wanted;
+    drop(fonts);
+    LOOK.fetch_add(1, Ordering::Relaxed);
+    true
+}
+
+/// The default UI font: the system's.
+pub fn default_ui_font() -> gpui::SharedString {
+    SYSTEM_FONTS
+        .read()
+        .0
+        .clone()
+        .unwrap_or_else(|| DEFAULT_UI_FONT.into())
+}
+
+/// The monospace font: the system's.
+pub fn mono_font() -> gpui::SharedString {
+    SYSTEM_FONTS
+        .read()
+        .1
+        .clone()
+        .unwrap_or_else(|| MONO_FONT.into())
+}
 
 /// User-selected UI font (`None` if unchanged).
 static FONT: parking_lot::RwLock<Option<gpui::SharedString>> = parking_lot::RwLock::new(None);
 
 /// UI font.
 pub(crate) fn ui_font() -> gpui::SharedString {
-    FONT.read()
-        .clone()
-        .unwrap_or_else(|| DEFAULT_UI_FONT.into())
+    FONT.read().clone().unwrap_or_else(default_ui_font)
 }
 
 /// Sets the UI font (empty string means default). Returns whether it changed.
@@ -423,6 +458,7 @@ scaled!(col_type, 130.);
 scaled!(col_size, 84.);
 scaled!(col_extension, 72.);
 scaled!(col_attributes, 64.);
+scaled!(col_permissions, 90.);
 scaled!(col_link_target, 240.);
 scaled!(col_dimensions, 110.);
 scaled!(col_location, 260.);
@@ -621,9 +657,9 @@ pub fn type_detail<E: gpui::Styled>(el: E) -> E {
     el.text_size(fs_12()).text_color(text_muted())
 }
 
-/// Monospace text in the interface ([`MONO_FONT`]): 12 px.
+/// Monospace text in the interface ([`mono_font`]): 12 px.
 pub fn type_mono<E: gpui::Styled>(el: E) -> E {
-    el.font_family(MONO_FONT).text_size(fs_12())
+    el.font_family(mono_font()).text_size(fs_12())
 }
 
 // --- Raw layer ---

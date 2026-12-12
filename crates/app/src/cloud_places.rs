@@ -147,6 +147,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn roots_inside_a_pinned_folder_show_as_that_folder_once() {
         let roots = [
             root("Nutstore", "Nutstore", r"C:\Users\me\Nutstore\Nutstore"),

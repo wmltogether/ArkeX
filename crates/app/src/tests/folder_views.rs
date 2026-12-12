@@ -164,6 +164,7 @@ fn setting_off_keeps_views_per_tab(cx: &mut TestAppContext) {
 
 /// New defaults reach tabs showing a folder without a remembered view, not remembered ones.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn defaults_reach_folders_without_a_remembered_view(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\a", vec![file("x.txt", 1)]);
@@ -286,6 +287,7 @@ fn oldest_folder_is_forgotten_past_the_cap(cx: &mut TestAppContext) {
 
 /// The same folder written with another case or a trailing separator is one entry.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]
 fn folders_match_regardless_of_case_and_trailing_separators(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\Data", vec![file("x.txt", 1)]);
@@ -316,6 +318,7 @@ fn folders_match_regardless_of_case_and_trailing_separators(cx: &mut TestAppCont
 /// Columns view browses: going into a subfolder and back up keeps the columns, and doesn't save
 /// anything for the subfolder. Elsewhere, folders open their own way again.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn columns_view_keeps_columns_while_browsing(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\m", vec![dir("one"), dir("two")]);
@@ -344,6 +347,7 @@ fn columns_view_keeps_columns_while_browsing(cx: &mut TestAppContext) {
 
 /// Search results aren't a folder: changing the view there records nothing.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn search_results_record_nothing(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\proj", vec![dir("docs"), file("notes.txt", 1)]);

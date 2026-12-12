@@ -94,7 +94,7 @@ pub(crate) use dnd::{
 pub(crate) use dnd::{ListDragStart, decide_for_test, drop_for_test, drop_hover_for_test};
 pub(crate) use icons::IconSize;
 pub(crate) use layout::{SharedPreview, shared_preview};
-pub(crate) use menu::{app_name, open_with_list, pin_is_submenu};
+pub(crate) use menu::{app_name, open_in_file_manager_label, open_with_list, pin_is_submenu};
 // The keys of a menu, which the window's own menus (`workspace/sidebar/menu.rs`) answer too.
 pub(crate) use menu::{
     MenuConfirm, MenuDismiss, MenuDown, MenuEnd, MenuHome, MenuLeft, MenuRight, MenuUp,
@@ -1027,9 +1027,10 @@ pub(crate) struct Explorer {
     pub(crate) renders: u64,
     /// The confirmation dialog, open or fading out (`confirm.rs` keeps it).
     pub(crate) confirm_dialog: confirm::ConfirmDialog,
-    /// Items a recycle left because they are too big for the Recycle Bin, waiting to be asked
-    /// about (the dialog needs a Window; asked during render, once no other dialog is open).
-    pub(crate) too_big_ask: Option<(Vec<PathBuf>, ops::OpFollowUp)>,
+    /// Items a recycle left because they are too big for the Recycle Bin (or, off Windows, have
+    /// no trash where they are), waiting to be asked about with why (the dialog needs a Window;
+    /// asked during render, once no other dialog is open).
+    pub(crate) too_big_ask: Option<(Vec<PathBuf>, ops::OpFollowUp, confirm::NoBinWhy)>,
     /// A rename or new item refused for lack of permission, waiting to ask in its dialog whether
     /// to run it as administrator (#586).
     pub(crate) admin_ask: Option<crate::shell::FileOp>,

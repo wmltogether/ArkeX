@@ -46,6 +46,7 @@ pub(crate) fn install_tray(
         while let Ok(command) = commands.recv_async().await {
             cx.update(|cx| match command {
                 platform::tray::TrayCommand::Open => {
+                    platform::tray::apply_activation_token(cx);
                     // Brings back the window used last (restored if minimized); a new window only
                     // when none is open, so repeated or double clicks don't pile up windows.
                     if let Some(window) = last_window(cx) {
@@ -73,6 +74,7 @@ pub(crate) fn install_tray(
                     update_quiet::quit(update_quiet::QuitReason::User, cx);
                 }
                 platform::tray::TrayCommand::Update => {
+                    platform::tray::apply_activation_token(cx);
                     // The window used last (or a new one) shows the update's notes, with Download.
                     let window = last_window(cx).or_else(|| {
                         open_explorer(cx, &services, None, None, Instant::now())

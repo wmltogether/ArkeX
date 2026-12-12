@@ -185,11 +185,16 @@ impl Shared {
                 _ => Err(io::ErrorKind::Unsupported.into()),
             }
         };
-        // Watch again first if the watcher broke: changes during the walk are then caught, and
-        // the index this walk makes counts as current only if it was watched all along.
-        if !self.opts.passive && !self.watch_alive.load(Ordering::Acquire) && self.has_unjournaled()
+        // Watch again first if the watcher broke or covered only part (folders may have gone,
+        // or the limit grown): changes during the walk are then caught, and the index this walk
+        // makes counts as current only if it was watched all along.
+        let partial = self.watch_partial.load(Ordering::Acquire);
+        if !self.opts.passive
+            && (!self.watch_alive.load(Ordering::Acquire) || partial)
+            && self.has_unjournaled()
         {
             self.watchers.lock().clear();
+            self.watch_partial.store(false, Ordering::Release);
             self.watch_roots(&Arc::downgrade(self));
         }
         let watched_from = if self.watch_alive.load(Ordering::Acquire) {

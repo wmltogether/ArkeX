@@ -307,7 +307,9 @@ fn wait_row(cx: &mut VisualTestContext, what: &str, ok: impl Fn(&str) -> bool) -
 fn a_click_on_the_count_shows_the_folders_size(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(DIR, vec![file("a.txt", 12), file("b.txt", 30), dir("sub")]);
-    fs.insert_dir(format!(r"{DIR}\sub"), vec![file("deep.bin", 1000)]);
+    // Joined as the walk joins it: on Linux `C:\chip` is a folder name of its own.
+    let sub = Path::new(DIR).join("sub");
+    fs.insert_dir(&sub, vec![file("deep.bin", 1000)]);
     fs.insert_many(OTHER, 2);
     let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::new(FakeShell::default()), DIR);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
@@ -318,7 +320,7 @@ fn a_click_on_the_count_shows_the_folders_size(cx: &mut TestAppContext) {
     assert_eq!(row_text(cx).as_deref(), Some("3 items"));
 
     // The walk waits inside the subfolder.
-    fs.hang(format!(r"{DIR}\sub"));
+    fs.hang(&sub);
     let count = bounds(cx, "status-row-info").center();
     cx.simulate_click(count, Modifiers::none());
     let files = t!("info.size_files", size = format_size(42));
@@ -326,7 +328,7 @@ fn a_click_on_the_count_shows_the_folders_size(cx: &mut TestAppContext) {
     assert!(text.starts_with("3 items"), "{text:?}");
     assert!(text.contains(&*t!("props.calculating")), "{text:?}");
 
-    fs.release(Path::new(&format!(r"{DIR}\sub")));
+    fs.release(&sub);
     let total = t!("info.size_total", size = format_size(1042));
     wait_row(cx, "the total", |t| t.contains(&*total));
     assert!(

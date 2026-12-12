@@ -19,6 +19,116 @@ use crate::entry::{Entry, EntryKind};
 use crate::fs::Fs;
 use crate::journal::{LISTED_ROOT, Listed};
 
+/// Folders waiting to be listed, the newest taken first: the walkers go down one branch before
+/// the next (depth first) instead of level by level, so their reads stay near each other on the
+/// disk. A hard disk lists a cold tree about 1.5 times faster that way (36k folders on ext4: 18 s
+/// against 28 s level by level with 8 walkers, 44 s with one); an SSD doesn't mind (#937).
+struct WorkStack<T> {
+    /// The waiting items, and whether no more will come.
+    state: parking_lot::Mutex<(Vec<T>, bool)>,
+    ready: parking_lot::Condvar,
+}
+
+impl<T> Default for WorkStack<T> {
+    fn default() -> Self {
+        Self {
+            state: parking_lot::Mutex::new((Vec::new(), false)),
+            ready: parking_lot::Condvar::new(),
+        }
+    }
+}
+
+impl<T> WorkStack<T> {
+    fn push(&self, item: T) {
+        self.state.lock().0.push(item);
+        self.ready.notify_one();
+    }
+
+    /// The newest item, waiting for one; `None` once closed and empty.
+    fn pop(&self) -> Option<T> {
+        let mut state = self.state.lock();
+        while state.0.is_empty() && !state.1 {
+            self.ready.wait(&mut state);
+        }
+        let item = state.0.pop();
+        drop(state);
+        item
+    }
+
+    fn close(&self) {
+        self.state.lock().1 = true;
+        self.ready.notify_all();
+    }
+}
+
+/// Closes its [`WorkStack`] when dropped.
+struct Closes<'a, T>(&'a WorkStack<T>);
+
+impl<T> Drop for Closes<'_, T> {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+/// Where a walk stays inside its roots. On Unix a root's folders on another file system (a disk
+/// mounted below it, `/proc`, `/sys`) are not entered, and never `/proc`, `/sys`, `/dev` or
+/// `/run`, whatever they are mounted from; on Windows nothing is held back. Linux's tree watcher
+/// keeps to the same folders (`tree_watch.rs`).
+pub(crate) struct Boundary {
+    /// Each root and the device (`st_dev`) it is on; roots that can't be read are left out.
+    #[cfg(unix)]
+    roots: Vec<(PathBuf, u64)>,
+}
+
+#[cfg(unix)]
+impl Boundary {
+    pub(crate) fn of(roots: &[PathBuf]) -> Self {
+        use std::os::unix::fs::MetadataExt as _;
+        let roots = roots
+            .iter()
+            .filter_map(|r| Some((r.clone(), std::fs::metadata(r).ok()?.dev())))
+            .collect();
+        Self { roots }
+    }
+
+    /// Whether the folder at `dir` is not listed: it is one of the system's own, or on another
+    /// file system than the root holding it. A path that doesn't exist on disk (a fake file
+    /// system in tests) is entered.
+    pub(crate) fn stops(&self, dir: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        let Some((root, root_dev)) = self
+            .roots
+            .iter()
+            .filter(|(r, _)| dir.starts_with(r))
+            .max_by_key(|(r, _)| r.as_os_str().len())
+        else {
+            return false;
+        };
+        if dir == root {
+            return false;
+        }
+        ["/proc", "/sys", "/dev", "/run"]
+            .iter()
+            .any(|system| dir == Path::new(system))
+            || std::fs::symlink_metadata(dir).is_ok_and(|m| m.dev() != *root_dev)
+    }
+}
+
+#[cfg(not(unix))]
+impl Boundary {
+    fn of(_roots: &[PathBuf]) -> Self {
+        Self {}
+    }
+
+    #[expect(
+        clippy::unused_self,
+        reason = "called as on Unix, where the roots decide"
+    )]
+    fn stops(&self, _dir: &Path) -> bool {
+        false
+    }
+}
+
 /// One folder's listing during a walk.
 enum Listing {
     Complete(Vec<Entry>),
@@ -337,8 +447,8 @@ impl Index {
             progress.expected.0.load(Ordering::Relaxed),
             progress.expected.1.load(Ordering::Relaxed),
         );
-        // Work: folders to list (node id, path). Results: their contents.
-        let (work_tx, work_rx) = flume::unbounded::<(u32, PathBuf)>();
+        // Work: folders to list (node id, path), newest first. Results: their contents.
+        let work = WorkStack::<(u32, PathBuf)>::default();
         let (done_tx, done_rx) = flume::unbounded::<(u32, Listing)>();
         let mut pending = 0usize;
         for root in roots {
@@ -362,27 +472,33 @@ impl Index {
                         );
                     }
                     pending += 1;
-                    let _ = work_tx.send((id, root.clone()));
+                    work.push((id, root.clone()));
                 }
             }
         }
         // Set once the index reaches `rules.max_items`: queued folders are no longer listed.
         let full = AtomicBool::new(false);
+        let boundary = Boundary::of(roots);
         let mut published: Option<(std::time::Instant, usize)> = None;
         std::thread::scope(|scope| {
+            // Lets the walkers go when the collector is done, or unwinds.
+            let closing = Closes(&work);
             for _ in 0..threads.max(1) {
-                let work_rx = work_rx.clone();
+                let work = &work;
                 let done_tx = done_tx.clone();
                 let full = &full;
+                let boundary = &boundary;
                 scope.spawn(move || {
                     thread_init();
-                    while let Ok((id, path)) = work_rx.recv() {
-                        let listed =
-                            if cancel.load(Ordering::Relaxed) || full.load(Ordering::Relaxed) {
-                                Listing::Complete(Vec::new())
-                            } else {
-                                Listing::of(fs.read_dir(&path))
-                            };
+                    while let Some((id, path)) = work.pop() {
+                        let listed = if cancel.load(Ordering::Relaxed)
+                            || full.load(Ordering::Relaxed)
+                            || boundary.stops(&path)
+                        {
+                            Listing::Complete(Vec::new())
+                        } else {
+                            Listing::of(fs.read_dir(&path))
+                        };
                         if done_tx.send((id, listed)).is_err() {
                             return;
                         }
@@ -465,7 +581,7 @@ impl Index {
                             listed.push((id, was));
                         }
                         pending += 1;
-                        let _ = work_tx.send((id, parent_path.join(&*entry.name)));
+                        work.push((id, parent_path.join(&*entry.name)));
                         true
                     },
                 );
@@ -479,7 +595,7 @@ impl Index {
                 }
                 index.publish_partial(progress, &mut published);
             }
-            drop(work_tx);
+            drop(closing);
         });
         progress.partial.lock().take();
         index.dedup = None;
@@ -852,4 +968,35 @@ fn listed_descends(item: &Listed) -> bool {
         && item.attributes & ATTR_NOT_HERE == 0
         && item.attributes & hidden_system != hidden_system
         && !is_skipped_dir(&item.name.to_ascii_lowercase())
+}
+
+#[cfg(test)]
+mod work_stack_tests {
+    use super::{Closes, WorkStack};
+
+    #[test]
+    fn the_newest_folder_is_listed_first() {
+        let work = WorkStack::default();
+        work.push(1);
+        work.push(2);
+        work.push(3);
+        assert_eq!(work.pop(), Some(3));
+        work.push(4);
+        assert_eq!(work.pop(), Some(4));
+        assert_eq!(work.pop(), Some(2));
+    }
+
+    #[test]
+    fn walkers_waiting_for_work_go_once_it_closes() {
+        let work = WorkStack::<u32>::default();
+        std::thread::scope(|scope| {
+            let walkers: Vec<_> = (0..4).map(|_| scope.spawn(|| work.pop())).collect();
+            work.push(7);
+            drop(Closes(&work));
+            let got: Vec<_> = walkers.into_iter().map(|w| w.join().unwrap()).collect();
+            assert_eq!(got.iter().flatten().count(), 1);
+            assert!(got.contains(&Some(7)));
+        });
+        assert_eq!(work.pop(), None);
+    }
 }

@@ -219,6 +219,7 @@ pub(super) fn filter_name(facet: arke_core::index_query::Facet) -> String {
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn live_filter_small_and_large_directories(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -294,6 +295,7 @@ fn live_filter_ignores_case(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn search_subfolders_and_open_location(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -343,6 +345,7 @@ fn search_subfolders_and_open_location(cx: &mut TestAppContext) {
 /// With a permanently hung subfolder, search still streams the results found so far and the UI
 /// stays responsive.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn search_with_hung_subfolder_streams_partial_results(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\h", vec![dir("mnt"), file("target_here.txt", 1)]);
@@ -370,6 +373,7 @@ fn search_with_hung_subfolder_streams_partial_results(cx: &mut TestAppContext) {
 /// Filter chips write the box text (and read it back); "Contents" searches this folder's files in
 /// the background and in subfolders through the search service, with the matching line.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn filter_chips_and_content_search(cx: &mut TestAppContext) {
     use arke_core::index_query::Facet;
     let fs = FakeFs::new();
@@ -439,6 +443,7 @@ fn filter_chips_and_content_search(cx: &mut TestAppContext) {
 /// In a network folder the content search reads several files at once: one slow file doesn't hold
 /// up the others, and matches still show in the folder's order.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "UNC paths")]
 fn network_content_search_reads_files_at_once(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let names = ["a.txt", "b.txt", "c.txt", "d.txt"];
@@ -467,6 +472,7 @@ fn network_content_search_reads_files_at_once(cx: &mut TestAppContext) {
 
 /// Content search reads the text inside Word documents and PDFs, in this folder and subfolders.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn content_search_finds_text_inside_documents(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -612,6 +618,7 @@ fn ctrl_f_in_the_box_returns_to_this_folder(cx: &mut TestAppContext) {
 /// Searching file contents below a network location that "this PC" search indexes takes the files
 /// from its index: the share isn't walked again, only the files that qualify are read.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "UNC paths")]
 fn content_search_on_an_indexed_share_uses_the_index(cx: &mut TestAppContext) {
     use crate::global_search::{GlobalSearch, Roots};
     let fs = FakeFs::new();
@@ -674,6 +681,7 @@ fn content_search_on_an_indexed_share_uses_the_index(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn whole_computer_search_includes_chosen_network_locations(cx: &mut TestAppContext) {
     use crate::explorer::scope::Scope;
     use crate::global_search::{GlobalSearch, Roots};
@@ -756,6 +764,7 @@ fn whole_computer_search_includes_chosen_network_locations(cx: &mut TestAppConte
 /// Whole-PC results open with Enter in the default app; Shift+Enter opens the containing folder
 /// and selects the item. Ctrl+T lists only locations, not files.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn search_box_scopes_reach_the_whole_computer(cx: &mut TestAppContext) {
     use crate::explorer::scope::Scope;
     use crate::global_search::{GlobalSearch, Roots};
@@ -925,6 +934,7 @@ fn search_panel_keyboard(cx: &mut TestAppContext) {
 /// "This PC" puts the copy the user opens first among same-name results, until the history is
 /// cleared or turned off.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn whole_pc_results_put_what_you_open_first(cx: &mut TestAppContext) {
     use crate::explorer::scope::Scope;
     use crate::global_search::{GlobalSearch, Roots};
@@ -1005,6 +1015,7 @@ fn whole_pc_results_put_what_you_open_first(cx: &mut TestAppContext) {
 /// its format), results found so far say they may be incomplete, and a search that finds
 /// nothing yet shows the indexing state rather than "no matches". Both go once it is built.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn whole_pc_results_say_when_the_index_is_still_being_built(cx: &mut TestAppContext) {
     use crate::explorer::scope::Scope;
     use crate::global_search::{GlobalSearch, Roots};
@@ -1102,6 +1113,7 @@ fn whole_pc_results_say_when_the_index_is_still_being_built(cx: &mut TestAppCont
 
 /// When nothing in this folder matches, the empty state offers wider scopes; the query is kept.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn no_filter_match_offers_wider_scopes(cx: &mut TestAppContext) {
     use crate::explorer::scope::Scope;
     let fs = FakeFs::new();

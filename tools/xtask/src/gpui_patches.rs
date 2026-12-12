@@ -15,7 +15,7 @@
 //! cargo xtask gpui-patches check                 fail unless third_party/<crate> is exactly the
 //!                                                pristine package plus the patches
 //!
-//! options: --crate <gpui-pre|gpui-pre-macos|gpui-pre-windows>   only this crate (default: all)
+//! options: --crate <name>                        only this crate (default: all; see `CRATES`)
 //!          --root <dir>                          the folder holding third_party/ (default: the
 //!                                                workspace), to work on another copy
 //! ```
@@ -57,7 +57,13 @@ use anyhow::{Context as _, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 
 /// The patched crates, in `third_party/<name>`.
-const CRATES: [&str; 3] = ["gpui-pre", "gpui-pre-macos", "gpui-pre-windows"];
+const CRATES: [&str; 5] = [
+    "gpui-pre",
+    "gpui-pre-macos",
+    "gpui-pre-windows",
+    "gpui-pre-linux",
+    "gpui-pre-wgpu",
+];
 
 /// Files `cargo package` writes into every package; they are not part of the source.
 const CARGO_ADDED: [&str; 3] = [".cargo_vcs_info.json", "Cargo.toml.orig", "Cargo.lock"];

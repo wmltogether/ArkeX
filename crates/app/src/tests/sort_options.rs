@@ -190,7 +190,7 @@ fn the_background_menu_sorts_the_list(cx: &mut TestAppContext) {
                 t!("col.size").into_owned(),
                 t!("col.created").into_owned(),
                 t!("col.extension").into_owned(),
-                t!("col.attributes").into_owned(),
+                crate::prefs::attributes_title().into_owned(),
                 t!("col.dimensions").into_owned(),
                 "—".to_owned(),
                 t!("settings.ascending").into_owned(),

@@ -933,6 +933,9 @@ fn a_tab_pinned_then_closed_with_the_window_comes_back(cx: &mut TestAppContext) 
         })
         .unwrap();
     settle(cx);
+    // The last folder is remembered once a folder lands, from a listing on a thread of its own
+    // that parking doesn't wait for: closed before then, it is still a's, or none at all.
+    loaded_view(cx, window, r"C:\b");
     window.update(cx, |ws, _, cx| ws.toggle_pin(1, cx)).unwrap();
     settle(cx);
     for round in 0..2 {
@@ -1131,6 +1134,7 @@ fn a_pinned_tab_is_saved_when_last_tabs_is_off(cx: &mut TestAppContext) {
 /// which started Arke with it again every 130 ms, a window each time. A file of another type still
 /// opens with its program.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_file_that_opens_with_arke_is_shown_not_handed_back(cx: &mut TestAppContext) {
     let fs = fake_fs();
     fs.insert_dir(r"C:\dl", vec![file("w.7z", 1), file("n.txt", 1)]);

@@ -39,6 +39,7 @@ fn macos_index_service_follows_native_renames() {
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn builds_in_background_then_follows_changes() {
     let fs = FakeFs::new();
     let me = Path::new(r"C:\Users\me");
@@ -83,6 +84,7 @@ fn builds_in_background_then_follows_changes() {
 /// added then is found after a restart that loads the saved index as is (fresh enough, no
 /// walk), whether a periodic checkpoint or the one at quit (`save_changes`) has it.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn watched_changes_are_found_after_a_restart() {
     let (dir, cache, _tmp) = temp_cache("watched");
     let me = Path::new(r"C:\Users\me");
@@ -127,6 +129,7 @@ fn watched_changes_are_found_after_a_restart() {
 /// the index has stays gone, and a new folder removed with what it held leaves nothing in
 /// search.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn removals_of_what_the_index_never_had_are_dropped() {
     let fs = FakeFs::new();
     let me = Path::new(r"C:\Users\me");
@@ -185,6 +188,7 @@ fn removals_of_what_the_index_never_had_are_dropped() {
 /// #310: renamed to change only the case, reported under the old spelling (which Windows
 /// still finds). Search shows the name it has now, once.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_case_only_rename_is_found_under_its_new_name() {
     let fs = FakeFs::new();
     let me = Path::new(r"C:\Users\me");
@@ -210,6 +214,7 @@ fn a_case_only_rename_is_found_under_its_new_name() {
 /// but not the old contents, whose records name a parent that no longer exists. None of the
 /// old contents may come back, after catching up or live.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_folder_replaced_at_the_same_path_leaves_nothing_behind() {
     let (_, cache, _tmp) = temp_cache("replaced");
     let me = Path::new(r"C:\Users\me");
@@ -295,6 +300,7 @@ fn a_folder_replaced_at_the_same_path_leaves_nothing_behind() {
 /// Lost watch events soon after a rebuild schedule one for later instead of being ignored
 /// (until the next daily refresh, changes they hid stayed missing).
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn lost_watch_events_soon_after_a_rebuild_are_caught_up_later() {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -318,6 +324,7 @@ fn lost_watch_events_soon_after_a_rebuild_are_caught_up_later() {
 /// listed again to find what left it at most once per wait, not on every change; what left is
 /// still found once the wait is over.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_folder_changing_all_the_time_is_listed_once_per_wait() {
     let me = Path::new(r"C:\Users\me");
     let big = me.join("big");
@@ -484,7 +491,7 @@ fn opt_in_watch_discovers_newly_visible_subtrees_and_respects_skips() {
         found(&svc, "nested-reveal").is_empty()
     });
     fake.insert_dir(&revealed_sub, vec![file("after-unhide.txt")]);
-    fake.emit(&root, &WatchEvent::Changed(vec![revealed.clone()]));
+    fake.emit(&root, &WatchEvent::Changed(vec![revealed]));
     wait("unhidden descendants reconciled", || {
         found(&svc, "after-unhide") == [revealed_sub.join("after-unhide.txt").display().to_string()]
             && found(&svc, "nested-reveal").is_empty()
@@ -495,7 +502,7 @@ fn opt_in_watch_discovers_newly_visible_subtrees_and_respects_skips() {
     fake.remove_dir(&existing);
     let existing_fresh = existing.join("fresh");
     fake.insert_dir(&existing_fresh, vec![file("swapped-nested.txt")]);
-    fake.emit(&root, &WatchEvent::Changed(vec![existing.clone()]));
+    fake.emit(&root, &WatchEvent::Changed(vec![existing]));
     wait("same-name replacement converged", || {
         found(&svc, "swapped-nested")
             == [existing_fresh
@@ -558,7 +565,7 @@ fn opt_in_watch_large_newly_visible_dir_falls_back_to_rebuild() {
 
     let bulk = me.join("bulk");
     fake.insert_many(&bulk, MOVED_IN_MAX + 2);
-    fake.emit(&root, &WatchEvent::Changed(vec![bulk.clone()]));
+    fake.emit(&root, &WatchEvent::Changed(vec![bulk]));
     wait("large newly visible dir triggered rebuild", || {
         svc.last_rebuild() == Some(Rebuild::LargeMoveIn(MOVED_IN_MAX))
             && ready(&svc)
@@ -722,7 +729,7 @@ fn opt_in_watch_partial_read_dir_preserves_existing_entries() {
     // Once the listing is complete and the file is genuinely deleted, pruning works normally.
     partial.clear_partial_error(&direct_dir);
     fake.remove(&direct_dir, "payload-oracle.txt");
-    fake.emit(&root, &WatchEvent::Changed(vec![direct_dir.clone()]));
+    fake.emit(&root, &WatchEvent::Changed(vec![direct_dir]));
     wait("complete direct relist prunes removed entry", || {
         found(&svc, "payload-oracle").is_empty()
     });
@@ -1418,5 +1425,41 @@ fn opt_in_watch_coalesced_batch_budget_caps_combined_walks_and_rebuilds() {
             && found(&svc, "batcha-new-4").len() == 1
             && found(&svc, "batchb-new-4").len() == 1
             && found(&svc, "batchc-new-0").len() == 1
+    });
+}
+
+/// Linux's tree watch running out of inotify watches: the status says so and the index isn't
+/// current, but nothing is rebuilt for it (a walk would only watch as much again), the folders
+/// still watched keep working, and the next walk watches again and clears it.
+#[test]
+#[cfg_attr(windows, ignore = "written with Unix paths")]
+fn a_partial_watch_is_shown_and_not_rebuilt_for() {
+    let root = Path::new("/data");
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        root,
+        vec![Entry::new("plan.txt", EntryKind::File, 1, None, 0)],
+    );
+    let o = IndexOptions {
+        roots: vec![root.to_path_buf()],
+        refresh_after: Duration::from_hours(24),
+        ..opts(None)
+    };
+    let svc = IndexService::start(Arc::clone(&fs) as Arc<dyn Fs>, o, || {});
+    wait("index built", || ready(&svc));
+    assert!(!svc.status().partial);
+
+    fs.emit(root, &WatchEvent::Partial);
+    wait("shown", || svc.status().partial);
+    fs.add_file(root, "new-plan.txt", 1);
+    fs.emit(root, &WatchEvent::Changed(vec![root.join("new-plan.txt")]));
+    wait("a watched change still arrives", || {
+        found(&svc, "new-plan").len() == 1
+    });
+    assert_eq!(svc.last_rebuild(), Some(Rebuild::NoIndex), "not rebuilt");
+
+    svc.rebuild();
+    wait("watched again by the walk", || {
+        !svc.status().partial && svc.last_rebuild() == Some(Rebuild::Requested)
     });
 }

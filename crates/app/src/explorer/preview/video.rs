@@ -194,14 +194,52 @@ fn clock(seconds: f64) -> String {
     arke_core::media_info::format_duration((seconds.max(0.) * 1000.) as u64)
 }
 
-/// A new ring of textures from a host's handles; its first frame is texture 0.
+/// A new ring of textures from a host's handles; its first frame is texture 0. On Linux the one
+/// handle is the ring's shared memory, mapped here.
 fn ring(handles: Vec<u64>, width: u32, height: u32) -> crate::platform::SharedTexture {
+    let id = NEXT_RING.fetch_add(1, Ordering::Relaxed);
+    let handles: Arc<[u64]> = Arc::from(handles);
+    let current = Arc::new(AtomicUsize::new(0));
+    #[cfg(target_os = "linux")]
+    return crate::platform::SharedTexture::new(id, handles, current, width, height);
+    #[cfg(not(target_os = "linux"))]
     crate::platform::SharedTexture {
-        id: NEXT_RING.fetch_add(1, Ordering::Relaxed),
-        handles: Arc::from(handles),
-        current: Arc::new(AtomicUsize::new(0)),
+        id,
+        handles,
+        current,
         width,
         height,
+    }
+}
+
+/// The frame `texture` holds, as GPUI draws it, over the whole stage.
+fn picture(texture: &crate::platform::SharedTexture) -> AnyElement {
+    #[cfg(windows)]
+    return gpui::surface(texture.clone())
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .into_any_element();
+    #[cfg(target_os = "linux")]
+    if let Some(frames) = texture.frames() {
+        return gpui::surface(frames)
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .into_any_element();
+    }
+    // Nothing to draw: the ring couldn't be mapped (Linux), or no system draws one (elsewhere).
+    #[cfg(not(windows))]
+    {
+        let _ = texture;
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .into_any_element()
     }
 }
 
@@ -348,7 +386,7 @@ impl PreviewPane {
             return false;
         };
         let visible = view.controls.shown;
-        let (mut notify, mut present, mut failed) = (false, false, false);
+        let (mut notify, mut present, mut failed, mut unavailable) = (false, false, false, false);
         for report in reports {
             match (report, &mut view.status) {
                 (
@@ -450,13 +488,23 @@ impl PreviewPane {
                     notify |= play.state != state;
                     play.state = state;
                 }
-                (Report::Error { text, .. }, _) => {
-                    log::info!("video {}: {text}", view.path.display());
+                // Already logged by the session's thread (`video_host.rs`).
+                (Report::Error { .. }, _) => {
                     failed = true;
+                    break;
+                }
+                // Nothing plays here (no GStreamer): shown as without a player, with no note.
+                (Report::Unavailable { .. }, _) => {
+                    unavailable = true;
                     break;
                 }
                 _ => {}
             }
+        }
+        if unavailable {
+            view.status = Status::Unavailable;
+            view.session = None;
+            notify = true;
         }
         if let Status::Ready(play) = &mut view.status
             && visible
@@ -793,17 +841,7 @@ impl PreviewPane {
                 ))
                 .into_any_element()
         } else {
-            #[cfg(windows)]
-            let picture = gpui::surface(play.texture.clone());
-            // Only Windows draws another process's textures: no video plays elsewhere yet.
-            #[cfg(not(windows))]
-            let picture = div();
-            picture
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .into_any_element()
+            picture(&play.texture)
         };
         let controls = (view.controls.shown || view.controls.fading)
             .then(|| self.video_controls(view, play, cx))

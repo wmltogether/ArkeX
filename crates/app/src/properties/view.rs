@@ -16,6 +16,7 @@ use super::{
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::chrome::ChromeExt as _;
 use crate::explorer::{caption_buttons, kind_icon};
 use crate::theme::{self, UiFont as _};
 
@@ -316,7 +317,7 @@ impl Properties {
             .child(
                 div()
                     .id("props-titlebar")
-                    .window_control_area(WindowControlArea::Drag)
+                    .caption_area(WindowControlArea::Drag)
                     .flex_1()
                     .h_full()
                     .px(theme::s_16())
@@ -519,6 +520,7 @@ impl Render for Properties {
             // this window is sized to show its content.
             .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
             .on_action(|_: &PrevControl, window, cx| window.focus_prev(cx))
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -545,6 +547,8 @@ impl Render for Properties {
                     ),
             )
             .child(self.footer(cx))
+            // Over everything: the edges that resize the window where the system doesn't.
+            .children(crate::chrome::resize_frame(window))
     }
 }
 

@@ -307,7 +307,12 @@ pub(super) static GROUPS: &[GroupDef] = &[
     GroupDef::boxed(
         GroupId::WindowsShell,
         PageId::Integration,
-        Some("settings.group_windows_shell"),
+        // Opening folders and the application menu: Windows' there, the desktop's on Linux.
+        Some(if cfg!(windows) {
+            "settings.group_windows_shell"
+        } else {
+            "settings.group_desktop_linux"
+        }),
     ),
     GroupDef::boxed(
         GroupId::Programs,
@@ -538,7 +543,7 @@ pub(super) static ROWS: &[Row] = &[
     Row::new(
         (P::General, G::Startup, 10),
         "autostart",
-        "settings.autostart",
+        startup::AUTOSTART_TITLE,
         startup::autostart,
     )
     .windows()
@@ -1065,6 +1070,8 @@ pub(super) static ROWS: &[Row] = &[
         files::fast_copy,
     )
     .hidden_on_macos()
+    // Windows' own copy engine is what it stands in for; elsewhere Arke always copies itself.
+    .when(|_| cfg!(windows))
     .holds(on_off!(fast_copy)),
     Row::new(
         (P::FileOps, G::Copy, 30),
@@ -1089,6 +1096,8 @@ pub(super) static ROWS: &[Row] = &[
     )
     .words(&["recycle bin", "delete"])
     .hidden_on_macos()
+    // Stands in for the Recycle Bin's slow shell path; the desktop trash has none to skip.
+    .when(|_| cfg!(windows))
     .holds(on_off!(fast_recycle)),
     Row::new(
         (P::FileOps, G::Delete, 20),
@@ -1146,7 +1155,9 @@ pub(super) static ROWS: &[Row] = &[
         search_page::service,
     )
     .hidden_on_macos()
-    .words(&["live updates", "usn"]),
+    // Windows: a service reading the NTFS journal; Linux: one following the disks with fanotify.
+    .when(|_| cfg!(windows) || cfg!(target_os = "linux"))
+    .words(&["live updates", "usn", "fanotify"]),
     Row::new(
         (P::Search, G::Scope, 10),
         "search-drives",
@@ -1231,11 +1242,13 @@ pub(super) static ROWS: &[Row] = &[
     .sub()
     .windows()
     .hidden_on_macos()
+    // A key and an icon only Windows has.
+    .when(|_| cfg!(windows))
     .holds(on_off!(win_e_opens_arke)),
     Row::new(
         (P::Integration, G::WindowsShell, 30),
         "start-menu",
-        "settings.start_menu",
+        startup::START_MENU_TITLE,
         startup::start_menu,
     )
     // The installer made its own shortcut; Arke's would only duplicate it.
@@ -1262,6 +1275,8 @@ pub(super) static ROWS: &[Row] = &[
     )
     .sub()
     .hidden_on_macos()
+    // Sent through a Windows named pipe (`external.rs`), which only Windows has.
+    .when(|_| cfg!(windows))
     .holds(plain!(external_preview_switch, |s| command_words(
         &s.external_preview_switch
     ))),
@@ -1695,7 +1710,7 @@ mod tests {
             ]
         );
         let by_key = |key: &str| find(key).expect("row exists");
-        assert!(by_key("search-service").shown.is_none());
+        assert!(by_key("search-service").shown.is_some());
         assert!(by_key("start-menu").shown.is_some());
         assert!(by_key("update-route").shown.is_some());
         assert!(by_key("uninstall").shown.is_some());

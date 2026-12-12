@@ -318,11 +318,11 @@ fn main() {
     println!("cargo:rerun-if-env-changed=ARKE_UNPORTED");
     if !matches!(
         std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
-        Ok("windows" | "macos")
+        Ok("windows" | "macos" | "linux")
     ) && std::env::var_os("ARKE_UNPORTED").is_none()
     {
         println!(
-            "cargo::error=ArkeX targets Windows and macOS. Set ARKE_UNPORTED=1 for a shared-code build check on other systems."
+            "cargo::error=ArkeX targets Windows, macOS, and Linux. Set ARKE_UNPORTED=1 for a shared-code build check on other systems."
         );
         return;
     }
@@ -337,7 +337,7 @@ fn main() {
     let repo = env_or("ARKE_RELEASES_REPO", || {
         if matches!(
             std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
-            Ok("windows" | "macos")
+            Ok("windows" | "macos" | "linux")
         ) {
             source_repo.to_owned()
         } else {

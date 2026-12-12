@@ -29,6 +29,9 @@ pub(crate) fn follow_drive_removals(cx: &mut App, remotes: Arc<arke_remote::Remo
                     cx.update(|cx| workspace::leave_drive_everywhere(&drive, cx));
                 }
                 platform::DriveEvent::Changed => {
+                    // Unix: thumbnails go by mount point, read again.
+                    #[cfg(not(windows))]
+                    cx.update(media::MediaStore::mounts_changed);
                     cx.update(workspace::reload_places_everywhere);
                 }
                 platform::DriveEvent::Phones => {

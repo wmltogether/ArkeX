@@ -239,6 +239,10 @@ pub struct IndexStatus {
     pub live: bool,
     /// A rebuild is due but deferred because resources are tight (queries use the previous index).
     pub waiting: bool,
+    /// Changes are seen as they happen in only part of the folders: the system's limit on
+    /// watched folders ran out (Linux without the background service). The rest catches up at
+    /// the next walk.
+    pub partial: bool,
 }
 
 /// Why a whole root is walked (or listed from the MFT) again; logged with every rebuild so a
@@ -372,6 +376,11 @@ struct Shared {
     skipped: Mutex<SkippedChanges>,
     /// The folder watcher works: attached to every watched root, and no events lost since.
     watch_alive: AtomicBool,
+    /// The watcher covers only part of some root ([`WatchEvent::Partial`]): changes elsewhere wait
+    /// for a walk. The next walk tries to watch everything again.
+    ///
+    /// [`WatchEvent::Partial`]: crate::fs::WatchEvent::Partial
+    watch_partial: AtomicBool,
     /// Bumped each time the watcher is attached to every watched root.
     watch_epoch: std::sync::atomic::AtomicU64,
     /// `watch_epoch` when the current index's walk started with the watcher working (0: the
@@ -498,6 +507,7 @@ impl IndexService {
             narrow: Mutex::new(Narrows::default()),
             skipped: Mutex::new(SkippedChanges::default()),
             watch_alive: AtomicBool::new(false),
+            watch_partial: AtomicBool::new(false),
             watch_epoch: std::sync::atomic::AtomicU64::new(0),
             fresh_epoch: std::sync::atomic::AtomicU64::new(0),
             last_full_walk: Mutex::new(None),
@@ -597,6 +607,7 @@ impl IndexService {
             scanning,
             live,
             waiting: self.shared.deferred.load(Ordering::Relaxed),
+            partial: self.shared.watch_partial.load(Ordering::Relaxed),
         }
     }
 

@@ -104,12 +104,17 @@ pub(crate) fn start_resident_service(
                 continue;
             }
             let quitting = matches!(request, Request::Quit);
+            #[cfg(target_os = "linux")]
+            cx.update(crate::platform::sys::apply_activation_token);
             let handled = cx.update(|cx| match request {
                 Request::Quit => {
                     update_quiet::quit(update_quiet::QuitReason::Other, cx);
                     true
                 }
                 Request::Select { folder, items } => select_items(cx, &services, &folder, &items),
+                Request::Properties(items) => {
+                    crate::open_request::show_properties(cx, &services, items)
+                }
                 Request::Open(open) => handle_open(cx, &services, open, received),
                 Request::Search(text) => handle_search(cx, &services, text, received),
                 // Answered on the pipe thread.

@@ -780,6 +780,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "known folders for ranking, read once",
     ),
     (
+        "global_search.rs FROM_CONFIG",
+        "whether this is NixOS, read once; doesn't change while Arke runs",
+    ),
+    (
         "global_search.rs LOCAL_SERVICE",
         "index handle for background searches; views draw the GlobalSearch store",
     ),
@@ -808,6 +812,11 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "the icon probe thread's queue; never drawn",
     ),
     (
+        "media.rs PREVIEW_IMAGES",
+        "which decoded images are a photo's EXIF preview; changes with the media store's images, \
+         whose events redraw the views that draw them",
+    ),
+    (
         "layout.rs ORDERS",
         "memo of the regions' stored orders, which come from the settings",
     ),
@@ -831,6 +840,67 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "op_queue.rs QUEUE",
         "file operation queues; views draw the OpCenter global",
+    ),
+    (
+        "platform/linux/clipboard.rs JOBS",
+        "the clipboard's channel to the UI thread; set once, never drawn",
+    ),
+    (
+        "platform/linux/clipboard.rs LOOK_ASKED",
+        "a look at the clipboard is queued; never drawn",
+    ),
+    (
+        "platform/linux/clipboard.rs SNAPSHOT",
+        "what the clipboard offers, for Paste rows; a change refreshes the windows \
+         (`platform/linux/clipboard.rs`)",
+    ),
+    (
+        "platform/linux/clipboard.rs UI_THREAD",
+        "the UI thread's id; set once, never drawn",
+    ),
+    (
+        "platform/linux/icons.rs MENU_ICON_PX",
+        "the size More options' icons are made at, read when they are made; never drawn",
+    ),
+    (
+        "platform/linux/instance.rs ACTIVATION_TOKEN",
+        "the token of the request being served, handed to GPUI; never drawn",
+    ),
+    (
+        "platform/linux/shell.rs ACTIONS",
+        "other file managers' actions, read when a menu is built; never drawn",
+    ),
+    (
+        "platform/linux/shell.rs NEXT_SESSION",
+        "id counter; never drawn",
+    ),
+    (
+        "platform/linux/shell.rs SESSIONS",
+        "what More options' rows start; never drawn",
+    ),
+    (
+        "platform/linux/shell.rs STARTED",
+        "start-once guard; never drawn",
+    ),
+    (
+        "platform/linux/sys.rs POINTS",
+        "the mount table a drag compares volumes by, read again every two seconds; never drawn",
+    ),
+    (
+        "platform/linux/sys.rs READING",
+        "a read of the desktop's settings is under way; never drawn",
+    ),
+    (
+        "platform/linux/sys.rs READ",
+        "the desktop's fonts were read once; never drawn",
+    ),
+    (
+        "platform/linux/takeover.rs LAST_CALL",
+        "idle timer of an Arke that only passes calls on; never drawn",
+    ),
+    (
+        "platform/linux/takeover.rs OWN_NAME",
+        "the channel to the thread that holds the bus name; set once, never drawn",
     ),
     (
         "platform/windows.rs IDENTITY",
@@ -1015,6 +1085,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "shell helper process: what open menus were read from; never drawn",
     ),
     (
+        "texts.rs LINUX",
+        "which keys have a Linux wording, worked out once; never changes",
+    ),
+    (
         "texts.rs PLACES",
         "where each text is, unpacked once; never changes",
     ),
@@ -1072,12 +1146,22 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "video helper process: retry back-off; never drawn",
     ),
     (
+        "video_host.rs INSTALLED",
+        "whether Linux's video host program is installed, read once; never drawn (Quick Look \
+         asks when it opens a video)",
+    ),
+    (
         "video_host.rs NEXT_SESSION",
         "video helper process: id counter; never drawn",
     ),
     (
         "video_host.rs SPARE",
         "video helper process handle; never drawn",
+    ),
+    (
+        "video_host.rs UNAVAILABLE",
+        "a video host found GStreamer missing; never drawn (Quick Look asks when it opens a \
+         video)",
     ),
     (
         "workspace/requests.rs EARLY_MARKS",
@@ -1816,6 +1900,12 @@ const WINDOW_REFRESHES: &[(&str, usize, &str)] = &[
         "follow_settings.rs",
         2,
         "the language, and Windows' names for file types: every text drawn can change",
+    ),
+    (
+        "platform/linux/clipboard.rs",
+        1,
+        "another program's copy: GPUI tells no one, so a changed clipboard redraws the Paste rows \
+         of every window (SNAPSHOT, listed in SHARED_STATE)",
     ),
     (
         "workspace/pindrop.rs",

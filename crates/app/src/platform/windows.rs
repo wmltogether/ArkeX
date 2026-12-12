@@ -694,7 +694,8 @@ impl Shell for WinShell {
             native_dialog: true,
             dos_attributes: true,
             choose_app: true,
-            default_app: true,
+            read_default_app: true,
+            change_default_app: true,
             posix_permissions: false,
         }
     }
@@ -1037,14 +1038,14 @@ impl Shell for WinShell {
         let (Some(then), Some(now)) = (local_time(time), local_time(SystemTime::now())) else {
             return String::new();
         };
-        let clock = format!("{:02}:{:02}", then.wHour, then.wMinute);
-        let (m, d) = (then.wMonth.to_string(), then.wDay.to_string());
-        match day_number(&now) - day_number(&then) {
-            0 => t!("time.today", time = clock).into_owned(),
-            1 => t!("time.yesterday", time = clock).into_owned(),
-            _ if then.wYear == now.wYear => t!("time.this_year", month = m, day = d).into_owned(),
-            _ => t!("time.date", year = then.wYear, month = m, day = d).into_owned(),
-        }
+        let wall = |t: &SYSTEMTIME| crate::shell::WallClock {
+            year: i64::from(t.wYear),
+            month: u32::from(t.wMonth),
+            day: u32::from(t.wDay),
+            hour: u32::from(t.wHour),
+            minute: u32::from(t.wMinute),
+        };
+        crate::shell::short_time_text(wall(&then), wall(&now))
     }
 
     fn file_op(&self, op: &FileOp, owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
@@ -1396,7 +1397,7 @@ impl Shell for WinShell {
         crate::platform::windows::icons::resource_icon(path, index, px)
     }
 
-    fn has_shell_menu(&self) -> bool {
+    fn supports_shell_menu(&self) -> bool {
         true
     }
 
@@ -2345,11 +2346,6 @@ fn format_local_time(time: SystemTime) -> Option<String> {
         "{:04}-{:02}-{:02} {:02}:{:02}",
         local.wYear, local.wMonth, local.wDay, local.wHour, local.wMinute
     ))
-}
-
-/// Day number of a local date (proleptic Gregorian, since 1970-01-01; only used for differences).
-fn day_number(t: &SYSTEMTIME) -> i64 {
-    arke_core::time::days_from_civil(i64::from(t.wYear), i64::from(t.wMonth), i64::from(t.wDay))
 }
 
 fn local_time(time: SystemTime) -> Option<SYSTEMTIME> {

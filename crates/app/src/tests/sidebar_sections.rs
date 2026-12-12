@@ -264,6 +264,7 @@ fn sections_collapse_independently(cx: &mut TestAppContext) {
 /// are styled in place, never wrapped in an animation that is taken away again (that mounted them
 /// anew, and the release found no press).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_click_during_the_drop_in_still_lands(cx: &mut TestAppContext) {
     crate::motion::force_for_test(true);
     let fs = FakeFs::new();
@@ -393,6 +394,7 @@ fn tabs_scroll(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (Pixels, P
 /// its track below the thumb pages down (#323). The active tab is scrolled into view each time it
 /// changes.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_tab_list_has_a_scrollbar_once_full(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     // One tab: nothing to scroll, and nothing there takes the press.

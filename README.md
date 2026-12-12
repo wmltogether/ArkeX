@@ -202,8 +202,8 @@ These come up often and are settled; [the reasons and what to use instead](docs/
 
 **Settings › About and updates › Report a problem** fills in an issue with your versions, the main
 settings and the latest log lines, with your account, computer, server and file names taken out. If
-Arke won't start, the log is `%LOCALAPPDATA%\Arke\arke.log`. Ideas and wording corrections are welcome
-as [issues](https://github.com/Koimsurai/Arke/issues) too.
+Arke won't start, the log is `%LOCALAPPDATA%\Arke\arke.log` (on Linux, `~/.local/state/arke/arke.log`).
+Ideas and wording corrections are welcome as [issues](https://github.com/Koimsurai/Arke/issues) too.
 
 ## Building from source
 

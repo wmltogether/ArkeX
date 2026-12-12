@@ -418,17 +418,18 @@ impl Explorer {
         );
     }
 
-    /// Asks about the items a recycle kept back as too big for the Recycle Bin (`too_big_ask`):
-    /// Delete removes exactly those, permanently; Cancel leaves them. Called during render, since
-    /// the dialog takes focus, and only once no other dialog is open.
+    /// Asks about the items a recycle kept back as too big for the Recycle Bin, or (off Windows)
+    /// because their file system has no trash (`too_big_ask`): Delete removes exactly those,
+    /// permanently; Cancel leaves them. Called during render, since the dialog takes focus, and
+    /// only once no other dialog is open.
     pub(super) fn poll_too_big_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.confirm_dialog.is_open() {
             return;
         }
-        let Some((purge, follow)) = self.too_big_ask.take() else {
+        let Some((purge, follow, why)) = self.too_big_ask.take() else {
             return;
         };
-        self.ask_no_recycle_bin(Vec::new(), purge, NoBinWhy::TooBig, follow, window, cx);
+        self.ask_no_recycle_bin(Vec::new(), purge, why, follow, window, cx);
     }
 
     /// Asks about the items copies and moves kept back because the destination can't keep some of

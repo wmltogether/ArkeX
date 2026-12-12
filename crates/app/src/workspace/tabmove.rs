@@ -319,7 +319,7 @@ impl Workspace {
             .iter()
             .find(|d| d.bounds().contains(&screen))
             .map(|d| d.visible_bounds())
-            .or_else(|| cx.primary_display().map(|d| d.visible_bounds()));
+            .or_else(|| crate::window_place::main_display(cx).map(|d| d.visible_bounds()));
         Bounds::new(torn_window_origin(screen, grab, size, screen_bounds), size)
     }
 

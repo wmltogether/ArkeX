@@ -2,7 +2,7 @@ _version: 2
 # UI text: browsing a folder (the list, columns, views, selection, search and filters, the
 # preview, Properties, the path bar, split view). The UI text is split by topic over the files of
 # this folder; rust-i18n reads them all. To add a language, add a line under each key in every
-# file (e.g. ja: ...) and map it in win::locale_for.
+# file (e.g. ja: ...) and map it in arke_platform::locale::locale_for.
 # %{name} is substituted; %USERPROFILE% (no braces) is left as is.
 
 # ─── Known folders and drives (win::load_places)
@@ -1818,6 +1818,18 @@ col.attributes:
   ru: "Атрибуты"
   fr: "Attributs"
   ko: "특성"
+# The same column on Linux, where it shows the Unix permissions (rwxr-xr-x).
+col.permissions:
+  en: Permissions
+  zh-TW: 權限
+  zh-CN: 权限
+  de: Berechtigungen
+  es: Permisos
+  pt-BR: Permissões
+  ja: アクセス権
+  ru: "Права"
+  fr: "Permissions"
+  ko: "권한"
 col.link_target:
   en: Link target
   zh-TW: 連結目標
@@ -2412,6 +2424,17 @@ search.index_waiting:
   ru: " · Не хватает ресурсов, обновление позже"
   fr: " · Ressources faibles, mise à jour plus tard"
   ko: " · 리소스가 부족하여 나중에 업데이트합니다"
+search.index_partial:
+  en: " · Too many folders to follow them all; the rest updates daily"
+  zh-TW: " · 資料夾太多，無法全部即時追蹤；其餘每天更新"
+  zh-CN: " · 文件夹太多，无法全部实时跟踪；其余每天更新"
+  de: " · Zu viele Ordner, um alle zu verfolgen; der Rest wird täglich aktualisiert"
+  es: " · Demasiadas carpetas para seguirlas todas; el resto se actualiza a diario"
+  pt-BR: " · Pastas demais para acompanhar todas; o restante é atualizado diariamente"
+  ja: " · フォルダーが多すぎてすべては追跡できません。残りは毎日更新します"
+  ru: " · Слишком много папок, чтобы следить за всеми; остальные обновляются ежедневно"
+  fr: " · Trop de dossiers pour tous les suivre ; le reste est mis à jour chaque jour"
+  ko: " · 폴더가 너무 많아 모두 추적할 수 없습니다. 나머지는 매일 업데이트됩니다"
 search.index_network_large:
   en: "Very large: consider adding only the folders you use"
   zh-TW: "項目很多，建議只加入常用的資料夾"

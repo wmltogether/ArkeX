@@ -41,3 +41,9 @@ slow-timeout = { period = "30s", terminate-after = 4 }
 [[profile.default.overrides]]
 filter = 'test(/^tests::keyboard_reach::/)'
 slow-timeout = { period = "30s", terminate-after = 3 }
+
+# Types the title of every row of every page into the search box, a key at a time, and searches
+# again at each key: some 80 searches of a few dozen keys each.
+[[profile.default.overrides]]
+filter = 'test(=tests::settings_search::every_page_is_searched)'
+slow-timeout = { period = "30s", terminate-after = 3 }

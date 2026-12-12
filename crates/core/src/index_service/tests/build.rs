@@ -7,6 +7,7 @@ use crate::fs::WatchEvent;
 
 /// Before the first index exists, searches see what the walk has found so far.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_first_build_is_searchable_before_it_ends() {
     let fs = FakeFs::new();
     let dir = |name: &str| Entry::new(name, EntryKind::Dir, 0, None, 0);
@@ -38,6 +39,7 @@ fn a_first_build_is_searchable_before_it_ends() {
 /// With `incremental`, a rewalk lists again only folders that may have changed; one the user
 /// asks for lists everything.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn incremental_rebuilds_list_only_changed_folders() {
     let fs = FakeFs::new();
     let then = Some(std::time::UNIX_EPOCH + Duration::from_secs(1_000));
@@ -72,6 +74,7 @@ fn incremental_rebuilds_list_only_changed_folders() {
 
 /// A rewalk while the share is offline keeps the index there is instead of an empty one.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn an_offline_share_keeps_its_index() {
     let fs = share_fs();
     let svc = IndexService::start(Arc::clone(&fs) as Arc<dyn Fs>, share_opts(None), || {});
@@ -88,6 +91,7 @@ fn an_offline_share_keeps_its_index() {
 /// Rewalks are incremental, but at least once a week a full walk catches what they can't
 /// see (files changed in place in folders taken over).
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn incremental_rewalks_still_walk_fully_every_week() {
     let fs = share_fs();
     let svc = IndexService::start(Arc::clone(&fs) as Arc<dyn Fs>, share_opts(None), || {});
@@ -108,6 +112,7 @@ fn incremental_rewalks_still_walk_fully_every_week() {
 /// findable); a `target` without `Cargo.toml` is indexed normally. Watch events inside are
 /// ignored.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn skips_build_folders_when_asked() {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -173,6 +178,7 @@ fn skips_build_folders_when_asked() {
 /// Excluded folders: findable themselves, contents not indexed (case-insensitive), watch events
 /// inside ignored. Changing the exclusions invalidates the saved index.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn excluded_folders_are_not_indexed_and_invalidate_the_cache() {
     let (_, cache, _tmp) = temp_cache("excluded");
     let fs = FakeFs::new();
@@ -225,6 +231,7 @@ fn excluded_folders_are_not_indexed_and_invalidate_the_cache() {
 /// Leaving a folder out while the index is in use: it keeps answering until the one without the
 /// folder is built, the busiest folders are still known, and the folder can come back.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn exclusions_change_while_the_index_answers() {
     let (_, cache, _tmp) = temp_cache("live-excluded");
     let fs = FakeFs::new();
@@ -263,6 +270,7 @@ fn exclusions_change_while_the_index_answers() {
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn exclusion_rules_compare_paths_loosely() {
     let rules = BuildRules {
         skip_build_dirs: false,
@@ -286,6 +294,7 @@ fn exclusion_rules_compare_paths_loosely() {
 /// Tight resources (`can_build` says no): no walk, status shows deferred; catches up once
 /// allowed.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn defers_building_while_resources_are_tight() {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -312,6 +321,7 @@ fn defers_building_while_resources_are_tight() {
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn serves_the_cached_index_while_rebuilding() {
     let tmp_dir = tempfile::tempdir().unwrap();
     let dir = tmp_dir.path().to_path_buf();
@@ -350,6 +360,7 @@ fn serves_the_cached_index_while_rebuilding() {
 /// A rebuild asked for while one runs isn't dropped: it follows the running one (a journal gap
 /// during a merge used to leave the drive with no change source until restart).
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_rebuild_asked_for_during_one_follows_it() {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -371,6 +382,7 @@ fn a_rebuild_asked_for_during_one_follows_it() {
 /// changes at once, asked for, settings changed. Too many changes since the build no longer
 /// rebuild: they are folded into the index without walking.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn rebuilds_say_why() {
     let (_, cache, _tmp) = temp_cache("reasons");
     let me = Path::new(r"C:\Users\me");

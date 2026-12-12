@@ -554,6 +554,7 @@ mod tests {
 
     /// Case, trailing separators, forward slashes, `.`/`..` and `\\?\` all reach the same folder.
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]
     fn keys_ignore_case_and_trailing_separators() {
         let key = |p: &str| folder_key(Path::new(p));
         let want = key(r"C:\Users\Me\Photos");
@@ -577,6 +578,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]
     fn records_and_looks_up_case_insensitively() {
         let mut views = FolderViews::default();
         assert_eq!(views.get(Path::new(r"C:\a")), None);
@@ -620,6 +622,7 @@ mod tests {
     /// The file lists folders most recent first, keeps the path as recorded, and comes back with
     /// the same order (so eviction after a restart still drops the right folder).
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]
     fn file_round_trip_keeps_order_and_paths() {
         let tmp_dir = tempfile::tempdir().unwrap();
         let dir = tmp_dir.path().to_path_buf();
@@ -702,6 +705,7 @@ mod tests {
     /// A bad entry is skipped, a broken file is an error (logged by the caller), a BOM is fine,
     /// and a folder listed twice keeps its first (most recent) entry.
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]
     fn tolerates_odd_files() {
         let path = Path::new("folder_views.json");
         let mut bytes = vec![0xEF, 0xBB, 0xBF];
@@ -783,6 +787,7 @@ mod tests {
 
     /// Recorded before the file finished loading: kept, and newer than what was on disk.
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]
     fn records_made_while_loading_win() {
         let mut loaded = FolderViews::default();
         loaded.insert(Path::new(r"C:\a"), icons());

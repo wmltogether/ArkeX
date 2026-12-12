@@ -2092,6 +2092,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn recent_folders_are_shortened_to_places() {
         let places = vec![
             place(

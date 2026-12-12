@@ -457,6 +457,7 @@ fn columns_fit_beside_the_preview_pane(cx: &mut TestAppContext) {
 /// Links get their target in the Link target column (read in the background) and "Go to link
 /// target", which opens the target's folder with the target selected.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn link_target_column_and_go_to_target(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -540,6 +541,7 @@ fn dimensions_fs(dir: &str, shapes: &[(u32, u32)]) -> Arc<FakeFs> {
 /// background (the screen reader reads them with the row), and a text file shows nothing. Turned
 /// off again, the column goes.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn dimensions_column_shows_picture_sizes_once_read(cx: &mut TestAppContext) {
     let dir = r"C:\dim151a";
     let (view, cx) = setup(
@@ -590,6 +592,7 @@ fn dimensions_column_shows_picture_sizes_once_read(cx: &mut TestAppContext) {
 /// #151: a click on the Dimensions header sorts by pixel count, largest first (not by width or
 /// by file size), once every picture's header is read.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn dimensions_column_sorts_by_pixel_count(cx: &mut TestAppContext) {
     let dir = r"C:\dim151b";
     // 90 000, 40 000 and 100 000 pixels: by width b comes first, by pixels c does.

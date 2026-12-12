@@ -1,5 +1,6 @@
 //! Classifies files by extension: which theme icon to use, whether to ask the system
-//! for an icon, whether a thumbnail is possible.
+//! for an icon, whether a thumbnail is possible. A `.ts` file and a file without an extension are
+//! told by their first bytes when they are previewed ([`sniffed_kind`]).
 //!
 //! Third-party shell extensions are never loaded. Icons come from the built-in theme
 //! (extension only); only `.exe`, `.lnk` and `.ico`, whose icon is their content, ask the system
@@ -201,52 +202,129 @@ pub fn is_transport_stream(head: &[u8]) -> bool {
     head.len() >= TS_SNIFF as usize && (0..3).all(|packet| head[packet * TS_PACKET] == TS_SYNC)
 }
 
-/// A `.ts` file as listed: path, modified time, size. A file saved again is looked at again.
-type TsKey = (PathBuf, Option<SystemTime>, u64);
-/// `.ts` files already looked at ([`sniffed_kind`]): whether each is a transport stream.
-static TS_SEEN: LazyLock<Mutex<HashMap<TsKey, bool>>> = LazyLock::new(Mutex::default);
-/// Forgotten past this many.
-const TS_SEEN_MAX: usize = 4096;
+/// A file without an extension (`README`, `Makefile`, `.bashrc`, a script, a download saved
+/// without one, common on Linux) has no kind by its name: only its first bytes tell
+/// ([`kind_of_content`]). Like [`maybe_transport_stream`], never an online-only file.
+pub fn maybe_untyped(entry: &Entry) -> bool {
+    entry.kind == EntryKind::File
+        && !entry.is_cloud_placeholder()
+        && entry.size > 0
+        && entry.extension().is_empty()
+}
 
-fn ts_key(path: &Path, entry: &Entry) -> TsKey {
+/// Bytes read to tell a file's kind by its content: enough for [`is_transport_stream`], and for
+/// [`kind_of_content`] to see that text goes on as text.
+pub const CONTENT_SNIFF: u64 = 512;
+
+/// The kind a file's first bytes show, for one without an extension: the signatures of the
+/// pictures, documents, videos and sounds the preview shows, a program, a script (`#!`), else text
+/// when nothing in them is a control character, else [`FileKind::Other`].
+pub fn kind_of_content(head: &[u8]) -> FileKind {
+    let at = |offset: usize, magic: &[u8]| head.get(offset..offset + magic.len()) == Some(magic);
+    let riff = |form: &[u8]| at(0, b"RIFF") && at(8, form);
+    if at(0, b"\x89PNG\r\n\x1a\n")
+        || at(0, b"\xff\xd8\xff")
+        || at(0, b"GIF87a")
+        || at(0, b"GIF89a")
+        || riff(b"WEBP")
+        || at(0, b"II*\0")
+        || at(0, b"MM\0*")
+        || (at(0, b"BM") && at(6, b"\0\0\0\0"))
+    {
+        return FileKind::Image;
+    }
+    if at(0, b"%PDF-") {
+        return FileKind::Pdf;
+    }
+    // ISO media (MP4, QuickTime, HEIF/AVIF, M4A): the brand after `ftyp` tells which.
+    if at(4, b"ftyp") {
+        return match head.get(8..12) {
+            Some(b"heic" | b"heix" | b"mif1" | b"msf1" | b"avif" | b"avis") => FileKind::Image,
+            Some(b"M4A " | b"M4B ") => FileKind::Audio,
+            _ => FileKind::Video,
+        };
+    }
+    if at(0, b"\x1a\x45\xdf\xa3")
+        || riff(b"AVI ")
+        || at(0, b"\0\0\x01\xba")
+        || is_transport_stream(head)
+    {
+        return FileKind::Video;
+    }
+    if at(0, b"OggS") {
+        let theora = head.windows(7).any(|w| w == b"\x80theora");
+        return if theora {
+            FileKind::Video
+        } else {
+            FileKind::Audio
+        };
+    }
+    if at(0, b"ID3") || at(0, b"fLaC") || riff(b"WAVE") || (at(0, b"FORM") && at(8, b"AIFF")) {
+        return FileKind::Audio;
+    }
+    if at(0, b"\x7fELF") {
+        return FileKind::Executable;
+    }
+    if at(0, b"#!") {
+        return FileKind::Code;
+    }
+    let text = |b: &u8| *b >= 0x20 || matches!(b, b'\t' | b'\n' | b'\r' | 0x0c | 0x1b);
+    if !head.is_empty() && head.iter().all(text) {
+        FileKind::Text
+    } else {
+        FileKind::Other
+    }
+}
+
+/// A file as listed: path, modified time, size. A file saved again is looked at again.
+type SeenKey = (PathBuf, Option<SystemTime>, u64);
+/// Files whose kind their content told ([`sniffed_kind`]): `.ts` files and files without an
+/// extension.
+static SEEN: LazyLock<Mutex<HashMap<SeenKey, FileKind>>> = LazyLock::new(Mutex::default);
+/// Forgotten past this many.
+const SEEN_MAX: usize = 4096;
+
+fn seen_key(path: &Path, entry: &Entry) -> SeenKey {
     (path.to_path_buf(), entry.modified, entry.size)
 }
 
-/// The file's kind, reading the first bytes of a `.ts` file to tell a recording (D703); other
-/// files by extension, as [`file_kind`]. Remembered for [`known_kind`]. Background threads only.
+/// The file's kind, reading the first bytes of a `.ts` file to tell a recording (D703) and of a
+/// file without an extension ([`maybe_untyped`]); other files by extension, as [`file_kind`].
+/// Remembered for [`known_kind`]. Background threads only.
 pub fn sniffed_kind(fs: &dyn Fs, path: &Path, entry: &Entry) -> FileKind {
-    if !maybe_transport_stream(entry) {
+    let stream = maybe_transport_stream(entry);
+    if !stream && !maybe_untyped(entry) {
         return file_kind(entry);
     }
-    let key = ts_key(path, entry);
-    let seen = TS_SEEN.lock().get(&key).copied();
-    let stream = seen.unwrap_or_else(|| {
-        let stream = fs
-            .read_head(path, TS_SNIFF)
-            .is_ok_and(|head| is_transport_stream(&head));
-        let mut seen = TS_SEEN.lock();
-        if seen.len() >= TS_SEEN_MAX {
+    let key = seen_key(path, entry);
+    let seen = SEEN.lock().get(&key).copied();
+    seen.unwrap_or_else(|| {
+        let head = fs.read_head(path, CONTENT_SNIFF).unwrap_or_default();
+        let kind = if !stream {
+            kind_of_content(&head)
+        } else if is_transport_stream(&head) {
+            FileKind::Video
+        } else {
+            file_kind(entry)
+        };
+        let mut seen = SEEN.lock();
+        if seen.len() >= SEEN_MAX {
             seen.clear();
         }
-        seen.insert(key, stream);
-        stream
-    });
-    if stream {
-        FileKind::Video
-    } else {
-        file_kind(entry)
-    }
+        seen.insert(key, kind);
+        kind
+    })
 }
 
-/// The file's kind as far as it is known without reading it: a `.ts` file is a video once
-/// [`sniffed_kind`] found it to be one (its thumbnail or preview was loaded), else code. Safe on
-/// the UI thread.
+/// The file's kind as far as it is known without reading it: what [`sniffed_kind`] found once it
+/// has looked (the file's thumbnail or preview was loaded): a `.ts` file is a video or code, a
+/// file without an extension a picture, text...; else by extension. Safe on the UI thread.
 pub fn known_kind(path: &Path, entry: &Entry) -> FileKind {
-    if maybe_transport_stream(entry) && TS_SEEN.lock().get(&ts_key(path, entry)) == Some(&true) {
-        FileKind::Video
-    } else {
-        file_kind(entry)
+    if !maybe_transport_stream(entry) && !maybe_untyped(entry) {
+        return file_kind(entry);
     }
+    let seen = SEEN.lock().get(&seen_key(path, entry)).copied();
+    seen.unwrap_or_else(|| file_kind(entry))
 }
 
 /// Audio files get the cover art they hold as their thumbnail, from Windows like a video's frame
@@ -505,6 +583,82 @@ mod tests {
 
         let source = "import { a } from './a';\n".repeat(20);
         assert!(!is_transport_stream(source.as_bytes()));
+    }
+
+    /// A file without an extension is told by its first bytes (on Linux most scripts, READMEs and
+    /// many downloads have none); one with an extension never is, whatever it holds.
+    #[test]
+    fn files_without_an_extension_are_told_by_their_content() {
+        assert!(maybe_untyped(&file("x", 10)));
+        assert!(maybe_untyped(&file(".bashrc", 10)));
+        assert!(!maybe_untyped(&file("x", 0)));
+        assert!(!maybe_untyped(&file("a.txt", 10)));
+        assert!(!maybe_untyped(&Entry::new("x", EntryKind::Dir, 0, None, 0)));
+        assert!(!maybe_untyped(&Entry::new(
+            "x",
+            EntryKind::File,
+            10,
+            None,
+            0x40_0000
+        )));
+
+        let kinds = [
+            (&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..], FileKind::Image),
+            (b"\xff\xd8\xff\xe0\0\x10JFIF", FileKind::Image),
+            (b"GIF89a\x01\0", FileKind::Image),
+            (b"RIFF\0\0\0\0WEBPVP8 ", FileKind::Image),
+            (b"\0\0\0\x1cftypavif\0\0\0\0", FileKind::Image),
+            (b"%PDF-1.7\n%\xe2\xe3", FileKind::Pdf),
+            (b"\0\0\0\x20ftypisom\0\0\x02\0", FileKind::Video),
+            (b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81", FileKind::Video),
+            (b"\0\0\0\x20ftypM4A \0\0\0\0", FileKind::Audio),
+            (b"ID3\x04\0\0\0\0\0\0", FileKind::Audio),
+            (
+                b"OggS\0\x02\0\0\0\0\0\0\0\0\x01\x1eOpusHead",
+                FileKind::Audio,
+            ),
+            (
+                b"OggS\0\x02\0\0\0\0\0\0\0\0\x01\x2a\x80theora",
+                FileKind::Video,
+            ),
+            (b"\x7fELF\x02\x01\x01\0", FileKind::Executable),
+            (b"#!/bin/sh\necho hi\n", FileKind::Code),
+            (
+                "Read me first.\n\t\u{4f60}\u{597d}\r\n".as_bytes(),
+                FileKind::Text,
+            ),
+            (b"BM text that only starts like a bitmap", FileKind::Text),
+            (b"\x1f\x8b\x08\0\0\0\0\0", FileKind::Other),
+            (b"text\0with a NUL", FileKind::Other),
+            (b"", FileKind::Other),
+        ];
+        for (head, kind) in kinds {
+            assert_eq!(kind_of_content(head), kind, "{head:?}");
+        }
+    }
+
+    /// What the content told is remembered per file as listed, for the UI thread: a file saved
+    /// again is looked at again, and a file with an extension is never read.
+    #[test]
+    fn the_kind_content_told_is_remembered() {
+        let fs = crate::fake::FakeFs::new();
+        let dir = Path::new("/sniff");
+        let png = dir.join("picture");
+        let named = dir.join("named.txt");
+        fs.set_content(&png, b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec());
+        fs.set_content(&named, b"%PDF-1.7\n".to_vec());
+        let entry = file("picture", 16);
+        assert_eq!(known_kind(&png, &entry), FileKind::Other, "not read yet");
+        assert_eq!(sniffed_kind(fs.as_ref(), &png, &entry), FileKind::Image);
+        assert_eq!(known_kind(&png, &entry), FileKind::Image);
+
+        fs.set_content(&png, b"plain words".to_vec());
+        let saved = file("picture", 11);
+        assert_eq!(known_kind(&png, &saved), FileKind::Other);
+        assert_eq!(sniffed_kind(fs.as_ref(), &png, &saved), FileKind::Text);
+
+        let entry = file("named.txt", 9);
+        assert_eq!(sniffed_kind(fs.as_ref(), &named, &entry), FileKind::Text);
     }
 
     /// OneDrive online-only files: no thumbnail and no system icon (both read the content,

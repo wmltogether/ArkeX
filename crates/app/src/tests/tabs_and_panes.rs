@@ -3,6 +3,7 @@
 use super::*;
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn tabs_open_switch_and_close(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\t", vec![dir("one"), dir("two")]);
@@ -63,6 +64,7 @@ fn tabs_open_switch_and_close(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\t", vec![dir("one"), dir("two")]);
@@ -128,6 +130,7 @@ fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
 /// in the other side of the tab, which splits first when it isn't; with the tab already split, the
 /// other side goes there and no tab or third pane is made.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_folder_opens_in_the_other_pane_from_its_command_and_menu(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\t", vec![dir("one"), dir("two"), file("a.txt", 1)]);
@@ -338,6 +341,7 @@ fn home_and_settings_live_in_tabs(cx: &mut TestAppContext) {
 /// selected); with Shift too, the new tab comes to the front. Ctrl+click alone still selects
 /// (#291).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn ctrl_double_click_opens_a_folder_in_a_new_tab(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, px};
     let fs = FakeFs::new();

@@ -285,6 +285,12 @@ impl Workspace {
         }
     }
 
+    /// A window opened on a folder asked for (on the command line, by another program): a first
+    /// run's welcome page goes beside it, not over it. Call before the window's first frame.
+    pub(crate) const fn mark_opened_on_folder(&mut self) {
+        self.opened_on_folder = true;
+    }
+
     /// A window the resident process opened on request: time its start from `received`, when
     /// the request arrived. Call before the window's first frame.
     pub(crate) const fn time_from_request(&mut self, received: Instant) {

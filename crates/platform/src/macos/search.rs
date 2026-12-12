@@ -80,6 +80,7 @@ impl Fs for HomeIndexFs {
                     }
                 }
                 WatchEvent::Rescan => callback(WatchEvent::Rescan),
+                WatchEvent::Partial => callback(WatchEvent::Partial),
             }),
         )
     }
@@ -248,6 +249,23 @@ mod tests {
     }
 
     #[test]
+    fn home_watch_preserves_rescan_and_partial_coverage_events() {
+        let home = tempfile::tempdir().unwrap();
+        let inner = Arc::new(ControlledWatchFs::default());
+        let backend = Arc::clone(&inner);
+        let view = home_index_fs(backend, home.path().to_path_buf());
+        let (tx, rx) = flume::unbounded();
+        let _watch = view
+            .watch_tree(home.path(), Box::new(move |event| tx.send(event).unwrap()))
+            .unwrap();
+        let callback = inner.watchers.lock()[0].upgrade().unwrap();
+        callback(WatchEvent::Partial);
+        callback(WatchEvent::Rescan);
+        assert!(matches!(rx.try_recv().unwrap(), WatchEvent::Partial));
+        assert!(matches!(rx.try_recv().unwrap(), WatchEvent::Rescan));
+    }
+
+    #[test]
     fn home_view_skips_dot_names_hidden_flags_finder_info_and_symlink_contents() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
@@ -388,7 +406,6 @@ mod tests {
         );
         assert!(found_paths(&service, "outside-target").is_empty());
 
-        // 2. Clear FinderInfo invisible bit: only the top directory event arrives.
         clear_finder_invisible(&finder_hidden);
         controlled.emit(vec![finder_hidden.clone()]);
         wait_for("finder-unhidden descendant found", || {
@@ -396,8 +413,6 @@ mod tests {
                 == vec![finder_hidden.join("sub/finder-secret.txt")]
         });
 
-        // 3. Rename dot-directory into visible scope: old dot path is filtered out lexically and
-        //    the newly visible top directory reconciles descendants while preserving exclusions.
         std::fs::rename(&dot_hidden, &dot_revealed).unwrap();
         controlled.emit(vec![dot_hidden, dot_revealed.clone()]);
         wait_for("dot-renamed descendant found", || {
@@ -405,7 +420,6 @@ mod tests {
         });
         assert!(found_paths(&service, "excluded-secret").is_empty());
 
-        // 4. Hide again with UF_HIDDEN (suppresses descendants), mutate while hidden, then unhide.
         chflags("hidden", &bsd_hidden);
         controlled.emit(vec![bsd_hidden.clone()]);
         wait_for("re-hidden descendants suppressed", || {
@@ -420,7 +434,6 @@ mod tests {
                 && found_paths(&service, "bsd-secret").is_empty()
         });
 
-        // 5. Visible-to-visible directory move converges under the new path.
         std::fs::rename(&movable, &moved).unwrap();
         controlled.emit(vec![movable, moved.clone()]);
         wait_for("visible-to-visible move converged", || {

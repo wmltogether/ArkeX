@@ -140,6 +140,25 @@ pub fn route_argument(arg: &str) -> Route {
     Route::Arke(Target::Folder(PathBuf::from(parsing)))
 }
 
+/// What `arke <uri>` does with a URI a Linux desktop hands its file manager (GIO's names for
+/// places, through the desktop entry's `%U`) that Arke shows itself: `trash:` is the Recycle Bin
+/// page, and a server Arke connects to (`sftp://`, `ssh://`, WebDAV's `dav://`, `davs://`) is
+/// opened as a remote folder. `None` for anything else (`file://` is a path before it gets here;
+/// `smb://`, `network:///`, `http://` and the like go to [`route_argument`]).
+pub fn route_desktop_uri(arg: &str) -> Option<Route> {
+    let arg = arg.trim();
+    let (scheme, _) = arg.split_once(':')?;
+    match scheme.to_ascii_lowercase().as_str() {
+        "trash" => Some(Route::Arke(Target::RecycleBin)),
+        // A URI's `%20`s decoded, in Arke's own spelling.
+        "sftp" | "ssh" | "dav" | "davs" | "webdav" | "webdavs" => {
+            crate::remote::RemoteUrl::parse_input(arg)
+                .map(|url| Route::Arke(Target::Folder(PathBuf::from(url.to_string()))))
+        }
+        _ => None,
+    }
+}
+
 /// The server's name in a bare `\\server` (or `\\server\`); `None` for anything else, device paths
 /// (`\\?\`, `\\.\`) included.
 fn bare_server(name: &str) -> Option<&str> {
@@ -767,9 +786,46 @@ pub fn target_key(target: &Target) -> String {
 mod tests {
     use super::*;
 
+    /// The desktop's URIs for places Arke shows open there; the rest are left to the other rules.
+    #[test]
+    fn desktop_uris_of_arke_s_places_open_in_arke() {
+        assert_eq!(
+            route_desktop_uri("trash:///"),
+            Some(Route::Arke(Target::RecycleBin))
+        );
+        assert_eq!(
+            route_desktop_uri("TRASH:"),
+            Some(Route::Arke(Target::RecycleBin))
+        );
+        assert_eq!(
+            route_desktop_uri("sftp://me@nas:2222/srv/My%20Docs/"),
+            Some(Route::Arke(Target::Folder(PathBuf::from(
+                "sftp://me@nas:2222/srv/My Docs"
+            ))))
+        );
+        assert_eq!(
+            route_desktop_uri("davs://cloud.example.com/remote.php/dav"),
+            Some(Route::Arke(Target::Folder(PathBuf::from(
+                "https://cloud.example.com/remote.php/dav"
+            ))))
+        );
+        for other in [
+            "smb://server/share",
+            "network:///",
+            "https://example.com",
+            "mtp://Pixel/",
+            "sftp://",
+            "/home/me",
+            "notes",
+        ] {
+            assert_eq!(route_desktop_uri(other), None, "{other}");
+        }
+    }
+
     /// #470: a drive handed to File Explorer covers its root and every folder on it, not other
     /// drives; each request keeps it handed over, and it lapses after [`HANDOFF_TTL`] without one.
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn a_drive_handed_to_explorer_covers_its_folders_while_used() {
         let mut handoff = DriveHandoff::default();
         let t0 = Instant::now();
@@ -1008,6 +1064,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn test_root_filter_limits_what_is_taken() {
         let root = Path::new(r"C:\Temp\arke-test");
         let inside = Target::Folder(PathBuf::from(r"C:\Temp\arke-test\sub"));
@@ -1022,6 +1079,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn selected_names_keep_items_of_the_folder() {
         let items = vec![
             r"C:\t\a.txt".to_string(),
@@ -1039,6 +1097,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn bypass_is_used_once_and_expires() {
         let t0 = Instant::now();
         let mut bypass = Bypass::default();
@@ -1400,6 +1459,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn a_target_goes_back_once_per_give_back() {
         let mut back = GivenBack::default();
         assert!(!back.take(&Target::RecycleBin));
@@ -1415,6 +1475,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn launch_target_gives_the_watchers_answer() {
         let disk = |p: &Path| match p.to_str().unwrap_or_default() {
             r"C:\dir" | r"C:\dir\sub" | r"C:\" | r"C:\t.zip\inner" => OnDisk::Folder,
@@ -1506,6 +1567,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn bypass_holds_without_using_up() {
         let t0 = Instant::now();
         let mut bypass = Bypass::default();

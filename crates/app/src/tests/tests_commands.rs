@@ -185,6 +185,7 @@ fn ctrl_shift_p_searches_commands_and_enter_runs_one(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn commands_run_in_the_active_pane(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     assert!(!cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.show_hidden));
@@ -257,6 +258,7 @@ fn recent_commands_come_first_and_a_typed_greater_than_switches(cx: &mut TestApp
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_recorded_key_is_stored_and_works_at_once(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     open_shortcuts(cx, "up one");
@@ -340,6 +342,7 @@ fn wait_for_folder(ws: &Entity<Workspace>, cx: &mut VisualTestContext, path: &st
 /// #883: Windows reports Ctrl+Shift+- as the key `_` with no Shift. That is what is stored (the
 /// key map matches it that way) and it fires; what is shown is the keys pressed.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_recorded_shifted_symbol_is_stored_as_the_keyboard_reports_it_and_fires(
     cx: &mut TestAppContext,
 ) {
@@ -384,6 +387,7 @@ fn a_recorded_shifted_letter_is_unchanged(cx: &mut TestAppContext) {
 
 /// #883: a key saved before the fix, `ctrl-_`, is read as it was and still fires.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_saved_shifted_symbol_key_still_loads_and_fires(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     cx.update(|_, cx| {
@@ -551,6 +555,7 @@ fn backspace_with_a_modifier_does_not_clear(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_key_another_command_has_can_be_swapped(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     open_shortcuts(cx, "up one");

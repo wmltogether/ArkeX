@@ -28,7 +28,7 @@ fn creates_renames_copies_moves_and_restores_native_paths() {
     }
     assert!(
         run(FileOp::NewFile {
-            parent: folder.clone(),
+            parent: folder,
             name: r"draft\name.txt".into()
         })
         .0

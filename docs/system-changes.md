@@ -66,6 +66,19 @@ never records what you type. When File Explorer opens at Home or This PC anyway,
 saying how long ago a key and a Windows key reached the hook, and whether Shift, Ctrl or Alt was held
 with a Win+E.
 
+**On Linux**, the setting makes ArkeX the app that opens folders (`inode/directory`) in your
+`mimeapps.list` under `~/.config` (the desktop's own, such as `kde-mimeapps.list`, where it has
+one), and lets ArkeX answer for the desktop's file manager on the session bus
+(`org.freedesktop.FileManager1`), which browsers' "Show in folder" and the desktops' own tools call.
+With no ArkeX running, the bus starts one for the call, through an activation file under
+`~/.local/share/dbus-1/services`. Turning the setting off puts back what was there before. Nothing
+outside your home folder changes.
+
+GNOME's Home folder key (Super+E) opens whatever app opens folders, so it opens ArkeX with the
+setting on. KDE Plasma's Meta+E is a shortcut of Dolphin itself and keeps opening it. To have it
+open ArkeX: System Settings › Keyboard › Shortcuts, find Dolphin and remove Meta+E from it, then
+Add New › Application, choose ArkeX, and give it Meta+E.
+
 ## Network access
 
 ArkeX goes online only to check GitHub for a new version (about once an hour, can be turned off in

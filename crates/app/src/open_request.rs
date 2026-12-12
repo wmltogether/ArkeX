@@ -504,6 +504,21 @@ pub(crate) fn select_items(
     )
 }
 
+/// Arke's Properties window for `items` (full path, whether it is a folder), asked for by another
+/// program, brought to the front.
+pub(crate) fn show_properties(
+    cx: &mut App,
+    services: &Services,
+    items: Vec<(PathBuf, bool)>,
+) -> bool {
+    let Some(handle) = crate::properties::open(services.clone(), items, cx) else {
+        return false;
+    };
+    let _ = handle.update(cx, |_, window, _| bring_to_front(window, None));
+    cx.activate(true);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

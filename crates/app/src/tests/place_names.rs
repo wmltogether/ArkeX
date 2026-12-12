@@ -144,6 +144,7 @@ fn rename(ws: &Entity<Workspace>, cx: &mut VisualTestContext, path: &str, row: &
 
 /// Mapped drives and network places have "Rename" in their menu; local drives and folders don't.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn only_mapped_drives_and_network_places_can_be_renamed(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
     let rename = t!("menu.rename").to_string();
@@ -159,6 +160,7 @@ fn only_mapped_drives_and_network_places_can_be_renamed(cx: &mut TestAppContext)
 /// The box starts with the drive's own name (without its letter); the new name shows in the
 /// sidebar with the letter, and Windows is not asked to change anything.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn a_mapped_drive_is_renamed_in_the_sidebar(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     assert!(sidebar_shows(cx, r"docs (\\nas) (Z:)"));
@@ -197,6 +199,7 @@ fn a_mapped_drive_is_renamed_in_the_sidebar(cx: &mut TestAppContext) {
 
 /// An empty name, or the default one, brings the default name back.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn an_empty_name_restores_the_default(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     rename(&ws, cx, DRIVE, DRIVE_ROW, "Backup");
@@ -263,6 +266,7 @@ fn a_network_place_is_renamed_and_forgotten_with_its_name(cx: &mut TestAppContex
 /// A Windows network location shortcut and a remembered visit to the same share are one place in
 /// the Network list, not two.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "UNC paths")]
 fn a_share_with_a_network_shortcut_is_listed_once(cx: &mut TestAppContext) {
     let shortcut = Place {
         label: "Team files".into(),
@@ -292,6 +296,7 @@ fn a_removed_share_stays_removed_when_visited(cx: &mut TestAppContext) {
 
 /// #250: typing a removed share in the path bar is asking for it, so it is listed again.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "UNC paths")]
 fn a_removed_share_comes_back_when_typed(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     change(cx, |st| st.forget_share(Path::new(SHARE)));
@@ -309,6 +314,7 @@ fn a_removed_share_comes_back_when_typed(cx: &mut TestAppContext) {
 /// The name is the drive's name everywhere: tab title, window title, breadcrumb root, and the
 /// search scope chip.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn the_name_shows_wherever_the_drive_does(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
@@ -371,6 +377,7 @@ fn the_name_shows_wherever_the_drive_does(cx: &mut TestAppContext) {
 /// F2 with nothing to rename in the list renames the mapped drive that is open; in an ordinary
 /// folder it does nothing.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn f2_renames_the_open_mapped_drive(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
@@ -404,6 +411,7 @@ fn f2_renames_the_open_mapped_drive(cx: &mut TestAppContext) {
 
 /// On Home the drive's card is the box, and it shows the new name afterwards.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn a_mapped_drive_is_renamed_on_home(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     open_home(cx, false);
@@ -431,6 +439,7 @@ fn a_mapped_drive_is_renamed_on_home(cx: &mut TestAppContext) {
 
 /// The collapsed sidebar names the drive too.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn the_collapsed_sidebar_uses_the_name(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     rename(&ws, cx, DRIVE, DRIVE_ROW, "Backup");
@@ -443,6 +452,7 @@ fn the_collapsed_sidebar_uses_the_name(cx: &mut TestAppContext) {
 /// Cleanup, Properties); the drive Windows runs from can't be formatted; a folder has the folder
 /// things too, but none of a drive's own.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn a_drive_menu_has_drive_things(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
     // Before any menu is open, which would take the click.
@@ -518,6 +528,7 @@ fn a_disc_menu_has_no_format_or_disk_cleanup(cx: &mut TestAppContext) {
 /// A mapped drive and a network place: the same rows as any folder, in the same order, with
 /// their own (rename, disconnect, search, forget) in between, and lines between the groups.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn network_menus_keep_the_folder_order(cx: &mut TestAppContext) {
     let (_ws, cx) = window(cx);
     // Not added to PC search by themselves: whether a mapped drive is would depend on the
@@ -650,6 +661,7 @@ fn home_follows_hidden_network(cx: &mut TestAppContext) {
 
 /// #795: F2 on a mapped drive in the sidebar opens the same rename box as its menu's Rename.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn f2_renames_a_mapped_drive_in_the_sidebar(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     let at = |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| ws.sidebar().read(cx).cursor());

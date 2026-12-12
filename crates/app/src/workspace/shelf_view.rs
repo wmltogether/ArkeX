@@ -560,6 +560,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn names_and_folders() {
         assert_eq!(file_name(Path::new(r"C:\a\b.txt")), "b.txt");
         assert_eq!(folder_name(Path::new(r"C:\a\b.txt")), "a");

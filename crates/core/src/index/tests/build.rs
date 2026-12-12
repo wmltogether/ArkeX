@@ -9,6 +9,7 @@ use crate::index::storage::push_entry;
 use crate::journal::{Journal, LISTED_ROOT, Listed};
 
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn builds_from_a_listing_with_the_same_rules_and_walks_the_rest() {
     const DIR: u32 = 0x10;
     let listing = vec![
@@ -107,6 +108,7 @@ fn builds_from_a_listing_with_the_same_rules_and_walks_the_rest() {
 /// A NAS share's snapshots are each a full copy of the share: walking them never ends on a
 /// share with many snapshots. They, the NAS recycle bin and thumbnail folders aren't entered.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn skips_nas_snapshots_recycle_bins_and_thumbnails() {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -285,6 +287,7 @@ fn at(rel: &str) -> String {
 /// whose time changed, and empty ones (a folder that couldn't be listed looks empty). A
 /// bottom-level folder with the same time keeps what the last walk found.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn refresh_lists_only_folders_that_may_have_changed() {
     let (old, listed, _) = walk_recorded(&Listings::new(refresh_share(false)), None);
     assert_eq!(listed.len(), 6);
@@ -314,6 +317,7 @@ fn refresh_lists_only_folders_that_may_have_changed() {
 /// never change their time) or folders changed close to the last walk (the server's clock
 /// may be off).
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn refresh_lists_again_what_it_cannot_trust() {
     let mut first = Listings::new(refresh_share(false));
     first.broken = vec![at(r"\same")];
@@ -365,6 +369,7 @@ fn refresh_lists_again_what_it_cannot_trust() {
 /// a root that can't be listed (the share is offline) is reported, so the caller keeps the
 /// index it has.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn refresh_keeps_what_it_cannot_list() {
     let (old, _, _) = walk_recorded(&Listings::new(refresh_share(false)), None);
     let mut offline = Listings::new(refresh_share(true));
@@ -412,6 +417,7 @@ fn partial_copies_wait_for_the_walk_to_grow() {
 /// one listed again) and a merge of changes; a change seen since says what it is now, also
 /// through a saved overlay.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn cloud_placeholders_survive_save_refresh_and_merge() {
     const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
     let fs = FakeFs::new();
@@ -510,6 +516,7 @@ fn cloud_placeholders_survive_save_refresh_and_merge() {
 /// (an older service, or a folder the cloud hasn't filled in yet) stays a folder the index has
 /// no contents for, so what needs them walks it as before (#827).
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn listing_goes_into_cloud_placeholder_folders() {
     const DIR: u32 = 0x10;
     const REPARSE: u32 = 0x400;
@@ -609,6 +616,7 @@ fn listing_goes_into_cloud_placeholder_folders() {
 /// theirs in folders of their own: none of them are entered. Folders that only look a bit like
 /// one still are.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn snapshots_are_skipped_wherever_they_appear() {
     let fs = FakeFs::new();
     let snapshots = [
@@ -658,6 +666,7 @@ fn snapshots_are_skipped_wherever_they_appear() {
 /// A file in a share's previous version (#1125): its path has Windows' `@GMT-` token, without
 /// a zone; a folder named like a Synology snapshot or a look-alike isn't one.
 #[test]
+#[cfg_attr(not(windows), ignore = "UNC paths")]
 fn previous_versions_are_told_by_their_gmt_folder() {
     use crate::index::in_previous_version;
     use std::path::Path;
@@ -680,6 +689,7 @@ fn previous_versions_are_told_by_their_gmt_folder() {
 /// With a limit, the walk stops entering folders once the index is that big, so a huge share
 /// can't keep growing the index for hours.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn stops_walking_at_the_item_limit() {
     let fs = FakeFs::new();
     let folders: Vec<Entry> = (0..20).map(|i| dir(&format!("d{i:02}"))).collect();
@@ -712,6 +722,7 @@ fn stops_walking_at_the_item_limit() {
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn builds_without_entering_links_or_recycle_bin() {
     let index = sample();
     let all = find(&index, "report", 50, true);
@@ -734,6 +745,7 @@ fn builds_without_entering_links_or_recycle_bin() {
 /// A build grows its columns by half, not double; a rebuild sets aside about what the index
 /// it replaces used and never grows. Only an index kept in memory is shrunk.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn builds_set_aside_little_more_than_they_use() {
     let fs = FakeFs::new();
     let folders: Vec<_> = (0..40).map(|i| dir(&format!("folder {i}"))).collect();
@@ -784,6 +796,7 @@ fn builds_set_aside_little_more_than_they_use() {
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn skips_watch_events_outside_or_in_system_folders() {
     let roots = [PathBuf::from(r"C:\")];
     assert!(is_indexable(&roots, Path::new(r"C:\Users\me\a.txt")));

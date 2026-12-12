@@ -1133,8 +1133,8 @@ mod global_tests {
 }
 
 /// #883: Shift with a symbol key is shown as the keys pressed, not as the symbol Windows reports.
-#[cfg(windows)]
-#[cfg(test)]
+/// Windows only: GPUI makes a keystroke shown apart from the one pressed only there.
+#[cfg(all(test, windows))]
 mod shifted_symbol_tests {
     use super::*;
 
@@ -1176,7 +1176,7 @@ mod shifted_symbol_tests {
             && let Some((symbol, base)) = US_ROW.iter().find(|(_, base)| *base == key.key)
         {
             let base = (*base).to_owned();
-            key.key = (*symbol).to_owned();
+            (*symbol).clone_into(&mut key.key);
             key.modifiers.shift = false;
             return KeybindingKeystroke::new(key, shown, base);
         }

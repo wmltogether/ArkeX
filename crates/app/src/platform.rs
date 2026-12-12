@@ -20,9 +20,9 @@
 //! User-Agent, translated labels, settings read on demand, GPUI's drag and drop hooks). The
 //! user-facing text for the crate's errors and failures is in `shell.rs`.
 //!
-//! `SystemShell` selects the Windows, macOS, or unported implementation at compile time.
-//! Windows-only modules such as the uninstaller call `crate::platform::windows` directly.
-//! Facades use the stand-ins in `unported.rs` where a platform has no implementation.
+//! `SystemShell` selects the Windows, macOS, Linux, or unported implementation at compile time.
+//! Windows-only modules call `crate::platform::windows` directly.
+//! Facades use the selected platform adapter and stand-ins for unavailable capabilities.
 
 // Read in the menu host (`shell_host.rs`), which only Windows has.
 #[cfg(windows)]
@@ -38,8 +38,6 @@ pub(crate) use arke_platform::{disc, error, menu_handler, paths, shell_new, type
 mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use arke_platform::macos::open_file as open_local_file;
-#[cfg(all(target_os = "macos", not(test)))]
-pub(crate) use arke_platform::macos::open_web_url;
 #[cfg(target_os = "macos")]
 pub(crate) use arke_platform::macos::{home_index_fs, home_index_includes_path};
 #[cfg(target_os = "macos")]
@@ -67,16 +65,32 @@ pub(crate) use macos::picker::{application_request, pick_file, save_file};
 pub(crate) use macos::update as macos_update;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{FileClipboardRevision, observe_clipboard};
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(not(windows))]
+#[cfg_attr(
+    target_os = "linux",
+    expect(
+        dead_code,
+        unused_imports,
+        reason = "Linux's port replaces some of the stand-ins with its own"
+    )
+)]
 mod unported;
 #[cfg(windows)]
 pub(crate) mod windows;
+/// Where the facades take their names from on systems other than Windows: Linux's port, which
+/// passes on the stand-ins for what it hasn't ported yet, and the stand-ins themselves elsewhere.
+#[cfg(target_os = "linux")]
+use linux as port;
+#[cfg(target_os = "macos")]
+use macos as port;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+use unported as port;
 
 /// The operating system's [`crate::shell::Shell`].
-#[cfg(target_os = "macos")]
-pub(crate) use macos::MacShell as SystemShell;
-#[cfg(not(any(windows, target_os = "macos")))]
-pub(crate) use unported::shell::SystemShell;
+#[cfg(not(windows))]
+pub(crate) use port::SystemShell;
 #[cfg(windows)]
 pub(crate) use windows::WinShell as SystemShell;
 
@@ -84,7 +98,7 @@ pub(crate) use windows::WinShell as SystemShell;
 /// browser image, files in a zip folder, #206), read from their source while the drop is handled
 /// and written out on a background thread (`platform/src/windows/virtual_drop.rs`).
 #[cfg(not(windows))]
-pub(crate) use unported::VirtualDrop;
+pub(crate) use port::VirtualDrop;
 #[cfg(windows)]
 pub(crate) use windows::virtual_drop::VirtualDrop;
 
@@ -93,7 +107,7 @@ pub(crate) use gpui::SharedTexture;
 /// A ring of textures a video host draws frames into and shares with Arke, which GPUI draws as a
 /// surface (Windows: Direct3D 11 textures, `gpui::SharedTexture`).
 #[cfg(not(windows))]
-pub(crate) use unported::SharedTexture;
+pub(crate) use port::SharedTexture;
 
 /// The system's handle to dropped or copied data, which a [`VirtualDrop`] is taken from
 /// (Windows: an `IDataObject`). Only the fake shell of the tests holds one.

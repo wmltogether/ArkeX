@@ -167,7 +167,6 @@ pub(crate) const fn hashes(told: Option<Option<HashAlg>>) -> &'static [Option<Ha
     }
 }
 
-#[cfg(windows)]
 pub(crate) fn is_rsa(key: &PublicKey) -> bool {
     matches!(key.algorithm(), russh::keys::Algorithm::Rsa { .. })
 }
@@ -237,6 +236,21 @@ mod tests {
         let other = make(dir.path(), "ecdsa", &other).unwrap();
         let text = std::fs::read_to_string(other).unwrap();
         assert!(RsaKey::from_pem(&text).is_none(), "not an RSA key");
+    }
+
+    #[test]
+    fn agent_key_classification_distinguishes_rsa_from_ed25519() {
+        use russh::keys::ssh_key::public::Ed25519PublicKey;
+
+        let rsa = RsaPublicKey::new(
+            Mpint::from_positive_bytes(&[1, 0, 1]),
+            Mpint::from_positive_bytes(&[0x80, 1]),
+        )
+        .unwrap();
+        let rsa = PublicKey::from(KeyData::Rsa(rsa));
+        let ed25519 = PublicKey::from(KeyData::Ed25519(Ed25519PublicKey([7; 32])));
+        assert!(is_rsa(&rsa));
+        assert!(!is_rsa(&ed25519));
     }
 
     #[test]

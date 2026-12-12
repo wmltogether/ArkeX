@@ -909,9 +909,17 @@ pub(crate) fn retry_of(op: &FileOp, error: &ShellError) -> Option<FileOp> {
     })
 }
 
-/// An item a recycle kept back because it is too big for the Recycle Bin.
-fn too_big(failure: &crate::shell::ItemFailure) -> bool {
-    failure.reason == arke_core::failure::FailReason::TooBigForBin
+/// Why a recycle kept `failure`'s item back for Arke to ask about deleting it permanently, if it
+/// did: too big for the Recycle Bin, or, off Windows, no usable trash on its file system (known
+/// only once it is tried; Windows tells drives without a Recycle Bin apart before,
+/// `Shell::has_recycle_bin`, and reports the rest as failures).
+fn kept_from_bin(failure: &crate::shell::ItemFailure) -> Option<super::confirm::NoBinWhy> {
+    use arke_core::failure::FailReason;
+    match failure.reason {
+        FailReason::TooBigForBin => Some(super::confirm::NoBinWhy::TooBig),
+        FailReason::NoRecycleBin if !cfg!(windows) => Some(super::confirm::NoBinWhy::NoBin),
+        _ => None,
+    }
 }
 
 /// Whether `failure` is one of the items `rerun` runs again, or inside one of them.
@@ -3185,10 +3193,23 @@ impl Explorer {
         // What a failure offers to try again: nothing after running as administrator.
         let failed_op = follow.op.as_deref().filter(|_| !follow.elevated);
         match result {
-            // Too big for the Recycle Bin: kept, and Arke asks about deleting them permanently
-            // (instead of the error toast); other failures still show theirs.
-            Err(ShellError::Items { failed }) if recycled && failed.iter().any(too_big) => {
-                let (big, rest): (Vec<_>, Vec<_>) = failed.into_iter().partition(too_big);
+            // Too big for the Recycle Bin (or, off Windows, no trash where they are): kept, and
+            // Arke asks about deleting them permanently (instead of the error toast); other
+            // failures still show theirs.
+            Err(ShellError::Items { failed })
+                if recycled && failed.iter().any(|f| kept_from_bin(f).is_some()) =>
+            {
+                use super::confirm::NoBinWhy;
+                let why = if failed
+                    .iter()
+                    .any(|f| kept_from_bin(f) == Some(NoBinWhy::NoBin))
+                {
+                    NoBinWhy::NoBin
+                } else {
+                    NoBinWhy::TooBig
+                };
+                let (big, rest): (Vec<_>, Vec<_>) =
+                    failed.into_iter().partition(|f| kept_from_bin(f).is_some());
                 let purge_follow = OpFollowUp {
                     dest: follow.dest.clone(),
                     deleted: follow.deleted.clone(),
@@ -3196,9 +3217,15 @@ impl Explorer {
                 };
                 let big = big.into_iter().map(|f| f.path);
                 match &mut self.too_big_ask {
-                    // Another recycle's are still waiting: ask about all of them at once.
-                    Some((waiting, _)) => waiting.extend(big),
-                    None => self.too_big_ask = Some((big.collect(), purge_follow)),
+                    // Another recycle's are still waiting: ask about all of them at once, as
+                    // having no Recycle Bin when any of them has none.
+                    Some((waiting, _, asked)) => {
+                        waiting.extend(big);
+                        if why == NoBinWhy::NoBin {
+                            *asked = why;
+                        }
+                    }
+                    None => self.too_big_ask = Some((big.collect(), purge_follow, why)),
                 }
                 if rest.is_empty() {
                     self.scroll_to_cursor = None;
@@ -3355,6 +3382,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn the_recycle_bin_is_asked_about_once_per_drive() {
         let asked = std::cell::RefCell::new(Vec::new());
         let has_bin = |p: &Path| {
@@ -3391,26 +3419,23 @@ mod tests {
 
     #[test]
     fn copies_pair_with_their_sources_in_order_or_by_name() {
-        let sources = [PathBuf::from(r"C:\a\x.txt"), PathBuf::from(r"C:\a\y")];
+        let a = Path::new("a");
+        let sources = [a.join("x.txt"), a.join("y")];
         // Renamed on collision: order decides.
-        let renamed = [
-            PathBuf::from(r"C:\a\x - Copy.txt"),
-            PathBuf::from(r"C:\a\y - Copy"),
-        ];
+        let renamed = [a.join("x - Copy.txt"), a.join("y - Copy")];
         assert_eq!(
-            pair_copies(&sources, Path::new(r"C:\a"), &renamed),
+            pair_copies(&sources, a, &renamed),
             [
                 (sources[0].clone(), Some(renamed[0].clone())),
                 (sources[1].clone(), Some(renamed[1].clone())),
             ]
         );
         // Cancelled after the first, with a nested item reported too: by name.
-        let partial = [
-            PathBuf::from(r"D:\b\X.TXT"),
-            PathBuf::from(r"D:\b\X.TXT\inner"),
-        ];
+        let b = Path::new("b");
+        let partial = [b.join("X.TXT"), b.join("X.TXT").join("inner")];
+        let b_slash = format!("b{}", std::path::MAIN_SEPARATOR);
         assert_eq!(
-            pair_copies(&sources, Path::new(r"D:\b\"), &partial),
+            pair_copies(&sources, Path::new(&b_slash), &partial),
             [
                 (sources[0].clone(), Some(partial[0].clone())),
                 (sources[1].clone(), None),
@@ -3427,39 +3452,36 @@ mod tests {
     #[test]
     fn retry_and_removed_items_after_a_partial_delete() {
         use arke_core::failure::FailReason;
-        let paths: Vec<PathBuf> = [r"C:\t\a.txt", r"C:\t\dir", r"C:\t\ok.txt", r"C:\t\x."]
-            .into_iter()
-            .map(PathBuf::from)
-            .collect();
+        let t =
+            |rel: &str| -> PathBuf { rel.split('/').fold(PathBuf::from("t"), |p, n| p.join(n)) };
+        let at = |rel: &str| t(rel).to_string_lossy().into_owned();
+        let paths: Vec<PathBuf> = ["a.txt", "dir", "ok.txt", "x."].map(t).to_vec();
         let op = FileOp::Delete {
             paths: paths.clone(),
             recycle: true,
         };
         let partial = || ShellError::Items {
             failed: vec![
-                failure(r"C:\t\a.txt", FailReason::InUse),
-                failure(r"C:\t\dir\inner\held.txt", FailReason::AccessDenied),
-                failure(r"C:\t\x.", FailReason::BadName),
+                failure(&at("a.txt"), FailReason::InUse),
+                failure(&at("dir/inner/held.txt"), FailReason::AccessDenied),
+                failure(&at("x."), FailReason::BadName),
             ],
         };
         assert_eq!(
             retry_of(&op, &partial()),
             Some(FileOp::Delete {
-                paths: vec![PathBuf::from(r"C:\t\a.txt"), PathBuf::from(r"C:\t\dir")],
+                paths: vec![t("a.txt"), t("dir")],
                 recycle: true,
             })
         );
         // A name the Recycle Bin can't take fails the same way every time.
         let names_only = ShellError::Items {
-            failed: vec![failure(r"C:\t\x.", FailReason::BadName)],
+            failed: vec![failure(&at("x."), FailReason::BadName)],
         };
         assert_eq!(retry_of(&op, &names_only), None);
         assert_eq!(retry_of(&op, &ShellError::Unsupported), None);
 
-        assert_eq!(
-            removed_paths(&op, &Err(partial())),
-            [PathBuf::from(r"C:\t\ok.txt")]
-        );
+        assert_eq!(removed_paths(&op, &Err(partial())), [t("ok.txt")]);
         assert_eq!(removed_paths(&op, &Ok(OpOutcome::Done)), paths);
         assert!(removed_paths(&op, &Ok(OpOutcome::Cancelled)).is_empty());
     }
@@ -3470,7 +3492,8 @@ mod tests {
     fn failure_reports_name_the_items_and_say_what_to_do() {
         use crate::shell::{Holder, items_failed};
         use arke_core::failure::FailReason;
-        let mut held = failure(r"C:\t\report.docx", FailReason::InUse);
+        let at = |name: &str| Path::new("t").join(name).to_string_lossy().into_owned();
+        let mut held = failure(&at("report.docx"), FailReason::InUse);
         held.holders = vec![
             Holder {
                 app: "Microsoft Word".into(),
@@ -3503,12 +3526,12 @@ mod tests {
             )
         );
 
-        let denied = failure(r"C:\t\secret.txt", FailReason::AccessDenied);
+        let denied = failure(&at("secret.txt"), FailReason::AccessDenied);
         assert_eq!(
             crate::shell::failure_text(&denied),
             t!("fail.access_denied", name = "secret.txt")
         );
-        let other = failure(r"C:\t\odd.bin", FailReason::Other);
+        let other = failure(&at("odd.bin"), FailReason::Other);
         assert_eq!(
             crate::shell::failure_text(&other),
             t!("error.path", path = "odd.bin", error = "Some reason")
@@ -3516,8 +3539,8 @@ mod tests {
         let many = [
             denied,
             other,
-            failure(r"C:\t\long", FailReason::PathTooLong),
-            failure(r"C:\t\fourth", FailReason::DiskFull),
+            failure(&at("long"), FailReason::PathTooLong),
+            failure(&at("fourth"), FailReason::DiskFull),
         ];
         let text = items_failed(&many);
         assert!(text.contains("secret.txt") && text.contains("odd.bin") && text.contains("long"));
@@ -3535,15 +3558,19 @@ mod tests {
     fn failures_inside_a_folder_read_as_a_summary() {
         use crate::shell::{failures_summary, items_failed_in};
         use arke_core::failure::FailReason;
+        let cache = Path::new("u").join(".cache");
         let hashed = |i: usize| {
-            failure(
-                &format!(r"C:\u\.cache\models\{i:04}a1b2c3d4e5f60718.bin"),
-                FailReason::AccessDenied,
-            )
+            let file = cache
+                .join("models")
+                .join(format!("{i:04}a1b2c3d4e5f60718.bin"));
+            failure(&file.to_string_lossy(), FailReason::AccessDenied)
         };
         let mut failed: Vec<_> = (0..40).map(hashed).collect();
-        failed.push(failure(r"C:\u\.cache\x.txt", FailReason::InUse));
-        let roots = [PathBuf::from(r"C:\u\.cache"), PathBuf::from(r"C:\u\other")];
+        failed.push(failure(
+            &cache.join("x.txt").to_string_lossy(),
+            FailReason::InUse,
+        ));
+        let roots = [cache.clone(), Path::new("u").join("other")];
         let summary = failures_summary(&failed, &roots);
         assert_eq!(summary.count, 41);
         assert_eq!(summary.reason, FailReason::AccessDenied);
@@ -3586,22 +3613,23 @@ mod tests {
         ] {
             assert!(!is_internal_name(plain), "{plain}");
         }
+        let at = |name: &str| Path::new("t").join(name).to_string_lossy().into_owned();
         let failed = [
-            failure(r"C:\t\$R1A2B3C.txt", FailReason::InUse),
-            failure(r"C:\t\a.txt", FailReason::AccessDenied),
-            failure(r"C:\t\b.txt", FailReason::AccessDenied),
-            failure(r"C:\t\a.txt", FailReason::AccessDenied),
-            failure(r"C:\t\c.txt", FailReason::InUse),
-            failure(r"C:\t\d.txt", FailReason::Gone),
-            failure(r"C:\t\e.txt", FailReason::Gone),
+            failure(&at("$R1A2B3C.txt"), FailReason::InUse),
+            failure(&at("a.txt"), FailReason::AccessDenied),
+            failure(&at("b.txt"), FailReason::AccessDenied),
+            failure(&at("a.txt"), FailReason::AccessDenied),
+            failure(&at("c.txt"), FailReason::InUse),
+            failure(&at("d.txt"), FailReason::Gone),
+            failure(&at("e.txt"), FailReason::Gone),
         ];
         let summary = failures_summary(&failed, &[]);
         assert_eq!(summary.count, 7);
         // Three denied, two in use, two gone.
         assert_eq!(summary.reason, FailReason::AccessDenied);
         let tie = [
-            failure(r"C:\t\p.txt", FailReason::InUse),
-            failure(r"C:\t\q.txt", FailReason::Gone),
+            failure(&at("p.txt"), FailReason::InUse),
+            failure(&at("q.txt"), FailReason::Gone),
         ];
         assert_eq!(failures_summary(&tie, &[]).reason, FailReason::InUse);
         assert_eq!(summary.names, ["a.txt", "b.txt", "c.txt"]);
@@ -3622,17 +3650,27 @@ mod tests {
     /// named, when the copy reported it; the others' own names.
     #[test]
     fn a_copy_beside_itself_lands_under_its_new_name() {
+        let s = Path::new("s");
+        let (a, b) = (s.join("a.txt"), Path::new("d").join("b.txt"));
         let op = SettledOp {
             items: vec![
-                placed(r"C:\s\a.txt", r"C:\s", Landing::Duplicate),
-                placed(r"D:\b.txt", r"C:\s", Landing::Free),
+                Placed {
+                    source: a.clone(),
+                    folder: s.to_path_buf(),
+                    landing: Landing::Duplicate,
+                },
+                Placed {
+                    source: b.clone(),
+                    folder: s.to_path_buf(),
+                    landing: Landing::Free,
+                },
             ],
             ..SettledOp::plain(FileOp::Copy {
-                sources: [r"C:\s\a.txt", r"D:\b.txt"].map(PathBuf::from).to_vec(),
-                dest: PathBuf::from(r"C:\s"),
+                sources: vec![a, b],
+                dest: s.to_path_buf(),
             })
         };
-        let created = [r"C:\s\a - Copy.txt", r"C:\s\b.txt"].map(PathBuf::from);
+        let created = [s.join("a - Copy.txt"), s.join("b.txt")];
         let names = |created: &[PathBuf]| -> Vec<String> {
             landed(&op, created)
                 .iter()
@@ -3650,6 +3688,7 @@ mod tests {
     /// itself. The source folders the move leaves empty go, deepest first. Other failures, and
     /// items whose place the system named (inside a copy beside itself), are not run again.
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn items_that_lost_properties_run_again_where_they_were_going() {
         use arke_core::failure::FailReason;
         let moved = SettledOp {

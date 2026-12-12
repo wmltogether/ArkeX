@@ -411,7 +411,8 @@ impl Properties {
     }
 
     fn opens_with_row(&self, cx: &mut Context<Self>) -> Option<CardRow> {
-        if !self.services.shell.properties_capabilities().default_app {
+        let capabilities = self.services.shell.properties_capabilities();
+        if !capabilities.read_default_app {
             return None;
         }
         self.single().filter(|r| !r.entry.is_dir_like())?;
@@ -438,11 +439,15 @@ impl Properties {
                         .text_color(theme::text())
                         .child(app),
                 )
-                .child(button(
-                    "props-change-app",
-                    t!("props.change"),
-                    cx.listener(|this, _: &ClickEvent, window, _| this.change_default_app(window)),
-                ))
+                .when(capabilities.change_default_app, |row| {
+                    row.child(button(
+                        "props-change-app",
+                        t!("props.change"),
+                        cx.listener(|this, _: &ClickEvent, window, _| {
+                            this.change_default_app(window);
+                        }),
+                    ))
+                })
                 .into_any_element(),
             ROW_H + 4.,
         ))

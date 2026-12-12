@@ -1353,6 +1353,11 @@ fn index_status_text(cx: &App) -> Option<String> {
     if status.waiting {
         text.push_str(&t!("search.index_waiting"));
     }
+    // Live but not everywhere: Linux without the background service, more folders than inotify
+    // can watch. Not while building, when the walk is what's being shown.
+    if status.partial && status.scanning.is_none() {
+        text.push_str(&t!("search.index_partial"));
+    }
     // Network locations: total count; unreachable ones are named (results are from last time).
     let count: usize = global.net.iter().filter_map(|n| n.status.count).sum();
     // No network results yet (none added or never opened): don't write "0 network items".
@@ -1392,10 +1397,14 @@ fn index_controls(cursor: Option<PanelItem>, cx: &mut Context<Explorer>) -> Vec<
     };
     let (service, rebuild) = index_control_state(cx);
     let status = global.read(cx).status;
+    // NixOS: the button can't install it; it says how to.
+    let from_config = crate::global_search::service_from_config();
     let mut out = Vec::new();
     if let Some((installed, busy)) = service {
         let tip = if busy {
             t!("search.service_busy")
+        } else if !installed && from_config {
+            t!("settings.service_from_config")
         } else if !installed {
             t!("search.service_install")
         } else if status.live {

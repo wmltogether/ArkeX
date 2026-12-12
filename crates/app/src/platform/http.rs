@@ -4,16 +4,15 @@
 
 pub(crate) use arke_platform::http::HttpError;
 
-/// What Arke's requests call themselves (the User-Agent): `Arke/<version>`.
-#[cfg(any(windows, target_os = "macos"))]
-fn user_agent() -> String {
+/// The fork's product identity in HTTP requests.
+pub(super) fn user_agent() -> String {
     format!("ArkeX/{}", crate::build_info::VERSION)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-pub(crate) use super::unported::http::get_text;
+pub(crate) use super::port::http::get_text;
 #[cfg(not(windows))]
-pub(crate) use super::unported::http::{get_resumed_via, get_text_via};
+pub(crate) use super::port::http::{get_resumed_via, get_text_via};
 
 /// GETs `url` and returns the body as text.
 #[cfg(windows)]

@@ -65,7 +65,7 @@ pub(super) fn read_items(
         .and_then(|r| services.fs.read_link(&r.path).ok());
     let caps = shell.properties_capabilities();
     let app = single
-        .filter(|r| caps.default_app && !r.entry.is_dir_like())
+        .filter(|r| caps.read_default_app && !r.entry.is_dir_like())
         .and_then(|r| shell.default_app(&r.path));
     let posix_perms = if caps.posix_permissions && targets.len() == 1 {
         let path = &targets[0].0;

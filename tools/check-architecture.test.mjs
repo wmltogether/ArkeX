@@ -50,6 +50,20 @@ test('new members require an explicit domain boundary', () => {
   assert.match(architectureProblems(fixture(['arke-new']))[0], /declare its dependency boundary/);
 });
 
+test('isolates the shared video protocol from application and OS services', () => {
+  assert.deepEqual(architectureProblems(fixture(
+    ['arke-video'],
+    ['arke-video-host', [{ name: 'arke-video' }]],
+    ['arke-app', [{ name: 'arke-video' }]],
+  )), []);
+  for (const name of ['arke-core', 'arke-platform', 'arke-app']) {
+    const problems = architectureProblems(fixture(
+      ['arke-video', [{ name }]], [name],
+    ));
+    assert.match(problems[0], /forbidden internal dependency/);
+  }
+});
+
 test('ignores non-members and ordinary external dependencies', () => {
   const metadata = fixture(['arke-core', [{ name: 'serde' }]]);
   metadata.packages.push({ id: 'vendor', name: 'vendor', dependencies: [{ name: 'gpui-pre' }] });

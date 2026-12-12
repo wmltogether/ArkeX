@@ -2,7 +2,7 @@ _version: 2
 # UI text: file operations (copy, move, delete, the Recycle Bin, archives, conflicts, failures,
 # notices, the Shelf, drives). The UI text is split by topic over the files of this folder;
 # rust-i18n reads them all. To add a language, add a line under each key in every file
-# (e.g. ja: ...) and map it in win::locale_for.
+# (e.g. ja: ...) and map it in arke_platform::locale::locale_for.
 # %{name} is substituted; %USERPROFILE% (no braces) is left as is.
 
 drive.local:
@@ -16,6 +16,17 @@ drive.local:
   ru: "Локальный диск"
   fr: "Disque local"
   ko: "로컬 디스크"
+drive.root:
+  en: File System
+  zh-TW: 檔案系統
+  zh-CN: 文件系统
+  de: Dateisystem
+  es: Sistema de archivos
+  pt-BR: Sistema de Arquivos
+  ja: ファイルシステム
+  ru: "Файловая система"
+  fr: "Système de fichiers"
+  ko: "파일 시스템"
 drive.network:
   en: Network Drive
   zh-TW: 網路磁碟
@@ -590,6 +601,17 @@ fail.drive_gone:
   ru: "Его диск больше не подключен"
   fr: "Son lecteur n'est plus connecté"
   ko: "해당 드라이브가 더 이상 연결되어 있지 않습니다"
+fail.into_itself:
+  en: "The destination is inside it"
+  zh-TW: "目的地在它裡面"
+  zh-CN: "目标位置在它里面"
+  de: "Das Ziel liegt darin"
+  es: "El destino está dentro de él"
+  pt-BR: "O destino está dentro dele"
+  ja: "宛先がその中にあります"
+  ru: "Место назначения находится внутри него"
+  fr: "La destination se trouve à l'intérieur"
+  ko: "대상이 그 안에 있습니다"
 fail.stopped:
   en: "Stopped before the end"
   zh-TW: "已在完成前停止"
@@ -1163,6 +1185,28 @@ error.opens_with_arke:
   ru: "Windows открывает файлы этого типа в Arke. Выберите другое приложение в меню «Открыть с помощью»"
   fr: "Windows ouvre ce type de fichier avec Arke. Choisissez une autre application dans Ouvrir avec"
   ko: "Windows가 이 형식의 파일을 Arke로 열도록 설정되어 있습니다. [연결 프로그램]에서 다른 앱을 선택하세요"
+error.no_app:
+  en: "No app is set to open this type of file"
+  zh-TW: "沒有設定開啟這類檔案的應用程式"
+  zh-CN: "没有设置打开此类文件的应用"
+  de: "Für diesen Dateityp ist keine App festgelegt"
+  es: "No hay ninguna aplicación configurada para abrir este tipo de archivo"
+  pt-BR: "Nenhum aplicativo está definido para abrir este tipo de arquivo"
+  ja: "この種類のファイルを開くアプリが設定されていません"
+  ru: "Не задано приложение для открытия файлов этого типа"
+  fr: "Aucune application n'est définie pour ouvrir ce type de fichier"
+  ko: "이 형식의 파일을 열 앱이 설정되어 있지 않습니다"
+error.no_terminal:
+  en: "No terminal app was found"
+  zh-TW: "找不到終端機應用程式"
+  zh-CN: "找不到终端应用"
+  de: "Es wurde keine Terminal-App gefunden"
+  es: "No se encontró ninguna aplicación de terminal"
+  pt-BR: "Nenhum aplicativo de terminal foi encontrado"
+  ja: "ターミナル アプリが見つかりません"
+  ru: "Приложение терминала не найдено"
+  fr: "Aucune application de terminal n'a été trouvée"
+  ko: "터미널 앱을 찾을 수 없습니다"
 error.reveal_failed:
   en: "Couldn't open File Explorer: %{error}"
   zh-TW: 無法開啟檔案總管：%{error}
@@ -3355,3 +3399,58 @@ elevate.continue:
   ru: "Продолжить"
   fr: "Continuer"
   ko: "계속"
+elevate.no_prompt:
+  en: "This system can't ask for administrator permission (pkexec or a polkit authentication agent is missing)"
+  zh-TW: "這個系統無法要求系統管理員權限（缺少 pkexec 或 polkit 驗證代理程式）"
+  zh-CN: "此系统无法请求管理员权限（缺少 pkexec 或 polkit 身份验证代理）"
+  de: "Dieses System kann nicht nach Administratorrechten fragen (pkexec oder ein polkit-Authentifizierungsagent fehlt)"
+  es: "Este sistema no puede pedir permiso de administrador (falta pkexec o un agente de autenticación de polkit)"
+  pt-BR: "Este sistema não consegue pedir permissão de administrador (falta o pkexec ou um agente de autenticação do polkit)"
+  ja: "このシステムでは管理者の許可を求められません (pkexec または polkit の認証エージェントがありません)"
+  ru: "Эта система не может запросить права администратора (нет pkexec или агента аутентификации polkit)"
+  fr: "Ce système ne peut pas demander l'autorisation d'administrateur (pkexec ou un agent d'authentification polkit manque)"
+  ko: "이 시스템에서는 관리자 권한을 요청할 수 없습니다 (pkexec 또는 polkit 인증 에이전트가 없음)"
+elevate.not_here:
+  en: "Administrator permission doesn't reach here: it is on a network share or a mounted remote place, or one is mounted inside it"
+  zh-TW: "系統管理員權限無法用在這裡：它位於網路共用資料夾或掛載的遠端位置，或其中掛載了這類位置"
+  zh-CN: "管理员权限无法用于此处：它位于网络共享或已挂载的远程位置，或其中挂载了此类位置"
+  de: "Administratorrechte reichen nicht bis hierher: Es liegt auf einer Netzwerkfreigabe oder einem eingehängten entfernten Ort, oder ein solcher ist darin eingehängt"
+  es: "El permiso de administrador no llega aquí: está en un recurso compartido de red o un lugar remoto montado, o hay uno montado dentro"
+  pt-BR: "A permissão de administrador não alcança este local: ele está em um compartilhamento de rede ou local remoto montado, ou há um montado dentro dele"
+  ja: "管理者の許可はここには及びません: ネットワーク共有やマウントされたリモートの場所にあるか、その中にマウントされています"
+  ru: "Права администратора здесь не действуют: это сетевой ресурс или подключённое удалённое место, либо такое подключено внутри"
+  fr: "L'autorisation d'administrateur ne s'applique pas ici : c'est sur un partage réseau ou un emplacement distant monté, ou l'un d'eux y est monté"
+  ko: "관리자 권한이 여기에는 적용되지 않습니다. 네트워크 공유나 마운트된 원격 위치에 있거나, 그 안에 마운트되어 있습니다"
+elevate.abandoned:
+  en: "The operation running as administrator didn't stop when cancelled; Arke stopped waiting for it, and it may still finish"
+  zh-TW: "以系統管理員身分執行的作業在取消後沒有停止；Arke 已不再等待，它仍可能完成"
+  zh-CN: "以管理员身份运行的操作在取消后没有停止；Arke 已不再等待，它仍可能完成"
+  de: "Der als Administrator laufende Vorgang hat beim Abbrechen nicht angehalten; Arke wartet nicht mehr darauf, er kann noch zu Ende laufen"
+  es: "La operación que se ejecutaba como administrador no se detuvo al cancelarla; Arke dejó de esperarla y aún puede terminar"
+  pt-BR: "A operação executada como administrador não parou ao ser cancelada; o Arke parou de esperar por ela, e ela ainda pode terminar"
+  ja: "管理者として実行中の操作はキャンセルしても停止しませんでした。Arke は待機をやめましたが、操作はまだ完了する可能性があります"
+  ru: "Операция от имени администратора не остановилась после отмены; Arke перестал её ждать, и она ещё может завершиться"
+  fr: "L'opération exécutée en tant qu'administrateur ne s'est pas arrêtée à l'annulation ; Arke a cessé de l'attendre, et elle peut encore se terminer"
+  ko: "관리자로 실행 중인 작업이 취소 후에도 멈추지 않았습니다. Arke는 더 이상 기다리지 않지만 작업은 아직 완료될 수 있습니다"
+elevate.polkit_description:
+  en: "Change files as administrator in Arke"
+  zh-TW: "在 Arke 中以系統管理員身分變更檔案"
+  zh-CN: "在 Arke 中以管理员身份更改文件"
+  de: "Dateien in Arke als Administrator ändern"
+  es: "Cambiar archivos como administrador en Arke"
+  pt-BR: "Alterar arquivos como administrador no Arke"
+  ja: "Arke で管理者としてファイルを変更する"
+  ru: "Изменять файлы от имени администратора в Arke"
+  fr: "Modifier des fichiers en tant qu'administrateur dans Arke"
+  ko: "Arke에서 관리자로 파일 변경"
+elevate.polkit_message:
+  en: "Arke needs administrator permission to change files that only an administrator may change"
+  zh-TW: "Arke 需要系統管理員權限，才能變更只有系統管理員可以變更的檔案"
+  zh-CN: "Arke 需要管理员权限，才能更改只有管理员可以更改的文件"
+  de: "Arke braucht Administratorrechte, um Dateien zu ändern, die nur ein Administrator ändern darf"
+  es: "Arke necesita permiso de administrador para cambiar archivos que solo un administrador puede cambiar"
+  pt-BR: "O Arke precisa de permissão de administrador para alterar arquivos que só um administrador pode alterar"
+  ja: "管理者だけが変更できるファイルを変更するには、Arke に管理者の許可が必要です"
+  ru: "Arke нужны права администратора, чтобы изменить файлы, которые может менять только администратор"
+  fr: "Arke a besoin de l'autorisation d'administrateur pour modifier des fichiers que seul un administrateur peut modifier"
+  ko: "관리자만 변경할 수 있는 파일을 변경하려면 Arke에 관리자 권한이 필요합니다"

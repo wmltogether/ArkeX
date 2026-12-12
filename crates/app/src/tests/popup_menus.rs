@@ -8,6 +8,8 @@ use gpui::{AnyWindowHandle, Bounds, Modifiers, MouseButton, point, px, size};
 use super::*;
 use crate::popup::{Monitor, ScreenRect};
 
+const LOCAL_FOLDER: &str = if cfg!(windows) { r"C:\menu" } else { "/menu" };
+
 /// Moves the context menu's highlight to the row labelled `label` with ↓, as a keyboard user
 /// does, in the level the keys move in. Which row is highlighted is read the way a screen reader
 /// is told it: as the focused item.
@@ -306,18 +308,19 @@ fn the_tab_menu_opens_in_a_window_of_its_own(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_settings_dropdown_closes_on_a_press_beside_it(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
-    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
-    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    fs.insert_dir(LOCAL_FOLDER, vec![file("a.txt", 1)]);
+    let (_ws, cx) = setup_workspace(cx, fs, LOCAL_FOLDER);
     cx.simulate_resize(size(px(1400.), px(3000.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    settings_category(cx, &t!("settings.about"));
+    settings_category(cx, &t!("settings.appearance"));
     cx.run_until_parked();
-    for id in ["update", "update-channel"] {
-        let at = cx.debug_bounds(id).expect(id).center();
-        cx.simulate_click(at, Modifiers::none());
-        cx.run_until_parked();
-    }
+    let at = cx
+        .debug_bounds("dark-style")
+        .expect("dark style is drawn")
+        .center();
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
     assert_eq!(popups(cx).len(), 1, "the list is open in its own window");
     press(cx, point(px(40.), px(2900.)));
     assert!(
@@ -494,6 +497,7 @@ fn the_font_list_has_a_scrollbar(cx: &mut TestAppContext) {
 /// is no room below, not over it. Opened with the mouse, it lights no row (the current folder is
 /// in bold); an arrow key lights the next one.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_path_bar_folder_menu_opens_under_the_bar_or_above_it(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\a", vec![dir("b"), dir("c"), dir("d")]);
@@ -640,6 +644,7 @@ fn a_dropdown_across_two_monitors_takes_the_monitor_of_its_aligned_edge(cx: &mut
 /// Pressing the › that opened the path bar's folder menu again closes it, as a menu's button does,
 /// rather than closing it on the press and opening it again on the release.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_path_bar_folder_menu_closes_when_its_chevron_is_pressed_again(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\a", vec![dir("b"), dir("c")]);
@@ -666,6 +671,7 @@ fn the_path_bar_folder_menu_closes_when_its_chevron_is_pressed_again(cx: &mut Te
 /// sidebar has it, nothing is read) and the network shares opened before. The drive the path is
 /// on is in bold and the keys start there; Enter opens the row, Home opens the Home page.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn the_path_bar_lists_the_drives_before_the_first_segment(cx: &mut TestAppContext) {
     use arke_core::format::format_size;
     let fs = FakeFs::new();
@@ -784,16 +790,44 @@ fn a_menu_opened_from_the_keyboard_shows_its_access_keys(cx: &mut TestAppContext
 }
 
 /// Open in Terminal is picked with T, as in File Explorer (#422): the menu runs it and closes.
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn open_in_terminal_is_picked_with_t(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
-    fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
-    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
-    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    fs.insert_dir(LOCAL_FOLDER, vec![file("a.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), LOCAL_FOLDER);
+    wait_until(cx, &view, "load", loaded(LOCAL_FOLDER));
     open_menu_at(&view, cx, point(px(300.), px(200.)));
     assert!(cues_and_depth(&view, cx).is_some());
     cx.simulate_keystrokes("t");
     assert_eq!(cues_and_depth(&view, cx), None);
+}
+
+/// macOS hides the unsupported terminal command; its background-menu key only shows cues.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn an_unavailable_terminal_leaves_the_background_menu_open(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(LOCAL_FOLDER, vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), LOCAL_FOLDER);
+    wait_until(cx, &view, "load", loaded(LOCAL_FOLDER));
+    open_menu_at(&view, cx, point(px(300.), px(200.)));
+    view.update(cx, |v, _| {
+        assert!(
+            !v.context_menu
+                .open
+                .as_ref()
+                .expect("the menu is open")
+                .commands()
+                .contains(&crate::explorer::MenuCommand::OpenTerminal)
+        );
+    });
+    cx.simulate_keystrokes("t");
+    cx.run_until_parked();
+    assert_eq!(cues_and_depth(&view, cx), Some((true, 0)));
+    assert!(shell.terminals.lock().is_empty());
+    assert!(shell.clipboard().is_none());
 }
 
 /// Shift with Delete's key in a file's menu is Shift+Delete: it asks before deleting for good and
@@ -841,6 +875,7 @@ fn click_menu_delete(view: &Entity<Explorer>, cx: &mut VisualTestContext, modifi
 /// Shift+click on the menu's Delete button deletes permanently after asking, as in File Explorer:
 /// nothing is recycled. Space then confirms and the file is purged.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn shift_click_on_the_menus_delete_button_asks_to_delete_permanently(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
@@ -940,6 +975,7 @@ fn a_long_path_bar_folder_menu_has_a_scrollbar(cx: &mut TestAppContext) {
 
 /// A plain click on the menu's Delete button still recycles, without asking.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_plain_click_on_the_menus_delete_button_recycles(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
@@ -990,14 +1026,15 @@ fn shift_click_on_the_selection_bars_delete_button_asks_to_delete_permanently(
 
 /// In a folder's menu, Cut's button takes no letter, so T is Open in Terminal's alone: it runs
 /// at once, and nothing is cut (#422).
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn in_a_folders_menu_t_opens_the_terminal(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
-    fs.insert_dir(r"C:\m", vec![dir("sub")]);
+    fs.insert_dir(LOCAL_FOLDER, vec![dir("sub")]);
     let shell = Arc::new(FakeShell::default());
     apply_to_fake_fs(&fs, &shell);
-    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\m");
-    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), LOCAL_FOLDER);
+    wait_until(cx, &view, "load", loaded(LOCAL_FOLDER));
     cx.simulate_keystrokes("down");
     cx.simulate_keystrokes("shift-f10");
     cx.run_until_parked();
@@ -1006,6 +1043,43 @@ fn in_a_folders_menu_t_opens_the_terminal(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cues_and_depth(&view, cx), None);
     assert!(shell.clipboard().is_none(), "T did not cut");
+}
+
+/// With no terminal command on macOS, T remains Cut's access key in a folder's menu.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn t_cuts_a_folder_when_the_terminal_command_is_unavailable(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(LOCAL_FOLDER, vec![dir("sub")]);
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), LOCAL_FOLDER);
+    wait_until(cx, &view, "load", loaded(LOCAL_FOLDER));
+    cx.simulate_keystrokes("down shift-f10");
+    cx.run_until_parked();
+    view.update(cx, |v, _| {
+        assert!(
+            !v.context_menu
+                .open
+                .as_ref()
+                .expect("the menu is open")
+                .commands()
+                .contains(&crate::explorer::MenuCommand::OpenTerminal)
+        );
+    });
+    cx.simulate_keystrokes("t");
+    wait_shell_in(cx, "folder cut", || {
+        shell.clipboard().is_some_and(|files| files.cut)
+    });
+    assert_eq!(cues_and_depth(&view, cx), None);
+    assert_eq!(
+        shell
+            .clipboard()
+            .expect("the folder is on the clipboard")
+            .paths,
+        [Path::new(LOCAL_FOLDER).join("sub")]
+    );
+    assert!(shell.terminals.lock().is_empty());
 }
 
 /// The icon buttons of the menu, each with the text it draws and the key beside its icon.

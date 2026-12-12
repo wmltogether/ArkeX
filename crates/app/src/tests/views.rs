@@ -231,6 +231,7 @@ fn view_options_flyout(cx: &mut TestAppContext) {
 
 /// Thumbnails are decoded at a size that matches the icon size.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn thumbnails_follow_the_icon_size(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\pics", vec![file("wide.png", 100)]);
@@ -302,6 +303,7 @@ fn click_chevron(cx: &mut VisualTestContext, name: &str) {
 /// → expands the cursor folder (listed off the UI thread), → again steps into it, ← goes back to
 /// the folder and collapses it. Nested rows carry their path relative to the folder shown.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn tree_expands_and_collapses_with_arrows(cx: &mut TestAppContext) {
     let (view, cx) = setup_tree(cx, tree_fs(), Arc::default());
     assert_eq!(
@@ -361,6 +363,7 @@ fn tree_expands_and_collapses_with_arrows(cx: &mut TestAppContext) {
 /// folder shown's subfolder of the same name. Deeper than the walk of the folder above keeps,
 /// they are walked once they are on screen.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn folders_in_expanded_folders_show_their_sizes(cx: &mut TestAppContext) {
     use crate::explorer::FolderSize;
     let fs = FakeFs::new();
@@ -428,6 +431,7 @@ fn folders_in_expanded_folders_show_their_sizes(cx: &mut TestAppContext) {
 /// folder shown; only folders draw themselves as the target. A file of the folder shown takes no
 /// drop of its own (the list's folder does).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn files_in_an_expanded_folder_drop_into_it(cx: &mut TestAppContext) {
     let (view, cx) = setup_tree(cx, tree_fs(), Arc::default());
     cx.simulate_keystrokes("home right");
@@ -443,6 +447,7 @@ fn files_in_an_expanded_folder_drop_into_it(cx: &mut TestAppContext) {
 /// Expanded folders follow the sort and stay current through their own watcher; a folder that
 /// disappears takes its expansion with it.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn tree_follows_sort_and_watcher(cx: &mut TestAppContext) {
     let fs = tree_fs();
     let (view, cx) = setup_tree(cx, Arc::clone(&fs), Arc::default());
@@ -523,6 +528,7 @@ fn tree_follows_sort_and_watcher(cx: &mut TestAppContext) {
 /// Rename, selection and the context menu work on nested rows; turning the setting off brings
 /// back the flat list.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn tree_rows_rename_and_setting_off(cx: &mut TestAppContext) {
     let fs = tree_fs();
     let shell = Arc::new(FakeShell::default());
@@ -598,6 +604,7 @@ fn tree_folder_that_cannot_be_listed(cx: &mut TestAppContext) {
 /// Nested tree rows are full paths everywhere a path is built from the folder shown plus a row
 /// name: the shelf (Ctrl+Shift+A), drags onto it, and redo of an operation on a nested item.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn tree_rows_feed_the_shelf_drags_and_redo(cx: &mut TestAppContext) {
     let fs = tree_fs();
     let shell = Arc::new(FakeShell::default());
@@ -647,6 +654,7 @@ fn tree_rows_feed_the_shelf_drags_and_redo(cx: &mut TestAppContext) {
 /// instead of jumping to the cursor, and rows added above the screen by the watcher don't push
 /// the view down. Only keyboard moves scroll to the cursor.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn tree_keeps_rows_in_place_while_expanding_and_collapsing(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let folders: Vec<String> = (0..6).map(|n| format!("f{n}")).collect();
@@ -751,6 +759,7 @@ fn tr(key: &str) -> String {
 /// renamed where it appears. "New file…" selects the whole name, so a typed extension needs no
 /// confirmation. Both are undoable like the background menu's.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn tree_folder_menu_creates_inside_nested_folders(cx: &mut TestAppContext) {
     let new_folder = tr("ops.new_folder_name");
     let fs = FakeFs::new();
@@ -835,6 +844,7 @@ fn tree_folder_menu_creates_inside_nested_folders(cx: &mut TestAppContext) {
 /// shown, unquoted, one per line; the plain list doesn't offer it. The context menu setting
 /// hides it.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn tree_copy_relative_path(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup_tree(cx, tree_fs(), Arc::clone(&shell));
@@ -915,6 +925,7 @@ fn tree_copy_relative_path(cx: &mut TestAppContext) {
 /// box, and the folder shown stays. "Subfolders" again widens it to the whole folder shown; leaving
 /// search forgets the folder.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn search_in_this_folder_from_the_menu(cx: &mut TestAppContext) {
     use crate::explorer::scope::Scope;
     let (view, cx) = setup_tree(cx, tree_fs(), Arc::default());
@@ -961,6 +972,7 @@ fn search_in_this_folder_from_the_menu(cx: &mut TestAppContext) {
 /// In the plain list, "New folder…" on a folder opens it and renames the new folder there, like
 /// Explorer's new items; Back returns to where it was.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn folder_menu_new_folder_in_the_plain_list_opens_the_folder(cx: &mut TestAppContext) {
     let fs = tree_fs();
     let shell = Arc::new(FakeShell::default());
@@ -1075,6 +1087,7 @@ fn clicking_inside_the_rename_box_keeps_renaming(cx: &mut TestAppContext) {
 /// Grouped Details with a folder expanded in the list (#279): the sections stay, the folder's
 /// items sit under it in its section, and its header selects them too.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn expanding_a_folder_keeps_the_sections(cx: &mut TestAppContext) {
     use crate::explorer::groups::Row;
     let fs = FakeFs::new();
@@ -1240,6 +1253,7 @@ fn the_group_chevron_collapses_without_selecting(cx: &mut TestAppContext) {
 /// Search results (here the subfolder search; the whole-computer one shares the view) sort by a
 /// clicked header without searching again, and a third click goes back to relevance (#55).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn search_results_sort_by_header_clicks(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(
@@ -1446,6 +1460,8 @@ fn sections_follow_a_rename(cx: &mut TestAppContext) {
     assert_eq!(headers(cx), names(&[("A", 1), ("B", 1), ("Z", 1)]));
     // A download finishing: "zebra.part" becomes "banana2.zip".
     let dir = std::path::Path::new(r"C:\g");
+    // The watch starts on a thread after the listing: a change sent before then is lost.
+    wait_watcher(&fs, dir);
     fs.remove(dir, "zebra.part");
     fs.add_file(dir, "banana2.zip", 1);
     fs.emit_changed(dir, &["zebra.part", "banana2.zip"]);

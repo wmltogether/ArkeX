@@ -151,7 +151,8 @@ pub(crate) struct GlobalSearch {
     enabled: bool,
     service: Option<Arc<IndexService>>,
     pub(crate) status: IndexStatus,
-    /// Whether the background service is installed (`None`: not asked yet)
+    /// Whether the background service is installed (`None`: not asked yet, or a system without
+    /// one)
     pub(crate) service_installed: Option<bool>,
     /// The installed service's version when it isn't this Arke's (its program was copied at
     /// install and stays as it was when Arke updates): Settings offers to update it.
@@ -376,7 +377,10 @@ impl GlobalSearch {
             };
             let stored = this.update(cx, |this, cx| {
                 this.service = Some(service);
-                this.service_installed = Some(installed);
+                // Only Windows and Linux have the service to offer; elsewhere nothing asks about
+                // it, so the search panel shows no button to install it.
+                this.service_installed =
+                    (cfg!(windows) || cfg!(target_os = "linux")).then_some(installed);
                 this.service_outdated = outdated;
                 this.refresh_status(cx);
             });
@@ -653,15 +657,16 @@ impl GlobalSearch {
         }))
     }
 
-    /// Install or remove the background service (UAC prompt). Restarts indexing afterwards to use
-    /// (or stop using) the journal.
+    /// Install or remove the background service (Windows: UAC's prompt, Linux: `pkexec`'s).
+    /// Restarts indexing afterwards to use (or stop using) the journal.
     pub(crate) fn set_service(&mut self, install: bool, cx: &mut Context<Self>) {
         // It installs into Program Files and the service list; a portable copy writes nothing
         // outside its folder (#345).
-        if self.service_busy || crate::paths::is_portable() {
+        if self.service_busy || crate::paths::is_portable() || service_from_config() {
             return;
         }
-        // Single binary: the service is `arke.exe --indexd …` (copied to Program Files on install).
+        // Single binary: the service is `arke --indexd …` (Windows copies it to Program Files on
+        // install; Linux uses a package's program where it is, copies another).
         let Ok(exe) = std::env::current_exe() else {
             return;
         };
@@ -670,11 +675,11 @@ impl GlobalSearch {
         let (tx, rx) = flume::bounded::<bool>(1);
         crate::explorer::spawn_thread("index-service-setup", move || {
             let args = if install {
-                let Some(sid) = crate::platform::sys::current_user_sid() else {
+                let Some(user) = crate::platform::sys::search_service_user() else {
                     let _ = tx.send(false);
                     return;
                 };
-                format!("--indexd install --user {sid}")
+                format!("--indexd install --user {user}")
             } else {
                 "--indexd uninstall".to_string()
             };
@@ -687,7 +692,7 @@ impl GlobalSearch {
                     );
                     false
                 }
-                // e.g. the user declined the UAC prompt
+                // e.g. the user declined UAC's or pkexec's prompt
                 Err(err) => {
                     log::info!(
                         "background service {} not done: {err}",
@@ -722,6 +727,13 @@ impl GlobalSearch {
             service.rebuild();
         }
     }
+}
+
+/// Whether the system's configuration turns the service on or off, not Arke (NixOS): no install
+/// or remove button, a line saying how instead. Looked at once.
+pub(crate) fn service_from_config() -> bool {
+    static FROM_CONFIG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FROM_CONFIG.get_or_init(crate::platform::sys::search_service_from_config)
 }
 
 /// The oldest service program that still does everything this Arke needs from it. The service
@@ -1338,6 +1350,7 @@ mod tests {
     /// A share opened both through its mapped drive and as `\\server\share` (both added
     /// automatically) is walked once; so is a folder inside another location.
     #[test]
+    #[cfg_attr(not(windows), ignore = "UNC paths")]
     fn each_share_is_indexed_once() {
         let p = PathBuf::from;
         let unc = |root: &Path| {
@@ -1366,6 +1379,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]
     fn local_folders_can_be_excluded_only_where_they_were_excluded() {
         let p = PathBuf::from;
         let mut st = crate::settings::Settings {
@@ -1403,6 +1417,7 @@ mod tests {
     /// A `subst` drive is a folder of another drive, and a volume can have more than one letter:
     /// each volume is indexed once (a `subst` drive used to be walked a second time).
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn each_volume_is_indexed_once() {
         let p = PathBuf::from;
         let table = |root: &Path| {
@@ -1439,6 +1454,7 @@ mod tests {
 
     /// The real DOS device table: a fixed drive maps to a volume device, never to a folder.
     #[test]
+    #[cfg_attr(not(windows), ignore = "the DOS device table is Windows only")]
     fn the_system_drive_is_a_volume() {
         let device = crate::platform::sys::dos_device('C').expect("C: exists");
         assert!(

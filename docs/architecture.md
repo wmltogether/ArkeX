@@ -14,16 +14,21 @@ it that way. [CONTRIBUTING.md](../CONTRIBUTING.md) has the ground rules for the 
 | `arke-remote` | SFTP, WebDAV and phones behind the `Fs` trait | core |
 | `arke-ui` | The design system and GPUI widgets: theme, icons, motion, text input, popups | core |
 | `arke-platform` | What the app asks of the operating system, behind neutral types | core, remote |
-| `arke-indexd` | The optional search service (NTFS MFT and USN journal) | core |
+| `arke-indexd` | The optional search service (Windows: the NTFS MFT and USN journal; Linux: fanotify and a journal of its own) | core |
+| `arke-video` | What Arke and its video host share: the protocol, the host's loop, and on Linux the frames' shared memory and the socket that hands it over | nothing of Arke |
 | `arke-app` | The app: windows, tabs, panes, settings, and the glue to the platform layer | all of the above |
+| `arke-video-host` | `arkex-video-host`, Linux's video host: plays Quick Look's videos with GStreamer, and reads videos' details and thumbnails where the desktop has no tool for them | video |
 
-`arke-app` is a library (`arke_app`); `arke.exe` is a `main.rs` that calls `arke_app::run`, so
+`arke-app` is a library (`arke_app`); `arkex.exe` is a `main.rs` that calls `arke_app::run`, so
 tests and benchmarks use the same code.
 
 Dependencies only point down the table. Nothing depends on `arke-app`, and only `arke-app` and
 `arke-ui` depend on GPUI. Cargo rejects dependency cycles; `node tools/check-architecture.mjs`
 checks the allowed internal dependencies and GPUI ownership, including dev, build, optional and
 target-specific declarations. New workspace members need an explicit boundary in that check.
+`arke-video-host` is a separate program, installed beside `arkex` on Linux as `arkex-video-host`:
+it alone links GStreamer, so ArkeX starts where GStreamer is not installed
+(`crates/app/src/video_host.rs`).
 
 GPUI and its Windows platform are patched copies of the crates.io packages in `third_party/`;
 the changes are kept as patch files there, and `cargo xtask gpui-patches check` compares the
@@ -32,7 +37,7 @@ copies with them ([third_party/README.md](../third_party/README.md)).
 ## The platform layer
 
 Everything that calls the operating system lives in `arke-platform`, one module per system
-(`arke_platform::windows` and `arke_platform::macos`). Its root modules (`types`,
+(`arke_platform::windows`, `arke_platform::macos` and `arke_platform::linux`). Its root modules (`types`,
 `error`, `paths`, `http`, `takeover`, `tray`, `menu_handler`) hold the neutral types every
 system shares.
 
@@ -41,7 +46,8 @@ The app sees the platform through `crates/app/src/platform.rs`:
 - `crate::shell::Shell` is the boundary for operations tests replace with a fake, including file
   operations, menus and places. `platform::SystemShell` selects `WinShell` from
   `crates/app/src/platform/windows.rs` or `MacShell` from `crates/app/src/platform/macos/shell.rs`
-  at compile time. The unported Shell implementation serves the remaining targets.
+  or `LinuxShell` from `crates/app/src/platform/linux/shell.rs` at compile time. The unported
+  Shell implementation serves the remaining targets.
 - `platform::sys`, plain functions for system queries tests don't replace, with the same
   signatures on every system.
 - Facades (`takeover`, `tray`, `http`, `context_menu`) for the larger pieces.
@@ -60,13 +66,19 @@ On systems Arke isn't ported to, the facades take stand-ins by the same names fr
 the app builds there and shared code can't come to depend on Windows unnoticed. A port replaces
 them with a module of its own.
 
+The title bar and frame Arke draws go through `arke_ui::chrome`: an element marks itself as a drag
+area or a caption button with `caption_area`, which on Windows answers the system's hit test and
+elsewhere moves, maximizes and closes the window from the mouse events; `resize_frame` gives a
+window with client-side decorations edges to resize it by.
+
 ## Shared helpers
 
 Use these instead of writing another copy:
 
 - `arke_core::wide(s)`: a NUL-terminated UTF-16 string for the Windows API.
 - `arke_platform::spawn_thread(name, f)`: a named background thread whose spawn failure is logged.
-- `arke_platform::paths`: Arke's folders under `%APPDATA%` and `%LOCALAPPDATA%`.
+- `arke_platform::paths`: Arke's folders under `%APPDATA%` and `%LOCALAPPDATA%` (the XDG config,
+  state and cache folders on Linux; the user's Library folders on macOS).
 
 ## Components
 
@@ -114,6 +126,8 @@ it can't be used; the others take `wash` under the pointer and `wash_strong` whi
   third-party program.
 - **CI:** the portable crates (`arke-core`, `arke-formats`, `arke-notes`, `arke-remote`,
   `arke-platform`, and `arke-ui` with GPUI's Linux platform) and the app are also checked on
-  Linux, so Windows-only code can't slip into shared code unnoticed. The app builds there on the
-  platform layer's stand-ins (`platform/unported.rs`), which answer "unsupported"; Linux CI opts in with `ARKE_UNPORTED=1`.
+  Linux, so Windows-only code can't slip into shared code unnoticed. Linux runs the native
+  preview platform adapter; the portable crates, video host and app
+  are linted and tested there. Other unsupported targets use the stand-ins in
+  `platform/unported.rs` and require `ARKE_UNPORTED=1` for an app compile check.
   The macOS workflow builds the native app bundle and runs the browsing, path and settings tests.

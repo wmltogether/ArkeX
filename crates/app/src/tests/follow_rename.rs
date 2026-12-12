@@ -44,6 +44,7 @@ fn a_shown_folder_that_is_renamed_is_followed(cx: &mut TestAppContext) {
 /// A folder above the one shown is renamed: the tab keeps the rest of its path, and so does
 /// every entry of its history that was under the folder.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_renamed_ancestor_is_followed(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\a\b", vec![dir("c")]);

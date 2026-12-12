@@ -1,4 +1,4 @@
-//! Arke release tool: `cargo xtask <command>`.
+//! ArkeX release tool: `cargo xtask <command>`.
 //!
 //! ```text
 //! cargo xtask change <patch|minor|major> <text> --zh-TW <text> --zh-CN <text>
@@ -28,15 +28,21 @@
 //!                                                 build (or with --prebuilt take what is in dist/),
 //!                                                 then upload to GitHub Releases (repo from
 //!                                                 release.toml; needs GITHUB_TOKEN; curl), each
-//!                                                 file Arke downloads signed with
+//!                                                 file ArkeX downloads signed with
 //!                                                 MINISIGN_SECRET_KEY (.minisig)
 //! cargo xtask sign-check                          check that MINISIGN_SECRET_KEY is the key whose
-//!                                                 public half Arke has, without releasing
+//!                                                 public half ArkeX has, without releasing
 //! cargo xtask gpui-patches <export|apply|check> ...
 //!                                                 keep the GPUI changes in third_party as patch
 //!                                                 files against the crates.io packages
 //!                                                 (gpui_patches.rs)
 //! ```
+//!
+//! On Linux `build` makes this machine's architecture (`--arch x86_64|aarch64`):
+//! `arkex-<version>-linux-<arch>.tar.gz` and, with nFPM, the .deb, .rpm and Arch packages of the
+//! same program (`packaging/linux/bundle.sh`, see `packaging/linux/README.md`) with its video
+//! host `arkex-video-host` beside it, and copies install.sh next to them; `publish --prebuilt`
+//! uploads the Linux files it finds in dist/.
 //!
 //! Both architectures are built unless `--arch` picks one: `arkex-<version>.exe` (x64) and
 //! `arkex-<version>-arm64.exe`, and with Inno Setup 6.7.4+ installed (or `ISCC` pointing at
@@ -136,7 +142,7 @@ fn untranslated(changes: &[Change]) -> Vec<String> {
 /// Where a highlight's pictures wait for the release: `.changeset/media/<name>.webp` and
 /// `<name>-dark.webp`.
 const CHANGESET_MEDIA: &str = ".changeset/media";
-/// Where the released version's pictures are built into Arke from (`crates/app/build.rs`).
+/// Where the released version's pictures are built into ArkeX from (`crates/app/build.rs`).
 const APP_MEDIA: &str = "crates/app/assets/whats_new";
 /// A highlight's picture files after its name: the light theme's and the dark theme's.
 const MEDIA_FILES: [&str; 2] = [".webp", "-dark.webp"];
@@ -376,8 +382,9 @@ fn value_of(args: &[String], name: &str) -> Option<String> {
 /// `about.hbs`. The exe embeds it (Settings › About › Licenses) and each release carries it.
 const LICENSES: &str = "THIRD_PARTY_LICENSES.md";
 
-/// Regenerates `THIRD_PARTY_LICENSES.md` for the crates in arkex.exe (offline: only the license
-/// files in the local registry, so the output depends on nothing but `Cargo.lock`).
+/// Regenerates `THIRD_PARTY_LICENSES.md` for the crates in arke.exe, and after them those only
+/// Linux's video host `arkex-video-host` has (offline: only the license files in the local
+/// registry, so the output depends on nothing but `Cargo.lock`).
 fn cmd_licenses() -> Result<()> {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     // cargo-about reads `cargo metadata` for every platform, so crates a Windows build never
@@ -388,30 +395,98 @@ fn cmd_licenses() -> Result<()> {
         .status()
         .with_context(|| format!("running {cargo} fetch"))?;
     ensure!(fetched.success(), "cargo fetch failed");
-    let status = Command::new(&cargo)
-        .args([
-            "about",
-            "generate",
-            "--locked",
-            "--offline",
-            "--fail",
-            "-c",
-            "about.toml",
-            "-m",
-            "crates/app/Cargo.toml",
-            "-o",
-            LICENSES,
-            "about.hbs",
-        ])
-        .current_dir(root())
-        .status()
-        .with_context(|| format!("running {cargo} about"))?;
-    ensure!(
-        status.success(),
-        "cargo about failed; install it with: cargo install cargo-about --locked --features cli"
-    );
+    let about = |manifest: &str, out: &[&str]| -> Result<()> {
+        let status = Command::new(&cargo)
+            .args([
+                "about",
+                "generate",
+                "--locked",
+                "--offline",
+                "--fail",
+                "-c",
+                "about.toml",
+                "-m",
+                manifest,
+            ])
+            .args(out)
+            .current_dir(root())
+            .status()
+            .with_context(|| format!("running {cargo} about"))?;
+        ensure!(
+            status.success(),
+            "cargo about failed; install it with: cargo install cargo-about --locked --features cli"
+        );
+        Ok(())
+    };
+    about("crates/app/Cargo.toml", &["-o", LICENSES, "about.hbs"])?;
+    let json = |manifest: &str| -> Result<serde_json::Value> {
+        let dir = std::env::temp_dir().join(format!("arkex-about-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let out = dir.join("about.json");
+        let path = out.to_string_lossy().into_owned();
+        let ran = about(manifest, &["--format", "json", "-o", &path]);
+        let text = ran.and_then(|()| Ok(std::fs::read_to_string(&out)?));
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(serde_json::from_str(&text?)?)
+    };
+    let app = json("crates/app/Cargo.toml")?;
+    let host = json("crates/video-host/Cargo.toml")?;
+    let mut text = std::fs::read_to_string(root().join(LICENSES))?;
+    text.push_str(&host_only_licenses(&app, &host));
+    std::fs::write(root().join(LICENSES), text)?;
     println!("wrote {LICENSES}");
     Ok(())
+}
+
+/// The section of `THIRD_PARTY_LICENSES.md` for the crates in cargo-about's `host` listing
+/// (`--format json`) that `app`'s hasn't, laid out as `about.hbs` lays out the others.
+fn host_only_licenses(app: &serde_json::Value, host: &serde_json::Value) -> String {
+    use std::fmt::Write as _;
+
+    let crate_of = |user: &serde_json::Value| {
+        let c = &user["crate"];
+        (
+            c["name"].as_str().unwrap_or_default().to_owned(),
+            c["version"].as_str().unwrap_or_default().to_owned(),
+        )
+    };
+    let licenses =
+        |about: &serde_json::Value| about["licenses"].as_array().cloned().unwrap_or_default();
+    let in_app: std::collections::HashSet<_> = licenses(app)
+        .iter()
+        .flat_map(|l| l["used_by"].as_array().cloned().unwrap_or_default())
+        .map(|u| crate_of(&u))
+        .collect();
+    let mut out = String::from(
+        "\n# Also in arke-video-host\n\nLinux's video player (`arke-video-host`, beside `arke`) \
+         also includes these crates.\n",
+    );
+    let mut any = false;
+    for license in licenses(host) {
+        let users: Vec<_> = license["used_by"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|u| !in_app.contains(&crate_of(u)))
+            .collect();
+        if users.is_empty() {
+            continue;
+        }
+        any = true;
+        let name = license["name"].as_str().unwrap_or_default();
+        let _ = write!(out, "\n## {name}\n\nUsed by:\n\n");
+        for user in &users {
+            let (crate_name, version) = crate_of(user);
+            let _ = match user["crate"]["repository"].as_str() {
+                Some(repo) => writeln!(out, "- {crate_name} {version} ({repo})"),
+                None => writeln!(out, "- {crate_name} {version}"),
+            };
+        }
+        let text = license["text"].as_str().unwrap_or_default();
+        let _ = write!(out, "\n````text\n{text}\n````\n");
+    }
+    if any { out } else { String::new() }
 }
 
 /// Full version for this build.
@@ -624,7 +699,7 @@ fn cmd_version() -> Result<()> {
     let missing = untranslated(&changes);
     ensure!(
         missing.is_empty(),
-        "every changeset needs its zh-TW and zh-CN text (Arke shows the notes in the user's \
+        "every changeset needs its zh-TW and zh-CN text (ArkeX shows the notes in the user's \
          language); missing:\n  {}",
         missing.join("\n  ")
     );
@@ -701,7 +776,7 @@ fn with_entry(changelog: &str, entry: &str, lang: &str) -> String {
     format!("{}\n\n{entry}{rest}", head.trim_end())
 }
 
-/// A Windows architecture Arke ships for.
+/// A Windows architecture ArkeX ships for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Arch {
     /// `--arch` value
@@ -739,6 +814,91 @@ fn arches(args: &[String]) -> Result<Vec<Arch>> {
     }
 }
 
+/// The Linux architectures ArkeX ships for: a tarball and packages each
+/// (`packaging/linux/bundle.sh`). The updater looks for its own tarball (`update::asset_suffix`).
+const LINUX_ARCHES: [Arch; 2] = [
+    Arch {
+        name: "x86_64",
+        target: "x86_64-unknown-linux-gnu",
+        suffix: "-linux-x86_64",
+    },
+    Arch {
+        name: "aarch64",
+        target: "aarch64-unknown-linux-gnu",
+        suffix: "-linux-aarch64",
+    },
+];
+
+/// The Linux architecture `--arch` asks for, by default this machine's: bundle.sh runs the
+/// program it packages, so each is built on its own kind of machine.
+fn linux_arch(args: &[String]) -> Result<Arch> {
+    let name = value_of(args, "--arch").unwrap_or_else(|| std::env::consts::ARCH.to_owned());
+    LINUX_ARCHES
+        .iter()
+        .find(|a| a.name == name)
+        .copied()
+        .with_context(|| format!("unknown --arch {name} on Linux (x86_64 or aarch64)"))
+}
+
+/// What a Linux release has per architecture, by the end of its name: the tarball install.sh
+/// installs and ArkeX updates from, then the .deb, .rpm and Arch packages (with nFPM).
+const LINUX_FILES: [&str; 4] = [".tar.gz", ".deb", ".rpm", ".pkg.tar.zst"];
+
+/// Release asset names of the Linux files for `arch`, the tarball first.
+fn linux_names(version: &str, arch: Arch) -> Vec<String> {
+    LINUX_FILES
+        .iter()
+        .map(|ext| format!("arkex-{version}{}{ext}", arch.suffix))
+        .collect()
+}
+
+/// The per-user Linux installer (`packaging/linux/install.sh`), published with each release, so
+/// `releases/latest/download/install.sh` is the latest one.
+const INSTALL_SCRIPT: &str = "install.sh";
+
+/// Packages the Linux `program` for `arch` into `dist` with `packaging/linux/bundle.sh`, each file
+/// with a .sha256, and puts install.sh next to them. Returns the files, the tarball first.
+fn package_linux(version: &str, arch: Arch, program: &Path, dist: &Path) -> Result<Vec<PathBuf>> {
+    let status = Command::new("sh")
+        .arg(root().join("packaging").join("linux").join("bundle.sh"))
+        .args([version, arch.name])
+        .arg(program)
+        .arg(dist)
+        .status()
+        .context("running packaging/linux/bundle.sh")?;
+    ensure!(status.success(), "bundle.sh failed");
+    let mut made = Vec::new();
+    for name in linux_names(version, arch) {
+        let file = dist.join(&name);
+        // Without nFPM there are no packages, only the tarball (checked below).
+        if !file.is_file() {
+            continue;
+        }
+        let (hash, len) = write_sha256(&file)?;
+        println!(
+            "done: {} ({:.1} MB, SHA-256 {hash})",
+            file.display(),
+            len as f64 / 1_048_576.0
+        );
+        made.push(file);
+    }
+    let tarball = dist.join(&linux_names(version, arch)[0]);
+    ensure!(
+        made.first() == Some(&tarball),
+        "{} was not made",
+        tarball.display()
+    );
+    let script = dist.join(INSTALL_SCRIPT);
+    std::fs::copy(
+        root().join("packaging").join("linux").join(INSTALL_SCRIPT),
+        &script,
+    )
+    .with_context(|| format!("copying install.sh to {}", script.display()))?;
+    write_sha256(&script)?;
+    made.push(script);
+    Ok(made)
+}
+
 /// Release asset name of the exe for `arch`.
 fn exe_name(version: &str, arch: Arch) -> String {
     format!("arkex-{version}{}.exe", arch.suffix)
@@ -753,23 +913,27 @@ fn setup_name(version: &str, arch: Arch) -> String {
 /// `https://github.com/<repo>/releases/latest/download/<name>` links use: (name with the version,
 /// name without it), `arkex-0.12.0-setup.exe` and `arkex-setup.exe`, `arkex-0.12.0-arm64.exe` and
 /// `arkex-arm64.exe`. GitHub's `latest` link needs one name that stays the same from release to
-/// release.
+/// release. The Linux tarballs too (`arkex-linux-x86_64.tar.gz`), for install.sh.
 fn latest_names(version: &str) -> Vec<(String, String)> {
-    ARCHES
-        .iter()
-        .flat_map(|arch| {
-            [
-                (
-                    setup_name(version, *arch),
-                    format!("arkex{}-setup.exe", arch.suffix),
-                ),
-                (
-                    exe_name(version, *arch),
-                    format!("arkex{}.exe", arch.suffix),
-                ),
-            ]
-        })
-        .collect()
+    let windows = ARCHES.iter().flat_map(|arch| {
+        [
+            (
+                setup_name(version, *arch),
+                format!("arkex{}-setup.exe", arch.suffix),
+            ),
+            (
+                exe_name(version, *arch),
+                format!("arkex{}.exe", arch.suffix),
+            ),
+        ]
+    });
+    let linux = LINUX_ARCHES.iter().map(|arch| {
+        (
+            linux_names(version, *arch).swap_remove(0),
+            format!("arkex{}.tar.gz", arch.suffix),
+        )
+    });
+    windows.chain(linux).collect()
 }
 
 /// Makes the fixed-name copies ([`latest_names`]) of a stable release's files next to them, each
@@ -794,24 +958,54 @@ fn make_latest_copies(packaged: &[PathBuf], version: &str) -> Result<Vec<PathBuf
     Ok(copies)
 }
 
+/// The release page: the download table, then the notes. ArkeX's own notes file stays the list.
+/// The Linux row is there when the release has Linux files.
+fn release_page(repo: &str, version: &str, packaged: &[PathBuf], notes: &str) -> String {
+    let linux = packaged
+        .iter()
+        .any(|f| f.to_string_lossy().ends_with(LINUX_FILES[0]));
+    format!("{}\n\n{notes}", download_table(repo, version, linux))
+}
+
 /// The table that opens the release page: the installer and the portable exe for each
-/// architecture, linked to this release's files (`repo` is `owner/name`).
-fn download_table(repo: &str, version: &str) -> String {
+/// architecture, linked to this release's files (`repo` is `owner/name`); with `linux`, a row
+/// with the Linux tarball and packages too (x86_64 under x64, aarch64 under ARM64).
+fn download_table(repo: &str, version: &str, linux: bool) -> String {
+    let link = |file: &str, label: &str| {
+        format!("[{label}](https://github.com/{repo}/releases/download/v{version}/{file})")
+    };
     let row = |label: &str, name: fn(&str, Arch) -> String| {
         let cells: Vec<String> = ARCHES
             .iter()
             .map(|arch| {
                 let file = name(version, *arch);
-                format!("[{file}](https://github.com/{repo}/releases/download/v{version}/{file})")
+                link(&file, &file)
             })
             .collect();
         format!("| **{label}** | {} |", cells.join(" | "))
     };
-    format!(
+    let mut table = format!(
         "| | x64 | ARM64 |\n| --- | --- | --- |\n{}\n{}",
         row("Installer", setup_name),
         row("Portable", exe_name)
-    )
+    );
+    if linux {
+        let cells: Vec<String> = LINUX_ARCHES
+            .iter()
+            .map(|arch| {
+                let names = linux_names(version, *arch);
+                let labels = ["tar.gz", ".deb", ".rpm", "Arch"];
+                let links: Vec<String> = names
+                    .iter()
+                    .zip(labels)
+                    .map(|(file, label)| link(file, label))
+                    .collect();
+                links.join(" · ")
+            })
+            .collect();
+        let _ = write!(table, "\n| **Linux** | {} |", cells.join(" | "));
+    }
+    table
 }
 
 /// Inno Setup's compiler: `ISCC`, or where its installer puts it.
@@ -854,7 +1048,7 @@ fn write_sha256(file: &Path) -> Result<(String, u64)> {
 
 /// The update signing key from `MINISIGN_SECRET_KEY` (an unencrypted minisign secret key, as
 /// `minisign -G -W` writes it; the release workflow passes the repository secret). The public half
-/// is built into Arke (`update_sig.rs`).
+/// is built into ArkeX (`update_sig.rs`).
 fn signing_key() -> Result<minisign::SecretKey> {
     let text = std::env::var("MINISIGN_SECRET_KEY")
         .ok()
@@ -897,7 +1091,7 @@ fn sign(file: &Path, asset: &str, version: &str, key: &minisign::SecretKey) -> R
         Some("arke update signature"),
     )
     .map_err(|e| anyhow!("signing {}: {e}", file.display()))?;
-    // A key that isn't the one built into Arke would publish a release no Arke can update to.
+    // A key that isn't the one built into ArkeX would publish a release no ArkeX can update to.
     let keys = arke_keys()?;
     let checks = keys.iter().any(|key| {
         std::fs::File::open(file)
@@ -913,7 +1107,7 @@ fn sign(file: &Path, asset: &str, version: &str, key: &minisign::SecretKey) -> R
     Ok(path)
 }
 
-/// Whether `key` signs what Arke's update keys accept: signs a few bytes in memory and checks
+/// Whether `key` signs what ArkeX's update keys accept: signs a few bytes in memory and checks
 /// them. The release checks every file it signs too ([`sign`]); this answers before a release.
 fn check_key(key: &minisign::SecretKey) -> Result<()> {
     const PROBE: &[u8] = b"arke update key check";
@@ -943,17 +1137,17 @@ fn check_key(key: &minisign::SecretKey) -> Result<()> {
     Ok(())
 }
 
-/// `cargo xtask sign-check`: the CI secret against the keys built into Arke.
+/// `cargo xtask sign-check`: the CI secret against the keys built into ArkeX.
 fn cmd_sign_check() -> Result<()> {
     check_key(&signing_key()?)?;
     println!("MINISIGN_SECRET_KEY matches the update key built into ArkeX");
     Ok(())
 }
 
-/// Where Arke's update public keys are (`KEYS`).
+/// Where ArkeX's update public keys are (`KEYS`).
 const UPDATE_KEYS_FILE: &str = "crates/app/src/update_sig.rs";
 
-/// The update public keys built into Arke, read from its source.
+/// The update public keys built into ArkeX, read from its source.
 fn arke_keys() -> Result<Vec<minisign::PublicKey>> {
     let source = std::fs::read_to_string(root().join(UPDATE_KEYS_FILE))
         .with_context(|| format!("reading {UPDATE_KEYS_FILE}"))?;
@@ -970,7 +1164,7 @@ fn arke_keys() -> Result<Vec<minisign::PublicKey>> {
 }
 
 /// Release asset name of the notes in `lang`: the English release notes, or the changelog in
-/// another language (Arke shows the new version's part of it before updating).
+/// another language (ArkeX shows the new version's part of it before updating).
 fn notes_asset(version: &str, lang: &str) -> String {
     if lang == "en" {
         format!("arkex-{version}-notes.md")
@@ -997,7 +1191,8 @@ fn build_setup(iscc: &Path, version: &str, arch: Arch, exe: &Path, dist: &Path) 
 }
 
 /// Packages release builds as dist/arkex-<version>[-arm64].exe and, with Inno Setup, the
-/// installers, each with a .sha256, plus release notes. Returns (version, file paths).
+/// installers, each with a .sha256, plus release notes. Returns (version, file paths). On Linux
+/// it builds for this machine's architecture and packages with [`package_linux`] instead.
 fn cmd_build(args: &[String]) -> Result<(String, Vec<PathBuf>)> {
     let channel = args.first().map_or_default(String::as_str);
     let version = release_version(channel, args)?;
@@ -1006,7 +1201,12 @@ fn cmd_build(args: &[String]) -> Result<(String, Vec<PathBuf>)> {
     let commit = git(&["rev-parse", "--short=8", "HEAD"]).unwrap_or_default();
     let repo = releases_repo();
     println!("building ArkeX {version} ({channel})...");
-    let arches = arches(args)?;
+    let linux = cfg!(target_os = "linux");
+    let arches = if linux {
+        vec![linux_arch(args)?]
+    } else {
+        arches(args)?
+    };
     let target_dir = root().join("target").join("dist");
     // `--fast`: no LTO, incremental (`release-fast` in Cargo.toml), many minutes less
     // than the fat-LTO release. Its exes go to dist-fast/, so `publish --prebuilt` never finds
@@ -1024,6 +1224,11 @@ fn cmd_build(args: &[String]) -> Result<(String, Vec<PathBuf>)> {
         "--bin",
         "arkex",
     ]);
+    // Linux plays Quick Look's videos in a program of its own, which links GStreamer and goes
+    // next to `arkex` (crates/video-host).
+    if linux {
+        command.args(["-p", "arke-video-host", "--bin", "arkex-video-host"]);
+    }
     for arch in &arches {
         command.args(["--target", arch.target]);
     }
@@ -1041,6 +1246,11 @@ fn cmd_build(args: &[String]) -> Result<(String, Vec<PathBuf>)> {
     std::fs::create_dir_all(&dist).with_context(|| format!("creating {}", dist.display()))?;
     let mut packaged = Vec::new();
     for arch in arches {
+        if linux {
+            let program = target_dir.join(arch.target).join(profile).join("arkex");
+            packaged.extend(package_linux(&version, arch, &program, &dist)?);
+            continue;
+        }
         let file_name = exe_name(&version, arch);
         let exe = dist.join(&file_name);
         let built = target_dir.join(arch.target).join(profile).join("arkex.exe");
@@ -1081,8 +1291,9 @@ fn cmd_build(args: &[String]) -> Result<(String, Vec<PathBuf>)> {
     Ok((version, packaged))
 }
 
-/// What `cargo xtask build` left in dist/ for this version: the exes `--arch` asks for. Lets CI
-/// build and test without write access and publish in a separate job.
+/// What `cargo xtask build` left in dist/ for this version: the exes `--arch` asks for, and the
+/// Linux files the Linux build jobs made (`ARKE_REQUIRE_LINUX` makes a missing architecture an
+/// error). Lets CI build and test without write access and publish in a separate job.
 fn prebuilt(args: &[String]) -> Result<(String, Vec<PathBuf>)> {
     let channel = args.first().map_or_default(String::as_str);
     let version = release_version(channel, args)?;
@@ -1107,12 +1318,46 @@ fn prebuilt(args: &[String]) -> Result<(String, Vec<PathBuf>)> {
             );
         }
     }
+    // After the exes: older x64 builds take the first `arkex-*.exe` asset.
+    packaged.extend(prebuilt_linux(&dist, &version)?);
     ensure!(
         dist.join(LICENSES).is_file(),
         "{LICENSES} not found in {}",
         dist.display()
     );
     Ok((version, packaged))
+}
+
+/// The Linux files in `dist` for `version`, and install.sh (the repo's when there are none).
+fn prebuilt_linux(dist: &Path, version: &str) -> Result<Vec<PathBuf>> {
+    let required = std::env::var_os("ARKE_REQUIRE_LINUX").is_some();
+    let mut found = Vec::new();
+    for arch in LINUX_ARCHES {
+        let names = linux_names(version, arch);
+        let tarball = dist.join(&names[0]);
+        if !tarball.is_file() {
+            ensure!(!required, "{} not found", tarball.display());
+            continue;
+        }
+        for name in names {
+            let file = dist.join(name);
+            if file.is_file() {
+                found.push(file);
+            } else {
+                ensure!(!required, "{} not found", file.display());
+            }
+        }
+    }
+    // In every release, Linux files or not: `releases/latest/download/install.sh` must work while
+    // the stable releases are for Windows alone (it then installs the newest RC).
+    let script = if found.is_empty() {
+        root().join("packaging").join("linux").join(INSTALL_SCRIPT)
+    } else {
+        dist.join(INSTALL_SCRIPT)
+    };
+    ensure!(script.is_file(), "{} not found", script.display());
+    found.push(script);
+    Ok(found)
 }
 
 /// Publishes to GitHub Releases: creates the v<version> release (RC and nightly marked as
@@ -1149,14 +1394,14 @@ fn cmd_publish(args: &[String]) -> Result<()> {
         notes
     });
     // The README's `latest/download` links: the same files under names without the version. Only
-    // a stable release is "latest". Arke itself takes the files with the version in their name;
+    // a stable release is "latest". ArkeX itself takes the files with the version in their name;
     // these get a checksum and a signature too, so a download through the links can be verified.
     let fixed = if channel == "stable" {
         make_latest_copies(&packaged, &version)?
     } else {
         Vec::new()
     };
-    // Every file Arke downloads, with its name on the release and its signature.
+    // Every file ArkeX downloads, with its name on the release and its signature.
     let mut uploads: Vec<(PathBuf, String)> = Vec::new();
     for file in packaged.iter().chain(&fixed) {
         let name = file
@@ -1180,12 +1425,10 @@ fn cmd_publish(args: &[String]) -> Result<()> {
         uploads.push((sig, format!("{name}.minisig")));
     }
     uploads.push((root().join("dist").join(LICENSES), LICENSES.to_owned()));
-    // The release page opens on the download table; Arke's own notes file (above) stays the list.
-    let page = format!("{}\n\n{notes}", download_table(&repo, &version));
     let body = serde_json::json!({
         "tag_name": format!("v{version}"),
         "name": format!("ArkeX {version}"),
-        "body": page,
+        "body": release_page(&repo, &version, &packaged, &notes),
         "prerelease": channel != "stable",
     });
     let created = curl(&[
@@ -1230,7 +1473,9 @@ fn cmd_publish(args: &[String]) -> Result<()> {
 }
 
 fn curl(args: &[&str]) -> Result<String> {
-    let out = Command::new("curl").args(args).output().context("curl")?;
+    // Windows ships curl.exe; PowerShell's `curl` is an alias for Invoke-WebRequest.
+    let program = if cfg!(windows) { "curl.exe" } else { "curl" };
+    let out = Command::new(program).args(args).output().context("curl")?;
     ensure!(
         out.status.success(),
         "{}",
@@ -1325,6 +1570,64 @@ mod tests {
                     "arkex-0.12.0-arm64.exe".to_owned(),
                     "arkex-arm64.exe".to_owned()
                 ),
+                (
+                    "arkex-0.12.0-linux-x86_64.tar.gz".to_owned(),
+                    "arkex-linux-x86_64.tar.gz".to_owned()
+                ),
+                (
+                    "arkex-0.12.0-linux-aarch64.tar.gz".to_owned(),
+                    "arkex-linux-aarch64.tar.gz".to_owned()
+                ),
+            ]
+        );
+    }
+
+    /// A Linux build has a tarball and three packages per architecture, all named after it.
+    #[test]
+    fn names_the_linux_files_per_architecture() {
+        let args = |a: &[&str]| a.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let arm = linux_arch(&args(&["stable", "--arch", "aarch64"])).unwrap();
+        assert_eq!(arm.target, "aarch64-unknown-linux-gnu");
+        assert_eq!(
+            linux_names("0.13.0-rc.1", arm),
+            [
+                "arkex-0.13.0-rc.1-linux-aarch64.tar.gz",
+                "arkex-0.13.0-rc.1-linux-aarch64.deb",
+                "arkex-0.13.0-rc.1-linux-aarch64.rpm",
+                "arkex-0.13.0-rc.1-linux-aarch64.pkg.tar.zst",
+            ]
+        );
+        assert!(linux_arch(&args(&["stable", "--arch", "x64"])).is_err());
+    }
+
+    /// `publish --prebuilt` takes the Linux files the Linux jobs left in dist/, and install.sh.
+    #[test]
+    fn prebuilt_linux_files_are_published_with_install_sh() {
+        let dir = tempfile::tempdir().unwrap();
+        // A release for Windows alone still has install.sh, the repo's.
+        assert_eq!(
+            prebuilt_linux(dir.path(), "0.13.0").unwrap(),
+            [root().join("packaging").join("linux").join(INSTALL_SCRIPT)]
+        );
+        for name in linux_names("0.13.0", LINUX_ARCHES[0])
+            .into_iter()
+            .chain([INSTALL_SCRIPT.to_owned()])
+        {
+            std::fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        let found = prebuilt_linux(dir.path(), "0.13.0").unwrap();
+        let names: Vec<String> = found
+            .iter()
+            .map(|f| f.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "arkex-0.13.0-linux-x86_64.tar.gz",
+                "arkex-0.13.0-linux-x86_64.deb",
+                "arkex-0.13.0-linux-x86_64.rpm",
+                "arkex-0.13.0-linux-x86_64.pkg.tar.zst",
+                "install.sh",
             ]
         );
     }
@@ -1345,7 +1648,7 @@ mod tests {
             .collect();
         let copies = make_latest_copies(&packaged, "0.12.0");
         let copies = copies.unwrap();
-        assert_eq!(copies.len(), 4);
+        assert_eq!(copies.len(), 6);
         for ((versioned, fixed), copy) in latest_names("0.12.0").iter().zip(&copies) {
             assert_eq!(copy, &dir.join(fixed));
             assert_eq!(
@@ -1356,10 +1659,12 @@ mod tests {
             let sha = std::fs::read_to_string(dir.join(format!("{fixed}.sha256"))).unwrap();
             assert_eq!(sha, format!("{hash}  {fixed}\n"));
         }
-        // An installer that wasn't built (no Inno Setup) has no fixed copy either.
+        // An installer that wasn't built (no Inno Setup) has no fixed copy either, nor does a
+        // Linux tarball a release doesn't have.
         let exes: Vec<PathBuf> = packaged
             .iter()
             .filter(|f| !f.to_string_lossy().contains("setup"))
+            .filter(|f| !f.to_string_lossy().contains("linux"))
             .cloned()
             .collect();
         assert_eq!(make_latest_copies(&exes, "0.12.0").unwrap().len(), 2);
@@ -1368,7 +1673,7 @@ mod tests {
 
     #[test]
     fn the_release_page_opens_on_a_download_table() {
-        let table = download_table("wmltogether/ArkeX", "0.12.0");
+        let table = download_table("wmltogether/ArkeX", "0.12.0", false);
         let lines: Vec<&str> = table.lines().collect();
         assert_eq!(lines.len(), 4);
         assert_eq!(lines[0], "| | x64 | ARM64 |");
@@ -1382,6 +1687,22 @@ mod tests {
         );
         assert!(lines[3].starts_with("| **Portable** | [arkex-0.12.0.exe]("));
         assert!(lines[3].contains("[arkex-0.12.0-arm64.exe]("));
+        // A release with Linux files has a row for them.
+        let table = download_table("wmltogether/ArkeX", "0.12.0", true);
+        let linux = table.lines().nth(4).unwrap();
+        assert_eq!(
+            linux,
+            format!(
+                "| **Linux** | [tar.gz]({base}/arkex-0.12.0-linux-x86_64.tar.gz) · \
+                 [.deb]({base}/arkex-0.12.0-linux-x86_64.deb) · \
+                 [.rpm]({base}/arkex-0.12.0-linux-x86_64.rpm) · \
+                 [Arch]({base}/arkex-0.12.0-linux-x86_64.pkg.tar.zst) | \
+                 [tar.gz]({base}/arkex-0.12.0-linux-aarch64.tar.gz) · \
+                 [.deb]({base}/arkex-0.12.0-linux-aarch64.deb) · \
+                 [.rpm]({base}/arkex-0.12.0-linux-aarch64.rpm) · \
+                 [Arch]({base}/arkex-0.12.0-linux-aarch64.pkg.tar.zst) |"
+            )
+        );
     }
 
     #[test]
@@ -1637,7 +1958,7 @@ mod tests {
         assert_eq!(arke_keys().unwrap().len(), 1);
     }
 
-    /// A key Arke doesn't know stops the release before anything is uploaded.
+    /// A key ArkeX doesn't know stops the release before anything is uploaded.
     #[test]
     fn signing_with_another_key_stops_the_release() {
         let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
@@ -1674,7 +1995,7 @@ mod tests {
         }
     }
 
-    /// The check before a release tells a key Arke doesn't know from one it does.
+    /// The check before a release tells a key ArkeX doesn't know from one it does.
     #[test]
     fn key_check_needs_the_key_arke_has() {
         let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();

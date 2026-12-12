@@ -1,5 +1,7 @@
 # The NTFS change journal and ArkeX
 
+(Linux: see [On Linux](#on-linux).)
+
 Every NTFS drive keeps a change journal (the USN journal): a running list of the files and folders
 that were created, renamed, changed or deleted on it. Windows keeps it, not ArkeX, and one journal is
 shared by every program that reads it, such as Windows Search, backup tools and Everything.
@@ -60,3 +62,42 @@ look through the drive again to know what changed. Windows Search re-indexes the
 covers, backup tools that use the journal may compare files on their next run instead of using the
 journal, and Everything and ArkeX rebuild their indexes. Your files and settings are not touched.
 Don't do this on a server that uses DFS Replication: it resynchronizes the replicated folders.
+
+## On Linux
+
+Linux file systems keep no such journal, so on Linux the search service keeps one itself. It's
+the same switch (Settings › Search › Live updates (background service)), approved with your
+administrator password.
+
+- **What it is.** A systemd service, `arkex-indexd.service`, that starts at boot and follows each
+  disk ArkeX indexes as a whole with fanotify: one mark per file system, however many folders it
+  has. Without it ArkeX watches folders with inotify, which needs one watch per folder and runs out
+  on large disks (ArkeX then says some folders update only daily).
+- **What it records.** Only the paths that changed, never what's in the files, in
+  `/var/lib/arkex-indexd`. The newest 262,144 changes per disk are kept, about a day of a busy
+  disk; when ArkeX was closed longer than that, it walks that disk again, as on Windows.
+- **Who sees what.** It answers only the users who installed it (each user who turns it on is
+  added), and each of them hears only of changes in folders they can open themselves: another
+  user's private home folder stays private.
+- **btrfs.** Subvolumes (Fedora's and openSUSE's `/` and `/home`) are followed through the file
+  system's top level, which the service mounts read-only where only it sees it.
+- **When it starts over.** A disk's journal is saved when the service stops and taken up at the
+  next start. After a crash or power loss, or for a disk that was unmounted, the journal starts
+  anew and ArkeX walks that disk once. Changes made while the service isn't running (the last
+  moments of a shutdown, another system on the same disk) aren't recorded; ArkeX's daily check
+  catches them.
+- **Which program it runs.** A package's `/usr/bin/arkex`, where it is, so updating the package
+  updates the service. ArkeX run from anywhere else (the tarball in a home folder, `/opt`) is
+  copied to `/usr/local/sbin/arkex-indexd` first: what runs as root must be something only root
+  can change, and under SELinux (Fedora, RHEL) only a program in a folder of programs may run
+  unconfined, as the service needs to follow whole file systems.
+- **Disks mounted later** (USB drives, `nofail` and automounted disks) are followed from the
+  first time ArkeX asks about them: ArkeX walks such a disk once, then follows it. When a disk at a
+  folder ArkeX indexes is unmounted, or another is mounted there, ArkeX walks that folder again.
+- **Network and FUSE file systems** aren't followed: ArkeX watches those itself.
+- **NixOS** builds `/etc` from its configuration, so the switch can't add the service there.
+  Declare the ArkeX index service in the system configuration instead. This fork does not
+  currently provide a NixOS module.
+- **Removing it.** Turn the switch off again, or run `sudo arkex --indexd uninstall`. Removing
+  ArkeX's package without doing so leaves a service that no longer starts; the command above, run
+  with a copy of ArkeX, removes it.

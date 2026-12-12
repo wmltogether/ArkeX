@@ -399,6 +399,7 @@ fn emptying_the_bin_shows_progress_and_can_be_cancelled(cx: &mut TestAppContext)
 /// and the program holding them, the operation center records the failure, the failed item stays
 /// in the bin, and Close dismisses the toast.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn deleting_from_the_bin_reports_items_that_failed(cx: &mut TestAppContext) {
     use crate::op_center::JobState;
     let shell = Arc::new(FakeShell::default());
@@ -476,6 +477,7 @@ fn reopening_the_bin_while_it_empties_keeps_it_busy(cx: &mut TestAppContext) {
 /// A drive pulled out under a tab showing the Recycle Bin: the tab's folder moves off the drive,
 /// but the Recycle Bin stays open (it used to close, as if the user had navigated away).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn the_recycle_bin_stays_open_when_its_tabs_drive_is_removed(cx: &mut TestAppContext) {
     let home = std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("C:\\"), PathBuf::from);
     let fs = FakeFs::new();
@@ -500,6 +502,7 @@ fn the_recycle_bin_stays_open_when_its_tabs_drive_is_removed(cx: &mut TestAppCon
 /// The folder the Recycle Bin returns to after its tab's drive is removed is the user folder
 /// with a clean history: nothing of the drive comes along (Back would open a folder that is gone).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
 fn the_recycle_bin_tab_keeps_nothing_of_a_removed_drive(cx: &mut TestAppContext) {
     let home = std::env::var_os("USERPROFILE").map_or_else(|| PathBuf::from("C:\\"), PathBuf::from);
     let fs = FakeFs::new();
@@ -826,6 +829,7 @@ fn the_bin_opened_from_outside_has_the_keyboard(cx: &mut TestAppContext) {
 /// Close, where a screen reader reads the message; Escape goes back to the items and leaves the
 /// message, and Enter on Close closes it and gives the keyboard back to the items.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_bin_error_message_takes_the_keyboard(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     shell.fail_delete.lock().push((

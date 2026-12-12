@@ -1,7 +1,7 @@
 _version: 2
 # UI text: the settings page (settings.*, the shortcuts, menu and backup pages, uninstall, reports).
 # The UI text is split by topic over the files of this folder; rust-i18n reads them all. To add a
-# language, add a line under each key in every file (e.g. ja: ...) and map it in win::locale_for.
+# language, add a line under each key in every file (e.g. ja: ...) and map it in arke_platform::locale::locale_for.
 # %{name} is substituted; %USERPROFILE% (no braces) is left as is.
 
 settings.title:
@@ -2314,6 +2314,63 @@ settings.autostart_desc:
   ru: "Ждет в фоне без окна"
   fr: "Attend en arrière-plan sans fenêtre"
   ko: "창 없이 백그라운드에서 대기합니다"
+settings.autostart_linux:
+  en: "Start when I log in"
+  zh-TW: "登入時啟動"
+  zh-CN: "登录时启动"
+  de: Beim Anmelden starten
+  es: Iniciar al iniciar sesión
+  pt-BR: Iniciar quando eu entrar
+  ja: ログイン時に起動
+  ru: "Запускать при входе в систему"
+  fr: "Démarrer à l'ouverture de session"
+  ko: "로그인할 때 시작"
+settings.start_menu_linux:
+  en: "Show Arke in the application menu"
+  zh-TW: "在應用程式選單顯示 Arke"
+  zh-CN: "在应用程序菜单中显示 Arke"
+  de: Arke im Anwendungsmenü anzeigen
+  es: Mostrar Arke en el menú de aplicaciones
+  pt-BR: Mostrar o Arke no menu de aplicativos
+  ja: アプリケーション メニューに Arke を表示
+  ru: "Показывать Arke в меню приложений"
+  fr: "Afficher Arke dans le menu des applications"
+  ko: "애플리케이션 메뉴에 Arke 표시"
+# Arke's entry in the Linux application menu (its desktop file): what kind of program it is, what
+# it does, and the action that opens a new window.
+settings.menu_entry_kind:
+  en: "File Manager"
+  zh-TW: "檔案管理員"
+  zh-CN: "文件管理器"
+  de: "Dateimanager"
+  es: "Gestor de archivos"
+  pt-BR: "Gerenciador de arquivos"
+  ja: "ファイルマネージャー"
+  ru: "Файловый менеджер"
+  fr: "Gestionnaire de fichiers"
+  ko: "파일 관리자"
+settings.menu_entry_comment:
+  en: "Browse and manage your files"
+  zh-TW: "瀏覽與管理檔案"
+  zh-CN: "浏览和管理文件"
+  de: "Dateien durchsuchen und verwalten"
+  es: "Explora y administra tus archivos"
+  pt-BR: "Navegue e gerencie seus arquivos"
+  ja: "ファイルを閲覧して管理します"
+  ru: "Просмотр файлов и управление ими"
+  fr: "Parcourir et gérer vos fichiers"
+  ko: "파일을 탐색하고 관리합니다"
+settings.menu_entry_new_window:
+  en: "New Window"
+  zh-TW: "開新視窗"
+  zh-CN: "新建窗口"
+  de: "Neues Fenster"
+  es: "Nueva ventana"
+  pt-BR: "Nova janela"
+  ja: "新しいウィンドウ"
+  ru: "Новое окно"
+  fr: "Nouvelle fenêtre"
+  ko: "새 창"
 settings.tray:
   en: "Show icon in the notification area"
   zh-TW: "在通知區域顯示圖示"
@@ -2325,6 +2382,17 @@ settings.tray:
   ru: "Показывать значок в области уведомлений"
   fr: "Afficher l'icône dans la zone de notification"
   ko: "알림 영역에 아이콘 표시"
+settings.tray_missing:
+  en: "This desktop shows no notification area icons right now. GNOME needs its AppIndicator extension; the icon appears as soon as there is one."
+  zh-TW: "這個桌面目前沒有顯示通知區域圖示。GNOME 需要 AppIndicator 擴充功能；一旦有了，圖示就會出現。"
+  zh-CN: "这个桌面目前没有显示通知区域图标。GNOME 需要 AppIndicator 扩展；一旦有了，图标就会出现。"
+  de: "Dieser Desktop zeigt derzeit keine Symbole im Infobereich. GNOME braucht dafür die AppIndicator-Erweiterung; das Symbol erscheint, sobald es einen Infobereich gibt."
+  es: "Este escritorio no muestra ahora iconos en el área de notificación. GNOME necesita su extensión AppIndicator; el icono aparece en cuanto haya una."
+  pt-BR: "Esta área de trabalho não mostra ícones na área de notificação no momento. O GNOME precisa da extensão AppIndicator; o ícone aparece assim que houver uma."
+  ja: "このデスクトップは現在、通知領域のアイコンを表示していません。GNOME には AppIndicator 拡張機能が必要です。表示できるようになると、アイコンが現れます。"
+  ru: "Сейчас этот рабочий стол не показывает значки в области уведомлений. Для GNOME нужно расширение AppIndicator; значок появится, как только область уведомлений станет доступна."
+  fr: "Ce bureau n'affiche pas d'icônes dans la zone de notification pour le moment. GNOME a besoin de son extension AppIndicator ; l'icône apparaît dès qu'il y en a une."
+  ko: "이 데스크톱은 지금 알림 영역 아이콘을 표시하지 않습니다. GNOME에는 AppIndicator 확장이 필요하며, 사용할 수 있게 되면 아이콘이 나타납니다."
 settings.keep_running:
   en: "Keep running after closing windows"
   zh-TW: "關閉視窗後繼續在背景執行"
@@ -2798,6 +2866,18 @@ settings.about_tagline:
   ru: "Быстрый проводник для Windows"
   fr: "Un explorateur de fichiers rapide pour Windows"
   ko: "Windows용 빠른 파일 탐색기"
+# The same line on Linux.
+settings.about_tagline_linux:
+  en: A fast file explorer for Linux
+  zh-TW: 快速的 Linux 檔案管理員
+  zh-CN: 快速的 Linux 文件管理器
+  de: Ein schneller Dateimanager für Linux
+  es: Un explorador de archivos rápido para Linux
+  pt-BR: Um explorador de arquivos rápido para Linux
+  ja: Linux 向けの高速なファイル マネージャー
+  ru: "Быстрый файловый менеджер для Linux"
+  fr: "Un explorateur de fichiers rapide pour Linux"
+  ko: "Linux용 빠른 파일 관리자"
 settings.version_line:
   en: "Version %{version}"
   zh-TW: "版本 %{version}"
@@ -2919,6 +2999,28 @@ settings.service_outdated:
   ru: "Установлена с другой версией Arke, поэтому в ней нет улучшений этой версии. Обновите ее; требуется разрешение администратора."
   fr: "Installé avec une autre version d'Arke, il ne bénéficie donc pas des améliorations de cette version. Mettez-le à jour pour qu'il corresponde ; nécessite l'approbation d'un administrateur."
   ko: "다른 버전의 Arke로 설치되어 이 버전의 개선 사항이 반영되지 않습니다. 업데이트하여 맞추세요. 관리자 승인이 필요합니다."
+settings.service_from_config:
+  en: "On NixOS, your system's configuration turns this on: import the NixOS module of Arke's flake (github:Koimsurai/arke-packages) and set programs.arke.searchService.enable = true."
+  zh-TW: "在 NixOS 上，這要在系統設定裡開啟：匯入 Arke 的 flake（github:Koimsurai/arke-packages）的 NixOS 模組，並設定 programs.arke.searchService.enable = true。"
+  zh-CN: "在 NixOS 上，这要在系统配置里开启：导入 Arke 的 flake（github:Koimsurai/arke-packages）的 NixOS 模块，并设置 programs.arke.searchService.enable = true。"
+  de: "Unter NixOS schaltet die Systemkonfiguration dies ein: Importieren Sie das NixOS-Modul von Arkes Flake (github:Koimsurai/arke-packages) und setzen Sie programs.arke.searchService.enable = true."
+  es: "En NixOS, esto se activa en la configuración del sistema: importe el módulo de NixOS del flake de Arke (github:Koimsurai/arke-packages) y establezca programs.arke.searchService.enable = true."
+  pt-BR: "No NixOS, isto é ativado na configuração do sistema: importe o módulo NixOS do flake do Arke (github:Koimsurai/arke-packages) e defina programs.arke.searchService.enable = true."
+  ja: "NixOS では、システムの設定でオンにします。Arke の flake（github:Koimsurai/arke-packages）の NixOS モジュールをインポートし、programs.arke.searchService.enable = true を設定してください。"
+  ru: "В NixOS это включается в конфигурации системы: импортируйте модуль NixOS из flake Arke (github:Koimsurai/arke-packages) и задайте programs.arke.searchService.enable = true."
+  fr: "Sous NixOS, cela s'active dans la configuration du système : importez le module NixOS du flake d'Arke (github:Koimsurai/arke-packages) et définissez programs.arke.searchService.enable = true."
+  ko: "NixOS에서는 시스템 구성에서 켭니다. Arke flake(github:Koimsurai/arke-packages)의 NixOS 모듈을 가져오고 programs.arke.searchService.enable = true로 설정하세요."
+settings.service_by_config:
+  en: Set in your system's configuration
+  zh-TW: 由系統設定決定
+  zh-CN: 由系统配置决定
+  de: In der Systemkonfiguration festgelegt
+  es: Definido en la configuración del sistema
+  pt-BR: Definido na configuração do sistema
+  ja: システムの設定で決まります
+  ru: "Задаётся в конфигурации системы"
+  fr: "Défini dans la configuration du système"
+  ko: "시스템 구성에서 설정됨"
 settings.service_update:
   en: Update
   zh-TW: 更新
@@ -4222,6 +4324,18 @@ settings.group_windows_shell:
   ru: "Windows"
   fr: "Windows"
   ko: "Windows"
+# The same group on Linux: opening folders in Arke and its entry in the application menu.
+settings.group_desktop_linux:
+  en: "Desktop"
+  zh-TW: "桌面環境"
+  zh-CN: "桌面环境"
+  de: "Desktop"
+  es: "Escritorio"
+  pt-BR: "Área de trabalho"
+  ja: "デスクトップ"
+  ru: "Рабочий стол"
+  fr: "Bureau"
+  ko: "데스크톱"
 settings.group_programs:
   en: "Other programs"
   zh-TW: "其他程式"

@@ -38,7 +38,7 @@ serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
-libc = "0.2"
+libc.workspace = true
 
 # Folder watching and the folder size walk call the file system directly; see winfs.rs
 # The saved search index checks physical memory and reads ahead with PrefetchVirtualMemory; see index/persist.rs

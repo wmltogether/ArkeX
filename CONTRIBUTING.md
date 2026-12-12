@@ -37,7 +37,7 @@ iconutil -c icns target/ArkeX.iconset -o crates/app/assets/brand/ArkeX.icns
 
 ### Windows
 
-Install CMake alongside the MSVC build tools. Linux builds of `arke-core` also need CMake and a C compiler.
+Install CMake alongside the MSVC build tools.
 
 ```sh
 cargo arkex
@@ -89,7 +89,7 @@ Ground rules for the code:
   `crates/remote/locales/remote.yml`, every key in every language ArkeX ships.
 - Anything ArkeX leaves on the system outside its own folders (a shortcut, a Credential Manager
   entry, the jump list, the search service) must also be undone by "Remove ArkeX from this PC"
-  (`crates/app/src/uninstall.rs`). Try `arke --uninstall` only on a copy of the exe with
+  (`crates/app/src/uninstall.rs`). Try `arkex --uninstall` only on a copy of the exe with
   `APPDATA` and `LOCALAPPDATA` pointing into `%TEMP%` and `ARKE_UNINSTALL_SANDBOX=1`, which leaves
   out the service, saved passwords and the jump list; `--dry-run` only lists the steps.
 - "Report a problem" passes the log through `arke_core::scrub`, which hides the profile folder,
@@ -97,7 +97,7 @@ Ground rules for the code:
 - Tests must not touch real user files; use `FakeFs` or a temp directory made with the `tempfile` crate (`tempfile::tempdir()`, deleted on drop, also when a test panics), not a name of your own under `%TEMP%`.
 - Resolve user settings, state, and caches through `crates/platform/src/paths.rs`. Windows uses AppData, macOS uses the user's Library, and Linux uses the XDG configuration, state, and cache roots.
 - Calls into the operating system go in `crates/platform` (arke-platform), one module per system
-  (`windows` so far). It never depends on arke-app or GPUI: what it needs of the app (settings,
+  (`windows`, `macos` and `linux`). It never depends on arke-app or GPUI: what it needs of the app (settings,
   translated words, the version) is passed in, and the text users see for its errors is the app's
   (`crates/app/src/shell.rs`). Only the glue that needs the app stays in
   `crates/app/src/platform/`.
@@ -114,6 +114,25 @@ Ground rules for the code:
   (`cargo xtask gpui-patches export`, then `check`; see
   [third_party/README.md](third_party/README.md)).
 - Code, comments, log messages and tests are in English.
+
+### Linux preview
+
+Linux now uses the native platform adapter, with Wayland and X11 support. Install the system
+libraries with `sh packaging/linux/build-deps.sh`, then run:
+
+```sh
+cargo run --locked -p arke-app --bin arkex
+```
+
+CMake and a C compiler are required for archive readers. GStreamer development
+libraries are needed when building `arke-video-host`; the separate `arkex-video-host` program
+keeps GStreamer out of the main executable. `ARKE_UNPORTED=1` is only for compiling an
+unsupported target, not the native Linux preview.
+
+See [Linux packaging](packaging/linux/README.md) for tarballs, packages, preview channels and
+release smoke tests. The fork's executable, desktop identity and installation paths are separate
+from upstream Arke. Signed package repository enrollment remains unavailable until the fork
+configures its own repository and key.
 
 ## Port milestones and upstream integration
 

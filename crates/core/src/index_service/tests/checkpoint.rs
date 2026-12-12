@@ -6,6 +6,7 @@ use super::*;
 /// position while closed, the next start resumes from the checkpoint instead of rebuilding,
 /// and earlier recorded changes are kept.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn checkpoints_avoid_rebuilding_after_the_journal_wraps() {
     let (dir, cache, _tmp) = temp_cache("checkpoint");
     let fs = FakeFs::new();
@@ -57,6 +58,7 @@ fn checkpoints_avoid_rebuilding_after_the_journal_wraps() {
 /// With the journal: a merge saves an index that already holds the changes, a checkpoint for
 /// it follows, and a restart after the journal wrapped picks both up without a rewalk.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn merged_changes_survive_a_restart() {
     let (_, cache, _tmp) = temp_cache("merge");
     let a = Path::new(r"C:\a");
@@ -110,6 +112,7 @@ fn merged_changes_survive_a_restart() {
 /// checkpoint at every tick: it is written once enough changed or the last one is old
 /// enough, and the final state still makes it to disk.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn checkpoints_are_spaced_out_under_steady_churn() {
     let (_, cache, _tmp) = temp_cache("churn");
     let a = Path::new(r"C:\a");

@@ -12,8 +12,12 @@ use crate::settings::{NavPlace, TabLayout, TabStripPlace};
 use crate::theme;
 use gpui::Focusable as _;
 
-const DEEP: &str = r"C:\top1\projects\clients\acme\reports";
-const OTHER: &str = r"C:\other";
+const DEEP: &str = if cfg!(windows) {
+    r"C:\top1\projects\clients\acme\reports"
+} else {
+    "/top1/projects/clients/acme/reports"
+};
+const OTHER: &str = if cfg!(windows) { r"C:\other" } else { "/other" };
 
 fn settle(cx: &mut VisualTestContext) {
     for _ in 0..4 {
@@ -115,7 +119,11 @@ const TABS: usize = 8;
 
 /// The folder of the `i`th tab [`open_tabs`] opens.
 fn tab_folder(i: usize) -> String {
-    format!(r"C:\tabs\tab{i}")
+    let root = if cfg!(windows) { r"C:\tabs" } else { "/tabs" };
+    Path::new(root)
+        .join(format!("tab{i}"))
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Opens tabs on `count` more folders (at most [`TABS`]).
@@ -551,7 +559,15 @@ fn a_page_search_box_follows_the_window_resized_on_the_page(cx: &mut TestAppCont
     cx.simulate_resize(size(px(1800.), px(900.)));
     settle(cx);
     let home = bounds(cx, "page-search");
-    cx.simulate_keystrokes("alt-left");
+    let back = crate::commands::find("go_back").expect("registered GoBack command");
+    let back_key = cx.update(|_, cx| {
+        let settings = crate::settings::SettingsStore::global(cx);
+        crate::commands::keys_of(back, &settings.read(cx).settings.shortcuts)
+            .into_iter()
+            .next()
+            .expect("GoBack has a binding")
+    });
+    cx.simulate_keystrokes(&back_key);
     settle(cx);
     let folder = bounds(cx, "filter-box");
     assert!(
@@ -592,10 +608,13 @@ fn the_tabs_take_their_width_before_the_drag_area_does(cx: &mut TestAppContext) 
     }
     let row = bounds(cx, "title-row");
     let drag = bounds(cx, "title-drag");
+    let plus = bounds(cx, "strip-new-tab");
+    let tail = bounds(cx, "toggle-tab-layout");
     assert!(
-        drag.size.width < row.size.width * 0.45,
-        "the drag area is what is left, not the bulk of the row: {drag:?} in {row:?}"
+        near(drag.left(), plus.right(), 0.5) && near(drag.right(), tail.left(), 0.5),
+        "remaining drag space: {plus:?}, {drag:?}, {tail:?} in {row:?}"
     );
+    assert!(drag.size.width >= theme::scaled_px(48.) - px(0.5));
     assert!(!drawn(cx, "all-tabs"), "everything fits");
 }
 

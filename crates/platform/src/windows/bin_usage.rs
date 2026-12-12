@@ -438,6 +438,8 @@ impl Bin {
                     .extend(paths.into_iter().filter_map(|p| record_name(&p)));
             }
             WatchEvent::Rescan => state.rescan = true,
+            // Only tree watches say it; this watches one folder.
+            WatchEvent::Partial => {}
         }
         let wake = state.rescan || !state.pending.is_empty();
         drop(state);

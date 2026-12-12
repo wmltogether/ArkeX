@@ -30,8 +30,9 @@ pub(crate) const OPEN_TIMEOUT: Duration = Duration::from_millis(9000);
 /// Timeout for the sender's whole exchange (connect plus waiting for the ack).
 pub(crate) const CLIENT_TIMEOUT: Duration = Duration::from_millis(3000);
 
-// The transport, the system's own (Windows: a named pipe, `platform/windows/pipe.rs`).
-#[cfg(windows)]
+// The transport, the system's own (Windows: a named pipe, `platform/windows/pipe.rs`; Linux: a
+// Unix socket, `platform/linux/instance.rs`).
+#[cfg(any(windows, target_os = "linux"))]
 pub(crate) use crate::platform::sys::process_exe;
 pub(crate) use crate::platform::sys::{
     Listener, ask, listen, quit_resident_of, resident_exists, send, serve,
@@ -100,6 +101,17 @@ pub(crate) enum Request {
         )
     )]
     Api(String),
+    /// Arke's Properties window for these items (full path, whether it is a folder): a program
+    /// asked the desktop's file manager for them while Arke is it (Linux:
+    /// `platform/linux/takeover.rs`).
+    #[cfg_attr(
+        all(not(any(windows, target_os = "linux")), not(test)),
+        expect(
+            dead_code,
+            reason = "native property requests arrive through Windows and Linux IPC"
+        )
+    )]
+    Properties(Vec<(PathBuf, bool)>),
 }
 
 /// The status byte that answers [`Request::Quit`] when file operations are running: Arke quits
@@ -156,6 +168,16 @@ pub(crate) fn encode(req: &Request) -> Vec<u8> {
                 &crate::platform::sys::os_str_to_wide(folder.as_os_str()),
             );
             for item in items {
+                push_field(
+                    &mut w,
+                    &crate::platform::sys::os_str_to_wide(item.as_os_str()),
+                );
+            }
+        }
+        Request::Properties(items) => {
+            push_field(&mut w, &utf16("properties"));
+            for (item, folder) in items {
+                push_field(&mut w, &utf16(if *folder { "d" } else { "f" }));
                 push_field(
                     &mut w,
                     &crate::platform::sys::os_str_to_wide(item.as_os_str()),
@@ -242,6 +264,15 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Request> {
             // The last split piece is the empty tail after the final terminator.
             let items: Vec<PathBuf> = fields.filter_map(as_path).collect();
             Some(Request::Select { folder, items })
+        }
+        "properties" => {
+            let mut items = Vec::new();
+            // Pairs of a kind and a path; the empty tail after the final terminator ends them.
+            while let Some(kind) = fields.next().filter(|f| !f.is_empty()) {
+                let folder = as_string(kind)? == "d";
+                items.push((as_path(fields.next()?)?, folder));
+            }
+            (!items.is_empty()).then_some(Request::Properties(items))
         }
         _ => None,
     }
@@ -331,8 +362,16 @@ pub(crate) fn open_new_window(path: Option<PathBuf>) {
             }
             command.spawn()
         });
-        if let Err(err) = spawned {
-            log::warn!("failed to open a new window: {err}");
+        match spawned {
+            // Waited for on this thread: it hands the window to this process and ends at once
+            // (or opens it itself, if that fails), and a process nobody waits for stays a zombie
+            // on Linux until this one quits.
+            Ok(mut child) => {
+                if let Err(err) = child.wait() {
+                    log::warn!("new window process: {err}");
+                }
+            }
+            Err(err) => log::warn!("failed to open a new window: {err}"),
         }
     });
 }
@@ -421,6 +460,17 @@ mod tests {
             items: Vec::new(),
         };
         assert_eq!(decode(&encode(&none)), Some(none));
+    }
+
+    #[test]
+    fn properties_requests_carry_each_item_and_its_kind() {
+        let req = Request::Properties(vec![
+            (PathBuf::from("/home/測試/a b.txt"), false),
+            (PathBuf::from("/home/測試/docs"), true),
+        ]);
+        assert_eq!(decode(&encode(&req)), Some(req));
+        // Asking for nothing is no request.
+        assert_eq!(decode(&encode(&Request::Properties(Vec::new()))), None);
     }
 
     #[test]

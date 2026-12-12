@@ -525,9 +525,15 @@ fn a_favorite_is_renamed_where_it_shows(cx: &mut TestAppContext) {
     cx.run_until_parked();
     refresh(cx);
     let settings = current(cx);
+    // Keyed by the folder's path key: lowercase on Windows, as written elsewhere.
+    let key = if cfg!(windows) {
+        r"c:\w\a".to_owned()
+    } else {
+        p("a").to_string_lossy().into_owned()
+    };
     assert_eq!(
         settings.favorite_names.into_iter().collect::<Vec<_>>(),
-        vec![(r"c:\w\a".to_owned(), "Alpha".to_owned())]
+        vec![(key, "Alpha".to_owned())]
     );
     assert!(
         settings.place_names.is_empty(),
@@ -539,7 +545,7 @@ fn a_favorite_is_renamed_where_it_shows(cx: &mut TestAppContext) {
     // The folder's own tab still says `a`.
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     view.update(cx, |v, cx| v.navigate(p("a"), NavKind::New, cx));
-    wait_until(cx, &view, "a", loaded(r"C:\w\a"));
+    wait_until(cx, &view, "a", loaded(&p("a").to_string_lossy()));
     assert_eq!(view.read_with(cx, |v, _| v.tab_title().to_string()), "a");
 
     // A list entry too.
@@ -1141,11 +1147,16 @@ fn drawn_rows(keys: &[&str]) -> Vec<String> {
         .collect()
 }
 
-/// The folder actions after the favorites' rows, the same for every folder on this PC.
+/// The folder actions after the favorites' rows, the same for every folder on this PC. The file
+/// manager row names the system's own (`explorer::open_in_file_manager_label`).
 const FOLDER_TAIL: [&str; 5] = [
     "-",
     "menu.open_terminal",
-    "menu.open_in_explorer",
+    if cfg!(target_os = "linux") {
+        "menu.open_in_file_manager"
+    } else {
+        "menu.open_in_explorer"
+    },
     "menu.copy_path",
     "menu.properties",
 ];

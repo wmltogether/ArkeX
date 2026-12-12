@@ -153,7 +153,7 @@ type OpHook = Box<dyn Fn(&FileOp) + Send + Sync>;
 /// A PDF page render request: path, page, box.
 type PdfRenderCall = (PathBuf, u32, (u32, u32));
 
-/// A data object for the fake clipboard to hand out.
+/// A data object for the fake clipboard to hand out (Windows' virtual files).
 #[cfg(windows)]
 struct FakeClipboardData(crate::platform::DropData);
 
@@ -493,6 +493,8 @@ struct FakeShell {
     opened_with: Mutex<Vec<(PathBuf, String)>>,
     /// Files the "choose the default app" dialog (Properties "Change...") was opened for.
     set_default_app_calls: Mutex<Vec<PathBuf>>,
+    /// Files whose default application was queried for Properties.
+    default_app_reads: Mutex<Vec<PathBuf>>,
     /// Attribute changes asked for (paths, bits set, bits cleared); they fail while
     /// `fail_attributes` is set.
     attribute_calls: Mutex<Vec<(Vec<PathBuf>, u32, u32)>>,
@@ -522,6 +524,8 @@ struct FakeShell {
     ejects: Mutex<Vec<PathBuf>>,
     /// Drives handed to Windows' own eject (`eject_with_windows`), in order.
     windows_ejects: Mutex<Vec<PathBuf>>,
+    /// The shell has no eject of its own to offer, as on Linux (`ejects_with_windows`).
+    no_windows_eject: std::sync::atomic::AtomicBool,
     /// Drives handed to File Explorer (`hand_drive_to_explorer`).
     pub(crate) handed_drives: Mutex<Vec<PathBuf>>,
     /// Texts the fake shell knows as places that aren't file-system folders (`is_namespace_path`).
@@ -1204,10 +1208,15 @@ impl Shell for FakeShell {
             !arke_core::fs::is_ui_thread(),
             "clipboard opened on the UI thread"
         );
-        let data = self.virtual_clipboard.lock().as_ref().map(|d| d.0.clone());
-        data.map(|d| crate::platform::VirtualDrop::take(&d))
-            .transpose()
-            .map_err(ShellError::from)
+        #[cfg(windows)]
+        {
+            let data = self.virtual_clipboard.lock().as_ref().map(|d| d.0.clone());
+            data.map(|d| crate::platform::VirtualDrop::take(&d))
+                .transpose()
+                .map_err(ShellError::from)
+        }
+        #[cfg(not(windows))]
+        Ok(None)
     }
 
     fn clear_clipboard_if(&self, seq: u32) {
@@ -1264,7 +1273,7 @@ impl Shell for FakeShell {
         self.is_local_disk(path)
     }
 
-    fn has_shell_menu(&self) -> bool {
+    fn supports_shell_menu(&self) -> bool {
         !self.shell_menu_unavailable
     }
 
@@ -1274,7 +1283,8 @@ impl Shell for FakeShell {
                 native_dialog: !self.shell_menu_unavailable,
                 dos_attributes: true,
                 choose_app: true,
-                default_app: true,
+                read_default_app: true,
+                change_default_app: true,
                 posix_permissions: false,
             })
     }
@@ -1692,6 +1702,12 @@ impl Shell for FakeShell {
         Ok(())
     }
 
+    fn ejects_with_windows(&self) -> bool {
+        !self
+            .no_windows_eject
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn disc_media(&self, root: &Path) -> crate::shell::DiscMedia {
         assert!(!arke_core::fs::is_ui_thread());
         if self.blank_discs.lock().iter().any(|d| d == root) {
@@ -1820,7 +1836,8 @@ impl Shell for FakeShell {
         Ok(())
     }
 
-    fn default_app(&self, _: &Path) -> Option<String> {
+    fn default_app(&self, path: &Path) -> Option<String> {
+        self.default_app_reads.lock().push(path.to_path_buf());
         Some(
             self.app_name
                 .lock()

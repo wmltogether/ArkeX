@@ -2,7 +2,7 @@ _version: 2
 # UI text: the menus (right-click menus, access keys, drag-and-drop, Open with, the tray, the
 # window menu). The UI text is split by topic over the files of this folder; rust-i18n reads them
 # all. To add a language, add a line under each key in every file (e.g. ja: ...) and map it in
-# win::locale_for.
+# arke_platform::locale::locale_for.
 # %{name} is substituted; %USERPROFILE% (no braces) is left as is.
 
 # ─── Window menu (right-click the title bar)
@@ -515,6 +515,39 @@ menu.reveal_in_explorer:
   ru: "Показать в Проводнике Windows"
   fr: "Afficher dans l'Explorateur de fichiers Windows"
   ko: "Windows 파일 탐색기에서 표시"
+menu.open_in_file_manager:
+  en: Open in File Manager
+  zh-TW: 在檔案管理員中開啟
+  zh-CN: 在文件管理器中打开
+  de: Im Dateimanager öffnen
+  es: Abrir en el gestor de archivos
+  pt-BR: Abrir no gerenciador de arquivos
+  ja: ファイルマネージャーで開く
+  ru: "Открыть в файловом менеджере"
+  fr: "Ouvrir dans le gestionnaire de fichiers"
+  ko: "파일 관리자에서 열기"
+menu.reveal_in_file_manager:
+  en: Show in File Manager
+  zh-TW: 在檔案管理員中顯示
+  zh-CN: 在文件管理器中显示
+  de: Im Dateimanager anzeigen
+  es: Mostrar en el gestor de archivos
+  pt-BR: Mostrar no gerenciador de arquivos
+  ja: ファイルマネージャーで表示
+  ru: "Показать в файловом менеджере"
+  fr: "Afficher dans le gestionnaire de fichiers"
+  ko: "파일 관리자에서 표시"
+menu.scripts:
+  en: Scripts
+  zh-TW: 命令稿
+  zh-CN: 脚本
+  de: Skripte
+  es: Scripts
+  pt-BR: Scripts
+  ja: スクリプト
+  ru: "Сценарии"
+  fr: Scripts
+  ko: "스크립트"
 menu.open:
   en: Open
   zh-TW: 開啟
@@ -1266,6 +1299,17 @@ dnd.shortcut_name:
   ru: "%{name} — ярлык"
   fr: "%{name} - Raccourci"
   ko: "%{name} - 바로 가기"
+dnd.link_name:
+  en: "Link to %{name}"
+  zh-TW: "%{name} 的連結"
+  zh-CN: "%{name} 的链接"
+  de: "Verknüpfung mit %{name}"
+  es: "Enlace a %{name}"
+  pt-BR: "Link para %{name}"
+  ja: "%{name} へのリンク"
+  ru: "Ссылка на %{name}"
+  fr: "Lien vers %{name}"
+  ko: "%{name}에 대한 링크"
 dnd.shortcut_failed:
   en: "Couldn't create the shortcut: %{error}"
   zh-TW: 無法建立捷徑：%{error}
@@ -1715,6 +1759,20 @@ access.reveal:
   ru: "З"
   fr: "X"
   ko: "X"
+# access.reveal on Linux, where the row names the desktop's file manager: a letter of those words
+# that no other row of the file menus has. English, German and French have none left and keep
+# File Explorer's X after the text, as "Add to favorites" keeps its Q.
+access.reveal_linux:
+  en: "X"
+  zh-TW: "X"
+  zh-CN: "X"
+  de: "X"
+  es: "O"
+  pt-BR: "O"
+  ja: "X"
+  ru: "З"
+  fr: "X"
+  ko: "X"
 access.props:
   en: "R"
   zh-TW: "R"
@@ -1879,6 +1937,18 @@ access.open_explorer:
   ja: "X"
   ru: "П"
   fr: "X"
+  ko: "X"
+# access.open_explorer on Linux, as access.reveal_linux.
+access.open_explorer_linux:
+  en: "F"
+  zh-TW: "X"
+  zh-CN: "X"
+  de: "I"
+  es: "G"
+  pt-BR: "N"
+  ja: "X"
+  ru: "Ы"
+  fr: "H"
   ko: "X"
 access.view:
   en: "V"

@@ -47,6 +47,7 @@ fn settle(
 /// renderer as the preview. Online-only, empty and non-PDF files are never rendered (a render
 /// would download the cloud file).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn grid_view_shows_the_first_page_of_pdfs(cx: &mut TestAppContext) {
     const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
     let fs = FakeFs::new();
@@ -99,6 +100,7 @@ fn image_size(v: &Explorer, cx: &App) -> Option<(u32, u32)> {
 /// An SVG is drawn like an image, 1600 px on its long side whatever its own size, in its
 /// proportions, and lists no pixel size (a drawing has none).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn svg_files_are_rendered_in_the_preview(cx: &mut TestAppContext) {
     let wide = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>"#;
     let tall = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"><rect width="10" height="20" fill="blue"/></svg>"#;
@@ -149,6 +151,7 @@ fn svg_files_are_rendered_in_the_preview(cx: &mut TestAppContext) {
 /// not in a taller one with the picture centered; the boundary handle sits at its bottom. A
 /// tall picture keeps the full frame.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_preview_frame_hugs_a_wide_picture(cx: &mut TestAppContext) {
     let wide = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>"#;
     let tall = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"><rect width="10" height="20" fill="blue"/></svg>"#;
@@ -276,6 +279,7 @@ fn gzip(name: Option<&str>, content: &[u8]) -> Vec<u8> {
 /// A `.gz` lists the name inside it and its uncompressed size; small text shows as text, anything
 /// else keeps the icon; a name-less one is named after the file.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn gz_files_show_what_they_hold(cx: &mut TestAppContext) {
     let text = b"id,name\n1,Ann";
     let binary = [0u8, 1, 2, 3, 0, 255];
@@ -449,6 +453,7 @@ fn the_preview_boundary_can_be_dragged(cx: &mut TestAppContext) {
 /// Moving on from a previewed picture frees its copy in the window's GPU atlas. Dropped while the
 /// window was being updated, it stayed there: the pane kept every picture shown, about 7 MB each.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn the_previous_picture_leaves_the_gpu_atlas(cx: &mut TestAppContext) {
     let wide = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>"#;
     let tall = br#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"><rect width="10" height="20" fill="blue"/></svg>"#;

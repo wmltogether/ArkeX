@@ -499,6 +499,10 @@ fn the_wheel_over_dimmed_settings_scrolls_the_page(cx: &mut TestAppContext) {
 /// Remove, and says why; an up-to-date one shows only Remove.
 #[cfg(not(target_os = "macos"))]
 #[gpui::test]
+#[cfg_attr(
+    not(any(windows, target_os = "linux")),
+    ignore = "the background service is Windows' and Linux's"
+)]
 fn an_outdated_search_service_offers_an_update(cx: &mut TestAppContext) {
     use crate::settings::SettingsStore;
     let fs = FakeFs::new();
@@ -542,6 +546,7 @@ fn an_outdated_search_service_offers_an_update(cx: &mut TestAppContext) {
 /// Enter takes the first, and the box is empty and ready for the next. A full path works as
 /// well; what is inside a folder left out isn't offered.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_folder_to_exclude_is_found_by_name(cx: &mut TestAppContext) {
     use crate::settings::SettingsStore;
     let fs = FakeFs::new();

@@ -526,11 +526,11 @@ fn copying_from_a_phone_downloads_nothing_and_pasting_downloads_with_progress() 
     assert!(matches!(result, Ok(OpOutcome::Done)), "{result:?}");
     assert!(undo.is_none());
     assert_eq!(
-        std::fs::read(dest.join(r"DCIM\a.jpg")).unwrap(),
+        std::fs::read(dest.join("DCIM").join("a.jpg")).unwrap(),
         b"jpeg bytes"
     );
     assert_eq!(
-        std::fs::read(dest.join(r"DCIM\Camera\c.jpg")).unwrap(),
+        std::fs::read(dest.join("DCIM").join("Camera").join("c.jpg")).unwrap(),
         b"camera bytes"
     );
     assert_eq!(
@@ -578,13 +578,19 @@ fn a_moved_folder_with_a_link_in_it_stays() {
         std::fs::create_dir(tmp.join(folder)).unwrap();
         std::fs::write(tmp.join(folder).join("a.txt"), "a").unwrap();
     }
-    let made = std::process::Command::new("cmd")
-        .args(["/c", "mklink", "/J"])
-        .arg(tmp.join(r"linked\link"))
-        .arg(tmp.join("plain"))
-        .output()
-        .unwrap();
-    assert!(made.status.success(), "junction");
+    let link = tmp.join("linked").join("link");
+    #[cfg(windows)]
+    {
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(tmp.join("plain"))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "junction");
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(tmp.join("plain"), &link).unwrap();
     let (url, remotes) = crate::remote_shell::tests::server(&root, &tmp.join("cache"));
     let inner = Arc::new(FakeShell::default());
     let shell =
@@ -608,7 +614,9 @@ fn a_moved_folder_with_a_link_in_it_stays() {
     };
     assert_eq!(failed.len(), 1);
     assert_eq!(failed[0].path, tmp.join("linked"));
-    assert!(root.join(r"linked\a.txt").is_file() && root.join(r"plain\a.txt").is_file());
+    assert!(
+        root.join("linked").join("a.txt").is_file() && root.join("plain").join("a.txt").is_file()
+    );
     assert_eq!(
         inner.ops(),
         [FileOp::Delete {

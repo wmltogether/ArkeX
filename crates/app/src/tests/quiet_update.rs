@@ -104,10 +104,11 @@ impl FakeHost {
 }
 
 fn release(version: &str) -> Release {
+    let name = format!("arkex-{version}{}", crate::update::asset_suffix());
     Release {
         version: version.into(),
-        exe_url: format!("https://example.test/arkex-{version}.exe"),
-        exe_name: format!("arkex-{version}.exe"),
+        exe_url: format!("https://example.test/{name}"),
+        exe_name: name,
         size: 100,
         sha_url: None,
         sig_url: String::new(),
@@ -117,7 +118,9 @@ fn release(version: &str) -> Release {
 }
 
 fn downloaded(version: &str) -> PathBuf {
-    PathBuf::from(format!(r"C:\fake\updates\arkex-{version}.exe"))
+    Path::new("fake")
+        .join("updates")
+        .join(format!("arkex-{version}{}", crate::update::asset_suffix()))
 }
 
 fn fake_host(cx: &mut VisualTestContext) -> Arc<FakeHost> {
@@ -425,6 +428,7 @@ fn switching_the_channel_drops_a_download_it_doesnt_offer(cx: &mut TestAppContex
 /// A download left from before a restart waits again, unless the channel no longer offers it or
 /// automatic updates were turned off.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_download_from_before_a_restart_waits_again(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
@@ -652,6 +656,7 @@ fn nothing_goes_in_without_a_background_download(cx: &mut TestAppContext) {
 /// Started in the background at sign-in (after Windows restarted), an update waiting from before
 /// goes in about a minute later instead of half an hour.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn after_a_background_start_it_goes_in_soon(cx: &mut TestAppContext) {
     update_quiet::mark_resident(true, true);
     let host = fake_host_app(cx);
@@ -772,8 +777,26 @@ fn wait_for_check(host: &FakeHost) {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_uses_manual_dmg_controls_without_the_auto_apply_switch(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/updates", vec![file("a.txt", 1)]);
+    let (_ws, cx) = setup_workspace(cx, fs, "/updates");
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.about"));
+    assert!(drawn(cx, "macos-update-check"));
+    assert!(drawn(cx, "macos-update-releases"));
+    assert!(!drawn(cx, "update-auto"));
+}
+
 /// In Settings the switch does it: pressing "Update automatically" on starts a check.
 #[gpui::test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS uses the separate manual DMG update card"
+)]
 fn the_settings_switch_checks_right_away(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
@@ -800,6 +823,10 @@ fn the_settings_switch_checks_right_away(cx: &mut TestAppContext) {
 /// One card, changing in place, with automatic updates on: found and downloading with a percent
 /// and no buttons, then downloaded with "Restart now".
 #[gpui::test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS uses the separate manual DMG update card"
+)]
 fn the_card_goes_from_found_to_ready_without_the_available_step(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
@@ -846,6 +873,10 @@ fn the_card_goes_from_found_to_ready_without_the_available_step(cx: &mut TestApp
 /// With automatic updates off it is offered by hand: "available" with What's new and "Download
 /// and update".
 #[gpui::test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS uses the separate manual DMG update card"
+)]
 fn with_automatic_updates_off_the_card_offers_the_download(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);

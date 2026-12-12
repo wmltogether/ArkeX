@@ -873,6 +873,7 @@ mod tab_title_tests {
     use std::path::Path;
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "written with Windows paths")]
     fn tab_titles_name_the_folder_share_or_drive() {
         assert_eq!(tab_title_for(Path::new(r"C:\Users\me")), "me");
         assert_eq!(tab_title_for(Path::new(r"C:\")), r"C:\");

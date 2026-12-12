@@ -78,6 +78,7 @@ fn removing_a_folder_hides_children_already_in_the_overlay() {
 }
 
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn overlay_adds_and_removes_after_the_build() {
     let index = sample();
     let file = Some(Seen {
@@ -128,6 +129,7 @@ fn overlay_adds_and_removes_after_the_build() {
 /// their new size, a case-only rename takes the new name. Records whose folder isn't indexed
 /// stay in the overlay.
 #[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn merging_the_overlay_matches_a_fresh_walk() {
     let fs = FakeFs::new();
     fs.insert_dir(

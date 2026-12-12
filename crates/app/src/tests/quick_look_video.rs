@@ -95,6 +95,7 @@ fn opening_a_video_shows_the_player(cx: &mut TestAppContext) {
 /// K pauses and plays again (Space still closes Quick Look); Right and Left seek by 5 seconds and
 /// stay on the item; the play button does what K does.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn player_keys_send_commands(cx: &mut TestAppContext) {
     let (view, shell, cx) = look_at_videos(cx, &["trip.mp4", "walk.mp4"]);
     playing(cx, &view, &shell, 1);
@@ -223,6 +224,7 @@ fn a_host_error_falls_back_to_the_poster(cx: &mut TestAppContext) {
 /// Moving to another item closes the video in the host and plays the next one; an item that
 /// isn't a video plays nothing.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn switching_items_closes_the_video(cx: &mut TestAppContext) {
     let (view, shell, cx) = look_at_videos(cx, &["a.mp4", "b.mkv"]);
     playing(cx, &view, &shell, 1);
@@ -249,6 +251,7 @@ fn switching_items_closes_the_video(cx: &mut TestAppContext) {
 /// A `.ts` file is TypeScript or a recording (MPEG transport stream, D703): Quick Look shows the
 /// source as text and plays the recording, told apart by their first bytes.
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_ts_recording_plays_and_typescript_reads(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let mut stream = vec![0xff; 4 * 188];

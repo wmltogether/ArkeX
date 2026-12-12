@@ -25,6 +25,11 @@ repor = "repor"
 # EPUB's Open Packaging Format file (content.opf) and the variable holding it
 opf = "opf"
 OPF = "OPF"
+# freedesktop.org's thumbnailers: programs a .thumbnailer file names (Linux previews)
+thumbnailers = "thumbnailers"
+Thumbnailers = "Thumbnailers"
+# msghdr's msg_controllen (sendmsg/recvmsg ancillary data, the video host's frames)
+controllen = "controllen"
 
 [default.extend-identifiers]
 # "PNGs" is split as PN + Gs

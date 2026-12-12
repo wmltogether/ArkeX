@@ -384,7 +384,7 @@ fn group_of(entry: &Entry, column: SortColumn, folders_apart: bool, today: Today
             "" => t!("group.no_extension").into_owned(),
             ext => ext.to_uppercase(),
         },
-        SortColumn::Attributes => match entry.attribute_letters() {
+        SortColumn::Attributes => match entry.attributes_shown() {
             "" => t!("group.no_attributes").into_owned(),
             letters => letters.to_owned(),
         },

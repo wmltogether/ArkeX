@@ -46,6 +46,29 @@ pub(crate) struct Args {
     pub(crate) from_setup: bool,
 }
 
+/// `arke --version`: prints the version (and commit) and exits, starting nothing else. What the
+/// packaging tests run to see that the program starts on a system.
+pub(crate) const VERSION_ARG: &str = "--version";
+
+/// What [`VERSION_ARG`] does: `arke 0.12.2 (1a2b3c4d)`.
+pub(crate) fn print_version() -> std::process::ExitCode {
+    // A GUI program has no console of its own: write to the one it was started from.
+    crate::bench_index::console::attach();
+    crate::bench_index::console::stdout(&version_line(
+        crate::build_info::VERSION,
+        crate::build_info::COMMIT,
+    ));
+    std::process::ExitCode::SUCCESS
+}
+
+fn version_line(version: &str, commit: &str) -> String {
+    if commit.is_empty() {
+        format!("arke {version}\n")
+    } else {
+        format!("arke {version} ({commit})\n")
+    }
+}
+
 pub(crate) fn parse_args() -> Args {
     parse_args_from(std::env::args_os().skip(1))
 }
@@ -149,9 +172,18 @@ fn path_arg(arg: &std::ffi::OsStr) -> PathBuf {
 }
 
 /// A folder argument: other systems pass arguments whole, with no quoting rules to undo, and its
-/// bytes stay as they are.
+/// bytes stay as they are. On Linux a launcher may pass a `file://` URI (a desktop entry's `%U`,
+/// as when Arke opens folders): its path.
 #[cfg(not(windows))]
 fn path_arg(arg: &std::ffi::OsStr) -> PathBuf {
+    // The desktop entry's `%U` hands over `file://` URIs.
+    #[cfg(target_os = "linux")]
+    if let Some(path) = arg
+        .to_str()
+        .and_then(arke_platform::linux::uri::path_of_uri)
+    {
+        return path;
+    }
     PathBuf::from(arg)
 }
 
@@ -207,6 +239,7 @@ mod arg_tests {
     }
 
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows drive letters")]
     fn the_shells_drive_root_argument_gets_its_backslash_back() {
         // `"arkex.exe" "C:\"` arrives as `C:"`.
         assert_eq!(parse(&["C:\""]).path, Some(PathBuf::from(r"C:\")));
@@ -248,6 +281,15 @@ mod arg_tests {
         assert!(!parse(&["--after-update", "4242"]).from_setup);
         assert!(!parse(&["--background"]).from_setup);
         assert!(!parse(&[]).from_setup);
+    }
+
+    #[test]
+    fn the_version_line_names_the_commit_when_known() {
+        assert_eq!(
+            version_line("0.12.2", "1a2b3c4d"),
+            "arke 0.12.2 (1a2b3c4d)\n"
+        );
+        assert_eq!(version_line("0.13.0-rc.1", ""), "arke 0.13.0-rc.1\n");
     }
 
     #[test]

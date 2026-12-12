@@ -20,6 +20,7 @@ use gpui::{
 };
 
 use crate::bench::Bench;
+use crate::chrome::ChromeExt as _;
 use crate::explorer::{Explorer, Services, StartClock, kind_icon};
 use crate::palette::LocationPalette;
 use crate::redraw::Stores;
@@ -410,6 +411,9 @@ pub(crate) struct Workspace {
     pages: pages::Pages,
     /// What this window does once settings load.
     startup: Startup,
+    /// Opened on a folder asked for (on the command line, by another program): a first run's
+    /// welcome page opens in a tab beside it instead of over it.
+    opened_on_folder: bool,
     /// Where the title row above the panes was laid out (the active pane draws it).
     title_layout: crate::explorer::TitleLayout,
     /// Mouse buttons pressed in this window, to end presses whose release went elsewhere.
@@ -645,6 +649,7 @@ impl Workspace {
             } else {
                 Startup::Done
             },
+            opened_on_folder: false,
             dividers: Dividers::default(),
             title_layout: crate::explorer::TitleLayout::default(),
             held_buttons: crate::press_guard::HeldButtons::default(),
@@ -808,7 +813,7 @@ fn drag_area_opening(
     let up = ws.clone();
     div()
         .id(id)
-        .window_control_area(WindowControlArea::Drag)
+        .caption_area(WindowControlArea::Drag)
         // Clicking empty title bar space ends path editing without blocking the window drag.
         .on_mouse_down(
             gpui::MouseButton::Left,

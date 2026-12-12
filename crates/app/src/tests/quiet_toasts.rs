@@ -167,7 +167,8 @@ fn a_failed_operation_still_shows_its_error(cx: &mut TestAppContext) {
     let shell = Arc::new(FakeShell::default());
     apply_to_fake_fs(&fs, &shell);
     shell.fail_delete.lock().push((
-        PathBuf::from(r"C:\qf\locked.docx"),
+        // Joined as the list joins it: on Linux `C:\qf` is a folder name of its own.
+        dir_path.join("locked.docx"),
         FailReason::InUse,
         Vec::new(),
     ));

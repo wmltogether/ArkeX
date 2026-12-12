@@ -29,6 +29,7 @@ fn filled(shell: &FakeShell) -> Vec<(PathBuf, NewFill)> {
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_picture_is_pasted_as_a_png_and_selected(cx: &mut TestAppContext) {
     let (shell, view, cx) = open_folder(cx, vec![file("a.txt", 1)]);
     let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
@@ -87,6 +88,7 @@ fn a_bitmap_is_pasted_as_a_png(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn text_is_pasted_as_a_utf8_txt(cx: &mut TestAppContext) {
     let (shell, view, cx) = open_folder(cx, vec![]);
     *shell.data_clipboard.lock() = Some(ClipboardData::Text("héllo 世界".into()));
@@ -178,6 +180,7 @@ fn an_empty_clipboard_offers_no_paste_and_makes_nothing(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn undo_removes_the_pasted_file(cx: &mut TestAppContext) {
     let (shell, view, cx) = open_folder(cx, vec![]);
     *shell.data_clipboard.lock() = Some(ClipboardData::Text("x".into()));

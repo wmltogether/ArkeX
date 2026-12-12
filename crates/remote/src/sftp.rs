@@ -1,6 +1,6 @@
 //! SFTP over SSH (russh). Connects with a timeout at every step, checks the host key against
 //! Arke's known_hosts, and signs in with a key file, a password or a running SSH agent
-//! (Windows OpenSSH agent or Pageant).
+//! (Windows OpenSSH agent, Pageant, or a Unix `SSH_AUTH_SOCK`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -270,7 +270,6 @@ async fn rsa_hashes(handle: &Handle<Client>) -> &'static [Option<HashAlg>] {
 }
 
 /// Most keys tried from an agent (servers drop the connection after a few failures).
-#[cfg(windows)]
 const AGENT_MAX_KEYS: usize = 5;
 
 /// Tries the keys of a running SSH agent: Windows' OpenSSH agent, then Pageant.
@@ -291,12 +290,22 @@ async fn agent_sign_in(handle: &mut Handle<Client>, user: &str) -> bool {
     false
 }
 
-#[cfg(not(windows))]
+/// Tries the keys of the SSH agent `SSH_AUTH_SOCK` names (ssh-agent, GNOME Keyring, KeePassXC...).
+#[cfg(unix)]
+async fn agent_sign_in(handle: &mut Handle<Client>, user: &str) -> bool {
+    use russh::keys::agent::client::AgentClient;
+    let connect = tokio::time::timeout(Duration::from_secs(3), AgentClient::connect_env());
+    match connect.await {
+        Ok(Ok(mut agent)) => try_agent(handle, user, &mut agent).await,
+        _ => false,
+    }
+}
+
+#[cfg(not(any(windows, unix)))]
 async fn agent_sign_in(_: &mut Handle<Client>, _: &str) -> bool {
     false
 }
 
-#[cfg(windows)]
 async fn try_agent<S>(
     handle: &mut Handle<Client>,
     user: &str,

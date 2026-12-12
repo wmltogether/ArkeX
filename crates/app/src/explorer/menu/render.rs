@@ -27,6 +27,9 @@ pub(crate) fn access_text(label: SharedString, access: Option<Access>, cues: Cue
     let Some(access) = access else {
         return label.into_any_element();
     };
+    if hides_trailing_key(access, cues, &rust_i18n::locale()) {
+        return label.into_any_element();
+    }
     let (text, at) = drawn_text(label, access);
     let end = at + access.key.len_utf8();
     if !cues.shown() || text.get(at..end).is_none() {
@@ -43,6 +46,18 @@ pub(crate) fn access_text(label: SharedString, access: Option<Access>, cues: Cue
     StyledText::new(text)
         .with_highlights([(at..end, underline)])
         .into_any_element()
+}
+
+/// Whether a row keeps its plain words, without its key: outside Windows, a key that isn't a
+/// letter of a Western label (File Explorer's X after "Show in File Manager") trails it as `(X)`
+/// only once the keys are shown, so a menu opened with the mouse keeps the plain words, as no
+/// file manager there writes keys after them. Chinese, Japanese and Korean write every key that
+/// way and keep it.
+fn hides_trailing_key(access: Access, cues: Cues, locale: &str) -> bool {
+    cfg!(not(windows))
+        && access.at.is_none()
+        && !cues.shown()
+        && !super::access::writes_key_after(locale)
 }
 
 /// [`button_key`] drawn as a small muted letter beside the top of the icon button's icon, like a
@@ -984,5 +999,23 @@ mod tests {
         assert!(pin_at_rest(true, 1));
         assert!(pin_at_rest(true, 2));
         assert!(!pin_at_rest(false, 1));
+    }
+
+    /// A key after a Western label waits for the keyboard outside Windows; one under a letter of
+    /// it, and the CJK form, are drawn as before.
+    #[test]
+    fn a_trailing_key_waits_for_the_keyboard_outside_windows() {
+        use super::{Access, Cues, hides_trailing_key};
+        let after = Access { key: 'X', at: None };
+        let inside = Access {
+            key: 'F',
+            at: Some(8),
+        };
+        let mouse = Cues::opened(false, false);
+        let keyboard = Cues::opened(true, false);
+        assert_eq!(hides_trailing_key(after, mouse, "en"), cfg!(not(windows)));
+        assert!(!hides_trailing_key(after, keyboard, "en"));
+        assert!(!hides_trailing_key(after, mouse, "zh-TW"));
+        assert!(!hides_trailing_key(inside, mouse, "en"));
     }
 }

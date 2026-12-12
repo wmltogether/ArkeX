@@ -43,7 +43,8 @@ impl Shell for MacShell {
             native_dialog: false,
             dos_attributes: false,
             choose_app: false,
-            default_app: false,
+            read_default_app: false,
+            change_default_app: false,
             posix_permissions: true,
         }
     }
@@ -332,7 +333,8 @@ mod tests {
         );
         assert_eq!(shell.format_time(UNIX_EPOCH - Duration::from_secs(1)), "");
 
-        assert!(!shell.has_shell_menu());
+        assert!(!shell.supports_shell_menu());
+        assert!(!shell.has_shell_menu(&[], true));
         assert!(matches!(
             shell.shell_menu(&[], false, false),
             Err(ShellError::Unsupported)
@@ -355,7 +357,8 @@ mod tests {
         assert!(!caps.native_dialog);
         assert!(!caps.dos_attributes);
         assert!(!caps.choose_app);
-        assert!(!caps.default_app);
+        assert!(!caps.read_default_app);
+        assert!(!caps.change_default_app);
         assert!(caps.posix_permissions);
 
         let temp = tempfile::tempdir().unwrap();

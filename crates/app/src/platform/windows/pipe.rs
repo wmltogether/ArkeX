@@ -563,8 +563,11 @@ mod tests {
             Quit::StillRunning
         );
         // `quit_at` stops waiting for its pipe thread after `CLIENT_TIMEOUT`; on a busy CI runner
-        // the request can still be on its way then.
-        assert_eq!(rx.recv_timeout(CLIENT_TIMEOUT).unwrap(), Request::Quit);
+        // the request can still be on its way then, longer than that again.
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(10)).unwrap(),
+            Request::Quit
+        );
     }
 
     /// An Arke that finishes its file operations first is waited for past the timeout (#1078).

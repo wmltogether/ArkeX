@@ -1301,6 +1301,21 @@ impl Shell for RemoteShell {
         }
         self.inner.drag_out(paths, offers, image, after_lost_press)
     }
+    fn start_drag_out(
+        &self,
+        paths: &[PathBuf],
+        offers: crate::shell::DragOffers,
+        after_lost_press: bool,
+        window: &mut gpui::Window,
+        cx: &mut gpui::App,
+    ) -> Option<flume::Receiver<DragOutEnd>> {
+        // As `drag_out`: remote items go as virtual files, which only `drag_out_remote` has.
+        if paths.iter().any(|p| remote(p).is_some()) {
+            return None;
+        }
+        self.inner
+            .start_drag_out(paths, offers, after_lost_press, window, cx)
+    }
     fn drag_out_remote(
         &self,
         items: &Arc<RemoteItems>,
@@ -1495,8 +1510,8 @@ impl Shell for RemoteShell {
         }
         self.inner.icon_resource(path, index, px)
     }
-    fn has_shell_menu(&self) -> bool {
-        self.inner.has_shell_menu()
+    fn supports_shell_menu(&self) -> bool {
+        self.inner.supports_shell_menu()
     }
     fn shell_menu(
         &self,
@@ -1508,6 +1523,10 @@ impl Shell for RemoteShell {
             return Err(ShellError::NotOnRemote);
         }
         self.inner.shell_menu(paths, background, extended)
+    }
+    fn has_shell_menu(&self, items: &[(PathBuf, bool)], background: bool) -> bool {
+        items.iter().all(|(p, _)| remote(p).is_none())
+            && self.inner.has_shell_menu(items, background)
     }
     fn shell_menu_prefetch(&self) -> bool {
         self.inner.shell_menu_prefetch()
@@ -1707,6 +1726,9 @@ impl Shell for RemoteShell {
     }
     fn eject_with_windows(&self, root: &Path) -> Result<(), ShellError> {
         self.inner.eject_with_windows(root)
+    }
+    fn ejects_with_windows(&self) -> bool {
+        self.inner.ejects_with_windows()
     }
     fn format_drive(&self, root: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
         if remote(root).is_some() {
@@ -2161,6 +2183,7 @@ pub(crate) mod tests {
     /// program and folders Arke doesn't make stay (#529).
     #[cfg(windows)]
     #[test]
+    #[cfg_attr(not(windows), ignore = "Windows creation times and sharing modes")]
     fn old_copies_are_pruned_and_recent_or_open_ones_kept() {
         let dir = tempfile::Builder::new()
             .prefix("arke-prune-test-")

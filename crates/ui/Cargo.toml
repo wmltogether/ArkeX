@@ -36,6 +36,11 @@ features = [
     "Win32_UI_WindowsAndMessaging",
 ]
 
+# Popups find the monitors and their work areas, and move and shape their windows (platform/linux/popup.rs)
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb.workspace = true
+raw-window-handle = "0.6"
+
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 

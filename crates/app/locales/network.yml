@@ -1,7 +1,7 @@
 _version: 2
 # UI text: network locations (shares, sign-in, remote servers). The UI text is split by topic over
 # the files of this folder; rust-i18n reads them all. To add a language, add a line under each key
-# in every file (e.g. ja: ...) and map it in win::locale_for.
+# in every file (e.g. ja: ...) and map it in arke_platform::locale::locale_for.
 # %{name} is substituted; %USERPROFILE% (no braces) is left as is.
 
 net.login_title:

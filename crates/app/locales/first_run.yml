@@ -2,7 +2,7 @@ _version: 2
 # UI text: getting started and staying current (onboarding, the welcome page, What's new,
 # updates). The UI text is split by topic over the files of this folder; rust-i18n reads them all.
 # To add a language, add a line under each key in every file (e.g. ja: ...) and map it in
-# win::locale_for.
+# arke_platform::locale::locale_for.
 # %{name} is substituted; %USERPROFILE% (no braces) is left as is.
 
 update.title:
@@ -401,6 +401,28 @@ update.managed:
   ru: "Обновления приходят через %{manager}. Выполните `%{command}`, чтобы обновить."
   fr: "Les mises à jour passent par %{manager}. Exécutez `%{command}` pour mettre à jour."
   ko: "업데이트는 %{manager}을(를) 통해 제공됩니다. 업데이트하려면 `%{command}`을(를) 실행하세요."
+update.repository:
+  en: "%{manager} sees new versions of Arke once Arke's package repository is added."
+  zh-TW: "加入 Arke 的套件庫後，%{manager} 才會收到 Arke 的新版本。"
+  zh-CN: "添加 Arke 的软件源后，%{manager} 才会收到 Arke 的新版本。"
+  de: "%{manager} sieht neue Versionen von Arke erst, wenn die Paketquelle von Arke hinzugefügt ist."
+  es: "%{manager} verá las nuevas versiones de Arke cuando se añada el repositorio de paquetes de Arke."
+  pt-BR: "O %{manager} só vê novas versões do Arke depois que o repositório de pacotes do Arke for adicionado."
+  ja: "Arke のパッケージリポジトリを追加すると、%{manager} で Arke の新しいバージョンを受け取れます。"
+  ru: "%{manager} увидит новые версии Arke, когда будет добавлен репозиторий пакетов Arke."
+  fr: "%{manager} voit les nouvelles versions d'Arke une fois le dépôt de paquets d'Arke ajouté."
+  ko: "Arke 패키지 저장소를 추가해야 %{manager}에서 Arke의 새 버전을 받을 수 있습니다."
+update.repository_how:
+  en: "How to add it"
+  zh-TW: "如何加入"
+  zh-CN: "如何添加"
+  de: "So fügen Sie sie hinzu"
+  es: "Cómo añadirlo"
+  pt-BR: "Como adicionar"
+  ja: "追加方法"
+  ru: "Как добавить"
+  fr: "Comment l'ajouter"
+  ko: "추가 방법"
 update.no_source:
   en: "This build has no update source"
   zh-TW: "這個版本沒有設定更新來源"
@@ -908,6 +930,19 @@ onboarding.takeover_off:
   ru: "Оставить Проводник"
   fr: "Garder l'Explorateur de fichiers"
   ko: "파일 탐색기 유지"
+# The same choice on Linux, where the desktop's own file manager (GNOME Files, Dolphin...) opens
+# folders until Arke does.
+onboarding.takeover_off_linux:
+  en: "Keep the current file manager"
+  zh-TW: "繼續用目前的檔案管理員"
+  zh-CN: "继续使用当前的文件管理器"
+  de: "Bisherigen Dateimanager behalten"
+  es: "Seguir con el gestor de archivos actual"
+  pt-BR: "Manter o gerenciador de arquivos atual"
+  ja: "今のファイル マネージャーのまま"
+  ru: "Оставить текущий файловый менеджер"
+  fr: "Garder le gestionnaire de fichiers actuel"
+  ko: "현재 파일 관리자 유지"
 onboarding.takeover_off_desc:
   en: "Arke opens only when you start it"
   zh-TW: "只有你自己啟動時才開 Arke"
@@ -1029,6 +1064,52 @@ onboarding.pins_failed:
   ru: "Не удалось прочитать быстрый доступ Проводника."
   fr: "L'Accès rapide de l'Explorateur de fichiers n'a pas pu être lu."
   ko: "파일 탐색기의 빠른 실행을 읽을 수 없습니다."
+# The same section on Linux: the folders bookmarked in the file manager (GTK's bookmarks, shared by
+# GNOME Files, Caja, Nemo and Thunar).
+onboarding.pins_title_linux:
+  en: "Bring your bookmarked folders"
+  zh-TW: "帶入書籤中的資料夾"
+  zh-CN: "导入书签中的文件夹"
+  de: "Ordner aus den Lesezeichen übernehmen"
+  es: "Traiga sus carpetas de marcadores"
+  pt-BR: "Traga as pastas dos seus marcadores"
+  ja: "ブックマークのフォルダーを取り込む"
+  ru: "Перенести папки из закладок"
+  fr: "Importer vos dossiers des signets"
+  ko: "북마크한 폴더 가져오기"
+onboarding.pins_desc_linux:
+  en: "Folders bookmarked in your file manager, added to your favorites. The file manager stays as it is."
+  zh-TW: "把檔案管理員書籤裡的資料夾加到最愛。檔案管理員不會被更動。"
+  zh-CN: "把文件管理器书签中的文件夹添加到收藏夹。文件管理器不会被改动。"
+  de: "Im Dateimanager mit Lesezeichen versehene Ordner werden zu Ihren Favoriten. Der Dateimanager bleibt, wie er ist."
+  es: "Las carpetas de los marcadores de su gestor de archivos se agregan a sus favoritos. El gestor no cambia."
+  pt-BR: "As pastas dos marcadores do seu gerenciador de arquivos entram nos seus favoritos. O gerenciador fica como está."
+  ja: "ファイル マネージャーのブックマークにあるフォルダーをお気に入りに追加します。ファイル マネージャーは変更しません。"
+  ru: "Папки из закладок файлового менеджера добавляются в избранное. Файловый менеджер остается как есть."
+  fr: "Les dossiers des signets de votre gestionnaire de fichiers, ajoutés à vos favoris. Le gestionnaire de fichiers reste tel quel."
+  ko: "파일 관리자 북마크의 폴더를 즐겨찾기에 추가합니다. 파일 관리자는 그대로 유지됩니다."
+onboarding.pins_reading_linux:
+  en: "Reading bookmarks…"
+  zh-TW: "正在讀取書籤…"
+  zh-CN: "正在读取书签…"
+  de: "Lesezeichen werden gelesen…"
+  es: "Leyendo marcadores…"
+  pt-BR: "Lendo os marcadores…"
+  ja: "ブックマークを読み込んでいます…"
+  ru: "Чтение закладок…"
+  fr: "Lecture des signets…"
+  ko: "북마크를 읽는 중…"
+onboarding.pins_failed_linux:
+  en: "The file manager's bookmarks couldn't be read."
+  zh-TW: "無法讀取檔案管理員的書籤。"
+  zh-CN: "无法读取文件管理器的书签。"
+  de: "Die Lesezeichen des Dateimanagers konnten nicht gelesen werden."
+  es: "No se pudieron leer los marcadores del gestor de archivos."
+  pt-BR: "Não foi possível ler os marcadores do gerenciador de arquivos."
+  ja: "ファイル マネージャーのブックマークを読み込めませんでした。"
+  ru: "Не удалось прочитать закладки файлового менеджера."
+  fr: "Les signets du gestionnaire de fichiers n'ont pas pu être lus."
+  ko: "파일 관리자의 북마크를 읽을 수 없습니다."
 onboarding.pins_none:
   en: "Everything pinned there is already in your favorites."
   zh-TW: "那裡釘選的資料夾都已經在最愛裡了。"
@@ -1272,6 +1353,28 @@ welcome.pins_sub:
   ru: "%{names}. Проводник остается как есть."
   fr: "%{names}. L'Explorateur de fichiers reste tel quel."
   ko: "%{names}. 파일 탐색기는 그대로 유지됩니다."
+welcome.pins_sub_linux:
+  en: "%{names}. The file manager stays as it is."
+  zh-TW: "%{names}；檔案管理員不會被更動。"
+  zh-CN: "%{names}；文件管理器不会被改动。"
+  de: "%{names}. Der Dateimanager bleibt, wie er ist."
+  es: "%{names}. El gestor de archivos no cambia."
+  pt-BR: "%{names}. O gerenciador de arquivos fica como está."
+  ja: "%{names}。ファイル マネージャーは変更しません。"
+  ru: "%{names}. Файловый менеджер остается как есть."
+  fr: "%{names}. Le gestionnaire de fichiers reste tel quel."
+  ko: "%{names}. 파일 관리자는 그대로 유지됩니다."
+welcome.sum_pins_linux:
+  en: "Bookmarks"
+  zh-TW: "書籤"
+  zh-CN: "书签"
+  de: "Lesezeichen"
+  es: "Marcadores"
+  pt-BR: "Marcadores"
+  ja: "ブックマーク"
+  ru: "Закладки"
+  fr: "Signets"
+  ko: "북마크"
 welcome.will_title:
   en: "Get started will:"
   zh-TW: "按「開始使用」會："

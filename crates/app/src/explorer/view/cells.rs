@@ -463,8 +463,10 @@ fn plain_visual(
     if let Some(image) = image {
         // System icons are squares asked for at the size they are drawn at (the icon size on a
         // display scaled by `scale`) and keep icon size; thumbnails are decoded bigger and fill
-        // the image area.
-        let size = if is_system_icon_image(image.size(0).width.0, icon_size, scale) {
+        // the image area, and so does a photo's preview standing in for one, however small.
+        let size = if is_system_icon_image(image.size(0).width.0, icon_size, scale)
+            && !crate::media::is_preview(&image)
+        {
             icon_size
         } else {
             image_size

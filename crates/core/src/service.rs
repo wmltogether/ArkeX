@@ -1053,6 +1053,7 @@ mod tests {
     /// Unreachable server: don't wait for the hung listing (OS timeout is tens of seconds);
     /// fail right away and allow retry.
     #[test]
+    #[cfg_attr(not(windows), ignore = "UNC paths")]
     fn unreachable_server_fails_fast() {
         let fs = FakeFs::new();
         let share = PathBuf::from(r"\\sleeping-nas\share");
@@ -1079,6 +1080,7 @@ mod tests {
     /// again: a slower listing there isn't cut short either.
     #[cfg(windows)]
     #[test]
+    #[cfg_attr(not(windows), ignore = "UNC paths")]
     fn a_probe_refused_at_once_waits_for_the_listing() {
         let fs = FakeFs::new();
         let share = PathBuf::from(r"\\192.168.1.100\photos");
@@ -1164,6 +1166,7 @@ mod tests {
 
     /// Visited network folders show their last contents first, even if the server hangs or is gone.
     #[test]
+    #[cfg_attr(not(windows), ignore = "UNC paths")]
     fn network_folders_show_their_last_contents_first() {
         let fs = FakeFs::new();
         let share = PathBuf::from(r"\\nas\share\docs");

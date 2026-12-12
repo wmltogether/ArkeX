@@ -345,6 +345,7 @@ fn shift_f10_reads_the_plain_windows_menu(cx: &mut TestAppContext) {
 /// the key keeps its meaning while a menu is up (#845 asked for File Explorer's way, nothing;
 /// kept as it is).
 #[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn delete_deletes_while_the_menu_is_open(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\d", vec![file("a.txt", 1), file("b.txt", 1)]);

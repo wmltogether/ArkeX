@@ -23,6 +23,14 @@ body:
     attributes:
       label: Seen it elsewhere?
       description: Another file manager or app that does this well, and what you like about it.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      description: Leave it empty if it's for both.
+      options:
+        - Windows
+        - Linux
   - type: checkboxes
     id: searched
     attributes:
