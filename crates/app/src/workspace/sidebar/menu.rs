@@ -395,7 +395,10 @@ impl Workspace {
                 ));
             }
             // A disc can't be formatted or cleaned up here: File Explorer doesn't offer either.
-            if drive && !view.services.shell.is_optical(path) {
+            if drive
+                && view.services.shell.supports_disk_tools()
+                && !view.services.shell.is_optical(path)
+            {
                 if !is_system_drive(path) {
                     items.push(row(
                         t!("menu.format_drive"),
@@ -443,7 +446,7 @@ impl Workspace {
         // Windows can open; a bare `\\server` only lists its shares (no Terminal or Properties).
         let remote = arke_core::remote::is_remote(path);
         let server = arke_core::net::bare_server(path).is_some();
-        if !remote && !server && !cfg!(target_os = "macos") {
+        if !remote && !server {
             items.push(row(
                 t!("menu.open_terminal"),
                 SidebarAction::OpenTerminal(place.clone()),
@@ -935,7 +938,7 @@ impl Workspace {
             A::OpenSettings => key("open_settings"),
             A::OpenCommandPalette => key("command_palette"),
             A::NewTab => key("go_to_folder"),
-            A::WindowClose => Some("Alt+F4".into()),
+            A::WindowClose if !cfg!(target_os = "macos") => Some("Alt+F4".into()),
             A::Layout(action) => action.shortcut(),
             _ => None,
         }

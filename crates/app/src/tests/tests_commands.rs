@@ -794,7 +794,6 @@ fn ctrl_n_opens_a_new_window_on_the_folder_and_without_one_on_a_page(cx: &mut Te
 }
 
 /// A window on `C:\a\sub` whose fake shell the test can read back.
-#[cfg(not(target_os = "macos"))]
 fn start_with_shell(
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, Arc<FakeShell>, &mut VisualTestContext) {
@@ -838,12 +837,6 @@ fn open_in_terminal_and_duplicate_tab_are_commands_without_a_key(cx: &mut TestAp
         cx.run_until_parked();
         let key = format!("cmd.{id}");
         let label = t!(&key).into_owned();
-        if cfg!(target_os = "macos") && id == "open_terminal" {
-            assert!(!labels(&ws, cx).contains(&label));
-            cx.simulate_keystrokes("escape");
-            cx.run_until_parked();
-            continue;
-        }
         assert_eq!(
             labels(&ws, cx).first(),
             Some(&label),
@@ -923,10 +916,7 @@ fn go_to_home_is_a_command(cx: &mut TestAppContext) {
 fn open_in_terminal_is_in_the_shortcuts_list_when_supported(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
     open_shortcuts(cx, "terminal");
-    assert_eq!(
-        cx.debug_bounds("shortcut-key-open_terminal").is_some(),
-        !cfg!(target_os = "macos")
-    );
+    assert!(cx.debug_bounds("shortcut-key-open_terminal").is_some());
 }
 
 #[gpui::test]
@@ -936,11 +926,10 @@ fn duplicate_tab_is_in_the_shortcuts_list(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("shortcut-key-duplicate_tab").is_some());
 }
 
-#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn the_terminal_command_opens_a_terminal_in_the_current_folder(cx: &mut TestAppContext) {
     let (ws, shell, cx) = start_with_shell(cx);
-    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_keystrokes(super::explorer_shortcut("command_palette"));
     cx.run_until_parked();
     cx.simulate_input("open in terminal");
     cx.run_until_parked();

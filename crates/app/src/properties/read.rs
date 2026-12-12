@@ -9,7 +9,7 @@ use arke_core::filetype::{can_thumbnail, can_video_thumbnail, wants_system_icon,
 use arke_core::{Entry, EntryKind};
 use gpui::RenderImage;
 
-use super::{Drive, Loaded, PhotoMeta, PosixPermState, Row, is_drive_root, root_of};
+use super::{Drive, Loaded, PhotoMeta, PosixPermState, Row, is_drive_root};
 use crate::explorer::Services;
 use crate::shell::{FileDetails, PosixPermissionsUnsupported, posix_unsupported_text};
 
@@ -26,13 +26,15 @@ pub(super) fn read_items(
     ready: &mut dyn FnMut(&[Row], FileDetails, u64),
 ) -> Loaded {
     let shell = &services.shell;
-    let root = targets.first().and_then(|(p, _)| root_of(p));
+    let root = targets.first().and_then(|(p, _)| shell.volume_root(p));
+    let is_volume_root =
+        |path: &std::path::Path| root.as_deref() == Some(path) || is_drive_root(path);
     let volume = root.as_deref().and_then(|r| shell.volume_info(r));
     let cluster = volume.as_ref().map_or(0, |v| v.cluster);
     let mut rows = Vec::new();
     let mut unreadable = 0;
     for (path, _) in targets {
-        if is_drive_root(path) {
+        if is_volume_root(path) {
             rows.push(Row {
                 path: path.clone(),
                 entry: Entry::new(path.display().to_string(), EntryKind::Dir, 0, None, 0),
@@ -52,9 +54,10 @@ pub(super) fn read_items(
     }
     let single = (targets.len() == 1).then(|| rows.first()).flatten();
     let details = single
-        .filter(|r| !is_drive_root(&r.path))
+        .filter(|r| !is_volume_root(&r.path))
         .map_or_default(|r| shell.file_details(&r.path));
-    ready(&rows, details, cluster);
+    let volume_only = single.is_some_and(|row| is_volume_root(&row.path));
+    ready(if volume_only { &[] } else { &rows }, details, cluster);
     let target = single
         .filter(|r| r.entry.extension().eq_ignore_ascii_case("lnk"))
         .and_then(|r| shell.shortcut_target(&r.path))
@@ -69,7 +72,7 @@ pub(super) fn read_items(
         .and_then(|r| shell.default_app(&r.path));
     let posix_perms = if caps.posix_permissions && targets.len() == 1 {
         let path = &targets[0].0;
-        if is_drive_root(path) || path.parent().is_none() {
+        if is_volume_root(path) || path.parent().is_none() {
             PosixPermState::Unavailable(posix_unsupported_text(
                 PosixPermissionsUnsupported::RootOrVolume,
             ))
@@ -86,17 +89,16 @@ pub(super) fn read_items(
     } else {
         PosixPermState::None
     };
-    let drive = single.filter(|r| is_drive_root(&r.path)).map(|r| {
-        let (free, total) = shell
+    let drive = single.filter(|r| is_volume_root(&r.path)).map(|r| {
+        let space = shell
             .disk_spaces(std::slice::from_ref(&r.path))
             .first()
-            .map_or((0, 0), |(_, space)| *space);
+            .map(|(_, space)| *space);
         let volume = volume.clone().unwrap_or_default();
         Drive {
             label: volume.label,
             file_system: volume.file_system,
-            free,
-            total,
+            space,
         }
     });
     let (icon, picture, photo) = single.map_or((None, false, None), |r| hero_of(services, r));

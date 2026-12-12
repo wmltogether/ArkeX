@@ -133,7 +133,8 @@ impl Properties {
             .border_color(theme::line())
             .when(picture, |d| d.shadow(theme::elev_1()))
             .child(inner);
-        let editable = single.is_some_and(|r| r.path.parent().is_some() && !is_drive_root(&r.path));
+        let editable = !self.is_drive()
+            && single.is_some_and(|r| r.path.parent().is_some() && !is_drive_root(&r.path));
         let title: AnyElement = if editable {
             div()
                 .id("props-name")
@@ -248,12 +249,19 @@ impl Properties {
             } else if !item.entry.is_dir_like()
                 && self.services.shell.properties_capabilities().choose_app
             {
-                row = row.child(action(
-                    "props-act-with",
-                    Icon::OpenWith,
-                    t!("props.act_open_with"),
-                    cx.listener(|this, _: &ClickEvent, window, _| this.change_app(window)),
-                ));
+                row = row.child(
+                    crate::components::Button::new(
+                        "props-act-with",
+                        t!("props.act_open_with").into_owned(),
+                    )
+                    .icon(Icon::OpenWith)
+                    .disabled(self.app_request.is_some())
+                    .in_row()
+                    .key_stop()
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, window, cx| this.change_app(window, cx)),
+                    ),
+                );
             }
         }
         row = row.child(action(

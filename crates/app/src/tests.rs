@@ -299,6 +299,8 @@ pub(crate) struct FakeShell {
     non_local_roots: Vec<PathBuf>,
     local_disk_probes: Mutex<Vec<PathBuf>>,
     file_list_media: Option<bool>,
+    disk_tools: Option<bool>,
+    permanent_delete: Option<bool>,
     /// What Windows' Quick Access has pinned (`None`: unreadable).
     quick_access: Mutex<Option<Vec<PathBuf>>>,
     opened: Mutex<Vec<PathBuf>>,
@@ -340,6 +342,7 @@ pub(crate) struct FakeShell {
     system_menus: Mutex<Vec<Vec<PathBuf>>>,
     shell_menu_unavailable: bool,
     properties_caps: Option<crate::shell::PropertiesCapabilities>,
+    network_caps: Option<crate::shell::NetworkCapabilities>,
     shell_invoked: Mutex<Vec<(u64, u32)>>,
     shell_released: Mutex<Vec<u64>>,
     /// Folders whose background "Show more options" menu was read.
@@ -497,6 +500,11 @@ pub(crate) struct FakeShell {
     opened_with: Mutex<Vec<(PathBuf, String)>>,
     /// Files the "choose the default app" dialog (Properties "Change...") was opened for.
     set_default_app_calls: Mutex<Vec<PathBuf>>,
+    #[cfg(target_os = "macos")]
+    selected_default_apps: Mutex<Vec<(PathBuf, PathBuf)>>,
+    #[cfg(target_os = "macos")]
+    application_error: Option<std::io::ErrorKind>,
+    pick_gate: Mutex<Option<flume::Receiver<()>>>,
     /// Files whose default application was queried for Properties.
     default_app_reads: Mutex<Vec<PathBuf>>,
     /// Attribute changes asked for (paths, bits set, bits cleared); they fail while
@@ -952,6 +960,12 @@ impl Shell for FakeShell {
         }
     }
 
+    fn supports_permanent_delete(&self, _path: &Path) -> bool {
+        self.permanent_delete.unwrap_or(true)
+    }
+    fn supports_recycle_browser(&self) -> bool {
+        true
+    }
     fn has_recycle_bin(&self, path: &Path) -> bool {
         // By drive, like Windows: Delete asks once per drive, not per item.
         !self.no_bin.lock().iter().any(|root| path.starts_with(root))
@@ -1303,6 +1317,19 @@ impl Shell for FakeShell {
 
     fn supports_shell_menu(&self) -> bool {
         !self.shell_menu_unavailable
+    }
+
+    fn supports_disk_tools(&self) -> bool {
+        self.disk_tools.unwrap_or(true)
+    }
+
+    fn network_capabilities(&self) -> crate::shell::NetworkCapabilities {
+        self.network_caps
+            .unwrap_or(crate::shell::NetworkCapabilities {
+                smb: true,
+                webdav: true,
+                remember_passwords: true,
+            })
     }
 
     fn properties_capabilities(&self) -> crate::shell::PropertiesCapabilities {
@@ -1777,12 +1804,27 @@ impl Shell for FakeShell {
         Ok(())
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn set_default_app(&self, path: &Path, _owner: Option<WindowRef>) -> Result<(), ShellError> {
         assert!(
             !arke_core::fs::is_ui_thread(),
             "set_default_app called on the UI thread"
         );
         self.set_default_app_calls.lock().push(path.to_path_buf());
+        *self.app_name.lock() = Some("Paint".into());
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn set_default_application(&self, path: &Path, app: &Path) -> Result<(), ShellError> {
+        assert!(!arke_core::fs::is_ui_thread());
+        self.selected_default_apps
+            .lock()
+            .push((path.to_path_buf(), app.to_path_buf()));
+        self.set_default_app_calls.lock().push(path.to_path_buf());
+        if let Some(kind) = self.application_error {
+            return Err(ShellError::Io(kind.into()));
+        }
         *self.app_name.lock() = Some("Paint".into());
         Ok(())
     }
@@ -1880,6 +1922,22 @@ impl Shell for FakeShell {
             file_system: "NTFS".into(),
             cluster: 4096,
         })
+    }
+    fn volume_root(&self, path: &Path) -> Option<PathBuf> {
+        self.extra_places
+            .lock()
+            .iter()
+            .filter(|place| {
+                matches!(place.kind, PlaceKind::Drive { .. }) && path.starts_with(&place.path)
+            })
+            .max_by_key(|place| place.path.components().count())
+            .map(|place| place.path.clone())
+            .or_else(|| {
+                path.ancestors()
+                    .last()
+                    .filter(|root| root.is_absolute())
+                    .map(Path::to_path_buf)
+            })
     }
 
     fn show_properties(&self, paths: &[PathBuf], _: Option<WindowRef>) -> Result<(), ShellError> {
@@ -2049,6 +2107,10 @@ impl Shell for FakeShell {
             "file dialog shown on the UI thread"
         );
         self.pick_requests.lock().push(request.clone());
+        let gate = self.pick_gate.lock().clone();
+        if let Some(gate) = gate {
+            gate.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
         let mut picks = self.picks.lock();
         Ok(if picks.is_empty() {
             None

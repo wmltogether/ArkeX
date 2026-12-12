@@ -42,9 +42,9 @@ impl Shell for MacShell {
         PropertiesCapabilities {
             native_dialog: false,
             dos_attributes: false,
-            choose_app: false,
-            read_default_app: false,
-            change_default_app: false,
+            choose_app: true,
+            read_default_app: true,
+            change_default_app: true,
             posix_permissions: true,
         }
     }
@@ -71,14 +71,23 @@ impl Shell for MacShell {
     }
 
     fn load_places(&self) -> Vec<Place> {
-        let mut places = vec![Place {
-            label: "/".to_owned(),
-            path: "/".into(),
-            kind: PlaceKind::Drive {
-                remote: false,
-                space: None,
-            },
-        }];
+        let mut places = match arke_platform::macos::volumes::desktop_volumes() {
+            Ok(volumes) => volumes
+                .into_iter()
+                .map(|volume| Place {
+                    label: volume.info.label,
+                    path: volume.root,
+                    kind: PlaceKind::Drive {
+                        remote: !volume.local,
+                        space: volume.space,
+                    },
+                })
+                .collect(),
+            Err(error) => {
+                log::warn!("macOS volumes unavailable: {error}");
+                Vec::new()
+            }
+        };
         if let Some(home) = Self::home_directory() {
             places.push(Place {
                 label: home
@@ -95,6 +104,47 @@ impl Shell for MacShell {
 
     fn open(&self, path: &Path, _sort: Option<arke_core::SortSpec>) -> Result<(), ShellError> {
         Ok(arke_platform::macos::open_file(path)?)
+    }
+
+    fn default_app(&self, path: &Path) -> Option<String> {
+        arke_platform::macos::default_application_name(path)
+    }
+
+    fn set_default_application(&self, path: &Path, application: &Path) -> Result<(), ShellError> {
+        arke_platform::macos::set_default_application(path, application).map_err(ShellError::from)
+    }
+
+    fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {
+        arke_platform::macos::open_terminal(dir).map_err(ShellError::from)
+    }
+
+    fn volume_info(&self, path: &Path) -> Option<crate::shell::VolumeInfo> {
+        arke_platform::macos::volumes::desktop_volume(path)
+            .ok()
+            .map(|volume| volume.info)
+    }
+    fn volume_root(&self, path: &Path) -> Option<PathBuf> {
+        arke_platform::macos::volumes::desktop_volume(path)
+            .ok()
+            .map(|volume| volume.root)
+    }
+
+    fn disk_spaces(&self, roots: &[PathBuf]) -> Vec<(PathBuf, (u64, u64))> {
+        roots
+            .iter()
+            .filter_map(|root| {
+                let volume = arke_platform::macos::volumes::desktop_volume(root).ok()?;
+                Some((root.clone(), volume.space?))
+            })
+            .collect()
+    }
+
+    fn is_ejectable(&self, root: &Path) -> bool {
+        arke_platform::macos::volumes::is_ejectable(root)
+    }
+
+    fn eject_drive(&self, root: &Path) -> Result<(), ShellError> {
+        arke_platform::macos::volumes::eject_drive(root).map_err(ShellError::Eject)
     }
 
     fn type_apps(&self, path: &Path, _icon_px: u32) -> Vec<TypeApp> {
@@ -320,12 +370,8 @@ mod tests {
         let places = shell.load_places();
         assert!(places.iter().any(|place| {
             place.path == Path::new("/")
-                && place.kind
-                    == PlaceKind::Drive {
-                        remote: false,
-                        space: None,
-                    }
-        }));
+                && matches!(place.kind, PlaceKind::Drive { remote: false, space: Some((_, total)) } if total > 0)
+        }), "places: {places:?}; native snapshot: {:?}", arke_platform::macos::volumes::desktop_volumes());
         if let Some(home) = MacShell::home_directory() {
             assert!(places.iter().any(|place| {
                 place.path == home && place.kind == PlaceKind::Folder(KnownFolder::Profile)
@@ -384,9 +430,10 @@ mod tests {
         let caps = shell.properties_capabilities();
         assert!(!caps.native_dialog);
         assert!(!caps.dos_attributes);
-        assert!(!caps.choose_app);
-        assert!(!caps.read_default_app);
-        assert!(!caps.change_default_app);
+        assert!(caps.choose_app);
+        assert!(caps.read_default_app);
+        assert!(caps.change_default_app);
+        assert!(!shell.supports_disk_tools());
         assert!(caps.posix_permissions);
 
         let temp = tempfile::tempdir().unwrap();

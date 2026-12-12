@@ -233,7 +233,7 @@ pub(crate) fn move_window(
 }
 
 /// Restores `window` from maximized or minimized: left as it is here.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs` (X11).
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn restore_window(_window: WindowRef) {}
 
 /// Answers requests other programs send to Arke's windows: none arrive here.

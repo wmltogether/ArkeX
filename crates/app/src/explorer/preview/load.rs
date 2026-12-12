@@ -139,6 +139,9 @@ pub(super) fn load_pdf(
             )
         }
         Err(e) => {
+            if matches!(e, crate::shell::ShellError::Unsupported) {
+                return PreviewData::Nothing;
+            }
             log::info!("pdf preview of {} failed: {e}", path.display());
             PreviewData::Unreadable(t!("preview.pdf_unreadable").into_owned())
         }
@@ -1215,6 +1218,20 @@ impl PreviewPane {
 #[cfg(test)]
 mod pdf_tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_unavailable_pdf_backend_uses_the_external_open_fallback() {
+        assert!(matches!(
+            load_pdf(
+                &crate::platform::SystemShell,
+                Path::new("/sample.pdf"),
+                0,
+                (100, 100)
+            ),
+            PreviewData::Nothing
+        ));
+    }
 
     #[test]
     fn sizes_within_ten_percent_are_close_enough() {

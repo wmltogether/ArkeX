@@ -80,6 +80,53 @@ fn path_bar_suggests_folders(cx: &mut TestAppContext) {
     assert!(!super::path_bar::editing_path(cx));
 }
 
+#[cfg(unix)]
+#[gpui::test]
+fn posix_path_completion_preserves_literal_backslashes_and_appends_a_slash(
+    cx: &mut TestAppContext,
+) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", vec![dir(r"資料\Draft")]);
+    fs.insert_dir(r"/p/資料\Draft", Vec::new());
+    let (view, cx) = setup(cx, fs, Arc::default(), "/p");
+    wait_until(cx, &view, "load", loaded("/p"));
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_path_bar"));
+    cx.simulate_input("/p/資");
+    wait_until(cx, &view, "suggestions", |v| {
+        v.suggestion_names() == [r"資料\Draft"]
+    });
+    cx.simulate_keystrokes("down tab");
+    assert_eq!(view.update(cx, |v, cx| v.path_text(cx)), "/p/資料\\Draft/");
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "completed folder", loaded(r"/p/資料\Draft"));
+}
+
+#[gpui::test]
+fn remote_path_completion_uses_url_separators(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("sftp://host/p", vec![dir("Docs")]);
+    fs.insert_dir("sftp://host/p/Docs", Vec::new());
+    let (view, cx) = setup(cx, fs, Arc::default(), "sftp://host/p");
+    wait_until(cx, &view, "remote folder", loaded("sftp://host/p"));
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_path_bar"));
+    cx.simulate_input("sftp://host/p/D");
+    wait_until(cx, &view, "remote suggestions", |view| {
+        view.suggestion_names() == ["Docs"]
+    });
+    cx.simulate_keystrokes("down tab");
+    assert_eq!(
+        view.update(cx, |view, cx| view.path_text(cx)),
+        "sftp://host/p/Docs/"
+    );
+    cx.simulate_keystrokes("enter");
+    wait_until(
+        cx,
+        &view,
+        "completed remote folder",
+        loaded("sftp://host/p/Docs"),
+    );
+}
+
 /// Ctrl+Shift+C copies selected paths quoted, one per line, or the current folder if nothing is
 /// selected (network locations start with \). The path bar menu has copy address (unquoted), copy
 /// as path, edit address and clear history.

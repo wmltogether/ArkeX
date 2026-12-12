@@ -502,6 +502,7 @@ mod access_tests {
                 };
                 if AFTER_THE_TEXT.contains(&(locale, name))
                     || cfg!(target_os = "linux") && LINUX_AFTER_THE_TEXT.contains(&(locale, name))
+                    || cfg!(target_os = "macos") && matches!(name, "reveal" | "open_explorer")
                 {
                     continue;
                 }

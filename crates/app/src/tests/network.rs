@@ -203,6 +203,42 @@ fn network_drive_dialog_connects_in_the_background(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn network_dialog_hides_protocols_and_password_persistence_without_backends(
+    cx: &mut TestAppContext,
+) {
+    let folder = if cfg!(windows) { r"C:\p" } else { "/p" };
+    let fs = FakeFs::new();
+    fs.insert_dir(folder, Vec::new());
+    let shell = Arc::new(FakeShell {
+        network_caps: Some(crate::shell::NetworkCapabilities::default()),
+        ..Default::default()
+    });
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, folder);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "folder", loaded(folder));
+    super::screen::connect(cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_net_dialog(
+                crate::net_dialog::NetDialogKind::Map {
+                    letters: Vec::new(),
+                },
+                None,
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    let screen = Screen::read(cx);
+    assert!(in_dialog(&screen, &t!("net.proto_sftp")).is_some());
+    assert!(in_dialog(&screen, &t!("net.proto_smb")).is_none());
+    assert!(in_dialog(&screen, &t!("net.proto_dav")).is_none());
+    assert!(in_dialog(&screen, &t!("net.remember")).is_none());
+    assert!(field_text(cx, &t!("net.host")).is_some());
+}
+
 /// Remote folders compare exactly (a server may tell `Docs` from `docs`), local ones ignoring
 /// case and a trailing separator, and a local path is never the same as a remote one.
 #[test]

@@ -11,10 +11,11 @@ use gpui::{App, Context, Window};
 
 use super::hash::hash_file;
 use super::{
-    CloseProperties, Counting, HashState, Msg, PosixPermState, Properties, RenameOutcome, Tri,
-    is_drive_root,
+    ApplicationRequest, CloseProperties, Counting, HashState, Msg, PosixPermState, Properties,
+    RenameOutcome, Tri, is_drive_root,
 };
 use crate::explorer::{Explorer, spawn_thread};
+use crate::platform::application::{self, ApplicationAction, ApplicationSelection};
 use crate::settings::SettingsStore;
 use crate::shell::{FileOp, OpOutcome, ShellError};
 
@@ -31,7 +32,11 @@ impl Properties {
 
     /// Renames to what is typed, if that is a change.
     pub(super) fn commit_name(&mut self, cx: &mut Context<Self>) {
-        if self.renaming || self.is_saving_permissions() {
+        if self.is_drive()
+            || self.renaming
+            || self.is_saving_permissions()
+            || self.app_request.is_some()
+        {
             return;
         }
         let Some(row) = self
@@ -242,42 +247,148 @@ impl Properties {
         cx.notify();
     }
 
-    /// Windows' "Choose another app" dialog (opens the file with the pick); afterwards the name
-    /// is read again.
-    pub(super) fn change_app(&mut self, window: &Window) {
-        let Some(row) = self.single() else {
-            return;
-        };
-        let path = row.path.clone();
-        let shell = Arc::clone(&self.services.shell);
-        let tx = self.tx.clone();
-        let owner = Explorer::owner_from(window);
-        spawn_thread("properties-open-with", move || {
-            let result = shell
-                .choose_app(&path, owner)
-                .map(|()| shell.default_app(&path))
-                .map_err(|e| e.to_string());
-            let _ = tx.send(Msg::App(result));
-        });
+    pub(super) fn change_app(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.start_application_dialog(ApplicationAction::Open, window, cx);
     }
 
-    /// "Change...": Windows' chooser for the default app of this file type, which opens nothing;
-    /// afterwards the name is read again.
-    pub(super) fn change_default_app(&mut self, window: &Window) {
-        let Some(row) = self.single() else {
+    pub(super) fn change_default_app(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.start_application_dialog(ApplicationAction::SetDefault, window, cx);
+    }
+
+    fn start_application_dialog(
+        &mut self,
+        action: ApplicationAction,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.app_request.is_some() || self.renaming || self.is_saving_permissions() {
+            return;
+        }
+        let capabilities = self.services.shell.properties_capabilities();
+        let supported = match action {
+            ApplicationAction::Open => capabilities.choose_app,
+            ApplicationAction::SetDefault => capabilities.change_default_app,
+        };
+        let Some(row) = self
+            .single()
+            .filter(|r| supported && !r.entry.is_dir_like())
+        else {
             return;
         };
         let path = row.path.clone();
-        let shell = Arc::clone(&self.services.shell);
-        let tx = self.tx.clone();
-        let owner = Explorer::owner_from(window);
-        spawn_thread("properties-default-app", move || {
-            let result = shell
-                .set_default_app(&path, owner)
-                .map(|()| shell.default_app(&path))
-                .map_err(|e| e.to_string());
-            let _ = tx.send(Msg::App(result));
+        self.app_generation += 1;
+        let generation = self.app_generation;
+        self.app_request = Some(ApplicationRequest {
+            generation,
+            target: path.clone(),
+            #[cfg(target_os = "macos")]
+            action,
         });
+        self.app_error = None;
+        let shell = Arc::clone(&self.services.shell);
+        let owner = window.window_handle();
+        let title = rust_i18n::t!("openwith.pick_title").into_owned();
+        cx.spawn(async move |this, cx| {
+            let selection =
+                application::select_application(shell, path, action, title, owner, cx).await;
+            let selection = if owner.update(cx, |_, _, _| ()).is_ok() {
+                selection
+            } else {
+                Ok(ApplicationSelection::Cancelled)
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.accept_application_selection(generation, selection, cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn accept_application_selection(
+        &mut self,
+        generation: u64,
+        selection: Result<ApplicationSelection, ShellError>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(request) = self
+            .app_request
+            .as_ref()
+            .filter(|r| r.generation == generation)
+        else {
+            return;
+        };
+        if self.single().is_none_or(|row| row.path != request.target) {
+            self.app_request = None;
+            cx.notify();
+            return;
+        }
+        match selection {
+            Ok(ApplicationSelection::Cancelled) => {
+                self.app_request = None;
+            }
+            Err(error) => {
+                self.app_error = Some(error.to_string());
+                self.app_request = None;
+            }
+            #[cfg(not(target_os = "macos"))]
+            Ok(ApplicationSelection::Completed(app)) => {
+                let target = request.target.clone();
+                self.finish_application_request(generation, &target, Ok(app));
+            }
+            #[cfg(target_os = "macos")]
+            Ok(ApplicationSelection::Picked(app)) => {
+                let action = request.action;
+                let target = request.target.clone();
+                let shell = Arc::clone(&self.services.shell);
+                let tx = self.tx.clone();
+                spawn_thread("properties-application", move || {
+                    let result = match action {
+                        ApplicationAction::Open => {
+                            shell.run_with_files(&app, std::slice::from_ref(&target))
+                        }
+                        ApplicationAction::SetDefault => {
+                            shell.set_default_application(&target, &app)
+                        }
+                    }
+                    .map(|()| shell.default_app(&target))
+                    .map_err(|e| e.to_string());
+                    let _ = tx.send(Msg::App {
+                        generation,
+                        target,
+                        result,
+                    });
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn finish_application_request(
+        &mut self,
+        generation: u64,
+        target: &Path,
+        result: Result<Option<String>, String>,
+    ) {
+        if self
+            .app_request
+            .as_ref()
+            .is_none_or(|r| r.generation != generation || r.target != target)
+        {
+            return;
+        }
+        self.app_request = None;
+        if self.single().is_none_or(|r| r.path != target) {
+            return;
+        }
+        match result {
+            Ok(app) => {
+                self.app_error = None;
+                if let Some(loaded) = self.loaded.as_mut() {
+                    loaded.app = app;
+                }
+            }
+            Err(error) => self.app_error = Some(error),
+        }
     }
 
     pub(super) fn windows_properties(&self, window: &Window) {

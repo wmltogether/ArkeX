@@ -270,10 +270,7 @@ fn report_notice(cx: &mut App, message: String) {
         return;
     };
     let _ = host.update(cx, |workspace, _, cx| {
-        workspace.active_view().update(cx, |view, cx| {
-            view.notice.text = Some(message);
-            cx.notify();
-        });
+        workspace.active_view().read(cx).report_notice(message);
     });
 }
 

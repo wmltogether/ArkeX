@@ -689,6 +689,13 @@ fn handler_string(path: &Path, what: windows::Win32::UI::Shell::ASSOCSTR) -> Opt
 }
 
 impl Shell for WinShell {
+    fn network_capabilities(&self) -> crate::shell::NetworkCapabilities {
+        crate::shell::NetworkCapabilities {
+            smb: true,
+            webdav: true,
+            remember_passwords: true,
+        }
+    }
     fn properties_capabilities(&self) -> crate::shell::PropertiesCapabilities {
         crate::shell::PropertiesCapabilities {
             native_dialog: true,
@@ -1348,6 +1355,12 @@ impl Shell for WinShell {
         crate::platform::windows::icons::is_fixed_disk(path)
     }
 
+    fn supports_permanent_delete(&self, _path: &Path) -> bool {
+        true
+    }
+    fn supports_recycle_browser(&self) -> bool {
+        true
+    }
     fn has_recycle_bin(&self, path: &Path) -> bool {
         crate::platform::windows::recycle::has_recycle_bin(path)
     }
@@ -1645,6 +1658,9 @@ impl Shell for WinShell {
         crate::platform::windows::optical::media(root)
     }
 
+    fn supports_disk_tools(&self) -> bool {
+        true
+    }
     fn format_drive(&self, root: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
         use windows::Win32::UI::Shell::{SHFMT_ID_DEFAULT, SHFMT_OPT_NONE, SHFormatDrive};
         debug_assert!(!arke_core::fs::is_ui_thread());

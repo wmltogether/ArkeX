@@ -603,6 +603,11 @@ fn the_program_can_be_changed(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(folder, vec![file("a.txt", 5000)]);
     let shell = Arc::new(FakeShell::default());
+    #[cfg(target_os = "macos")]
+    shell
+        .picks
+        .lock()
+        .push(Some(PathBuf::from("/Applications/Test Editor.app")));
     let (view, cx) = props(cx, &fs, &shell, &[(path.to_str().unwrap(), false)]);
     ready(cx, &view);
     assert_eq!(info(cx, "Opens with").as_deref(), Some("Notepad"));
@@ -612,9 +617,172 @@ fn the_program_can_be_changed(cx: &mut TestAppContext) {
     });
     // "Change..." sets the default app; it must not open the file or use "Open with...".
     assert_eq!(*shell.set_default_app_calls.lock(), vec![path]);
+    #[cfg(target_os = "macos")]
+    assert_eq!(
+        shell.selected_default_apps.lock()[0].1,
+        Path::new("/Applications/Test Editor.app")
+    );
     assert!(shell.chose_app.lock().is_empty());
     assert!(shell.opened.lock().is_empty());
     assert!(shell.native_properties.lock().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_properties_one_off_app_selection_does_not_change_the_default(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", vec![file("a.txt", 12)]);
+    let shell = Arc::new(FakeShell::default());
+    shell
+        .picks
+        .lock()
+        .push(Some("/Applications/Test Editor.app".into()));
+    let (view, cx) = props(cx, &fs, &shell, &[("/p/a.txt", false)]);
+    ready(cx, &view);
+    click(cx, "props-act-with");
+    wait_for(cx, &view, "the app action", |_| {
+        !shell.programs_run.lock().is_empty() || !shell.chose_app.lock().is_empty()
+    });
+    wait_for(cx, &view, "the app action to settle", |view| {
+        !view.is_choosing_application_for_test()
+    });
+    assert_eq!(
+        *shell.programs_run.lock(),
+        [(
+            PathBuf::from("/Applications/Test Editor.app"),
+            vec![PathBuf::from("/p/a.txt")]
+        )]
+    );
+    assert!(shell.set_default_app_calls.lock().is_empty());
+    assert_eq!(info(cx, "Opens with").as_deref(), Some("Notepad"));
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_properties_cancelled_application_selection_keeps_the_default(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", vec![file("a.txt", 12)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[("/p/a.txt", false)]);
+    ready(cx, &view);
+    click(cx, "props-change-app");
+    wait_for(cx, &view, "the chooser", |_| {
+        !shell.pick_requests.lock().is_empty() || !shell.set_default_app_calls.lock().is_empty()
+    });
+    wait_for(cx, &view, "the cancellation to settle", |view| {
+        !view.is_choosing_application_for_test()
+    });
+    assert!(shell.programs_run.lock().is_empty());
+    assert!(shell.set_default_app_calls.lock().is_empty());
+    assert_eq!(info(cx, "Opens with").as_deref(), Some("Notepad"));
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_properties_reports_a_denied_association_change_without_changing_the_display(
+    cx: &mut TestAppContext,
+) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", vec![file("a.txt", 12)]);
+    let shell = Arc::new(FakeShell {
+        application_error: Some(std::io::ErrorKind::PermissionDenied),
+        ..Default::default()
+    });
+    shell
+        .picks
+        .lock()
+        .push(Some("/Applications/Test Editor.app".into()));
+    let (view, cx) = props(cx, &fs, &shell, &[("/p/a.txt", false)]);
+    ready(cx, &view);
+    click(cx, "props-change-app");
+    wait_for(cx, &view, "the failed change to settle", |view| {
+        !view.is_choosing_application_for_test()
+    });
+    assert!(cx.debug_bounds("props-app-error").is_some());
+    assert_eq!(info(cx, "Opens with").as_deref(), Some("Notepad"));
+    assert!(shell.programs_run.lock().is_empty());
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn posix_mounted_volume_properties_show_capacity_and_protect_the_mount_root(
+    cx: &mut TestAppContext,
+) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/Volumes/Image", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().push(Place {
+        label: "Fixture Image".into(),
+        path: "/Volumes/Image".into(),
+        kind: PlaceKind::Drive {
+            remote: false,
+            space: Some((40, 100)),
+        },
+    });
+    shell
+        .disk_free
+        .lock()
+        .push(("/Volumes/Image".into(), (40, 100)));
+    let (view, cx) = props(cx, &fs, &shell, &[("/Volumes/Image", true)]);
+    ready(cx, &view);
+    assert_eq!(info(cx, "Capacity").as_deref(), Some("100 bytes"));
+    assert_eq!(info(cx, "Free").as_deref(), Some("40 bytes"));
+    assert!(
+        cx.debug_bounds("props-name").is_none(),
+        "a mount root is not renamed as a folder"
+    );
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn volume_properties_do_not_report_unknown_capacity_as_zero(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/Volumes/Image", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().push(Place {
+        label: "Fixture Image".into(),
+        path: "/Volumes/Image".into(),
+        kind: PlaceKind::Drive {
+            remote: false,
+            space: None,
+        },
+    });
+    let (view, cx) = props(cx, &fs, &shell, &[("/Volumes/Image", true)]);
+    ready(cx, &view);
+    assert!(info(cx, "Capacity").is_none());
+    assert!(info(cx, "Free").is_none());
+    assert_eq!(info(cx, "File system").as_deref(), Some("NTFS"));
+    assert!(cx.debug_bounds("props-name").is_none());
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn closing_properties_while_choosing_an_application_drops_the_late_selection(
+    cx: &mut TestAppContext,
+) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", vec![file("a.txt", 12)]);
+    let shell = Arc::new(FakeShell::default());
+    let (release, gate) = flume::bounded(1);
+    *shell.pick_gate.lock() = Some(gate);
+    shell
+        .picks
+        .lock()
+        .push(Some("/Applications/Test Editor.app".into()));
+    let (view, cx) = props(cx, &fs, &shell, &[("/p/a.txt", false)]);
+    ready(cx, &view);
+    click(cx, "props-change-app");
+    wait_for(cx, &view, "the chooser to start", |_| {
+        !shell.pick_requests.lock().is_empty()
+    });
+    cx.update(|window, _| window.remove_window());
+    release.send(()).unwrap();
+    wait_for(cx, &view, "the late selection to be discarded", |view| {
+        !view.is_choosing_application_for_test()
+    });
+    assert!(shell.programs_run.lock().is_empty());
+    assert!(shell.selected_default_apps.lock().is_empty());
+    assert!(shell.set_default_app_calls.lock().is_empty());
 }
 
 #[gpui::test]
@@ -1114,11 +1282,9 @@ mod macos_native {
         let (view, cx) = mac_props(cx, &[(file.clone(), false)]);
         ready(cx, &view);
 
-        // Windows-only footer, association and DOS attribute controls are absent.
+        // Association controls use the macOS picker; Windows-only controls remain absent.
         for hidden in [
             "props-native",
-            "props-act-with",
-            "props-change-app",
             "props-readonly",
             "props-hidden",
             "props-recursive",
@@ -1128,6 +1294,8 @@ mod macos_native {
                 "{hidden} should be hidden on macOS"
             );
         }
+        assert!(cx.debug_bounds("props-act-with").is_some());
+        assert!(cx.debug_bounds("props-change-app").is_some());
         assert!(cx.debug_bounds("props-close").is_some());
         assert!(cx.debug_bounds("props-hash").is_some());
 

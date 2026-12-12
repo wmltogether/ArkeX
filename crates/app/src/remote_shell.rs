@@ -1169,6 +1169,9 @@ fn outcome(result: Result<(), ShellError>) -> Result<OpOutcome, ShellError> {
 }
 
 impl Shell for RemoteShell {
+    fn network_capabilities(&self) -> crate::shell::NetworkCapabilities {
+        self.inner.network_capabilities()
+    }
     fn properties_capabilities(&self) -> crate::shell::PropertiesCapabilities {
         self.inner.properties_capabilities()
     }
@@ -1465,6 +1468,12 @@ impl Shell for RemoteShell {
     fn is_fixed_disk(&self, path: &Path) -> bool {
         remote(path).is_none() && self.inner.is_fixed_disk(path)
     }
+    fn supports_permanent_delete(&self, path: &Path) -> bool {
+        remote(path).is_some() || self.inner.supports_permanent_delete(path)
+    }
+    fn supports_recycle_browser(&self) -> bool {
+        self.inner.supports_recycle_browser()
+    }
     fn has_recycle_bin(&self, path: &Path) -> bool {
         remote(path).is_none() && self.inner.has_recycle_bin(path)
     }
@@ -1677,6 +1686,12 @@ impl Shell for RemoteShell {
         }
         self.inner.volume_info(root)
     }
+    fn volume_root(&self, path: &Path) -> Option<PathBuf> {
+        if remote(path).is_some() {
+            return None;
+        }
+        self.inner.volume_root(path)
+    }
     fn show_properties(
         &self,
         paths: &[PathBuf],
@@ -1736,6 +1751,9 @@ impl Shell for RemoteShell {
     fn ejects_with_windows(&self) -> bool {
         self.inner.ejects_with_windows()
     }
+    fn supports_disk_tools(&self) -> bool {
+        self.inner.supports_disk_tools()
+    }
     fn format_drive(&self, root: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
         if remote(root).is_some() {
             return Err(ShellError::NotOnRemote);
@@ -1766,11 +1784,19 @@ impl Shell for RemoteShell {
         }
         self.inner.open_with_type_app(path, id)
     }
+    #[cfg(not(target_os = "macos"))]
     fn set_default_app(&self, path: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
         if remote(path).is_some() {
             return Err(ShellError::NotOnRemote);
         }
         self.inner.set_default_app(path, owner)
+    }
+    #[cfg(target_os = "macos")]
+    fn set_default_application(&self, path: &Path, application: &Path) -> Result<(), ShellError> {
+        if remote(path).is_some() {
+            return Err(ShellError::NotOnRemote);
+        }
+        self.inner.set_default_application(path, application)
     }
     fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {
         if remote(dir).is_some() {

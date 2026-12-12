@@ -91,7 +91,7 @@ pub(crate) struct Command {
 
 impl Command {
     pub(crate) fn available(&self) -> bool {
-        !cfg!(target_os = "macos") || (!self.global && self.id != "open_terminal")
+        !cfg!(target_os = "macos") || !self.global
     }
 
     pub(crate) fn action(&self) -> Box<dyn Action> {
@@ -1067,17 +1067,17 @@ mod focus_tests {
             Some("toggle_sidebar")
         );
 
-        // Unavailable commands' persisted overrides neither steal platform defaults nor conflict.
+        // Terminal overrides claim their chord; unavailable global commands do not.
         let unavailable = Overrides::from([
             ("open_terminal".to_owned(), vec!["win-f".to_owned()]),
             ("global_search".to_owned(), vec!["win-l".to_owned()]),
         ]);
         if cfg!(target_os = "macos") {
-            assert_eq!(keys_of(filter, &unavailable), vec!["win-f"]);
+            assert!(keys_of(filter, &unavailable).is_empty());
             assert_eq!(keys_of(path_bar, &unavailable), vec!["win-l"]);
             assert_eq!(
                 holder("win-f", "refresh", &unavailable).map(|c| c.id),
-                Some("focus_filter")
+                Some("open_terminal")
             );
             assert_eq!(
                 holder("win-l", "refresh", &unavailable).map(|c| c.id),

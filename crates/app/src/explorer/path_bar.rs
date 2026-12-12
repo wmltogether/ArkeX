@@ -761,15 +761,23 @@ impl Explorer {
         self.path_bar.suggest.chosen()
     }
 
-    /// Tab: complete the selected suggestion (or the first) and append `\` for the next level.
+    /// Tab completes the selected suggestion and leaves it ready for the next level.
     fn complete_suggestion(&mut self, cx: &mut Context<Self>) {
         let ix = self.path_bar.suggest.highlighted.unwrap_or(0);
         let Some((_, path)) = self.path_bar.suggest.items.get(ix).cloned() else {
             return;
         };
-        let mut text = path.display().to_string();
-        if !text.ends_with('\\') {
-            text.push('\\');
+        let remote = arke_core::remote::RemoteUrl::from_path(&path);
+        let mut text = remote
+            .as_ref()
+            .map_or_else(|| path.display().to_string(), ToString::to_string);
+        let separator = if remote.is_some() {
+            '/'
+        } else {
+            std::path::MAIN_SEPARATOR
+        };
+        if !text.ends_with(separator) {
+            text.push(separator);
         }
         // Already completed: Tab moves on instead of repeating it.
         if self.path_bar.input.read(cx).text() == text {

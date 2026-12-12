@@ -124,6 +124,9 @@ impl Workspace {
         let settings = SettingsStore::global(cx).read(cx).settings.clone();
         let command_rows = crate::commands::palette_order(&settings.recent_commands)
             .into_iter()
+            .filter(|command| {
+                command.id != "delete_permanently" || shell.supports_permanent_delete(&current)
+            })
             .map(|c| Command {
                 id: c.id,
                 label: c.label(),

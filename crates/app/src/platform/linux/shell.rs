@@ -438,6 +438,13 @@ fn shell_entries(
 }
 
 impl Shell for SystemShell {
+    fn network_capabilities(&self) -> crate::shell::NetworkCapabilities {
+        crate::shell::NetworkCapabilities {
+            smb: false,
+            webdav: true,
+            remember_passwords: true,
+        }
+    }
     fn properties_capabilities(&self) -> crate::shell::PropertiesCapabilities {
         crate::shell::PropertiesCapabilities {
             read_default_app: true,
@@ -636,6 +643,12 @@ impl Shell for SystemShell {
         )
     }
 
+    fn supports_permanent_delete(&self, _path: &Path) -> bool {
+        true
+    }
+    fn supports_recycle_browser(&self) -> bool {
+        true
+    }
     /// The trash of the freedesktop.org specification (`trash.rs`).
     fn has_recycle_bin(&self, path: &Path) -> bool {
         super::trash::has_bin(path)
@@ -785,6 +798,11 @@ impl Shell for SystemShell {
     /// The volume's label (`/dev/disk/by-label`), file system type and block size.
     fn volume_info(&self, root: &Path) -> Option<crate::shell::VolumeInfo> {
         arke_platform::linux::disks::volume(root)
+    }
+    fn volume_root(&self, path: &Path) -> Option<PathBuf> {
+        let all = mounts::mounts();
+        let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        mounts::mount_of(&all, &real).map(|mount| mount.point.clone())
     }
 
     fn file_icon(&self, path: &Path, size: u32) -> Option<arke_core::thumbs::Thumbnail> {

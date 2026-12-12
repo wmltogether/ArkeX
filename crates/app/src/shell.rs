@@ -867,7 +867,17 @@ pub(crate) struct PropertiesCapabilities {
     pub(crate) posix_permissions: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct NetworkCapabilities {
+    pub(crate) smb: bool,
+    pub(crate) webdav: bool,
+    pub(crate) remember_passwords: bool,
+}
+
 pub(crate) trait Shell: Send + Sync + 'static {
+    fn network_capabilities(&self) -> NetworkCapabilities {
+        NetworkCapabilities::default()
+    }
     /// Capabilities available in the Properties window for this shell.
     fn properties_capabilities(&self) -> PropertiesCapabilities {
         PropertiesCapabilities::default()
@@ -916,6 +926,13 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn volume_info(&self, root: &Path) -> Option<VolumeInfo> {
         let _ = root;
         None
+    }
+    /// The mounted root containing an existing local path. Background thread.
+    fn volume_root(&self, path: &Path) -> Option<PathBuf> {
+        path.ancestors()
+            .last()
+            .filter(|root| root.is_absolute())
+            .map(Path::to_path_buf)
     }
     /// Whether the file came from the internet and carries the mark Windows warns about
     /// (`Zone.Identifier`). Only looks for the mark; never for a cloud file that is not on this
@@ -1265,6 +1282,13 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn is_local_disk(&self, path: &Path) -> bool;
     /// Whether the path is on an internal fixed disk (not removable). Background thread.
     fn is_fixed_disk(&self, path: &Path) -> bool;
+    fn supports_permanent_delete(&self, path: &Path) -> bool {
+        let _ = path;
+        false
+    }
+    fn supports_recycle_browser(&self) -> bool {
+        false
+    }
     /// Whether deleting `path` can go to the Recycle Bin. Windows has none on network shares, USB
     /// sticks and optical discs, and deletes there permanently. Reads local drive info only, so
     /// it is fine on the UI thread.
@@ -1556,6 +1580,10 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = root;
         DiscMedia::NotOptical
     }
+    /// Whether Format and Disk Cleanup have working platform implementations.
+    fn supports_disk_tools(&self) -> bool {
+        false
+    }
     /// Windows' Format dialog for the drive at `root`, owned by `owner`. Background thread (the
     /// dialog is modal).
     fn format_drive(&self, root: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
@@ -1608,8 +1636,15 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// Windows' "How do you want to open .xxx files from now on?" chooser, as File Explorer's
     /// Properties "Change..." shows it: the pick becomes the default app of the file type, and
     /// nothing is opened. Background thread.
+    #[cfg(not(target_os = "macos"))]
     fn set_default_app(&self, path: &Path, owner: Option<WindowRef>) -> Result<(), ShellError> {
         let _ = (path, owner);
+        Err(ShellError::Unsupported)
+    }
+    /// Sets the selected application for this file type after an explicit application choice.
+    #[cfg(target_os = "macos")]
+    fn set_default_application(&self, path: &Path, application: &Path) -> Result<(), ShellError> {
+        let _ = (path, application);
         Err(ShellError::Unsupported)
     }
     fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {

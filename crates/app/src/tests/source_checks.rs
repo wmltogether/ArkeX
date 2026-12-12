@@ -1731,6 +1731,10 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/properties.rs height_for_test", DRAWN),
     ("app/properties.rs is_counting_for_test", INSIDE),
     ("app/properties.rs is_loaded_for_test", INSIDE),
+    (
+        "app/properties.rs is_choosing_application_for_test",
+        "The picker owner has closed; wait for the late result to settle before asserting no association change.",
+    ),
     ("app/properties.rs is_stopped_for_test", INSIDE),
     ("app/properties.rs name_input_for_test", REACHES),
     ("app/update.rs set_for_test", SETS_UP),

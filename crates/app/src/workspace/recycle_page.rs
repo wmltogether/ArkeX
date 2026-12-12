@@ -39,6 +39,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.services.shell.supports_recycle_browser() {
+            return;
+        }
         let existing = self.pages.recycle.as_ref().map(|p| p.owner.clone());
         if self.go_to_page(existing.as_ref(), window, cx) {
             return;

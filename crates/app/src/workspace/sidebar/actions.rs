@@ -160,6 +160,9 @@ impl Workspace {
                 });
             }
             SidebarAction::FormatDrive(path) => {
+                if !self.services.shell.supports_disk_tools() {
+                    return;
+                }
                 let shell = Arc::clone(&self.services.shell);
                 let owner = crate::explorer::Explorer::owner_from(window);
                 crate::explorer::spawn_thread("format", move || {
@@ -169,6 +172,9 @@ impl Workspace {
                 });
             }
             SidebarAction::DiskCleanup(path) => {
+                if !self.services.shell.supports_disk_tools() {
+                    return;
+                }
                 let shell = Arc::clone(&self.services.shell);
                 crate::explorer::spawn_thread("cleanup", move || {
                     if let Err(e) = shell.disk_cleanup(&path) {
@@ -297,9 +303,7 @@ impl Workspace {
             SidebarAction::WindowMinimize => window.minimize_window(),
             SidebarAction::WindowMaximize => window.zoom_window(),
             SidebarAction::WindowRestore => {
-                if let Some(hwnd) = Explorer::owner_from(window) {
-                    crate::platform::sys::restore_window(hwnd);
-                }
+                crate::platform::restore_window(window);
             }
             SidebarAction::WindowClose => window.remove_window(),
             SidebarAction::OpenSettings => {

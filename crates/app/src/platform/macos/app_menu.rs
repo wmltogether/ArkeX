@@ -5,6 +5,14 @@ use rust_i18n::t;
 
 actions!(app_menu, [Quit, Hide, Minimize]);
 
+pub(crate) fn restore_window(window: &mut gpui::Window) {
+    if window.is_fullscreen() {
+        window.toggle_fullscreen();
+    } else if window.is_maximized() {
+        window.zoom_window();
+    }
+}
+
 /// Marks that global app-menu action handlers are registered on this [`App`].
 struct Installed;
 

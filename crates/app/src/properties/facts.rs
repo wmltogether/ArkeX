@@ -81,12 +81,12 @@ impl Properties {
             if !drive.file_system.is_empty() {
                 parts.push(drive.file_system.clone());
             }
-            if drive.total > 0 {
+            if let Some((free, total)) = drive.space.filter(|(_, total)| *total > 0) {
                 parts.push(
                     t!(
                         "props.used_of",
-                        used = format_size(drive.total.saturating_sub(drive.free)),
-                        total = format_size(drive.total)
+                        used = format_size(total.saturating_sub(free)),
+                        total = format_size(total)
                     )
                     .into_owned(),
                 );

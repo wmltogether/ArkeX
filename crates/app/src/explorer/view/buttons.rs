@@ -139,9 +139,7 @@ fn caption_group(window: &Window) -> gpui::Div {
             .a11y_on_click(move |window, _| match area {
                 WindowControlArea::Min => window.minimize_window(),
                 WindowControlArea::Max if maximized => {
-                    if let Some(hwnd) = super::super::Explorer::owner_from(window) {
-                        crate::platform::sys::restore_window(hwnd);
-                    }
+                    crate::platform::restore_window(window);
                 }
                 WindowControlArea::Max => window.zoom_window(),
                 _ => window.remove_window(),

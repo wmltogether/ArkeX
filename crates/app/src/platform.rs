@@ -25,6 +25,7 @@
 //! Facades use the selected platform adapter and stand-ins for unavailable capabilities.
 
 // Read in the menu host (`shell_host.rs`), which only Windows has.
+pub(crate) mod application;
 #[cfg(windows)]
 pub(crate) mod context_menu;
 pub(crate) mod hotkey;
@@ -116,6 +117,16 @@ pub(crate) use port::SharedTexture;
 pub(crate) use ::windows::Win32::System::Com::IDataObject as DropData;
 
 pub(crate) use arke_platform::{DriveEvent, spawn_thread};
+
+#[cfg(target_os = "macos")]
+pub(crate) use macos::app_menu::restore_window;
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn restore_window(window: &mut gpui::Window) {
+    if let Some(owner) = crate::shell::window_ref(window) {
+        sys::restore_window(owner);
+    }
+}
 
 /// What a drop of files dragged in from another program does to them, which its cursor shows
 /// ([`sys::show_drop_effect`]).

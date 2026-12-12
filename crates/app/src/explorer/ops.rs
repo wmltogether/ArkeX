@@ -1850,6 +1850,13 @@ impl Explorer {
     ) {
         // Servers have no Recycle Bin: deleting there is permanent, so it always asks.
         let recycle = recycle && !paths.iter().any(|p| arke_core::remote::is_remote(p));
+        if !recycle
+            && paths
+                .iter()
+                .any(|p| !self.services.shell.supports_permanent_delete(p))
+        {
+            return;
+        }
         let follow = OpFollowUp {
             dest: self.current_path().map(PathBuf::from),
             deleted: reselect,

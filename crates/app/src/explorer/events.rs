@@ -20,6 +20,9 @@ use super::{
 use crate::shell::Place;
 
 impl Explorer {
+    pub(crate) fn report_notice(&self, message: String) {
+        let _ = self.events_tx.send(AppEvent::Notice(Ok(message)));
+    }
     #[expect(clippy::too_many_lines, reason = "one short arm per background event")]
     pub(super) fn handle_event(&mut self, event: AppEvent, cx: &mut Context<Self>) {
         match event {

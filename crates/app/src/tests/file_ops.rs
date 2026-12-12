@@ -382,6 +382,37 @@ fn delete_recycles_and_selects_next(cx: &mut TestAppContext) {
     ));
 }
 
+#[gpui::test]
+fn unsupported_permanent_delete_does_not_confirm_or_delete_and_trash_still_works(
+    cx: &mut TestAppContext,
+) {
+    let folder = if cfg!(windows) { r"C:\p" } else { "/p" };
+    let target = Path::new(folder).join("a.txt");
+    let fs = FakeFs::new();
+    fs.insert_dir(folder, vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell {
+        permanent_delete: Some(false),
+        ..Default::default()
+    });
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), folder);
+    wait_until(cx, &view, "folder", loaded(folder));
+    cx.simulate_keystrokes("down shift-delete");
+    assert!(view.update(cx, |view, _| view.confirm_title()).is_none());
+    assert!(shell.ops().is_empty());
+    cx.dispatch_action(crate::explorer::ops::DeleteFiles);
+    wait_until(cx, &view, "trash operation", |_| !shell.ops().is_empty());
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Delete {
+            paths: vec![target.clone()],
+            recycle: true
+        }]
+    );
+    let wrapped = crate::remote_shell::RemoteShell::new(shell, crate::remote_shell::test_remotes());
+    assert!(!wrapped.supports_permanent_delete(&target));
+    assert!(wrapped.supports_permanent_delete(Path::new("sftp://host/a.txt")));
+}
+
 /// A delete where one item is open in another program: the rest go, the toast names the file and
 /// the program, only what went can be undone, and Retry (toast and operation center) tries just
 /// the failed item again.

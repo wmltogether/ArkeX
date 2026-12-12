@@ -107,8 +107,7 @@ struct Row {
 struct Drive {
     label: String,
     file_system: String,
-    free: u64,
-    total: u64,
+    space: Option<(u64, u64)>,
 }
 
 /// What a photo says about itself.
@@ -201,7 +200,12 @@ enum Msg {
         to: PathBuf,
         result: Result<RenameOutcome, String>,
     },
-    App(Result<Option<String>, String>),
+    #[cfg(target_os = "macos")]
+    App {
+        generation: u64,
+        target: PathBuf,
+        result: Result<Option<String>, String>,
+    },
     Native(Result<(), String>),
     Hash(HashState),
     Unblocked(Result<(), String>),
@@ -246,6 +250,8 @@ pub(crate) struct Properties {
     rename_generation: u64,
     posix_perms: PosixPermState,
     perm_generation: u64,
+    app_generation: u64,
+    app_request: Option<ApplicationRequest>,
     tx: flume::Sender<Msg>,
     name_error: Option<String>,
     attr_error: Option<String>,
@@ -267,6 +273,13 @@ pub(crate) struct Properties {
     _subscriptions: Vec<Subscription>,
 }
 
+struct ApplicationRequest {
+    generation: u64,
+    target: PathBuf,
+    #[cfg(target_os = "macos")]
+    action: crate::platform::application::ApplicationAction,
+}
+
 impl Drop for Properties {
     fn drop(&mut self) {
         // A folder still being counted, or a checksum under way, stops with the window.
@@ -282,21 +295,8 @@ fn leaf(path: &Path) -> String {
     )
 }
 
-/// `C:\` for `C:\a\b`; `None` for paths without a drive (servers, relative paths).
-fn root_of(path: &Path) -> Option<PathBuf> {
-    use std::path::Component;
-    let mut root = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::Prefix(_) | Component::RootDir => root.push(part),
-            _ => break,
-        }
-    }
-    (root.parent().is_none() && root.as_os_str().len() >= 2).then_some(root)
-}
-
 fn is_drive_root(path: &Path) -> bool {
-    path.parent().is_none() && root_of(path).is_some_and(|r| r == path)
+    path.is_absolute() && path.parent().is_none()
 }
 
 fn count_usize(n: u64) -> usize {
@@ -387,6 +387,8 @@ impl Properties {
             rename_generation: 0,
             posix_perms: PosixPermState::None,
             perm_generation: 0,
+            app_generation: 0,
+            app_request: None,
             tx,
             name_error: None,
             attr_error: None,
@@ -403,6 +405,12 @@ impl Properties {
             shown_title: String::new(),
             _subscriptions: subscriptions,
         };
+        Self::receive_messages(rx, cx);
+        this.start_loading();
+        this
+    }
+
+    fn receive_messages(rx: flume::Receiver<Msg>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             while let Ok(first) = rx.recv_async().await {
                 // Whatever piled up while the window was busy (or the machine was) is handled
@@ -417,8 +425,6 @@ impl Properties {
             }
         })
         .detach();
-        this.start_loading();
-        this
     }
 
     // ───────────────────────────── Reading ─────────────────────────────
@@ -511,15 +517,14 @@ impl Properties {
                     return;
                 }
             }
-            Msg::App(result) => match result {
-                Ok(app) => {
-                    self.app_error = None;
-                    if let Some(loaded) = self.loaded.as_mut() {
-                        loaded.app = app;
-                    }
-                }
-                Err(error) => self.app_error = Some(error),
-            },
+            #[cfg(target_os = "macos")]
+            Msg::App {
+                generation,
+                target,
+                result,
+            } => {
+                self.finish_application_request(generation, &target, result);
+            }
             Msg::Native(result) => self.native_error = result.err(),
             Msg::Hash(state) => {
                 // Cancelled meanwhile: what arrives late is dropped.
@@ -663,6 +668,11 @@ impl Properties {
     #[cfg(test)]
     pub(crate) const fn is_loaded_for_test(&self) -> bool {
         self.loaded.is_some()
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) const fn is_choosing_application_for_test(&self) -> bool {
+        self.app_request.is_some()
     }
 
     #[cfg(test)]

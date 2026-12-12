@@ -284,9 +284,6 @@ impl Explorer {
         if !self.services.shell.supports_shell_menu() {
             hidden.push("more_options".to_owned());
         }
-        if cfg!(target_os = "macos") {
-            hidden.push("terminal".to_owned());
-        }
         let apps = open_with_list(&SettingsStore::global(cx).read(cx).settings);
         let cloud = self.cloud_state(&targets);
         // A single folder can be added to or removed from whole-PC search (network: add, local:
@@ -821,7 +818,7 @@ impl Explorer {
         // Single file: "Open with", a submenu as in File Explorer (#821); shortcuts also get
         // "Open file location".
         if single && !*is_dir {
-            if !self.search.mode && name.to_lowercase().ends_with(".lnk") {
+            if cfg!(windows) && !self.search.mode && name.to_lowercase().ends_with(".lnk") {
                 entries.push(item(
                     lab("file_location", t!("menu.open_file_location")),
                     None,

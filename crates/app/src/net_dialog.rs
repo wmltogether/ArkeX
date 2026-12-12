@@ -133,7 +133,11 @@ impl NetDialog {
         let host = cx.new(|cx| TextInput::new(t!("net.host_hint").to_string(), cx).key_stop());
         let port = cx.new(|cx| TextInput::new("22", cx).key_stop());
         let path = cx.new(|cx| TextInput::new("/", cx).key_stop());
-        let key_file = cx.new(|cx| TextInput::new(r"C:\Users\me\.ssh\id_ed25519", cx).key_stop());
+        let key_hint = crate::platform::paths::home()
+            .join(".ssh/id_ed25519")
+            .display()
+            .to_string();
+        let key_file = cx.new(|cx| TextInput::new(key_hint, cx).key_stop());
         let user = cx.new(|cx| TextInput::new(t!("net.user_hint").to_string(), cx).key_stop());
         let password = cx.new(|cx| {
             let mut input = TextInput::new("", cx).key_stop();
@@ -149,7 +153,12 @@ impl NetDialog {
             NetDialogKind::Map { letters } => letters.last().copied(),
             _ => None,
         };
-        let mut protocol = Protocol::Smb;
+        let mut protocol =
+            if matches!(kind, NetDialogKind::Map { .. }) && !shell.network_capabilities().smb {
+                Protocol::Sftp
+            } else {
+                Protocol::Smb
+            };
         let mut use_key = false;
         if let NetDialogKind::RemoteLogin { url, key_file: key } = &kind
             && let Some(url) = RemoteUrl::from_path(url)
@@ -176,7 +185,8 @@ impl NetDialog {
         // is known), mapping focuses the folder.
         let first = match &kind {
             NetDialogKind::Login { .. } => user.focus_handle(cx),
-            NetDialogKind::Map { .. } => folder.focus_handle(cx),
+            NetDialogKind::Map { .. } if protocol == Protocol::Smb => folder.focus_handle(cx),
+            NetDialogKind::Map { .. } => host.focus_handle(cx),
             NetDialogKind::RemoteLogin { .. } if user.read(cx).text().is_empty() => {
                 user.focus_handle(cx)
             }
@@ -253,7 +263,7 @@ impl NetDialog {
     }
 
     fn set_protocol(&mut self, protocol: Protocol, window: &mut Window, cx: &mut Context<Self>) {
-        if self.protocol == protocol {
+        if self.protocol == protocol || !self.protocols().contains(&protocol) {
             return;
         }
         self.protocol = protocol;
@@ -365,6 +375,11 @@ impl NetDialog {
             self.submit_remote(cx);
             return;
         }
+        if !self.shell.network_capabilities().smb {
+            self.error = Some(crate::shell::ShellError::Unsupported.to_string().into());
+            cx.notify();
+            return;
+        }
         let Some(share) = self.target(cx) else {
             self.error = Some(t!("net.need_folder").into_owned().into());
             cx.notify();
@@ -382,7 +397,7 @@ impl NetDialog {
             drive: self.letter,
             // No user name means the current Windows identity.
             credentials: (!user.is_empty()).then_some((user, password)),
-            remember: self.remember,
+            remember: self.remember && self.shell.network_capabilities().remember_passwords,
         };
         self.busy = true;
         self.error = None;
@@ -427,6 +442,11 @@ impl NetDialog {
         reason = "one flow: host key, plain-http consent, sign-in and the folder check in order"
     )]
     fn submit_remote(&mut self, cx: &mut Context<Self>) {
+        if !self.protocols().contains(&self.protocol) {
+            self.error = Some(crate::shell::ShellError::Unsupported.to_string().into());
+            cx.notify();
+            return;
+        }
         let url = match self.remote_url(cx) {
             Ok(url) => url,
             Err(why) => {
@@ -467,7 +487,7 @@ impl NetDialog {
         if newly_allowed {
             self.remotes.set_insecure_allowed(&url, true);
         }
-        let remember = self.remember;
+        let remember = self.remember && self.shell.network_capabilities().remember_passwords;
         self.busy = true;
         self.error = None;
         cx.notify();
@@ -743,15 +763,28 @@ impl NetDialog {
         }
     }
 
+    fn protocols(&self) -> Vec<Protocol> {
+        let caps = self.shell.network_capabilities();
+        [Protocol::Smb, Protocol::Sftp, Protocol::WebDav]
+            .into_iter()
+            .filter(|p| match p {
+                Protocol::Smb => caps.smb,
+                Protocol::Sftp => true,
+                Protocol::WebDav => caps.webdav,
+            })
+            .collect()
+    }
+
     fn render_protocols(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        const ALL: [Protocol; 3] = [Protocol::Smb, Protocol::Sftp, Protocol::WebDav];
-        let selected = ALL.iter().position(|p| *p == self.protocol);
+        let all = self.protocols();
+        let selected = all.iter().position(|p| *p == self.protocol);
+        let keys = all.clone();
         chip_group(
             "net-protocols",
             t!("net.protocol").into_owned(),
             &self.chip_keys[0],
-            (ALL.len(), selected),
-            |this, ix, window, cx| this.set_protocol(ALL[ix], window, cx),
+            (all.len(), selected),
+            move |this, ix, window, cx| this.set_protocol(keys[ix], window, cx),
             cx,
         )
         .children(
@@ -761,6 +794,7 @@ impl NetDialog {
                 (Protocol::WebDav, t!("net.proto_dav")),
             ]
             .into_iter()
+            .filter(|(protocol, _)| all.contains(protocol))
             .enumerate()
             .map(|(ix, (protocol, text))| {
                 chip(
@@ -1057,7 +1091,7 @@ impl Render for NetDialog {
             .when(crate::a11y::active(), |d| {
                 d.child(crate::a11y::end_label_scope())
             })
-            .child(
+            .when(self.shell.network_capabilities().remember_passwords, |dialog| dialog.child(
                 Checkbox::new(
                     "net-remember",
                     t!("net.remember").into_owned(),
@@ -1070,7 +1104,7 @@ impl Render for NetDialog {
                         cx.notify();
                     });
                 }),
-            )
+            ))
             .children(self.render_host_key())
             .children(self.render_insecure())
             // Read out as it appears, so a failed connection is heard and not only seen.

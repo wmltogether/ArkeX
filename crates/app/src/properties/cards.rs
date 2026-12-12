@@ -363,42 +363,45 @@ impl Properties {
     }
 
     fn drive_rows(drive: &Drive) -> Vec<CardRow> {
-        let used = drive.total.saturating_sub(drive.free);
-        let fraction = if drive.total == 0 {
-            0.
-        } else {
-            (used as f32 / drive.total as f32).clamp(0., 1.)
-        };
-        let bar = div()
-            .id("props-capacity")
-            .debug_selector(|| "props-capacity".to_owned())
-            .h(px(10.))
-            .w_full()
-            .rounded(theme::R_FULL)
-            .bg(theme::wash_strong())
-            .overflow_hidden()
-            .child(
-                div()
-                    .id("props-capacity-used")
-                    .debug_selector(|| "props-capacity-used".to_owned())
-                    .h_full()
-                    .w(relative(fraction))
-                    .rounded(theme::R_FULL)
-                    .bg(theme::signal()),
-            )
-            .into_any_element();
-        let mut rows = vec![wide(bar, ROW_H)];
-        // An id each: a screen reader keeps one node per id, so a shared one dropped two rows.
-        for (id, label, bytes) in [
-            ("props-drive-used", t!("props.used"), used),
-            ("props-drive-free", t!("props.free"), drive.free),
-            ("props-drive-total", t!("props.capacity"), drive.total),
-        ] {
-            rows.push(field(
-                label.into_owned(),
-                text_value(id, Self::size_text(bytes)),
-                ROW_H,
-            ));
+        let mut rows = Vec::new();
+        if let Some((free, total)) = drive.space {
+            let used = total.saturating_sub(free);
+            let fraction = if total == 0 {
+                0.
+            } else {
+                (used as f32 / total as f32).clamp(0., 1.)
+            };
+            let bar = div()
+                .id("props-capacity")
+                .debug_selector(|| "props-capacity".to_owned())
+                .h(px(10.))
+                .w_full()
+                .rounded(theme::R_FULL)
+                .bg(theme::wash_strong())
+                .overflow_hidden()
+                .child(
+                    div()
+                        .id("props-capacity-used")
+                        .debug_selector(|| "props-capacity-used".to_owned())
+                        .h_full()
+                        .w(relative(fraction))
+                        .rounded(theme::R_FULL)
+                        .bg(theme::signal()),
+                )
+                .into_any_element();
+            rows.push(wide(bar, ROW_H));
+            // An id each: a screen reader keeps one node per id, so a shared one dropped two rows.
+            for (id, label, bytes) in [
+                ("props-drive-used", t!("props.used"), used),
+                ("props-drive-free", t!("props.free"), free),
+                ("props-drive-total", t!("props.capacity"), total),
+            ] {
+                rows.push(field(
+                    label.into_owned(),
+                    text_value(id, Self::size_text(bytes)),
+                    ROW_H,
+                ));
+            }
         }
         if !drive.file_system.is_empty() {
             rows.push(field(
@@ -440,13 +443,15 @@ impl Properties {
                         .child(app),
                 )
                 .when(capabilities.change_default_app, |row| {
-                    row.child(button(
-                        "props-change-app",
-                        t!("props.change"),
-                        cx.listener(|this, _: &ClickEvent, window, _| {
-                            this.change_default_app(window);
-                        }),
-                    ))
+                    row.child(
+                        Button::new("props-change-app", t!("props.change").into_owned())
+                            .disabled(self.app_request.is_some())
+                            .in_row()
+                            .key_stop()
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.change_default_app(window, cx);
+                            })),
+                    )
                 })
                 .into_any_element(),
             ROW_H + 4.,
