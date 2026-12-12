@@ -1,4 +1,4 @@
-//! Local file URLs on the macOS general pasteboard.
+//! Text and local file URLs on the macOS general pasteboard.
 
 use std::ffi::{CStr, CString, OsStr};
 use std::io;
@@ -12,7 +12,10 @@ use objc2::{
     ClassType as _, msg_send,
     rc::{Retained, autoreleasepool},
 };
-use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardTypeFileURL, NSPasteboardWriting};
+use objc2_app_kit::{
+    NSPasteboard, NSPasteboardItem, NSPasteboardTypeFileURL, NSPasteboardTypeString,
+    NSPasteboardWriting,
+};
 use objc2_foundation::{NSArray, NSString, NSURL};
 use parking_lot::Mutex;
 
@@ -125,6 +128,32 @@ impl FileClipboard {
             let board = general_board()?;
             self.write_on(&board, files)
         })
+    }
+
+    /// Replaces the pasteboard with text and releases any file-cut ownership.
+    pub fn write_text(&self, text: &str) -> Result<(), PlatformError> {
+        autoreleasepool(|_| {
+            let board = general_board()?;
+            self.write_text_on(&board, text)
+        })
+    }
+
+    fn write_text_on(&self, board: &NSPasteboard, text: &str) -> Result<(), PlatformError> {
+        let text = NSString::from_str(text);
+        let mut state = self.state.lock();
+        state.ownership = Ownership::External;
+        state.observed = None;
+        self.snapshot.store(0, Ordering::Release);
+        let generation = board.clearContents();
+        if board.changeCount() != generation
+            || !board.setString_forType(&text, text_type())
+            || board.changeCount() != generation
+        {
+            return Err(PlatformError::ClipboardBusy);
+        }
+        self.record(&mut state, generation, false);
+        drop(state);
+        Ok(())
     }
 
     fn write_on(&self, board: &NSPasteboard, files: &ClipboardFiles) -> Result<u32, PlatformError> {
@@ -252,6 +281,11 @@ fn general_board() -> Result<Retained<NSPasteboard>, PlatformError> {
 fn file_type() -> &'static NSString {
     // SAFETY: AppKit exports this immutable, process-lifetime type identifier.
     unsafe { NSPasteboardTypeFileURL }
+}
+
+fn text_type() -> &'static NSString {
+    // SAFETY: AppKit exports this immutable, process-lifetime type identifier.
+    unsafe { NSPasteboardTypeString }
 }
 
 fn file_item(

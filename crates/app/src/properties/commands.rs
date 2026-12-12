@@ -331,14 +331,10 @@ impl Properties {
         }
     }
 
-    /// "Copy path": quoted, one per line, as the menu does.
+    /// Copies path text using the same format as the file menu.
     pub(crate) fn copy_path(&self) {
-        let text = self
-            .targets
-            .iter()
-            .map(|(p, _)| format!("\"{}\"", p.display()))
-            .collect::<Vec<_>>()
-            .join("\r\n");
+        let text =
+            arke_core::path::format_clipboard_paths(self.targets.iter().map(|(p, _)| p.as_path()));
         self.copy_text(text);
     }
 

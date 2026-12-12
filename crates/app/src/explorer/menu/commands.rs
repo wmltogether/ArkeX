@@ -352,16 +352,10 @@ impl Explorer {
     }
 
     pub(in crate::explorer) fn copy_paths(&self, targets: &[(PathBuf, bool)]) {
-        // Same as Explorer's "Copy as path": each path quoted, one per line.
         let text = if targets.is_empty() {
-            self.current_path()
-                .map_or_default(|p| format!("\"{}\"", p.display()))
+            arke_core::path::format_clipboard_paths(self.current_path())
         } else {
-            targets
-                .iter()
-                .map(|(p, _)| format!("\"{}\"", p.display()))
-                .collect::<Vec<_>>()
-                .join("\r\n")
+            arke_core::path::format_clipboard_paths(targets.iter().map(|(p, _)| p.as_path()))
         };
         let count = targets.len().max(1);
         let shell = Arc::clone(&self.services.shell);
@@ -394,7 +388,7 @@ impl Explorer {
             return;
         }
         let count = lines.len();
-        let text = lines.join("\r\n");
+        let text = lines.join(if cfg!(windows) { "\r\n" } else { "\n" });
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
         spawn_thread("copy-relative-path", move || {
@@ -427,8 +421,7 @@ impl Explorer {
         });
     }
 
-    /// Ctrl+Shift+C: same as the menu's "Copy as path" (quoted, one per line; current folder if
-    /// nothing is selected).
+    /// Copies selected paths, or the current folder when nothing is selected.
     pub(in crate::explorer) fn copy_as_path(
         &mut self,
         _: &crate::explorer::CopyAsPath,

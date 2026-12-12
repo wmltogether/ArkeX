@@ -10,6 +10,77 @@ fn private_board(test: impl FnOnce(&NSPasteboard, &FileClipboard)) {
 
 #[test]
 #[ignore = "requires the graphical session's pasteboard server; uses a private pasteboard"]
+fn text_replaces_a_file_cut_and_late_completion_keeps_the_text() {
+    private_board(|board, clipboard| {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("cut.txt");
+        std::fs::write(&path, b"fixture").unwrap();
+        let cut = clipboard
+            .write_on(
+                board,
+                &ClipboardFiles {
+                    paths: vec![path.clone()],
+                    cut: true,
+                },
+            )
+            .unwrap();
+        let text = "資料/with spaces/\"quotes\"\nliteral\\backslash\r\n😀\0end";
+        clipboard.write_text_on(board, text).unwrap();
+        let generation = board.changeCount();
+        assert_eq!(board.stringForType(text_type()).unwrap().to_string(), text);
+        assert!(!board.types().unwrap().containsObject(file_type()));
+        assert!(clipboard.read_on(board).unwrap().is_none());
+        assert!(!clipboard.matches_on(board, cut));
+        assert!(!clipboard.has_files());
+        clipboard.consume_on(board, cut);
+        clipboard.refresh_on(board);
+        assert_eq!(board.changeCount(), generation);
+        assert_eq!(board.stringForType(text_type()).unwrap().to_string(), text);
+        assert!(!clipboard.has_files());
+
+        let copied = clipboard
+            .write_on(
+                board,
+                &ClipboardFiles {
+                    paths: vec![path],
+                    cut: false,
+                },
+            )
+            .unwrap();
+        clipboard.consume_on(board, cut);
+        let (files, observed) = clipboard.read_on(board).unwrap().unwrap();
+        assert!(!files.cut);
+        assert_eq!(observed, copied);
+        assert!(!board.types().unwrap().containsObject(text_type()));
+    });
+}
+
+#[test]
+#[ignore = "requires the graphical session's pasteboard server; uses a private pasteboard"]
+fn empty_text_and_external_replacement_release_file_ownership() {
+    private_board(|board, clipboard| {
+        clipboard.write_text_on(board, "previous").unwrap();
+        clipboard.write_text_on(board, "").unwrap();
+        assert_eq!(board.stringForType(text_type()).unwrap().to_string(), "");
+        assert!(!clipboard.has_files());
+        assert!(clipboard.read_on(board).unwrap().is_none());
+
+        board.clearContents();
+        assert!(board.setString_forType(&NSString::from_str("external"), text_type()));
+        let generation = board.changeCount();
+        clipboard.refresh_on(board);
+        clipboard.consume_on(board, generation as u32);
+        assert_eq!(
+            board.stringForType(text_type()).unwrap().to_string(),
+            "external"
+        );
+        assert_eq!(board.changeCount(), generation);
+        assert!(!clipboard.has_files());
+    });
+}
+
+#[test]
+#[ignore = "requires the graphical session's pasteboard server; uses a private pasteboard"]
 fn writes_multiple_file_urls_readable_by_other_appkit_clients() {
     private_board(|board, clipboard| {
         let temp = tempfile::tempdir().unwrap();

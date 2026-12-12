@@ -225,8 +225,10 @@ impl Shell for MacShell {
 
     fn release_shell_menu(&self, _session: u64) {}
 
-    fn set_clipboard_text(&self, _text: &str) -> Result<(), ShellError> {
-        Err(ShellError::Unsupported)
+    fn set_clipboard_text(&self, text: &str) -> Result<(), ShellError> {
+        clipboard::general()
+            .write_text(text)
+            .map_err(ShellError::from)
     }
 
     fn reveal_in_explorer(&self, path: &Path, select: bool) -> Result<(), ShellError> {
@@ -337,10 +339,6 @@ mod tests {
         ));
         assert!(matches!(
             shell.invoke_shell_menu(0, 0, (0, 0), None),
-            Err(ShellError::Unsupported)
-        ));
-        assert!(matches!(
-            shell.set_clipboard_text("hello"),
             Err(ShellError::Unsupported)
         ));
         assert!(shell.file_icon(Path::new("/"), 16).is_none());

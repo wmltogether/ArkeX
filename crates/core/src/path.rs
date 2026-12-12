@@ -3,6 +3,21 @@
 use rust_i18n::t;
 use std::path::{Component, Path, PathBuf, Prefix};
 
+/// Formats path text for copying, preserving native separators and filename characters.
+pub fn format_clipboard_paths<'a>(paths: impl IntoIterator<Item = &'a Path>) -> String {
+    let lines: Vec<String> = paths
+        .into_iter()
+        .map(|path| {
+            if cfg!(windows) {
+                format!("\"{}\"", path.display())
+            } else {
+                path.display().to_string()
+            }
+        })
+        .collect();
+    lines.join(if cfg!(windows) { "\r\n" } else { "\n" })
+}
+
 /// Turns path bar input into an absolute path. String handling only; never touches the
 /// file system (network paths could block). Environment variables are expanded in the app
 /// layer since that needs the Windows API.
@@ -1006,6 +1021,34 @@ mod tests {
             assert!(!shell_unsafe_name(name), "{name}");
         }
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn posix_clipboard_paths_preserve_filename_characters_and_use_lf() {
+    let paths = [
+        Path::new("/資料 folder/a\"b"),
+        Path::new(r"/tmp/literal\backslash"),
+    ];
+    assert_eq!(
+        format_clipboard_paths(paths),
+        "/資料 folder/a\"b\n/tmp/literal\\backslash"
+    );
+    assert_eq!(format_clipboard_paths([Path::new("/")]), "/");
+    assert_eq!(format_clipboard_paths([]), "");
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn windows_clipboard_paths_keep_quotes_and_crlf() {
+    let paths = [
+        Path::new(r"C:\folder name\a.txt"),
+        Path::new(r"\\nas\share\b.txt"),
+    ];
+    assert_eq!(
+        format_clipboard_paths(paths),
+        "\"C:\\folder name\\a.txt\"\r\n\"\\\\nas\\share\\b.txt\""
+    );
 }
 
 #[cfg(all(test, unix))]

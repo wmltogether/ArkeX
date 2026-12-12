@@ -157,6 +157,34 @@ pub(super) fn file_fs() -> Arc<FakeFs> {
     fs
 }
 
+#[cfg(unix)]
+#[gpui::test]
+fn posix_properties_copies_path_and_checksum(cx: &mut TestAppContext) {
+    let path = "/資料 folder/a\\b.txt";
+    let fs = FakeFs::new();
+    fs.insert_dir("/資料 folder", vec![file(r"a\b.txt", 3)]);
+    fs.set_content(path, b"abc".to_vec());
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = props(cx, &fs, &shell, &[(path, false)]);
+    ready(cx, &view);
+    click(cx, "props-act-copy");
+    wait_shell("property path copied", || {
+        shell.clipboard_text.lock().is_some()
+    });
+    assert_eq!(shell.clipboard_text.lock().take().as_deref(), Some(path));
+    click(cx, "props-hash");
+    wait_screen(cx, "checksum available", |cx| {
+        cx.debug_bounds("props-hash-copy").is_some()
+    });
+    click(cx, "props-hash-copy");
+    wait_shell("checksum copied", || shell.clipboard_text.lock().is_some());
+    assert_eq!(
+        shell.clipboard_text.lock().as_deref(),
+        Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    );
+    assert!(errors(cx).is_empty());
+}
+
 /// One file: name, type, where it is, both sizes, the three times and the program it opens with,
 /// all from the listing and the shell; nothing is changed by looking.
 #[gpui::test]

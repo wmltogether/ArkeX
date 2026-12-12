@@ -81,6 +81,7 @@ fn path_bar_suggests_folders(cx: &mut TestAppContext) {
 /// Ctrl+Shift+C copies selected paths quoted, one per line, or the current folder if nothing is
 /// selected (network locations start with \). The path bar menu has copy address (unquoted), copy
 /// as path, edit address and clear history.
+#[cfg(windows)]
 #[gpui::test]
 fn copy_as_path_and_the_path_bar_menu(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -163,6 +164,61 @@ fn copy_as_path_and_the_path_bar_menu(cx: &mut TestAppContext) {
     open_menu(cx);
     run_command(&view, cx, MenuCommand::EditAddress);
     assert!(super::path_bar::editing_path(cx));
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn posix_copy_path_and_address_preserve_literal_names(cx: &mut TestAppContext) {
+    let folder = "/資料 folder";
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        folder,
+        vec![file(r"a\b.txt", 1), file("b \"quote\".txt", 1)],
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), folder);
+    wait_until(cx, &view, "native folder loaded", loaded(folder));
+    cx.simulate_keystrokes(super::explorer_shortcut("copy_as_path"));
+    wait_shell("current path copied", || {
+        shell.clipboard_text.lock().is_some()
+    });
+    assert_eq!(shell.clipboard_text.lock().take().as_deref(), Some(folder));
+
+    cx.simulate_keystrokes("down shift-down");
+    right_click(&view, cx, Some(0));
+    run_command(&view, cx, MenuCommand::CopyPath);
+    wait_shell("paths copied", || shell.clipboard_text.lock().is_some());
+    assert_eq!(
+        shell.clipboard_text.lock().take().as_deref(),
+        Some("/資料 folder/a\\b.txt\n/資料 folder/b \"quote\".txt")
+    );
+
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.details_tree = true, cx);
+        });
+    });
+    right_click(&view, cx, Some(0));
+    assert!(
+        menu_labels(&view, cx)
+            .unwrap()
+            .contains(&t!("menu.copy_relative_path").into_owned())
+    );
+    run_command(&view, cx, MenuCommand::CopyRelativePath);
+    wait_shell("relative paths copied", || {
+        shell.clipboard_text.lock().is_some()
+    });
+    assert_eq!(
+        shell.clipboard_text.lock().take().as_deref(),
+        Some("a\\b.txt\nb \"quote\".txt")
+    );
+
+    view.update_in(cx, |v, window, cx| {
+        v.open_path_menu(gpui::point(gpui::px(300.), gpui::px(20.)), window, cx);
+    });
+    run_command(&view, cx, MenuCommand::CopyAddress);
+    wait_shell("address copied", || shell.clipboard_text.lock().is_some());
+    assert_eq!(shell.clipboard_text.lock().take().as_deref(), Some(folder));
 }
 
 /// Commands like cmd, powershell or `code .` typed in the path bar run in the current folder (like
