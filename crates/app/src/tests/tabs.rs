@@ -4406,7 +4406,15 @@ fn the_home_row_lines_up_with_the_row_beside_it(cx: &mut TestAppContext) {
     };
     let (home, row) = (middle(cx, "open-home"), middle(cx, "pane-row"));
     assert!(
-        (home - row).abs() < gpui::px(0.5),
+        (home
+            - row
+            - if cfg!(target_os = "macos") {
+                crate::theme::h_ctl()
+            } else {
+                gpui::px(0.)
+            })
+        .abs()
+            < gpui::px(0.5),
         "tabs in the sidebar: Home at {home:?}, the pane's row at {row:?}"
     );
 
@@ -4421,9 +4429,31 @@ fn the_home_row_lines_up_with_the_row_beside_it(cx: &mut TestAppContext) {
     settle(cx);
     let (home, tab) = (middle(cx, "open-home"), middle(cx, "tab-0"));
     assert!(
-        (home - tab).abs() < gpui::px(0.5),
+        (home
+            - tab
+            - if cfg!(target_os = "macos") {
+                crate::theme::h_ctl()
+            } else {
+                gpui::px(0.)
+            })
+        .abs()
+            < gpui::px(0.5),
         "tabs on top: Home at {home:?}, the tab at {tab:?}"
     );
+    #[cfg(target_os = "macos")]
+    {
+        cx.update(|_, cx| {
+            crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(|settings| settings.sidebar_width = 480., cx);
+            });
+        });
+        settle(cx);
+        let (home, tab) = (middle(cx, "open-home"), middle(cx, "tab-0"));
+        assert!(
+            (home - tab).abs() < gpui::px(0.5),
+            "inline navigation aligns Home with tabs: {home:?}, {tab:?}"
+        );
+    }
 }
 
 /// #599, #657: a middle click on Home or Settings opens the page in a new tab behind the active

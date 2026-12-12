@@ -108,19 +108,7 @@ pub(crate) fn caption_buttons(window: &Window) -> impl IntoElement {
     caption_group(window).pl(theme::s_8())
 }
 
-pub(crate) fn toolbar_end(window: &Window) -> gpui::Div {
-    toolbar_end_group(window).pl(theme::s_8())
-}
-
-pub(in crate::explorer) fn toolbar_end_group(window: &Window) -> gpui::Div {
-    if cfg!(target_os = "macos") {
-        crate::brand::toolbar_mark()
-    } else {
-        caption_group(window)
-    }
-}
-
-fn caption_group(window: &Window) -> gpui::Div {
+pub(in crate::explorer) fn caption_group(window: &Window) -> gpui::Div {
     if cfg!(target_os = "macos") {
         return div().hidden();
     }

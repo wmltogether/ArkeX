@@ -245,13 +245,7 @@ impl Workspace {
                 window,
                 cx,
             );
-            div()
-                .h(theme::h_bar())
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(theme::s_2())
-                .pr(theme::s_8())
+            Self::page_title_row(cx)
                 .children(Self::page_lead(cx))
                 .children(middle)
                 .when(!pinned, |d| d.child(pin()))

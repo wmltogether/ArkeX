@@ -158,6 +158,17 @@ fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> 
         .unwrap_or_else(|| panic!("{selector} drawn"))
 }
 
+fn trailing_gap(cx: &mut VisualTestContext) -> Bounds<Pixels> {
+    bounds(
+        cx,
+        if cfg!(target_os = "macos") {
+            "title-end"
+        } else {
+            "caption-lead"
+        },
+    )
+}
+
 fn near(a: Pixels, b: Pixels, within: f32) -> bool {
     (a - b).abs() <= px(within)
 }
@@ -214,7 +225,7 @@ fn long_text_grows_the_search_box_but_never_over_the_buttons(cx: &mut TestAppCon
     assert!(view.update(cx, |v, _| v.query.len()) > 200);
     let search = bounds(cx, "filter-box");
     let title = bounds(cx, "title-row");
-    let caption = bounds(cx, "caption-lead");
+    let caption = trailing_gap(cx);
     assert!(search.size.width > rest.size.width + px(100.), "{search:?}");
     assert!(search.left() >= title.left());
     assert!(
@@ -447,8 +458,14 @@ fn conditions_are_tokens_in_the_search_box(cx: &mut TestAppContext) {
 #[gpui::test]
 fn conditions_collapse_to_a_count_in_a_narrow_box(cx: &mut TestAppContext) {
     use arke_core::index_query::Facet;
-    for (width, counted) in [(1600., false), (700., true)] {
+    for (width, counted) in [(1600., false), (720., true)] {
         let (_ws, view, cx) = open_deep(cx, width);
+        cx.update(|_, cx| {
+            crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(|settings| settings.sidebar_width = 320., cx);
+            });
+        });
+        settle(cx);
         cx.dispatch_action(FocusFilter);
         view.update_in(cx, |v, window, cx| {
             v.set_facet(Facet::Type, Some("type:image"), window, cx);
@@ -606,10 +623,15 @@ fn a_narrow_window_keeps_everything_in_reach(cx: &mut TestAppContext) {
     let (_ws, _view, cx) = open_deep(cx, 800.);
     let title = bounds(cx, "title-row");
     let search = bounds(cx, "filter-box");
-    let caption = bounds(cx, "caption-lead");
+    let caption = trailing_gap(cx);
     assert!(search.size.width >= px(200.), "{search:?}");
     assert!(search.left() >= title.left() && search.right() <= caption.left() + px(0.5));
-    assert!(caption.right() + theme::h_ctl() * 3. <= px(800.));
+    if cfg!(target_os = "macos") {
+        assert_eq!(caption.right(), title.right());
+        assert_eq!(caption.size.width, theme::s_8());
+    } else {
+        assert!(caption.right() + theme::h_ctl() * 3. <= px(800.));
+    }
     assert!(bounds(cx, "path-bar").size.width >= px(150.));
 }
 
@@ -1339,8 +1361,8 @@ fn horizontal_tabs_go_under_the_title_row(cx: &mut TestAppContext) {
     );
     assert!(search.right() <= title.right());
     assert!(
-        cx.debug_bounds("caption-lead").is_some(),
-        "the title row has the window buttons"
+        cx.debug_bounds("title-end").is_some(),
+        "the title row reaches the window edge"
     );
 
     // More tabs than fit: the strip scrolls, and the active tab is scrolled into view.
@@ -1588,20 +1610,37 @@ fn macos_sidebar_toggle_stays_beside_window_controls(cx: &mut TestAppContext) {
     assert!(near(toggle.center().y, theme::h_bar() / 2., 1.));
     assert!(cx.debug_bounds("sidebar-rail").is_none());
 
+    let title = bounds(cx, "title-row");
+    let search = bounds(cx, "filter-box");
+    let pane = bounds(cx, "pane-row");
     cx.simulate_click(toggle.center(), Modifiers::none());
     settle(cx);
-    assert!(cx.debug_bounds("sidebar-rail").is_some());
     assert_eq!(bounds(cx, "sidebar-toggle"), toggle);
+    let collapsed = bounds(cx, "filter-box");
+    assert_eq!(collapsed.top(), search.top());
+    assert!(near(
+        collapsed.center().x,
+        bounds(cx, "title-row").center().x,
+        1.
+    ));
+    assert!(cx.debug_bounds("toolbar-app-mark").is_none());
+    assert_eq!(bounds(cx, "pane-row").top(), pane.top());
+    assert!(bounds(cx, "title-row").left() >= toggle.right());
+    assert!(bounds(cx, "sidebar-rail").top() >= title.bottom());
+    assert!(bounds(cx, "pane-row").left() < pane.left());
 
     cx.simulate_click(toggle.center(), Modifiers::none());
     settle(cx);
     assert!(cx.debug_bounds("sidebar-rail").is_none());
     assert_eq!(bounds(cx, "sidebar-toggle"), toggle);
+    assert_eq!(bounds(cx, "title-row"), title);
+    assert_eq!(bounds(cx, "filter-box"), search);
+    assert!(cx.debug_bounds("toolbar-app-mark").is_none());
 }
 
 #[cfg(target_os = "macos")]
 #[gpui::test]
-fn macos_toolbar_mark_stays_at_the_trailing_edge(cx: &mut TestAppContext) {
+fn macos_title_rows_clear_the_native_controls_without_a_trailing_mark(cx: &mut TestAppContext) {
     use crate::settings::{SettingsStore, TabLayout, TabStripPlace};
 
     let fs = FakeFs::new();
@@ -1611,14 +1650,25 @@ fn macos_toolbar_mark_stays_at_the_trailing_edge(cx: &mut TestAppContext) {
     settle(cx);
 
     let check_position = |cx: &mut VisualTestContext| {
-        let mark = bounds(cx, "toolbar-app-mark");
         let title = bounds(cx, "title-row");
-        assert!(near(title.right() - mark.right(), theme::s_8(), 1.));
-        assert!(near(mark.center().y, title.center().y, 1.));
+        assert!(near(
+            title.center().y,
+            bounds(cx, "sidebar-toggle").center().y,
+            1.
+        ));
+        assert!(title.left() >= bounds(cx, "sidebar-toggle").right());
+        assert!(cx.debug_bounds("toolbar-app-mark").is_none());
+        let end = bounds(cx, "title-end");
+        assert_eq!(end.right(), title.right());
+        assert_eq!(end.size.width, theme::s_8());
     };
 
     check_position(cx);
-    assert!(bounds(cx, "filter-box").right() < bounds(cx, "toolbar-app-mark").left());
+    assert!(near(
+        bounds(cx, "filter-box").center().x,
+        bounds(cx, "title-row").center().x,
+        1.
+    ));
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |store, cx| {
             store.update(
@@ -1631,5 +1681,10 @@ fn macos_toolbar_mark_stays_at_the_trailing_edge(cx: &mut TestAppContext) {
         });
     });
     settle(cx);
+    check_position(cx);
+    let toggle = bounds(cx, "sidebar-toggle");
+    cx.simulate_click(toggle.center(), Modifiers::none());
+    settle(cx);
+    assert!(cx.debug_bounds("sidebar-rail").is_some());
     check_position(cx);
 }

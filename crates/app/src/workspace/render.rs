@@ -256,13 +256,15 @@ impl Render for Workspace {
                     window.refresh();
                 }
             })
-            .children(Self::separate_traffic_light_row().then(|| {
-                drag_area("native-caption-row", cx)
-                    .w_full()
-                    .h(theme::h_bar())
-                    .flex_none()
-            }))
             .child(body)
+            .children((Self::title_inset() > px(0.)).then(|| {
+                drag_area("native-caption-lead", cx)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w(crate::caption::title_start())
+                    .h(theme::h_bar())
+            }))
             .when(cfg!(target_os = "macos"), |d| {
                 d.child(
                     div()
@@ -388,6 +390,10 @@ impl Workspace {
             .relative()
             .flex()
             .flex_col()
+            .when(
+                cfg!(target_os = "macos") && theme::sidebar_collapsed(),
+                |d| d.pt(theme::h_bar()),
+            )
             .child(self.sidebar.clone());
         // Settings and Recycle Bin pages replace the panes; the sidebar stays.
         let content = match self.render_settings_page(window, cx) {

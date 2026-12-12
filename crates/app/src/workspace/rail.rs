@@ -456,7 +456,7 @@ impl Sidebar {
     fn layout_brand_row(&self, buttons: Vec<AnyElement>) -> gpui::Div {
         let beside_caption = cfg!(target_os = "macos") && !theme::sidebar_collapsed();
         let left = if beside_caption {
-            crate::caption::leading_inset() + theme::h_ctl() + theme::s_8()
+            crate::caption::sidebar_controls_width()
         } else {
             theme::s_12()
         };

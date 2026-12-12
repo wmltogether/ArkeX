@@ -38,21 +38,32 @@ impl Workspace {
         Self::horizontal_tabs(cx) && !Self::tabs_in_title(cx)
     }
 
-    pub(super) fn separate_traffic_light_row() -> bool {
-        cfg!(target_os = "macos") && (theme::sidebar_collapsed() || theme::sidebar_gone())
+    pub(super) fn title_inset() -> gpui::Pixels {
+        crate::caption::title_start() - theme::sidebar_width()
+    }
+
+    pub(super) fn page_title_row(cx: &App) -> gpui::Div {
+        div()
+            .h(theme::h_bar())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(theme::s_2())
+            .pr(theme::s_8())
+            .when(!Self::tabs_in_title(cx), |d| d.ml(Self::title_inset()))
     }
 
     /// How tall the rows above the panes (or the page) are: the title row, and the tab strip's
     /// own row under it.
     pub(super) fn top_rows_height(cx: &App) -> gpui::Pixels {
-        let rows =
-            1 + u8::from(Self::strip_own_row(cx)) + u8::from(Self::separate_traffic_light_row());
+        let rows = 1 + u8::from(Self::strip_own_row(cx));
         theme::h_bar() * f32::from(rows)
     }
 
     /// The trailing end of a page's own title row when the tabs are outside the title bar.
     pub(super) fn page_caption(window: &Window, cx: &App) -> Option<AnyElement> {
-        (!Self::tabs_in_title(cx)).then(|| crate::explorer::toolbar_end(window).into_any_element())
+        (!Self::tabs_in_title(cx))
+            .then(|| crate::explorer::caption_buttons(window).into_any_element())
     }
 
     /// The start of a page's own title row (tabs on top in a row of their own): the mark and
@@ -77,7 +88,6 @@ impl Workspace {
         window: &Window,
         cx: &App,
     ) -> Vec<AnyElement> {
-        let place = crate::explorer::title_search_place(window, cx);
         // The name's room: its padding, the icon, the gap and the text.
         let name_w =
             theme::s_8() * 3. + theme::icon() + crate::explorer::title_name_width(&name, window);
@@ -101,22 +111,29 @@ impl Workspace {
             return vec![label, lead.flex_1().into_any_element()];
         };
         let gaps = if theme::sidebar_gone() { 3. } else { 2. };
-        match place {
-            Some((inset, width)) => vec![
-                label,
-                // Less the row's gaps before and after it, and after the mark and Settings
-                // ([`Self::page_lead`]), which a folder's title row has outside its own.
-                lead.flex_none()
-                    .w((inset - name_w - theme::s_2() * gaps).max(theme::s_2()))
-                    .into_any_element(),
-                div()
-                    .flex_shrink(1.)
-                    .w(width)
-                    .min_w(theme::h_ctl() * 3.)
-                    .child(search)
-                    .into_any_element(),
-                trail.into_any_element(),
-            ],
+        let before_search = name_w + theme::s_2() * gaps;
+        match crate::explorer::title_search_place(window, cx) {
+            Some((inset, width)) => {
+                let space = inset - before_search;
+                let lead_width = space.max(theme::s_2());
+                let width = if cfg!(target_os = "macos") {
+                    // On narrow pages the label can reach into the centered search box.
+                    width - (lead_width - space) * 2.
+                } else {
+                    width
+                };
+                vec![
+                    label,
+                    lead.flex_none().w(lead_width).into_any_element(),
+                    div()
+                        .flex_shrink(1.)
+                        .w(width.max(theme::h_ctl() * 3.))
+                        .min_w(theme::h_ctl() * 3.)
+                        .child(search)
+                        .into_any_element(),
+                    trail.into_any_element(),
+                ]
+            }
             None => vec![
                 label,
                 lead.flex_1().into_any_element(),
@@ -199,6 +216,7 @@ impl Workspace {
             .flex_none()
             .items_center()
             .h(theme::h_bar())
+            .ml(Self::title_inset())
             .child(tabstrip::measure_width(&cells.row))
             .children(Self::title_bands(caption_w, cx))
             // Dropping a tab on the row past the tabs moves it to the end, as on the strip.
@@ -232,7 +250,7 @@ impl Workspace {
                     // Back to the sidebar, as at the end of the strip's own row.
                     .child(super::sidebar::tab_layout_button(true))
                     .children(ops)
-                    .child(crate::explorer::toolbar_end(window))
+                    .child(crate::explorer::caption_buttons(window))
                     .child(
                         drag_area("title-end", cx)
                             .debug_selector(|| "title-end".to_owned())

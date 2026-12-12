@@ -16,7 +16,7 @@ use gpui::{
 
 pub(crate) fn toolbar_end_width() -> gpui::Pixels {
     if cfg!(target_os = "macos") {
-        crate::theme::icon()
+        Pixels::ZERO
     } else {
         crate::theme::h_ctl() * 3. + crate::theme::s_2() * 2.
     }
@@ -28,6 +28,18 @@ pub(crate) fn leading_inset() -> Pixels {
     } else {
         Pixels::ZERO
     }
+}
+
+pub(crate) fn sidebar_controls_width() -> Pixels {
+    if cfg!(target_os = "macos") {
+        leading_inset() + crate::theme::h_ctl() + crate::theme::s_8()
+    } else {
+        Pixels::ZERO
+    }
+}
+
+pub(crate) fn title_start() -> Pixels {
+    crate::theme::sidebar_width().max(sidebar_controls_width())
 }
 
 pub(crate) fn traffic_light_position(height: Pixels) -> Option<gpui::Point<Pixels>> {

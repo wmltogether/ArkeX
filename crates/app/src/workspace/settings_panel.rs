@@ -1083,19 +1083,13 @@ impl SettingsPanel {
             window,
             cx,
         );
-        div()
-            .h(theme::h_bar())
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(theme::s_2())
-            .pr(theme::s_8())
+        Workspace::page_title_row(cx)
             // Without the sidebar's column, what its top row had, as on the other pages.
             .when(theme::sidebar_gone(), |d| {
                 d.child(Workspace::window_lead_of(self.workspace.clone()))
             })
             .children(middle)
-            .child(crate::explorer::toolbar_end(window))
+            .child(crate::explorer::caption_buttons(window))
     }
 
     /// The category list on the left of the paper.

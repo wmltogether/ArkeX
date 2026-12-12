@@ -5,10 +5,7 @@
 
 use std::sync::{Arc, LazyLock};
 
-use gpui::{
-    AnyElement, Image, ImageFormat, InteractiveElement as _, IntoElement, ParentElement, Styled,
-    div, img,
-};
+use gpui::{AnyElement, Image, ImageFormat, IntoElement, ParentElement, Styled, div, img};
 
 use crate::theme;
 
@@ -28,14 +25,6 @@ pub(crate) fn sidebar_mark() -> impl IntoElement {
         .flex_none()
         .ml(theme::s_4())
         .mr(theme::s_8())
-        .child(img(SMALL.clone()).size(theme::icon()))
-}
-
-/// The mark at the trailing edge of the macOS toolbar.
-pub(crate) fn toolbar_mark() -> gpui::Div {
-    div()
-        .debug_selector(|| "toolbar-app-mark".to_owned())
-        .flex_none()
         .child(img(SMALL.clone()).size(theme::icon()))
 }
 

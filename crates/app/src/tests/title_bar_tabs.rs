@@ -485,6 +485,33 @@ fn the_pages_search_where_the_folders_search_is(cx: &mut TestAppContext) {
     check(cx, "page-search", "Home");
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn settings_search_tracks_the_sidebar_while_the_folder_is_hidden(cx: &mut TestAppContext) {
+    let (_ws, _view, cx) = open(cx, 1020.);
+    for width in [1020., 720.] {
+        cx.simulate_resize(size(px(width), px(600.)));
+        settle(cx);
+        cx.dispatch_action(crate::workspace::OpenSettings);
+        settle(cx);
+        let toggle = bounds(cx, "sidebar-toggle");
+        click(cx, toggle.center());
+        let settings = bounds(cx, "settings-search");
+        assert!(near(settings.center().y, toggle.center().y, 1.));
+        assert!(settings.left() > toggle.right());
+        cx.dispatch_action(crate::workspace::CloseTab);
+        settle(cx);
+        let folder = bounds(cx, "filter-box");
+        assert!(
+            near(settings.center().x, folder.center().x, 2.),
+            "Settings {settings:?}, folder {folder:?}"
+        );
+        if width > 720. {
+            assert!(near(settings.size.width, folder.size.width, 2.));
+        }
+    }
+}
+
 /// A press at the middle of what `selector` draws, a move by `by` with the button down, and the
 /// release.
 fn drag_by(cx: &mut VisualTestContext, selector: &'static str, by: f32) {

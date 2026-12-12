@@ -492,6 +492,16 @@ fn an_empty_sidebar_goes_and_comes_back_to_edit(cx: &mut TestAppContext) {
     });
     assert!(!drawn(cx, "sidebar-column"), "nothing to show");
     assert!(drawn(cx, "window-lead") && drawn(cx, "title-settings"));
+    #[cfg(target_os = "macos")]
+    {
+        let toggle = bounds(cx, "sidebar-toggle");
+        let settings = bounds(cx, "title-settings");
+        assert!(settings.left() >= toggle.right());
+        assert!((settings.center().y - toggle.center().y).abs() < px(1.));
+        let search = bounds(cx, "filter-box");
+        assert!(search.left() >= settings.right());
+        assert!((search.center().y - toggle.center().y).abs() < px(1.));
+    }
     assert!(drawn(cx, "pane-nav"), "Back and Forward in the pane bar");
     let nav = bounds(cx, "pane-nav");
     assert!(nav.left() < px(60.), "the panes take the width: {nav:?}");

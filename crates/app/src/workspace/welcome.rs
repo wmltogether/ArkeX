@@ -1605,13 +1605,7 @@ impl Workspace {
             .welcome
             .as_ref()
             .filter(|p| self.shows(&p.owner))?;
-        let top_bar = div()
-            .h(theme::h_bar())
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(theme::s_2())
-            .pr(theme::s_8())
+        let top_bar = Self::page_title_row(cx)
             .child(
                 div()
                     .flex()
@@ -1632,10 +1626,7 @@ impl Workspace {
                     ),
             )
             .child(super::drag_area("welcome-drag", cx).flex_1().h_full())
-            .when(
-                !cfg!(target_os = "macos") || !Self::tabs_in_title(cx),
-                |d| d.child(crate::explorer::toolbar_end(window)),
-            );
+            .child(crate::explorer::caption_buttons(window));
         Some(
             div()
                 .id("welcome-tab")

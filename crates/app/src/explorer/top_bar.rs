@@ -103,33 +103,38 @@ struct PathBoxSlot {
 
 impl gpui::Global for PathBoxSlot {}
 
-/// Where a folder tab drew its search box in the title row, and how wide the row and the window
-/// were then.
+/// The last folder search box and the room available beside the sidebar when it was drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct TitlePlace {
     /// From the row's start.
     inset: Pixels,
     width: Pixels,
     row: Pixels,
-    window: Pixels,
+    available: Pixels,
+}
+
+fn title_room(window: &Window) -> Pixels {
+    let width = window.viewport_size().width;
+    if cfg!(target_os = "macos") {
+        width - crate::caption::title_start()
+    } else {
+        width
+    }
 }
 
 /// Where a page's own title row puts its search box: as far into the row (from where the page's
 /// name starts) and as wide as a folder tab's search box was drawn last, so switching between
 /// them leaves it in place. `None` before a folder's title row was drawn.
 ///
-/// A window resized on a page since (maximized there) has a wider or narrower row than the
-/// folder's was: the box keeps to its middle as the folder's would, at the width the folder's
-/// would have at rest, rather than stay where the old row had it.
+/// Resizing the window or toggling the sidebar on a page changes the space for the title row.
 pub(crate) fn title_search_place(window: &Window, cx: &gpui::App) -> Option<(Pixels, Pixels)> {
     let place = cx.try_global::<PathBoxSlot>()?.title.get()?;
-    Some(place.resized(window.viewport_size().width))
+    Some(place.resized(title_room(window)))
 }
 
 impl TitlePlace {
-    /// The place in a window `window` wide, the row wider or narrower by as much.
-    fn resized(self, window: Pixels) -> (Pixels, Pixels) {
-        let grown = window - self.window;
+    fn resized(self, available: Pixels) -> (Pixels, Pixels) {
+        let grown = available - self.available;
         if grown == px(0.) {
             return (self.inset, self.width);
         }
@@ -446,7 +451,7 @@ impl Explorer {
                 inset: middle.left() - row.left() + lead,
                 width,
                 row: row.size.width,
-                window: window.viewport_size().width,
+                available: title_room(window),
             };
             cx.default_global::<PathBoxSlot>().title.set(Some(place));
         }
@@ -493,13 +498,19 @@ impl Explorer {
             }
             bar = bar.child(control);
         }
-        bar.child(
-            Self::title_drag("caption-lead", cx)
-                .debug_selector(|| "caption-lead".to_owned())
+        bar.when(!cfg!(target_os = "macos"), |bar| {
+            bar.child(
+                Self::title_drag("caption-lead", cx)
+                    .debug_selector(|| "caption-lead".to_owned())
+                    .w(theme::s_8()),
+            )
+            .child(super::view::buttons::caption_group(window))
+        })
+        .child(
+            Self::title_drag("title-end", cx)
+                .debug_selector(|| "title-end".to_owned())
                 .w(theme::s_8()),
         )
-        .child(super::view::buttons::toolbar_end_group(window))
-        .child(Self::title_drag("title-end", cx).w(theme::s_8()))
         .into_any_element()
     }
 
