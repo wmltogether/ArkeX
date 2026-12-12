@@ -403,7 +403,7 @@ impl Sidebar {
             .on_mouse_down(
                 MouseButton::Right,
                 self.on_window(|this, e: &MouseDownEvent, _, cx| {
-                    let items = Workspace::tabs_heading_menu(cx);
+                    let items = this.tabs_heading_menu(cx);
                     this.open_sidebar_menu(e.position, items, cx);
                 }),
             )
@@ -446,7 +446,7 @@ impl Sidebar {
                 // Ctrl+Tab.
                 open: Rc::new(|_, _, _| {}),
                 expand: None,
-                menu: Some(Rc::new(|_, cx| Workspace::tabs_heading_menu(cx))),
+                menu: Some(Rc::new(|this, cx| this.tabs_heading_menu(cx))),
                 pin: None,
                 section: Some(Item::Tabs),
             },
@@ -602,7 +602,7 @@ impl Sidebar {
             .on_mouse_down(
                 MouseButton::Right,
                 self.on_window(|this, e: &MouseDownEvent, _, cx| {
-                    let mut items = Workspace::sidebar_space_menu(cx);
+                    let mut items = Workspace::sidebar_space_menu(this.services.shell.supports_recycle_browser(), cx);
                     items.push(crate::workspace::arrange::edit_row());
                     this.open_sidebar_menu(e.position, items, cx);
                 }),

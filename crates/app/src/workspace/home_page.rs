@@ -106,7 +106,7 @@ impl super::sidebar::Sidebar {
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 self.on_window(|this, e: &gpui::MouseDownEvent, _, cx| {
-                    let items = super::sidebar::section_menu(SidebarSection::Home, cx);
+                    let items = super::sidebar::section_menu(SidebarSection::Home, this.services.shell.supports_recycle_browser(), cx);
                     this.open_sidebar_menu(e.position, items, cx);
                 }),
             );

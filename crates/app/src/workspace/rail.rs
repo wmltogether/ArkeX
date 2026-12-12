@@ -998,7 +998,7 @@ impl Sidebar {
                 cx,
             ));
         }
-        if recycle_pinned {
+        if recycle_pinned && self.recycle_browser_supported(cx) {
             let open = self.props.recycle_open;
             out.push(
                 rail_button(

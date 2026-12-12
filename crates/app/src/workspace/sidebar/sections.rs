@@ -22,6 +22,12 @@ use crate::workspace::arrange;
 use crate::workspace::sidebar_keys::NavRow;
 
 impl Sidebar {
+    pub(in crate::workspace) fn recycle_browser_supported(&self, cx: &App) -> bool {
+        self.props
+            .view
+            .as_ref()
+            .is_some_and(|view| view.read(cx).services.shell.supports_recycle_browser())
+    }
     /// The rows of `section` from `start` on: just expanded by its heading, they drop in under it
     /// like a folder's in the tree.
     pub(in crate::workspace) fn drop_in(
@@ -132,10 +138,10 @@ impl Sidebar {
             // #465), as a right click elsewhere on the sidebar does.
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |_, e: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
                     // Taken here, as opening the menu took it: the press is this heading's.
                     cx.stop_propagation();
-                    let items = section_menu(section, cx);
+                    let items = section_menu(section, this.recycle_browser_supported(cx), cx);
                     cx.emit(SidebarEvent::OpenMenu {
                         position: e.position,
                         items,
@@ -249,7 +255,9 @@ fn heading_row(section: SidebarSection, collapsed: bool) -> NavRow {
                 this.toggle_section(section, cx);
             }
         })),
-        menu: Some(Rc::new(move |_, cx| section_menu(section, cx))),
+        menu: Some(Rc::new(move |this, cx| {
+            section_menu(section, this.services.shell.supports_recycle_browser(), cx)
+        })),
         pin: None,
         section: Some(Item::of_section(section)),
     }
@@ -258,15 +266,23 @@ fn heading_row(section: SidebarSection, collapsed: bool) -> NavRow {
 /// The menu of a section's heading (or Home's row, or the Shelf's): Hide, Move up and Move down
 /// where it can (R-2), then the menu of the sidebar's empty space, so a hidden section can be
 /// brought back from any heading (#465).
-pub(in crate::workspace) fn section_menu(section: SidebarSection, cx: &App) -> Vec<SidebarRow> {
-    item_menu(Item::of_section(section), cx)
+pub(in crate::workspace) fn section_menu(
+    section: SidebarSection,
+    recycle_browser: bool,
+    cx: &App,
+) -> Vec<SidebarRow> {
+    item_menu(Item::of_section(section), recycle_browser, cx)
 }
 
 /// [`section_menu`] for any of the sidebar's sections, the tabs too.
-pub(in crate::workspace) fn item_menu(item: Item, cx: &App) -> Vec<SidebarRow> {
+pub(in crate::workspace) fn item_menu(
+    item: Item,
+    recycle_browser: bool,
+    cx: &App,
+) -> Vec<SidebarRow> {
     let shown = arrange::sidebar_shown(cx);
     let mut items = arrange::item_rows(item, &shown);
-    items.extend(Workspace::sidebar_space_menu(cx));
+    items.extend(Workspace::sidebar_space_menu(recycle_browser, cx));
     items
 }
 
@@ -287,7 +303,7 @@ impl Workspace {
     /// hidden and "Reset sidebar sections" while they aren't as built (R-12), then "Expand to open
     /// folder" (#416), then the Recycle Bin once it was removed from the favorites, which had no
     /// way back there but its page's pin button (#308).
-    pub(super) fn sidebar_space_menu(cx: &App) -> Vec<SidebarRow> {
+    pub(super) fn sidebar_space_menu(recycle_browser: bool, cx: &App) -> Vec<SidebarRow> {
         let mut items = arrange::area_rows(crate::layout::Area::Sidebar, cx);
         let follow =
             SettingsStore::try_global(cx).is_some_and(|s| s.read(cx).settings.sidebar_follow);
@@ -295,7 +311,7 @@ impl Workspace {
             t!("sidebar.follow_folder"),
             SidebarAction::ToggleFollow(follow),
         ));
-        if !cfg!(target_os = "macos")
+        if recycle_browser
             && SettingsStore::try_global(cx).is_some_and(|s| !s.read(cx).settings.recycle_pinned)
         {
             items.push(row(

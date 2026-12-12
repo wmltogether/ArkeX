@@ -1179,9 +1179,13 @@ impl Workspace {
 
     /// The Tabs heading's menu in the sidebar: saving the tabs as a workspace and the saved ones
     /// to open, then where the heading goes and the sidebar's own rows.
-    pub(super) fn tabs_heading_menu(cx: &App) -> Vec<SidebarRow> {
+    pub(super) fn tabs_heading_menu(&self, cx: &App) -> Vec<SidebarRow> {
         let mut items = Self::workspace_menu_rows(cx);
-        items.extend(super::sections::item_menu(crate::layout::Item::Tabs, cx));
+        items.extend(super::sections::item_menu(
+            crate::layout::Item::Tabs,
+            self.services.shell.supports_recycle_browser(),
+            cx,
+        ));
         items
     }
 
