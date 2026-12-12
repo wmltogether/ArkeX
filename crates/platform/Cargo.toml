@@ -158,7 +158,7 @@ arke-core = { workspace = true, features = ["test-support"] }
 libc = "0.2"
 block2 = "0.6"
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem", "NSWorkspace"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSPasteboard", "NSPasteboardItem", "NSWorkspace"] }
 objc2-foundation = "0.3.2"
 tempfile.workspace = true
 

@@ -2,9 +2,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use block2::RcBlock;
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSWorkspace;
-use objc2_foundation::{NSFileManager, NSString, NSURL};
+use objc2_foundation::{NSError, NSFileManager, NSString, NSURL};
 
 use crate::error::PlatformError;
 use crate::types::TypeApp;
@@ -13,6 +14,7 @@ enum Destination<'a> {
     DefaultApp,
     Finder,
     FinderSelection,
+    Terminal,
     Application(&'a Path),
 }
 
@@ -63,6 +65,102 @@ pub fn associated_apps(path: &Path) -> Vec<TypeApp> {
     })
 }
 
+/// The display name of the default application for an existing local item.
+/// Call on a background thread.
+pub fn default_application_name(path: &Path) -> Option<String> {
+    if !path.is_absolute() {
+        return None;
+    }
+    path.metadata().ok()?;
+    autoreleasepool(|_| {
+        let url = NSURL::from_file_path(path)?;
+        let application = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url)?;
+        let application_path = application.path()?;
+        Some(
+            NSFileManager::defaultManager()
+                .displayNameAtPath(&application_path)
+                .to_string(),
+        )
+    })
+}
+
+/// Changes the default application for files of this existing local file's content type.
+/// Call on a background thread after an explicit user choice. This waits for the system's
+/// completion, including any consent prompt; dismissing that prompt can return an error.
+pub fn set_default_application(path: &Path, application: &Path) -> Result<(), PlatformError> {
+    if !path.is_absolute() || !is_application_bundle_path(application) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "An absolute file path and macOS application bundle path are required",
+        )
+        .into());
+    }
+    if !path.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The default application target is not a file",
+        )
+        .into());
+    }
+    if !application.metadata()?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The application bundle is not a directory",
+        )
+        .into());
+    }
+    autoreleasepool(|_| {
+        let url = NSURL::from_file_path(path)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+        let application_url = NSURL::from_directory_path(application)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+        let (send, receive) = flume::bounded(1);
+        let completion = association_completion(send);
+        NSWorkspace::sharedWorkspace()
+            .setDefaultApplicationAtURL_toOpenContentTypeOfFileAtURL_completionHandler(
+                &application_url,
+                &url,
+                Some(&completion),
+            );
+        // NSWorkspace copies the completion. Release our sender so a discarded system block
+        // disconnects the channel instead of leaving the background caller waiting forever.
+        drop(completion);
+        wait_for_association(&receive)
+    })
+}
+
+fn association_completion(
+    send: flume::Sender<Result<(), PlatformError>>,
+) -> RcBlock<dyn Fn(*mut NSError)> {
+    RcBlock::new(move |error: *mut NSError| {
+        // SAFETY: NSWorkspace keeps a non-null NSError alive during this completion.
+        let error = unsafe { error.as_ref() };
+        let result = error.map_or(Ok(()), |error| {
+            Err(io::Error::other(format!(
+                "{} ({}): {}",
+                error.domain(),
+                error.code(),
+                error.localizedDescription()
+            ))
+            .into())
+        });
+        let _ = send.try_send(result);
+    })
+}
+
+fn wait_for_association(
+    receive: &flume::Receiver<Result<(), PlatformError>>,
+) -> Result<(), PlatformError> {
+    match receive.recv() {
+        Ok(result) => result,
+        Err(flume::RecvError::Disconnected) => Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "Launch Services dropped the default application completion",
+        )
+        .into()),
+    }
+}
+
 /// Opens local files with a particular application bundle without setting a default handler.
 pub fn open_with_application(application: &Path, files: &[PathBuf]) -> Result<(), PlatformError> {
     let launch = command(files, Destination::Application(application))?;
@@ -86,6 +184,23 @@ pub fn show_in_finder(path: &Path, select: bool) -> Result<(), PlatformError> {
     run(command(&[path], destination)?)
 }
 
+/// Opens Terminal at an existing local directory without interpreting the path as shell input.
+/// Call on a background thread.
+pub fn open_terminal(path: &Path) -> Result<(), PlatformError> {
+    run(terminal_command(path)?)
+}
+
+fn terminal_command(path: &Path) -> io::Result<Command> {
+    let launch = command(&[path], Destination::Terminal)?;
+    if !path.metadata()?.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The Terminal target is not a directory",
+        ));
+    }
+    Ok(launch)
+}
+
 fn is_application_bundle_path(path: &Path) -> bool {
     path.is_absolute()
         && path
@@ -105,6 +220,9 @@ fn command(paths: &[impl AsRef<Path>], destination: Destination<'_>) -> io::Resu
         }
         Destination::FinderSelection => {
             open.arg("-R");
+        }
+        Destination::Terminal => {
+            open.args(["-b", "com.apple.Terminal"]);
         }
         Destination::Application(app) => {
             if !is_application_bundle_path(app) {
@@ -225,5 +343,148 @@ mod tests {
             show_in_finder(&absent, true),
             Err(PlatformError::Io(_))
         ));
+    }
+
+    #[test]
+    fn terminal_preserves_the_directory_as_one_document_argument() {
+        let temp = tempfile::tempdir().unwrap();
+        let directory = temp.path().join("-資料 'quoted' $() `literal` \\folder");
+        std::fs::create_dir(&directory).unwrap();
+        let launch = terminal_command(&directory).unwrap();
+        assert_eq!(launch.get_program(), "/usr/bin/open");
+        assert_eq!(
+            launch.get_args().collect::<Vec<_>>(),
+            [
+                std::ffi::OsStr::new("-b"),
+                std::ffi::OsStr::new("com.apple.Terminal"),
+                std::ffi::OsStr::new("--"),
+                directory.as_os_str(),
+            ]
+        );
+    }
+
+    #[test]
+    fn terminal_rejects_relative_missing_and_non_directory_targets() {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("script.command");
+        std::fs::write(&file, "exit 1").unwrap();
+        for (path, kind) in [
+            (Path::new("relative"), io::ErrorKind::InvalidInput),
+            (file.as_path(), io::ErrorKind::InvalidInput),
+            (&temp.path().join("missing"), io::ErrorKind::NotFound),
+        ] {
+            assert_eq!(terminal_command(path).unwrap_err().kind(), kind);
+            assert!(
+                matches!(open_terminal(path), Err(PlatformError::Io(error)) if error.kind() == kind)
+            );
+        }
+    }
+
+    #[test]
+    fn association_change_rejects_unavailable_or_non_file_targets_before_the_system_call() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = temp.path().join("Editor.app");
+        std::fs::create_dir(&app).unwrap();
+        for (path, kind) in [
+            (Path::new("relative.txt"), io::ErrorKind::InvalidInput),
+            (temp.path(), io::ErrorKind::InvalidInput),
+            (&temp.path().join("missing.txt"), io::ErrorKind::NotFound),
+        ] {
+            assert!(
+                matches!(set_default_application(path, &app), Err(PlatformError::Io(error)) if error.kind() == kind)
+            );
+        }
+    }
+
+    #[test]
+    fn association_change_rejects_unavailable_or_non_bundle_applications() {
+        let temp = tempfile::tempdir().unwrap();
+        let document = temp.path().join("notes.txt");
+        let file_bundle = temp.path().join("File.app");
+        std::fs::write(&document, "notes").unwrap();
+        std::fs::write(&file_bundle, "not a bundle").unwrap();
+        for (app, kind) in [
+            (Path::new("Editor.app"), io::ErrorKind::InvalidInput),
+            (temp.path(), io::ErrorKind::InvalidInput),
+            (file_bundle.as_path(), io::ErrorKind::InvalidInput),
+            (&temp.path().join("Missing.app"), io::ErrorKind::NotFound),
+        ] {
+            assert!(
+                matches!(set_default_application(&document, app), Err(PlatformError::Io(error)) if error.kind() == kind)
+            );
+        }
+    }
+
+    #[test]
+    fn default_application_query_rejects_relative_and_missing_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        assert_eq!(default_application_name(Path::new("relative.txt")), None);
+        assert_eq!(
+            default_application_name(&temp.path().join("missing.txt")),
+            None
+        );
+    }
+
+    #[test]
+    fn default_application_query_reads_an_existing_directory_without_changing_it() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(default_application_name(temp.path()).is_some_and(|name| !name.is_empty()));
+    }
+
+    #[test]
+    fn association_completion_propagates_success_native_error_and_user_cancellation() {
+        let (send, receive) = flume::bounded(1);
+        let completion = association_completion(send);
+        completion.call((std::ptr::null_mut(),));
+        assert!(wait_for_association(&receive).is_ok());
+
+        for (domain, code) in [
+            ("AssociationTestDomain", 42),
+            ("NSCocoaErrorDomain", objc2_foundation::NSUserCancelledError),
+        ] {
+            // SAFETY: The domain is owned and no userInfo dictionary is supplied.
+            let error = unsafe {
+                NSError::errorWithDomain_code_userInfo(&NSString::from_str(domain), code, None)
+            };
+            completion.call((std::ptr::from_ref(&*error).cast_mut(),));
+            let failure = wait_for_association(&receive).unwrap_err().to_string();
+            assert!(failure.contains(&format!("{domain} ({code})")), "{failure}");
+            assert!(
+                failure.contains(&error.localizedDescription().to_string()),
+                "{failure}"
+            );
+        }
+    }
+
+    #[test]
+    fn association_completion_drop_is_reported_without_success() {
+        let (send, receive) = flume::bounded(1);
+        drop(association_completion(send));
+        assert!(matches!(
+            wait_for_association(&receive),
+            Err(PlatformError::Io(error)) if error.kind() == io::ErrorKind::BrokenPipe
+        ));
+    }
+
+    #[test]
+    fn association_completion_survives_the_callers_block_release() {
+        let (send, receive) = flume::bounded(1);
+        let completion = association_completion(send);
+        let system_copy = completion.clone();
+        drop(completion);
+        assert!(matches!(
+            receive.try_recv(),
+            Err(flume::TryRecvError::Empty)
+        ));
+        system_copy.call((std::ptr::null_mut(),));
+        assert!(wait_for_association(&receive).is_ok());
+    }
+
+    #[test]
+    fn association_completion_can_arrive_after_its_receiver_is_gone() {
+        let (send, receive) = flume::bounded(1);
+        let completion = association_completion(send);
+        drop(receive);
+        completion.call((std::ptr::null_mut(),));
     }
 }

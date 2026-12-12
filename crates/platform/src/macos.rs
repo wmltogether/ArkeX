@@ -17,7 +17,10 @@ pub use index_service::{
     SearchServiceStatus, open_login_items_settings, search_service_status,
     set_search_service_enabled,
 };
-pub use launch::{associated_apps, open_file, open_web_url, open_with_application, show_in_finder};
+pub use launch::{
+    associated_apps, default_application_name, open_file, open_terminal, open_web_url,
+    open_with_application, set_default_application, show_in_finder,
+};
 pub use search::{home_index_fs, home_index_includes_path};
 pub use volumes::{VolumeInfo, mount_points, volume_info, watch_drives};
 

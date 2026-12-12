@@ -8,8 +8,10 @@ use std::time::Duration;
 
 use crate::DriveEvent;
 
+mod desktop;
 mod size_fs;
 
+pub use desktop::{DesktopVolume, desktop_volume, desktop_volumes, eject_drive, is_ejectable};
 pub use size_fs::local_size_fs;
 
 // sys/mount.h exposes this flag, but libc 0.2.191 does not export it.
@@ -134,6 +136,10 @@ pub fn mount_points() -> io::Result<Vec<PathBuf>> {
 /// Queries the filesystem containing an existing absolute path, following filesystem aliases.
 /// Call on a background thread; network filesystem metadata queries can block.
 pub fn volume_info(path: &Path) -> io::Result<VolumeInfo> {
+    record_info(&read_volume_record(path)?)
+}
+
+fn read_volume_record(path: &Path) -> io::Result<libc::statfs> {
     if !path.is_absolute() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -145,8 +151,7 @@ pub fn volume_info(path: &Path) -> io::Result<VolumeInfo> {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: statfs succeeded and initialized record.
-    let record = unsafe { record.assume_init() };
-    record_info(&record)
+    Ok(unsafe { record.assume_init() })
 }
 
 fn mount_points_with(
