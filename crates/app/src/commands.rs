@@ -956,44 +956,12 @@ mod focus_tests {
     }
 
     #[test]
-    fn focus_command_defaults_and_override_precedence_match_platform() {
+    fn focus_command_default_labels_match_platform() {
         let path_bar = find("focus_path_bar").unwrap();
         let filter = find("focus_filter").unwrap();
         if cfg!(target_os = "macos") {
             assert_eq!(path_bar.default_keys(), &["win-l"]);
             assert_eq!(filter.default_keys(), &["win-f"]);
-            assert_eq!(
-                display_with("win-l", KeybindingKeystroke::from_keystroke),
-                "⌘L"
-            );
-            assert_eq!(
-                display_with("win-f", KeybindingKeystroke::from_keystroke),
-                "⌘F"
-            );
-            assert_eq!(
-                display_with("win-shift-f", KeybindingKeystroke::from_keystroke),
-                "⇧⌘F"
-            );
-            assert_eq!(
-                display_with("alt-win-c", KeybindingKeystroke::from_keystroke),
-                "⌥⌘C"
-            );
-            assert_eq!(
-                display_with("ctrl-alt-shift-win-x", KeybindingKeystroke::from_keystroke),
-                "⌃⌥⇧⌘X"
-            );
-            assert_eq!(
-                display_with("ctrl-shift-u", KeybindingKeystroke::from_keystroke),
-                "⌃⇧U"
-            );
-            assert_eq!(
-                display_with("alt-up", KeybindingKeystroke::from_keystroke),
-                "⌥Up"
-            );
-            assert_eq!(
-                display_with("shift-tab", KeybindingKeystroke::from_keystroke),
-                "⇧Tab"
-            );
             assert_eq!(
                 holder("win-l", "refresh", &Overrides::new()).map(|c| c.id),
                 Some("focus_path_bar")
@@ -1006,22 +974,6 @@ mod focus_tests {
             assert_eq!(path_bar.default_keys(), &["ctrl-l", "alt-d"]);
             assert_eq!(filter.default_keys(), &["ctrl-f"]);
             assert_eq!(
-                display_with("win-l", KeybindingKeystroke::from_keystroke),
-                "Win+L"
-            );
-            assert_eq!(
-                display_with("win-f", KeybindingKeystroke::from_keystroke),
-                "Win+F"
-            );
-            assert_eq!(
-                display_with("win-shift-f", KeybindingKeystroke::from_keystroke),
-                "Win+Shift+F"
-            );
-            assert_eq!(
-                display_with("alt-win-c", KeybindingKeystroke::from_keystroke),
-                "Alt+Win+C"
-            );
-            assert_eq!(
                 holder("win-l", "refresh", &Overrides::new()).map(|c| c.id),
                 None
             );
@@ -1031,21 +983,56 @@ mod focus_tests {
             );
         }
 
+        let displays: &[(&str, &str)] = if cfg!(target_os = "macos") {
+            &[
+                ("win-l", "⌘L"),
+                ("win-f", "⌘F"),
+                ("win-shift-f", "⇧⌘F"),
+                ("alt-win-c", "⌥⌘C"),
+                ("ctrl-alt-shift-win-x", "⌃⌥⇧⌘X"),
+                ("ctrl-shift-u", "⌃⇧U"),
+                ("alt-up", "⌥Up"),
+                ("shift-tab", "⇧Tab"),
+            ]
+        } else {
+            &[
+                ("win-l", "Win+L"),
+                ("win-f", "Win+F"),
+                ("win-shift-f", "Win+Shift+F"),
+                ("alt-win-c", "Alt+Win+C"),
+            ]
+        };
+        for (chord, expected) in displays {
+            assert_eq!(
+                display_with(chord, KeybindingKeystroke::from_keystroke),
+                *expected,
+                "{chord}"
+            );
+        }
+
         // Canonical persisted spelling stays Windows-pinned (`win-*`), never rewritten to `cmd-*`
         // or display glyphs.
-        assert_eq!(canonical("cmd-l").as_deref(), Some("win-l"));
-        assert_eq!(canonical("cmd-f").as_deref(), Some("win-f"));
-        assert_eq!(canonical("cmd-shift-f").as_deref(), Some("win-shift-f"));
-        assert_eq!(canonical("alt-cmd-c").as_deref(), Some("alt-win-c"));
-        assert_eq!(
-            chord_of(&Keystroke::parse("cmd-l").unwrap()).as_deref(),
-            Some("win-l")
-        );
-        assert_eq!(
-            chord_of(&Keystroke::parse("cmd-f").unwrap()).as_deref(),
-            Some("win-f")
-        );
+        for (chord, expected) in [
+            ("cmd-l", "win-l"),
+            ("cmd-f", "win-f"),
+            ("cmd-shift-f", "win-shift-f"),
+            ("alt-cmd-c", "alt-win-c"),
+        ] {
+            assert_eq!(canonical(chord).as_deref(), Some(expected), "{chord}");
+        }
+        for (chord, expected) in [("cmd-l", "win-l"), ("cmd-f", "win-f")] {
+            assert_eq!(
+                chord_of(&Keystroke::parse(chord).unwrap()).as_deref(),
+                Some(expected),
+                "{chord}"
+            );
+        }
+    }
 
+    #[test]
+    fn focus_command_defaults_and_override_precedence_match_platform() {
+        let path_bar = find("focus_path_bar").unwrap();
+        let filter = find("focus_filter").unwrap();
         // Explicit persisted overrides and unbinds override platform defaults cleanly.
         let mut overrides = Overrides::from([
             ("focus_path_bar".to_owned(), vec!["ctrl-l".to_owned()]),

@@ -240,6 +240,10 @@ struct SaveRequest {
 }
 
 /// The app-wide shelf, shared by every window and tab.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "loading, edit precedence, pending writes and debounce scheduling are independent states"
+)]
 pub(crate) struct ShelfStore {
     shelf: Shelf,
     path: Option<PathBuf>,

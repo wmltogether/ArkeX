@@ -1111,6 +1111,20 @@ pub(crate) fn leave_drive_everywhere(drive: &Path, cx: &mut App) {
     }
 }
 
+pub(crate) fn invalidate_folder_totals_everywhere(cx: &mut App) {
+    for window in cx.windows() {
+        if let Some(workspace) = window.downcast::<Workspace>() {
+            let _ = workspace.update(cx, |workspace, _, cx| {
+                for tab in &workspace.tabs {
+                    for pane in &tab.panes {
+                        pane.view.update(cx, Explorer::invalidate_folder_totals);
+                    }
+                }
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tab_row_tests {
     use super::*;

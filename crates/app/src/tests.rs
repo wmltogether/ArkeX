@@ -294,7 +294,11 @@ impl FakeVideoHost {
 }
 
 #[derive(Default)]
-struct FakeShell {
+pub(crate) struct FakeShell {
+    local_roots: Vec<PathBuf>,
+    non_local_roots: Vec<PathBuf>,
+    local_disk_probes: Mutex<Vec<PathBuf>>,
+    file_list_media: Option<bool>,
     /// What Windows' Quick Access has pinned (`None`: unreadable).
     quick_access: Mutex<Option<Vec<PathBuf>>>,
     opened: Mutex<Vec<PathBuf>>,
@@ -557,6 +561,30 @@ struct FakeShell {
 }
 
 impl FakeShell {
+    #[cfg(not(windows))]
+    pub(crate) fn locality_fixture(
+        local_roots: Vec<PathBuf>,
+        non_local_roots: Vec<PathBuf>,
+    ) -> Self {
+        Self {
+            local_roots,
+            non_local_roots,
+            ..Self::default()
+        }
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn local_disk_probes(&self) -> Vec<PathBuf> {
+        self.local_disk_probes.lock().clone()
+    }
+
+    fn recycled_path(path: &Path) -> String {
+        format!(
+            r"C:\$Recycle.Bin\{}",
+            path.file_name().unwrap().to_string_lossy()
+        )
+    }
+
     /// A rename refused like a delete is (`fail_delete` names the item): nothing changes.
     fn refused_rename(&self, op: &FileOp) -> Option<ShellError> {
         let FileOp::Rename { path, .. } = op else {
@@ -824,7 +852,8 @@ impl Shell for FakeShell {
                     .collect(),
             )
         };
-        if let Some(gate) = self.op_gate.lock().clone() {
+        let gate = self.op_gate.lock().clone();
+        if let Some(gate) = gate {
             let _ = gate.recv_timeout(Duration::from_secs(20));
         }
         if self.cancel_file_ops.load(Ordering::Relaxed) {
@@ -856,14 +885,8 @@ impl Shell for FakeShell {
                 {
                     hook(&done);
                 }
-                let undo = (*recycle && !good.is_empty()).then(|| {
-                    put_back(&good, &|p| {
-                        format!(
-                            r"C:\$Recycle.Bin\{}",
-                            p.file_name().unwrap().to_string_lossy()
-                        )
-                    })
-                });
+                let undo =
+                    (*recycle && !good.is_empty()).then(|| put_back(&good, &Self::recycled_path));
                 let failed = bad
                     .into_iter()
                     .map(|path| {
@@ -884,12 +907,7 @@ impl Shell for FakeShell {
             FileOp::Delete {
                 paths,
                 recycle: true,
-            } => Some(put_back(paths, &|p| {
-                format!(
-                    r"C:\$Recycle.Bin\{}",
-                    p.file_name().unwrap().to_string_lossy()
-                )
-            })),
+            } => Some(put_back(paths, &Self::recycled_path)),
             FileOp::Delete { recycle: false, .. } => None,
             FileOp::Move { sources, dest } => Some(put_back(sources, &|p| {
                 dest.join(p.file_name().unwrap())
@@ -1261,12 +1279,22 @@ impl Shell for FakeShell {
         *self.clock.lock()
     }
 
+    fn supports_file_list_media(&self) -> bool {
+        self.file_list_media.unwrap_or(true)
+    }
+
     fn is_local_disk(&self, path: &Path) -> bool {
         assert!(
             !arke_core::fs::is_ui_thread(),
             "is_local_disk called on the UI thread"
         );
-        path.starts_with(r"C:\")
+        self.local_disk_probes.lock().push(path.to_path_buf());
+        !self
+            .non_local_roots
+            .iter()
+            .any(|root| path.starts_with(root))
+            && (path.starts_with(r"C:\")
+                || self.local_roots.iter().any(|root| path.starts_with(root)))
     }
 
     fn is_fixed_disk(&self, path: &Path) -> bool {
@@ -1887,7 +1915,8 @@ impl Shell for FakeShell {
             !arke_core::fs::is_ui_thread(),
             "set_posix_permissions called on the UI thread"
         );
-        if let Some(gate) = self.posix_perm_gate.lock().clone() {
+        let gate = self.posix_perm_gate.lock().clone();
+        if let Some(gate) = gate {
             let _ = gate.recv_timeout(Duration::from_secs(20));
         }
         self.posix_perm_calls
@@ -1904,6 +1933,7 @@ impl Shell for FakeShell {
             ..current
         };
         *slot = Some(updated);
+        drop(slot);
         Ok(updated)
     }
 

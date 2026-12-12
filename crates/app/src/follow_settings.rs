@@ -26,13 +26,22 @@ pub(crate) fn follow_drive_removals(cx: &mut App, remotes: Arc<arke_remote::Remo
         while let Ok(event) = events.recv_async().await {
             match event {
                 platform::DriveEvent::Leaving(drive) => {
-                    cx.update(|cx| workspace::leave_drive_everywhere(&drive, cx));
+                    cx.update(|cx| {
+                        explorer::invalidate_volume(&drive, cx);
+                        workspace::leave_drive_everywhere(&drive, cx);
+                    });
                 }
                 platform::DriveEvent::Changed => {
                     // Unix: thumbnails go by mount point, read again.
                     #[cfg(not(windows))]
                     cx.update(media::MediaStore::mounts_changed);
                     cx.update(workspace::reload_places_everywhere);
+                }
+                platform::DriveEvent::Rescan => {
+                    cx.update(|cx| {
+                        explorer::invalidate_all_sizes(cx);
+                        workspace::invalidate_folder_totals_everywhere(cx);
+                    });
                 }
                 platform::DriveEvent::Phones => {
                     let remotes = Arc::clone(&remotes);

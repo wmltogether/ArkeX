@@ -31,8 +31,8 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use arke_core::EntryKind;
@@ -71,10 +71,16 @@ impl Known {
 /// Folder sizes shared by all windows, tabs and their background walks.
 #[derive(Default)]
 pub(crate) struct SharedSizes {
-    known: Mutex<HashMap<PathBuf, Known>>,
+    cache: Mutex<Cache>,
     /// Walks running right now.
     walking: Mutex<usize>,
     walk_done: Condvar,
+}
+
+#[derive(Default)]
+struct Cache {
+    known: HashMap<PathBuf, Known>,
+    walks: Vec<(PathBuf, Weak<AtomicBool>)>,
 }
 
 /// One of the [`WALKS_AT_ONCE`] walk slots; frees it when dropped.
@@ -89,7 +95,7 @@ impl Drop for WalkSlot<'_> {
 
 impl SharedSizes {
     fn get(&self, path: &Path) -> Option<Known> {
-        self.known.lock().get(path).copied()
+        self.cache.lock().known.get(path).copied()
     }
 
     /// The size of `path` if it can be used without walking again.
@@ -99,8 +105,13 @@ impl SharedSizes {
             .map(|k| k.bytes)
     }
 
-    fn put(&self, path: PathBuf, bytes: u64, modified: Option<SystemTime>) {
-        let mut known = self.known.lock();
+    fn put(&self, path: PathBuf, bytes: u64, modified: Option<SystemTime>, cancel: &AtomicBool) {
+        let mut cache = self.cache.lock();
+        // The same lock orders volume removal against the final write of an old walk.
+        if cancel.load(Ordering::Acquire) {
+            return;
+        }
+        let known = &mut cache.known;
         if known.len() >= CACHE_MAX && !known.contains_key(&path) {
             known.retain(|_, k| k.at.elapsed() < REUSE_FOR);
             if known.len() >= CACHE_MAX {
@@ -116,15 +127,64 @@ impl SharedSizes {
                 outdated: false,
             },
         );
+        drop(cache);
+    }
+
+    fn forget(&self, path: &Path, cancel: &AtomicBool) {
+        let mut cache = self.cache.lock();
+        if !cancel.load(Ordering::Acquire) {
+            cache.known.remove(path);
+        }
+    }
+
+    fn track_cancel(&self, path: &Path, cancel: &Arc<AtomicBool>) {
+        let mut cache = self.cache.lock();
+        cache.walks.retain(|(_, weak)| {
+            weak.upgrade()
+                .is_some_and(|cancel| !cancel.load(Ordering::Acquire))
+        });
+        cache
+            .walks
+            .push((path.to_path_buf(), Arc::downgrade(cancel)));
+    }
+
+    fn invalidate_volume(&self, volume: &Path) {
+        let mut cache = self.cache.lock();
+        cache.walks.retain(|(path, weak)| {
+            let Some(cancel) = weak.upgrade() else {
+                return false;
+            };
+            if path.starts_with(volume) || volume.starts_with(path) {
+                cancel.store(true, Ordering::Release);
+            }
+            !cancel.load(Ordering::Acquire)
+        });
+        cache
+            .known
+            .retain(|path, _| !path.starts_with(volume) && !volume.starts_with(path));
+        drop(cache);
+        self.walk_done.notify_all();
+    }
+
+    fn invalidate_all(&self) {
+        let mut cache = self.cache.lock();
+        for (_, cancel) in cache.walks.drain(..) {
+            if let Some(cancel) = cancel.upgrade() {
+                cancel.store(true, Ordering::Release);
+            }
+        }
+        cache.known.clear();
+        drop(cache);
+        self.walk_done.notify_all();
     }
 
     /// Something in `dir` changed: its size and those of the folders above it are out of date.
     /// They stay as the last known values (shown, and sorted by) until walked again, so a folder
     /// keeps its place in a list sorted by size instead of dropping to zero meanwhile (#161).
     fn outdate_with_ancestors(&self, dir: &Path) {
-        let mut known = self.known.lock();
+        let mut cache = self.cache.lock();
         for path in dir.ancestors() {
-            if let Some(k) = known.get_mut(path) {
+            if let Some(k) = cache.known.get_mut(path) {
                 k.outdated = true;
             }
         }
@@ -133,6 +193,9 @@ impl SharedSizes {
     /// Waits for a walk slot; `None` if cancelled meanwhile.
     fn walk_slot(&self, cancel: &AtomicBool) -> Option<WalkSlot<'_>> {
         let mut walking = self.walking.lock();
+        if cancel.load(Ordering::Acquire) {
+            return None;
+        }
         while *walking >= WALKS_AT_ONCE {
             if cancel.load(Ordering::Relaxed) {
                 return None;
@@ -158,10 +221,22 @@ impl SharedSizes {
         }
         let slot = self.walk_slot(cancel)?;
         let size = arke_core::dirsize::dir_size_tree(fs, path, SEED_DEPTH, cancel, &mut |sub| {
-            self.put(sub.path, sub.size.bytes, sub.modified);
-        })?;
+            if sub.size.partial {
+                self.forget(&sub.path, cancel);
+            } else {
+                self.put(sub.path, sub.size.bytes, sub.modified, cancel);
+            }
+        });
         drop(slot);
-        self.put(path.to_path_buf(), size.bytes, modified);
+        let size = size.filter(|size| !size.partial);
+        let Some(size) = size else {
+            self.forget(path, cancel);
+            return None;
+        };
+        self.put(path.to_path_buf(), size.bytes, modified, cancel);
+        if cancel.load(Ordering::Acquire) {
+            return None;
+        }
         Some(size.bytes)
     }
 }
@@ -173,6 +248,18 @@ impl Global for SizeCache {}
 
 fn shared(cx: &mut App) -> Arc<SharedSizes> {
     Arc::clone(&cx.default_global::<SizeCache>().0)
+}
+
+pub(crate) fn invalidate_volume(volume: &Path, cx: &App) {
+    if let Some(cache) = cx.try_global::<SizeCache>() {
+        cache.0.invalidate_volume(volume);
+    }
+}
+
+pub(crate) fn invalidate_all_sizes(cx: &App) {
+    if let Some(cache) = cx.try_global::<SizeCache>() {
+        cache.0.invalidate_all();
+    }
 }
 
 /// What a place that shows one folder's total size knows of it.
@@ -221,6 +308,7 @@ impl TotalWalk {
             return walk;
         }
         let shared = shared(cx);
+        shared.track_cancel(&path, &cancel);
         spawn_thread("folder-total", move || {
             // Not in tests, as the list's workers (see `start_size_worker`).
             #[cfg(not(test))]
@@ -234,6 +322,10 @@ impl TotalWalk {
     /// Stops the walk; its result, if it still arrives, is `None`.
     pub(super) fn stop(&self) {
         self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub(super) fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
     }
 }
 
@@ -271,11 +363,11 @@ pub(crate) struct FolderSizes {
 
 /// Subfolders for one tab's worker thread to compute, in order. The thread runs while there is
 /// work and quits when the queue is empty; adding more starts it again.
-struct SizeQueue {
+pub(crate) struct SizeQueue {
     dir: PathBuf,
     /// Take sizes another tab computed meanwhile (not after F5)
     reuse: bool,
-    cancel: AtomicBool,
+    cancel: Arc<AtomicBool>,
     /// The queue, and whether a thread is working on it.
     todo: Mutex<(Todo, bool)>,
 }
@@ -301,6 +393,7 @@ impl SizeWorker {
     fn send(&self, name: Arc<str>, bytes: Option<u64>) {
         let _ = self.tx.send(AppEvent::FolderSize {
             dir: self.queue.dir.clone(),
+            queue: Arc::downgrade(&self.queue),
             name,
             bytes,
         });
@@ -340,6 +433,14 @@ impl Drop for SizeWorker {
 }
 
 impl FolderSizes {
+    fn accepts_result(&self, dir: &Path, queue: &Weak<SizeQueue>) -> bool {
+        self.dir.as_deref() == Some(dir)
+            && self.queue.as_ref().is_some_and(|current| {
+                Weak::ptr_eq(queue, &Arc::downgrade(current))
+                    && !current.cancel.load(Ordering::Acquire)
+            })
+    }
+
     fn stop(&mut self) {
         if let Some(queue) = self.queue.take() {
             queue.cancel.store(true, Ordering::Relaxed);
@@ -415,9 +516,27 @@ fn enabled(cx: &App) -> bool {
 type Subfolders = Vec<(Arc<str>, Option<SystemTime>)>;
 
 impl Explorer {
+    pub(crate) fn invalidate_folder_totals(&mut self, cx: &mut Context<Self>) {
+        self.folder_sizes.clear();
+        self.status_total.invalidate();
+        self.preview
+            .update(cx, super::preview::PreviewPane::invalidate_folder_total);
+        self.ensure_sorted(cx);
+        cx.notify();
+    }
+
     /// Before each render: once the current folder is listed, look up what is known and hand
     /// what isn't to the worker (the ones on screen, selected, or all when sorting by size).
     pub(super) fn sync_folder_sizes(&mut self, cx: &mut Context<Self>) {
+        if self
+            .folder_sizes
+            .queue
+            .as_ref()
+            .is_some_and(|queue| queue.cancel.load(Ordering::Acquire))
+        {
+            self.folder_sizes.clear();
+            self.ensure_sorted(cx);
+        }
         let on = enabled(cx) && !self.search.mode;
         let shown = self.model.as_ref().map(|m| m.path.as_path());
         // Folder changed (or turned off): drop the previous folder's sizes, or same-named
@@ -443,7 +562,7 @@ impl Explorer {
         let path = model.path.clone();
         // Skip network locations; while the local check is still running, wait (it redraws when
         // done).
-        if !self.media.update(cx, |m, _| m.media_allowed(&path)) {
+        if !self.media.update(cx, |m, _| m.local_disk_allowed(&path)) {
             return;
         }
         let dirs: Subfolders = model
@@ -475,12 +594,14 @@ impl Explorer {
         self.folder_sizes.seen = dirs.into_iter().collect();
         self.folder_sizes.tree_checked = None;
         self.folder_sizes.dir = Some(path.clone());
-        self.folder_sizes.queue = Some(Arc::new(SizeQueue {
+        let queue = Arc::new(SizeQueue {
             dir: path,
             reuse,
-            cancel: AtomicBool::new(false),
+            cancel: Arc::new(AtomicBool::new(false)),
             todo: Mutex::default(),
-        }));
+        });
+        shared.track_cancel(&queue.dir, &queue.cancel);
+        self.folder_sizes.queue = Some(queue);
         self.track_expanded_folders(cx);
         // With previous values, sort by them first when sorting by size.
         self.ensure_sorted(cx);
@@ -669,8 +790,11 @@ impl Explorer {
     /// Computes the queued subfolders on a background thread, from the index when it covers the
     /// folder, otherwise one by one by walking. Quits when the queue is empty.
     fn start_size_worker(&self, queue: Arc<SizeQueue>, cx: &mut App) {
-        let fs = Arc::clone(&self.services.fs);
-        let index = crate::global_search::GlobalSearch::local_service(cx);
+        let fs = self
+            .services
+            .shell
+            .folder_size_fs(Arc::clone(&self.services.fs));
+        let index = crate::global_search::GlobalSearch::complete_local_service();
         let shared = shared(cx);
         // Made out here so that a thread that can't start reports its folders too.
         let mut worker = SizeWorker {
@@ -695,6 +819,7 @@ impl Explorer {
                 .map_or_default(|sizes| {
                     sizes
                         .into_iter()
+                        .filter(|(_, size)| !size.partial)
                         .map(|(name, size)| (name.to_lowercase(), size.bytes))
                         .collect()
                 });
@@ -718,7 +843,7 @@ impl Explorer {
                 worker.current = Some(Arc::clone(&name));
                 let full = path.join(&*name);
                 if let Some(&bytes) = indexed.get(&name.to_lowercase()) {
-                    shared.put(full, bytes, modified);
+                    shared.put(full, bytes, modified, cancel);
                     worker.current = None;
                     worker.send(name, Some(bytes));
                     continue;
@@ -740,14 +865,23 @@ impl Explorer {
                         &full,
                         SEED_DEPTH,
                         cancel,
-                        &mut |sub| shared.put(sub.path, sub.size.bytes, sub.modified),
-                    );
+                        &mut |sub| {
+                            if sub.size.partial {
+                                shared.forget(&sub.path, cancel);
+                            } else {
+                                shared.put(sub.path, sub.size.bytes, sub.modified, cancel);
+                            }
+                        },
+                    )
+                    .filter(|size| !size.partial);
                     if cancel.load(Ordering::Relaxed) {
                         worker.finish();
                         return;
                     }
                     if let Some(size) = size {
-                        shared.put(full, size.bytes, modified);
+                        shared.put(full, size.bytes, modified, cancel);
+                    } else {
+                        shared.forget(&full, cancel);
                     }
                     size.map(|s| s.bytes)
                 };
@@ -761,11 +895,12 @@ impl Explorer {
     pub(super) fn handle_folder_size(
         &mut self,
         dir: &Path,
+        queue: &Weak<SizeQueue>,
         name: Arc<str>,
         bytes: Option<u64>,
         cx: &mut Context<Self>,
     ) {
-        if self.folder_sizes.dir.as_deref() != Some(dir) {
+        if !self.folder_sizes.accepts_result(dir, queue) {
             return;
         }
         self.folder_sizes.pending.remove(&name);
@@ -865,6 +1000,111 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
 
     #[test]
+    fn topology_rescan_retires_aliased_volume_cache_and_late_results() {
+        let shared = SharedSizes::default();
+        let alias = Path::new("/Users/fixture/disk-link/folder");
+        let old = Arc::new(AtomicBool::new(false));
+        shared.track_cancel(alias, &old);
+        shared.put(alias.to_path_buf(), 75, None, &old);
+        shared.invalidate_all();
+        assert!(old.load(Ordering::Acquire));
+        assert!(shared.get(alias).is_none());
+        shared.put(alias.to_path_buf(), 75, None, &old);
+        assert!(shared.get(alias).is_none());
+        let current = Arc::new(AtomicBool::new(false));
+        shared.track_cancel(alias, &current);
+        shared.put(alias.to_path_buf(), 97, None, &current);
+        shared.put(alias.to_path_buf(), 75, None, &old);
+        assert_eq!(shared.reusable(alias, None), Some(97));
+    }
+
+    #[test]
+    fn incomplete_totals_do_not_replace_or_reuse_a_complete_cached_value() {
+        let fs = arke_core::fake::FakeFs::new();
+        let root = Path::new("/fixture");
+        fs.insert_dir(
+            root,
+            vec![
+                arke_core::Entry::new("visible.txt", EntryKind::File, 3, None, 0),
+                arke_core::Entry::new("unreadable", EntryKind::Dir, 0, None, 0),
+            ],
+        );
+        let shared = SharedSizes::default();
+        let cancel = AtomicBool::new(false);
+        shared.put(root.to_path_buf(), 99, None, &cancel);
+        shared.outdate_with_ancestors(root);
+        assert_eq!(shared.total_of(&*fs, root, &cancel), None);
+        assert!(shared.get(root).is_none());
+    }
+
+    #[test]
+    fn removing_a_volume_retires_cached_sizes_and_rejects_late_puts() {
+        let shared = SharedSizes::default();
+        let volume = Path::new("/Volumes/fixture");
+        let folder = volume.join("folder");
+        let other = Path::new("/Volumes/other/folder");
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let unrelated = Arc::new(AtomicBool::new(false));
+        shared.track_cancel(volume, &cancelled);
+        shared.track_cancel(other, &unrelated);
+        shared.put(folder.clone(), 75, None, &cancelled);
+        shared.put(PathBuf::from("/Volumes"), 100, None, &cancelled);
+        shared.put(other.to_path_buf(), 25, None, &unrelated);
+        shared.invalidate_volume(volume);
+        assert!(cancelled.load(Ordering::Acquire));
+        assert!(!unrelated.load(Ordering::Acquire));
+        assert!(shared.get(&folder).is_none());
+        assert!(shared.get(Path::new("/Volumes")).is_none());
+        assert_eq!(shared.reusable(other, None), Some(25));
+        shared.put(folder.clone(), 75, None, &cancelled);
+        assert!(shared.get(&folder).is_none());
+        let remounted = Arc::new(AtomicBool::new(false));
+        shared.track_cancel(volume, &remounted);
+        shared.put(folder.clone(), 97, None, &remounted);
+        shared.put(folder.clone(), 75, None, &cancelled);
+        assert_eq!(shared.reusable(&folder, None), Some(97));
+    }
+
+    #[test]
+    fn stopped_walk_registrations_are_cleaned_even_when_the_ui_retains_the_token() {
+        let shared = SharedSizes::default();
+        let mut retained = Vec::new();
+        for _ in 0..100 {
+            let cancel = Arc::new(AtomicBool::new(false));
+            shared.track_cancel(Path::new("/Volumes/fixture"), &cancel);
+            cancel.store(true, Ordering::Release);
+            retained.push(cancel);
+        }
+        let active = Arc::new(AtomicBool::new(false));
+        shared.track_cancel(Path::new("/Volumes/fixture"), &active);
+        assert_eq!(shared.cache.lock().walks.len(), 1);
+        assert_eq!(retained.len(), 100);
+    }
+
+    #[test]
+    fn a_same_path_result_must_still_belong_to_the_current_size_queue() {
+        let queue = || {
+            Arc::new(SizeQueue {
+                dir: "/Volumes/fixture".into(),
+                reuse: true,
+                cancel: Arc::new(AtomicBool::new(false)),
+                todo: Mutex::default(),
+            })
+        };
+        let old = queue();
+        let current = queue();
+        let mut sizes = FolderSizes::default();
+        sizes.dir = Some(old.dir.clone());
+        sizes.queue = Some(Arc::clone(&old));
+        assert!(sizes.accepts_result(&old.dir, &Arc::downgrade(&old)));
+        sizes.queue = Some(Arc::clone(&current));
+        assert!(!sizes.accepts_result(&old.dir, &Arc::downgrade(&old)));
+        assert!(sizes.accepts_result(&current.dir, &Arc::downgrade(&current)));
+        current.cancel.store(true, Ordering::Release);
+        assert!(!sizes.accepts_result(&current.dir, &Arc::downgrade(&current)));
+    }
+
+    #[test]
     fn walks_are_limited_app_wide() {
         let shared = Arc::new(SharedSizes::default());
         let running = Arc::new(AtomicUsize::new(0));
@@ -904,7 +1144,7 @@ mod tests {
         let b = a.join("b");
         let all = [u.to_path_buf(), a.clone(), b.clone(), c.clone()];
         for p in &all {
-            shared.put(p.clone(), 1, None);
+            shared.put(p.clone(), 1, None, &AtomicBool::new(false));
         }
         shared.outdate_with_ancestors(&b);
         // Walked again, but the last value is still there to show.

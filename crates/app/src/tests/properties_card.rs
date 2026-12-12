@@ -10,6 +10,82 @@ use super::properties_window::{
 use super::*;
 use crate::settings::{PropertiesPlace, SettingsStore};
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_properties_include_hidden_files_before_and_after_filtered_service(
+    cx: &mut TestAppContext,
+) {
+    use crate::properties::Properties;
+
+    let fixture = super::folder_sizes::HomeIndexFixture::new();
+    rust_i18n::set_locale("en");
+    let services = super::folder_sizes::HomeIndexFixture::services(Arc::new(FakeShell::default()));
+    let target = fixture.path("Folder");
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.show_hidden = false, cx);
+        });
+    });
+    let (before, cx) = cx.add_window_view(move |window, cx| {
+        Properties::new(services, vec![(target, true)], window, cx)
+    });
+    wait_for(cx, &before, "complete count before service", |view| {
+        !view.is_counting_for_test()
+    });
+    assert_eq!(
+        before.update(cx, |view, _| view.space_view().unwrap().total),
+        75
+    );
+    assert!(
+        texts(cx)
+            .iter()
+            .any(|text| text.contains("7 files, 3 folders"))
+    );
+    cx.update(|_, cx| fixture.publish(cx));
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.show_hidden = true, cx);
+        });
+    });
+    let services = super::folder_sizes::HomeIndexFixture::services(Arc::new(FakeShell::default()));
+    let target = fixture.path("Folder");
+    let after = cx.update(|window, cx| {
+        window.replace_root(cx, |window, cx| {
+            Properties::new(services, vec![(target, true)], window, cx)
+        })
+    });
+    wait_for(cx, &after, "count after filtered service", |view| {
+        !view.is_counting_for_test()
+    });
+    assert_eq!(
+        after.update(cx, |view, _| view.space_view().unwrap().total),
+        75
+    );
+    assert!(
+        texts(cx)
+            .iter()
+            .any(|text| text.contains("7 files, 3 folders"))
+    );
+
+    let _denied = fixture.deny_descendant("Folder/denied");
+    let services = super::folder_sizes::HomeIndexFixture::services(Arc::new(FakeShell::default()));
+    let target = fixture.path("Folder");
+    let partial = cx.update(|window, cx| {
+        window.replace_root(cx, |window, cx| {
+            Properties::new(services, vec![(target, true)], window, cx)
+        })
+    });
+    wait_for(cx, &partial, "the partial count", |view| {
+        !view.is_counting_for_test()
+    });
+    assert_eq!(
+        partial.update(cx, |view, _| view.space_view().unwrap().total),
+        75
+    );
+    assert!(texts(cx).iter().any(|text| text.contains("at least")));
+}
+
 fn png(width: u32, height: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     image::RgbaImage::from_pixel(width, height, image::Rgba([200, 30, 30, 255]))

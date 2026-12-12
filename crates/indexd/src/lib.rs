@@ -1,21 +1,25 @@
 //! Arke's optional background service `arkex-indexd`, plus the parts Arke itself uses (protocol,
 //! client).
 //!
-//! The service also lives here, entered through [`cli::run`]: release builds run it as
+//! The protocol does not require a native service. Windows, Linux and macOS provide service
+//! entry points through `cli::run`: release builds run the service as
 //! `arkex --indexd <command>`, and development can use the standalone `arkex-indexd`.
 //!
 //! - Windows: reads the NTFS USN journal and MFT; a demand-started system service, reached over
 //!   a named pipe.
 //! - Linux: follows whole file systems with fanotify and keeps its own journal of what changed
-//!   ([`linux`]); a systemd service that runs from boot, reached over a Unix socket.
+//!   (`linux`); a systemd service that runs from boot, reached over a Unix socket.
+//! - macOS: a current-user process lists the visible home tree and keeps a bounded in-memory
+//!   change journal from FSEvents. Its private Unix socket accepts only the same user. A process
+//!   restart or lost watch coverage invalidates its cursors; there is no persistent replay.
 
 #![cfg_attr(
     test,
-    expect(
-        clippy::unwrap_used,
-        clippy::panic,
-        reason = "a failing test should stop right there"
-    )
+    expect(clippy::unwrap_used, reason = "a failing test should stop right there")
+)]
+#![cfg_attr(
+    all(test, any(windows, target_os = "linux")),
+    expect(clippy::panic, reason = "a failing test should stop right there")
 )]
 #![cfg_attr(
     all(test, windows),
@@ -54,3 +58,8 @@ pub use usn::journal_size;
 pub mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::{cli, client};
+
+#[cfg(target_os = "macos")]
+pub mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::{cli, client};

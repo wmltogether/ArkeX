@@ -72,6 +72,7 @@ mod selection_totals;
 mod shelf_ops;
 pub(crate) mod similar;
 mod sizes;
+pub(crate) use sizes::{invalidate_all_sizes, invalidate_volume};
 mod sort_filter;
 mod sortopts;
 mod status_chip;
@@ -416,6 +417,7 @@ pub(crate) enum AppEvent {
     /// One subfolder's size finished (None if unreadable).
     FolderSize {
         dir: PathBuf,
+        queue: std::sync::Weak<sizes::SizeQueue>,
         name: Arc<str>,
         bytes: Option<u64>,
     },
@@ -1572,7 +1574,7 @@ impl Explorer {
     /// network locations.
     pub(super) fn media_ok(&self, dir: &Path, cx: &mut Context<Self>) -> bool {
         // Thumbnails and file icons would download every file from the server.
-        if arke_core::remote::is_remote(dir) {
+        if !self.services.shell.supports_file_list_media() || arke_core::remote::is_remote(dir) {
             return false;
         }
         let network = self.display.network_thumbnails;

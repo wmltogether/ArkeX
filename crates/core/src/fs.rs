@@ -15,8 +15,11 @@ use std::time::SystemTime;
 
 use crate::entry::{Entry, EntryKind};
 
+pub(crate) mod boundary;
+
+/// Native macOS filesystem names and filtered home-index views.
 #[cfg(target_os = "macos")]
-mod macos;
+pub mod macos;
 
 /// Directory listing stream; each item is one entry or a per-entry error.
 pub type DirIter = Box<dyn Iterator<Item = io::Result<Entry>> + Send>;

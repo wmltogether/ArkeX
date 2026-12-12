@@ -18,9 +18,10 @@ pub(crate) use arke_indexd::sec::current_user_sid;
 pub(crate) use super::port::sys::search_service_user;
 #[cfg(not(any(windows, target_os = "linux")))]
 pub(crate) use super::port::sys::{
-    SearchServiceJournal, search_service_installed, search_service_profiles, search_service_user,
-    search_service_version,
+    SearchServiceJournal, search_service_installed, search_service_profiles,
 };
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+pub(crate) use super::port::sys::{search_service_user, search_service_version};
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) use arke_indexd::client::{
     ServiceJournal as SearchServiceJournal, installed as search_service_installed,
@@ -105,11 +106,13 @@ pub(crate) use super::windows::{label_app_window, take_taskbar_identity};
 // Whether the system is shutting down, and whether the network connection is metered
 #[cfg(target_os = "linux")]
 pub(crate) use super::port::sys::open_in_explorer;
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(crate) use super::port::sys::run_elevated;
 /// The Windows version, for bug reports; Linux gives its os-release instead (report_page.rs).
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(crate) use super::port::sys::windows_version;
 #[cfg(not(windows))]
-pub(crate) use super::port::sys::{background_work_ok, clock, lower_io_priority, run_elevated};
+pub(crate) use super::port::sys::{background_work_ok, clock, lower_io_priority};
 #[cfg(not(windows))]
 pub(crate) use super::port::sys::{connection_metered, shutting_down};
 #[cfg(windows)]

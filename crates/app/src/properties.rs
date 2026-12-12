@@ -365,7 +365,7 @@ impl Properties {
         subscriptions.extend(crate::redraw::follow(crate::redraw::Stores::SETTINGS, cx));
         let this = Self {
             services,
-            index: crate::global_search::GlobalSearch::local_service(cx),
+            index: crate::global_search::GlobalSearch::complete_local_service(),
             table_times: crate::settings::SettingsStore::global(cx)
                 .read(cx)
                 .settings

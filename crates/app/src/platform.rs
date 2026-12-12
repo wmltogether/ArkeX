@@ -29,6 +29,7 @@
 pub(crate) mod context_menu;
 pub(crate) mod hotkey;
 pub(crate) mod http;
+pub(crate) mod search_service;
 pub(crate) mod sys;
 pub(crate) mod takeover;
 pub(crate) mod tray;

@@ -1,142 +1,16 @@
-use std::ffi::CString;
-use std::io;
-use std::os::macos::fs::MetadataExt as _;
-use std::os::unix::ffi::OsStrExt as _;
-use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
-
-use arke_core::Entry;
-use arke_core::Fs;
-use arke_core::fs::{DirIter, WatchCallback, WatchEvent};
-
-const FINDER_INVISIBLE: u16 = 0x4000;
-
-/// The filesystem view for This Mac. Other searches keep using the original filesystem.
-pub fn home_index_fs(fs: Arc<dyn Fs>, home: PathBuf) -> Arc<dyn Fs> {
-    Arc::new(HomeIndexFs { fs, home })
-}
-
-struct HomeIndexFs {
-    fs: Arc<dyn Fs>,
-    home: PathBuf,
-}
-
-/// Whether a path is lexically inside the home index's scope. Reads no file metadata.
-pub fn home_index_includes_path(home: &Path, path: &Path) -> bool {
-    path.strip_prefix(home).is_ok_and(|rest| {
-        rest.components().all(
-            |part| matches!(part, Component::Normal(name) if !name.as_bytes().starts_with(b".")),
-        )
-    })
-}
-
-impl Fs for HomeIndexFs {
-    fn read_dir(&self, path: &Path) -> io::Result<DirIter> {
-        self.stat(path)?;
-        let dir = path.to_path_buf();
-        Ok(Box::new(self.fs.read_dir(path)?.filter_map(move |item| {
-            let entry = match item {
-                Ok(entry) => entry,
-                Err(err) => return Some(Err(err)),
-            };
-            if entry.name.starts_with('.') || entry.is_hidden() {
-                return None;
-            }
-            match visible(&dir.join(&*entry.name), true) {
-                Ok(true) => Some(Ok(entry)),
-                Ok(false) => None,
-                Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-                Err(err) => Some(Err(err)),
-            }
-        })))
-    }
-
-    fn stat(&self, path: &Path) -> io::Result<Entry> {
-        if !home_index_includes_path(&self.home, path) {
-            return Err(io::ErrorKind::NotFound.into());
-        }
-        let ancestors: Vec<_> = path.ancestors().take_while(|p| *p != self.home).collect();
-        for part in ancestors.into_iter().rev() {
-            if !visible(part, part == path)? {
-                return Err(io::ErrorKind::NotFound.into());
-            }
-        }
-        self.fs.stat(path)
-    }
-
-    fn watch(&self, path: &Path, callback: WatchCallback) -> io::Result<Box<dyn Send>> {
-        self.fs.watch(path, callback)
-    }
-
-    fn watch_tree(&self, path: &Path, callback: WatchCallback) -> io::Result<Box<dyn Send>> {
-        let home = self.home.clone();
-        self.fs.watch_tree(
-            path,
-            Box::new(move |event| match event {
-                WatchEvent::Changed(mut paths) => {
-                    paths.retain(|path| home_index_includes_path(&home, path));
-                    if !paths.is_empty() {
-                        callback(WatchEvent::Changed(paths));
-                    }
-                }
-                WatchEvent::Rescan => callback(WatchEvent::Rescan),
-                WatchEvent::Partial => callback(WatchEvent::Partial),
-            }),
-        )
-    }
-
-    fn watch_discovers_subtrees(&self) -> bool {
-        true
-    }
-
-    fn read(&self, path: &Path, max_len: u64) -> io::Result<Vec<u8>> {
-        self.stat(path)?;
-        self.fs.read(path, max_len)
-    }
-
-    fn read_head(&self, path: &Path, len: u64) -> io::Result<Vec<u8>> {
-        self.stat(path)?;
-        self.fs.read_head(path, len)
-    }
-}
-
-fn visible(path: &Path, allow_symlink: bool) -> io::Result<bool> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    if metadata.st_flags() & libc::UF_HIDDEN != 0
-        || (!allow_symlink && metadata.file_type().is_symlink())
-    {
-        return Ok(false);
-    }
-    let name = CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other)?;
-    let mut finder_info = [0; 32];
-    // SAFETY: The name is NUL-terminated and the buffer is writable for the supplied length.
-    let len = unsafe {
-        libc::getxattr(
-            name.as_ptr(),
-            c"com.apple.FinderInfo".as_ptr(),
-            finder_info.as_mut_ptr().cast(),
-            finder_info.len(),
-            0,
-            libc::XATTR_NOFOLLOW,
-        )
-    };
-    if len < 0 {
-        let error = io::Error::last_os_error();
-        return match error.raw_os_error() {
-            Some(libc::ENOATTR | libc::ENOTSUP) => Ok(true),
-            _ => Err(error),
-        };
-    }
-    Ok(len < 10 || u16::from_be_bytes([finder_info[8], finder_info[9]]) & FINDER_INVISIBLE == 0)
-}
+pub use arke_core::fs::macos::{home_index_fs, home_index_includes_path};
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Weak;
+    use std::io;
+    use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Weak};
     use std::time::{Duration, Instant};
 
+    use arke_core::fs::{DirIter, WatchCallback, WatchEvent};
     use arke_core::index_query::Clock;
     use arke_core::index_service::{IndexOptions, IndexService};
+    use arke_core::{Entry, Fs};
     use parking_lot::Mutex;
 
     use super::*;
@@ -343,22 +217,17 @@ mod tests {
         let moved = home.join("Moved");
         let excluded_dir = dot_revealed.join("Excluded");
 
-        for dir in [
-            bsd_hidden.join("sub"),
-            finder_hidden.join("sub"),
-            dot_hidden.join("sub"),
-            dot_hidden.join("Excluded"),
-            movable.join("sub"),
-            outside.clone(),
+        for file in [
+            bsd_hidden.join("sub/bsd-secret.txt"),
+            finder_hidden.join("sub/finder-secret.txt"),
+            dot_hidden.join("sub/dot-secret.txt"),
+            dot_hidden.join("Excluded/excluded-secret.txt"),
+            movable.join("sub/movable-note.txt"),
+            outside.join("outside-target.txt"),
         ] {
-            std::fs::create_dir_all(dir).unwrap();
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "fixture").unwrap();
         }
-        std::fs::write(bsd_hidden.join("sub/bsd-secret.txt"), "fixture").unwrap();
-        std::fs::write(finder_hidden.join("sub/finder-secret.txt"), "fixture").unwrap();
-        std::fs::write(dot_hidden.join("sub/dot-secret.txt"), "fixture").unwrap();
-        std::fs::write(dot_hidden.join("Excluded/excluded-secret.txt"), "fixture").unwrap();
-        std::fs::write(movable.join("sub/movable-note.txt"), "fixture").unwrap();
-        std::fs::write(outside.join("outside-target.txt"), "fixture").unwrap();
         std::os::unix::fs::symlink(&outside, bsd_hidden.join("linked")).unwrap();
 
         chflags("hidden", &bsd_hidden);

@@ -37,7 +37,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 minisign-verify.workspace = true
-# HWND of the GPUI window, so shell dialogs are owned by it
+# Native window handles for dialog ownership
 raw-window-handle = "0.6"
 image.workspace = true
 parking_lot.workspace = true
@@ -52,22 +52,43 @@ tar.workspace = true
 # GPUI's Linux platform: without a window system it runs headless and opens no window.
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_platform = { workspace = true, features = ["wayland", "x11"] }
-# The whole-computer search service (`arke --indexd`), as on Windows.
+
+[target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
 arke-indexd.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_macos.workspace = true
 gpui_platform = { workspace = true, features = ["font-kit", "runtime_shaders"] }
-
 block2 = "0.6"
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-uniform-type-identifiers", "NSAccessibility", "NSApplication", "NSGlassEffectView", "NSGraphics", "NSOpenPanel", "NSPasteboard", "NSSavePanel", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-foundation = "0.3.2"
-objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
 tempfile.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies.objc2-app-kit]
+version = "0.3.2"
+default-features = false
+features = [
+    "std",
+    "block2",
+    "objc2-uniform-type-identifiers",
+    "NSAccessibility",
+    "NSApplication",
+    "NSGlassEffectView",
+    "NSGraphics",
+    "NSOpenPanel",
+    "NSPasteboard",
+    "NSSavePanel",
+    "NSView",
+    "NSWindow",
+    "NSWorkspace",
+]
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-uniform-type-identifiers]
+version = "0.3.2"
+default-features = false
+features = ["std", "UTCoreTypes", "UTType"]
+
 [target.'cfg(windows)'.dependencies]
-arke-indexd.workspace = true
 gpui_windows.workspace = true
 windows-core.workspace = true
 

@@ -51,6 +51,9 @@ pub enum DriveEvent {
     /// A drive letter came or went (a USB drive plugged in or pulled out): the sidebar's drive
     /// list is read again (#330).
     Changed,
+    /// Mount topology changed; filesystem-derived totals and caches must be invalidated,
+    /// including paths reached through aliases whose spelling does not name the changed mount.
+    Rescan,
     /// A phone or other portable device came or went: the phone list is read again (#292).
     Phones,
     /// A folder was renamed (File Explorer, another program): tabs showing it or something

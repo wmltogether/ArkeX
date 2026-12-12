@@ -507,8 +507,26 @@ impl Workspace {
     }
 }
 
-/// Whether `path` is on the drive whose root is `drive` (letters in any case).
+/// Whether `path` belongs to a POSIX mount path or a Windows drive root (letters in any case).
 fn on_drive(path: &Path, drive: &Path) -> bool {
+    #[cfg(unix)]
+    if drive.is_absolute() {
+        return path.starts_with(drive);
+    }
     arke_core::watches::volume_key(path)
         .is_some_and(|v| arke_core::watches::volume_key(drive) == Some(v))
+}
+
+#[cfg(all(test, unix))]
+mod drive_tests {
+    use super::*;
+
+    #[test]
+    fn posix_drive_membership_includes_the_mount_and_its_descendants() {
+        let mount = Path::new("/Volumes/fixture");
+        assert!(on_drive(mount, mount));
+        assert!(on_drive(&mount.join("folder/note.txt"), mount));
+        assert!(!on_drive(Path::new("/Volumes/fixture-other"), mount));
+        assert!(!on_drive(Path::new("/Users/fixture"), mount));
+    }
 }

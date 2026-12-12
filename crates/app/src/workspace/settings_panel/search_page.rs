@@ -1,6 +1,6 @@
 //! Settings › Search: the whole-PC search and where the search box starts, the index, which drives,
-//! folders and network locations it covers, and the ranking. Everything after the first group
-//! only matters while the whole-PC search is on (`registry.rs` dims it otherwise).
+//! folders and network locations it covers, and the ranking. Index options are dimmed while
+//! search is off; macOS background-service registration remains available for rollback.
 
 use std::borrow::Cow;
 use std::path::PathBuf;
@@ -274,14 +274,37 @@ fn hot_row(ix: usize, entry: HotEntry) -> AnyElement {
 
 /// The background service, which a portable copy can't install (#345).
 pub(super) fn service(_: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let error = crate::global_search::GlobalSearch::global(cx).and_then(|global| {
+        global
+            .read(cx)
+            .service_registration
+            .error()
+            .map(str::to_owned)
+    });
+    let row = card(
+        Icon::Bolt,
+        t!("settings.service"),
+        Some(service_desc(cx)),
+        service_control(cx),
+    );
     needs(
         !crate::paths::is_portable(),
-        card(
-            Icon::Bolt,
-            t!("settings.service"),
-            Some(service_desc(cx)),
-            service_control(cx),
-        ),
+        div()
+            .flex()
+            .flex_col()
+            .child(row)
+            .when_some(error, |column, error| {
+                column.child(
+                    crate::components::error_line(
+                        t!("settings.service_error", error = error).into_owned(),
+                    )
+                    .id("search-service-error")
+                    .debug_selector(|| "search-service-error".to_owned())
+                    .px(theme::s_16())
+                    .pb(theme::s_12()),
+                )
+            })
+            .into_any_element(),
     )
 }
 
@@ -382,85 +405,105 @@ fn search_history_card(s: &Settings, cx: &mut App) -> AnyElement {
     )
 }
 
-/// "Live updates" button: installs or removes the background service (UAC prompt); shows text only while waiting.
-/// Same action as the lightning button in the search scope bar, placed here so it is easier to find.
+/// The search scope bar's background-service controls, also available in Settings.
 fn service_control(cx: &App) -> AnyElement {
-    let (installed, outdated, busy) = crate::global_search::GlobalSearch::global(cx)
-        .map_or_default(|g| {
-            let g = g.read(cx);
-            (
-                g.service_installed == Some(true),
-                g.service_outdated.is_some(),
-                g.service_busy,
-            )
-        });
-    // NixOS: the description says how to turn it on.
+    use crate::platform::search_service::State;
+    let (installed, outdated, busy, state, bundled) = crate::global_search::GlobalSearch::global(
+        cx,
+    )
+    .map_or((false, false, false, None, false), |global| {
+        let global = global.read(cx);
+        let info = global.service_registration.info();
+        (
+            global.service_installed() == Some(true),
+            global.service_outdated().is_some(),
+            global.service_busy(),
+            info.map(|info| info.state),
+            info.is_some_and(|info| info.version.is_bundled()),
+        )
+    });
     if crate::global_search::service_from_config() {
         return div()
             .text_size(theme::fs_12())
             .text_color(theme::text_muted())
-            .child(t!("settings.service_by_config").to_string())
+            .child(t!("settings.service_by_config").into_owned())
             .into_any_element();
     }
     if busy {
         return div()
             .text_size(theme::fs_12())
             .text_color(theme::text_muted())
-            .child(t!("search.service_busy").to_string())
+            .child(t!("search.service_busy").into_owned())
             .into_any_element();
     }
-    let toggle = text_button(
-        "search-service",
-        if installed {
-            t!("settings.service_remove")
-        } else {
-            t!("settings.service_install")
-        },
-        move |_: &ClickEvent, _, cx: &mut App| {
-            if let Some(global) = crate::global_search::GlobalSearch::global(cx) {
-                global.update(cx, |g, cx| g.set_service(!installed, cx));
-            }
-        },
-    );
-    if !(installed && outdated) {
-        return toggle;
+    let mut actions = div().flex().gap(theme::s_8());
+    if crate::platform::search_service::requires_approval(state) {
+        actions = actions.child(text_button(
+            "search-service-approval",
+            t!("settings.service_open_login_items"),
+            |_: &ClickEvent, _, cx: &mut App| {
+                if let Some(global) = crate::global_search::GlobalSearch::global(cx) {
+                    global.update(
+                        cx,
+                        crate::global_search::GlobalSearch::open_service_settings,
+                    );
+                }
+            },
+        ));
     }
-    // Installing again copies this Arke's program over the service's and keeps its settings.
-    let update = text_button(
-        "search-service-update",
-        t!("settings.service_update"),
-        |_: &ClickEvent, _, cx: &mut App| {
-            if let Some(global) = crate::global_search::GlobalSearch::global(cx) {
-                global.update(cx, |g, cx| g.set_service(true, cx));
-            }
-        },
-    );
-    div()
-        .flex()
-        .gap(theme::s_8())
-        .child(update)
-        .child(toggle)
+    if (installed && outdated) || (bundled && state == Some(State::Enabled)) {
+        actions = actions.child(text_button(
+            "search-service-update",
+            if bundled {
+                t!("settings.service_restart")
+            } else {
+                t!("settings.service_update")
+            },
+            |_: &ClickEvent, _, cx: &mut App| {
+                if let Some(global) = crate::global_search::GlobalSearch::global(cx) {
+                    global.update(cx, crate::global_search::GlobalSearch::update_service);
+                }
+            },
+        ));
+    }
+    actions
+        .child(text_button(
+            "search-service",
+            if installed {
+                t!("settings.service_remove")
+            } else {
+                t!("settings.service_install")
+            },
+            move |_: &ClickEvent, _, cx: &mut App| {
+                if let Some(global) = crate::global_search::GlobalSearch::global(cx) {
+                    global.update(cx, |global, cx| global.set_service(!installed, cx));
+                }
+            },
+        ))
         .into_any_element()
 }
 
-/// The service row's description: what it does, that it's from another version of Arke, or (on
-/// NixOS, until it's on) how the system's configuration turns it on.
 fn service_desc(cx: &App) -> Cow<'static, str> {
-    let (installed, outdated) =
-        crate::global_search::GlobalSearch::global(cx).map_or_default(|g| {
-            let g = g.read(cx);
+    #[cfg(any(target_os = "macos", test))]
+    use crate::platform::search_service::State;
+    let (installed, outdated, state) =
+        crate::global_search::GlobalSearch::global(cx).map_or((false, false, None), |global| {
+            let global = global.read(cx);
             (
-                g.service_installed == Some(true),
-                g.service_outdated.is_some(),
+                global.service_installed() == Some(true),
+                global.service_outdated().is_some(),
+                global.service_registration.info().map(|info| info.state),
             )
         });
     let from_config = crate::global_search::service_from_config();
-    if from_config && !installed {
-        t!("settings.service_from_config")
-    } else if installed && outdated && !from_config {
-        t!("settings.service_outdated")
-    } else {
-        t!("settings.service_desc")
+    match state {
+        #[cfg(any(target_os = "macos", test))]
+        Some(State::RequiresApproval) => t!("settings.service_requires_approval"),
+        #[cfg(any(target_os = "macos", test))]
+        Some(State::NotFound) => t!("settings.service_not_found"),
+        _ if from_config && !installed => t!("settings.service_from_config"),
+        _ if installed && outdated && !from_config => t!("settings.service_outdated"),
+        _ => t!("settings.service_desc"),
     }
 }
 
@@ -707,6 +750,28 @@ mod tests {
 
     fn p(s: &str) -> PathBuf {
         PathBuf::from(s)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_service_text_uses_current_user_background_permission() {
+        let description = rust_i18n::t!("settings.service_desc", locale = "en");
+        assert_eq!(
+            description,
+            rust_i18n::t!("macos.settings.service_desc", locale = "en")
+        );
+        assert!(!description.contains("administrator"));
+        for key in ["search.service_busy", "search.service_install"] {
+            assert!(!rust_i18n::t!(key, locale = "en").contains("administrator"));
+        }
+        assert_eq!(
+            rust_i18n::t!("settings.service_install", locale = "en"),
+            "Enable"
+        );
+        assert_eq!(
+            rust_i18n::t!("settings.service_remove", locale = "en"),
+            "Disable"
+        );
     }
 
     /// A folder inside an excluded one is left out, an excluded one stays with its way back, and

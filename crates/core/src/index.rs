@@ -53,8 +53,6 @@ pub use search::{Search, SearchResult};
 pub use sizes::IndexedDirSize;
 
 mod build;
-#[cfg(target_os = "linux")]
-pub(crate) use build::Boundary;
 mod merge;
 mod overlay;
 mod persist;

@@ -1,4 +1,8 @@
-//! Stored file names on macOS, without following a final symlink.
+//! Native macOS filesystem names and home-index visibility policies.
+
+mod home_index;
+
+pub use home_index::{home_index_fs, home_index_includes_path};
 
 use std::path::Path;
 

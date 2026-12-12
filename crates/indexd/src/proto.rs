@@ -1,8 +1,8 @@
 //! Protocol between Arke and `arkex-indexd`.
 //!
-//! A byte stream (Windows: a byte-mode named pipe; Linux: a Unix socket); each message is
+//! A byte stream (Windows: a byte-mode named pipe; Linux and macOS: a Unix socket); each message is
 //! prefixed with a 4-byte little-endian length. Paths are sent as the system has them: UTF-16 on
-//! Windows, bytes on Linux, since names needn't be valid Unicode on either. The first message is
+//! Windows, bytes on Unix, since names needn't be valid Unicode on either. The first message is
 //! always [`Request::Hello`], and a version mismatch drops the connection.
 //!
 //! Later requests ([`Request::List`]) get new tags without a version bump: an older service

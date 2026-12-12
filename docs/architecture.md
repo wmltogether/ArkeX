@@ -14,7 +14,7 @@ it that way. [CONTRIBUTING.md](../CONTRIBUTING.md) has the ground rules for the 
 | `arke-remote` | SFTP, WebDAV and phones behind the `Fs` trait | core |
 | `arke-ui` | The design system and GPUI widgets: theme, icons, motion, text input, popups | core |
 | `arke-platform` | What the app asks of the operating system, behind neutral types | core, remote |
-| `arke-indexd` | The optional search service (Windows: the NTFS MFT and USN journal; Linux: fanotify and a journal of its own) | core |
+| `arke-indexd` | The optional search service (Windows: MFT/USN; Linux: fanotify; macOS: visible-home metadata and a process-scoped FSEvents change journal) | core |
 | `arke-video` | What Arke and its video host share: the protocol, the host's loop, and on Linux the frames' shared memory and the socket that hands it over | nothing of Arke |
 | `arke-app` | The app: windows, tabs, panes, settings, and the glue to the platform layer | all of the above |
 | `arke-video-host` | `arkex-video-host`, Linux's video host: plays Quick Look's videos with GStreamer, and reads videos' details and thumbnails where the desktop has no tool for them | video |
@@ -46,7 +46,7 @@ The app sees the platform through `crates/app/src/platform.rs`:
 - `crate::shell::Shell` is the boundary for operations tests replace with a fake, including file
   operations, menus and places. `platform::SystemShell` selects `WinShell` from
   `crates/app/src/platform/windows.rs` or `MacShell` from `crates/app/src/platform/macos/shell.rs`
-  or `LinuxShell` from `crates/app/src/platform/linux/shell.rs` at compile time. The unported
+  or `SystemShell` from `crates/app/src/platform/linux/shell.rs` at compile time. The unported
   Shell implementation serves the remaining targets.
 - `platform::sys`, plain functions for system queries tests don't replace, with the same
   signatures on every system.
@@ -67,9 +67,16 @@ the app builds there and shared code can't come to depend on Windows unnoticed. 
 them with a module of its own.
 
 The title bar and frame Arke draws go through `arke_ui::chrome`: an element marks itself as a drag
-area or a caption button with `caption_area`, which on Windows answers the system's hit test and
-elsewhere moves, maximizes and closes the window from the mouse events; `resize_frame` gives a
-window with client-side decorations edges to resize it by.
+area or a caption button with `caption_area`, which on Windows answers the system's hit test.
+Linux drives its custom decorations from mouse events; `resize_frame` supplies resize edges.
+macOS keeps its native window controls and the AppKit integration in its own platform modules.
+
+The macOS search daemon and app share `arke_core::fs::macos::home_index_fs`. This filesystem view
+owns visible-home filtering, so the service does not depend on the higher-level platform crate.
+`arke-indexd::macos` owns same-user IPC and change replay. SMAppService registration lives in
+`arke_platform::macos::index_service`, and app glue coordinates the opt-in controls. A daemon
+restart or lost watcher coverage invalidates the process-scoped cursor and requires rebuilding;
+it does not promise persistent FSEvents history or indexing beyond the user's accessible home.
 
 ## Shared helpers
 

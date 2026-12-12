@@ -26,6 +26,19 @@ To include the Finder **ArkeX → Add to Shelf** submenu, set `ARKEX_MACOS_FINDE
 
 The development bundle lives under Cargo's target directory at `debug/ArkeX.app`. Its bundle identifier is `com.arkex.app`, and its executable is `Contents/MacOS/arkex`. Settings use `~/Library/Application Support/ArkeX`, and caches use `~/Library/Caches/ArkeX`. Portable installation is Windows-only. This development build has been exercised on Apple Silicon.
 
+The optional current-user index service is enabled from Settings › Search. macOS 13 and later
+use SMAppService to register the bundled `com.arkex.app.indexd` LaunchAgent. Building the bundle
+does not register it. If approval is pending, use the Login Items settings entry and return to
+ArkeX to refresh its status. Remove the service in ArkeX before deleting or moving a registered
+development bundle. Registration does not grant file access or Full Disk Access.
+
+For a disposable service fixture, use the standalone `arkex-indexd run` with `HOME` pointing to
+an owned temporary directory. `arkex-indexd status` checks that user's IPC endpoint. The app's
+`arkex --indexd run` and `arkex --indexd status` use the same backend without opening a window.
+Stop a foreground fixture with SIGTERM or Ctrl+C. The service tracks metadata and live changes;
+a restart or event gap invalidates old cursors and requires a new listing. It does not replay
+durable FSEvents history across daemon restarts.
+
 On macOS, GPUI needs both `font-kit` for text and `runtime_shaders` for runtime Metal shader compilation. The sidebar and toolbar use AppKit Liquid Glass on macOS 26 and later. Earlier systems use GPUI's blur. The Solid setting and the system's Reduce Transparency preference select an opaque frame. Inspect a real window for legible text, one set of native window controls and a sidebar that responds to the backdrop.
 
 Regenerate the bundled Dock icon on macOS after changing the brand SVGs.

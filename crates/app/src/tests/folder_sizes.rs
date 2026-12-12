@@ -1,6 +1,307 @@
 //! GPUI tests: folder sizes and sorting by size or type.
 
 use super::*;
+#[cfg(target_os = "macos")]
+use std::os::unix::fs::PermissionsExt as _;
+#[cfg(target_os = "macos")]
+use std::sync::atomic::AtomicBool;
+
+#[cfg(target_os = "macos")]
+pub(super) struct UnreadableDirectory(PathBuf);
+
+#[cfg(target_os = "macos")]
+impl UnreadableDirectory {
+    fn allow(&self) {
+        std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for UnreadableDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) struct HomeIndexFixture {
+    home: tempfile::TempDir,
+    service: Arc<arke_core::index_service::IndexService>,
+    stopped: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<std::io::Result<()>>>,
+}
+
+#[cfg(target_os = "macos")]
+impl HomeIndexFixture {
+    pub(super) fn new() -> Self {
+        use arke_core::index_service::{IndexOptions, IndexService};
+        use arke_indexd::macos::{Config, client::ServiceJournal, server::Server};
+
+        let home = tempfile::tempdir_in("/private/tmp").unwrap();
+        for directory in ["Folder", "Before/child", "After/child"] {
+            let path = home.path().join(directory);
+            std::fs::create_dir_all(&path).unwrap();
+            for (name, bytes) in [
+                ("visible.txt", 3),
+                (".dot.txt", 5),
+                ("bsd.txt", 7),
+                ("finder.txt", 11),
+                (".dot-dir/note.txt", 13),
+                ("bsd-dir/note.txt", 17),
+                ("finder-dir/note.txt", 19),
+            ] {
+                std::fs::create_dir_all(path.join(name).parent().unwrap()).unwrap();
+                std::fs::write(path.join(name), vec![0; bytes]).unwrap();
+            }
+            for name in ["bsd.txt", "bsd-dir"] {
+                assert!(
+                    std::process::Command::new("/usr/bin/chflags")
+                        .arg("hidden")
+                        .arg(path.join(name))
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
+            for name in ["finder.txt", "finder-dir"] {
+                assert!(
+                    std::process::Command::new("/usr/bin/xattr")
+                        .args([
+                            "-wx",
+                            "com.apple.FinderInfo",
+                            "0000000000000000400000000000000000000000000000000000000000000000"
+                        ])
+                        .arg(path.join(name))
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
+        }
+        let config = Config::at(
+            home.path().to_path_buf(),
+            home.path().join(".runtime/socket"),
+        )
+        .unwrap();
+        let client = ServiceJournal::at(config.socket());
+        let stopped = Arc::new(AtomicBool::new(false));
+        let signal = Arc::clone(&stopped);
+        let (ready, started) = flume::bounded(1);
+        let thread = std::thread::spawn(move || {
+            let server = Server::bind(config)?;
+            let _ = ready.send(());
+            server.serve_until(&signal)
+        });
+        started.recv().unwrap();
+        let options = IndexOptions {
+            roots: vec![home.path().to_path_buf()],
+            cache: None,
+            threads: 1,
+            thread_init: Arc::new(|| {}),
+            refresh_after: Duration::from_hours(24),
+            journal: Some(Arc::new(client)),
+            can_build: Arc::new(|| true),
+            skip_build_dirs: false,
+            passive: false,
+            excluded: Vec::new(),
+            max_items: None,
+            incremental: false,
+        };
+        let fs = arke_core::fs::macos::home_index_fs(
+            Arc::new(arke_core::RealFs),
+            home.path().to_path_buf(),
+        );
+        let service = Arc::new(IndexService::start(fs, options, || {}));
+        let until = Instant::now() + Duration::from_secs(5);
+        while !service.status().live || service.status().scanning.is_some() {
+            assert!(
+                Instant::now() < until,
+                "the filtered IPC index did not become live"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Self {
+            home,
+            service,
+            stopped,
+            thread: Some(thread),
+        }
+    }
+
+    pub(super) fn path(&self, relative: &str) -> PathBuf {
+        self.home.path().join(relative)
+    }
+
+    pub(super) fn deny_descendant(&self, relative: &str) -> UnreadableDirectory {
+        let denied = self.path(relative);
+        std::fs::create_dir(&denied).unwrap();
+        std::fs::write(denied.join("unreadable.txt"), vec![0; 22]).unwrap();
+        let guard = UnreadableDirectory(denied.clone());
+        std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o000)).unwrap();
+        guard
+    }
+
+    pub(super) fn services(shell: Arc<FakeShell>) -> Services {
+        Services {
+            fs: Arc::new(arke_core::RealFs),
+            shell,
+            remotes: crate::remote_shell::test_remotes(),
+        }
+    }
+
+    pub(super) fn publish(&self, cx: &mut gpui::App) {
+        let global = crate::global_search::GlobalSearch::init(
+            Arc::new(arke_core::RealFs),
+            Arc::new(FakeShell::default()),
+            crate::global_search::Roots::Fixed(vec![self.home.path().to_path_buf()]),
+            None,
+            cx,
+        );
+        crate::global_search::tests::publish_home_fixture(&global, Arc::clone(&self.service), cx);
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for HomeIndexFixture {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            thread.join().unwrap().unwrap();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_folder_sizes_include_hidden_files_before_and_after_filtered_service(
+    cx: &mut TestAppContext,
+) {
+    use crate::explorer::FolderSize;
+    use gpui::AppContext as _;
+
+    let fixture = HomeIndexFixture::new();
+    let services = HomeIndexFixture::services(Arc::new(FakeShell {
+        local_roots: vec![PathBuf::from("/")],
+        file_list_media: Some(false),
+        ..Default::default()
+    }));
+    let before_path = fixture.path("Before");
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |settings| {
+                    settings.folder_sizes = true;
+                    settings.show_hidden = false;
+                    settings.network_thumbnails = true;
+                },
+                cx,
+            );
+        });
+        crate::text_input::bind_keys(cx);
+        crate::explorer::bind_keys(cx);
+    });
+    let host = |services: Services,
+                path: PathBuf,
+                window: &mut gpui::Window,
+                cx: &mut gpui::Context<PaneHost>| {
+        let view = cx.new(|cx| Explorer::new(services, path, None, Instant::now(), window, cx));
+        let focus_lost =
+            cx.on_focus_lost(window, |_, window, _| crate::workspace::focus_lost(window));
+        PaneHost {
+            view,
+            title: crate::explorer::TitleLayout::default(),
+            _focus_lost: focus_lost,
+        }
+    };
+    let (before_host, cx) =
+        cx.add_window_view(move |window, cx| host(services, before_path, window, cx));
+    let before = before_host.read_with(cx, |host, _| host.view.clone());
+    before.update(cx, |view, cx| {
+        view.set_sort(SortSpec::by(SortColumn::Size, false, false), cx);
+    });
+    wait_until(cx, &before, "folder size before filtered service", |view| {
+        matches!(view.folder_size("child"), FolderSize::Known { .. })
+    });
+    assert!(
+        matches!(
+            before.update(cx, |view, _| view.folder_size("child")),
+            FolderSize::Known { bytes: 75, .. }
+        ),
+        "{:?}",
+        before.update(cx, |view, _| view.folder_size("child"))
+    );
+    before.update(cx, |view, cx| {
+        assert!(!view.media_ok(&fixture.path("Before"), cx));
+        assert!(!view.media_is_local(&fixture.path("Before"), cx));
+    });
+    cx.update(|_, cx| fixture.publish(cx));
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.show_hidden = true, cx);
+        });
+    });
+    let services = HomeIndexFixture::services(Arc::new(FakeShell {
+        local_roots: vec![PathBuf::from("/")],
+        file_list_media: Some(false),
+        ..Default::default()
+    }));
+    let after_path = fixture.path("After");
+    let after_host = cx.update(|window, cx| {
+        window.replace_root(cx, |window, cx| host(services, after_path, window, cx))
+    });
+    let after = after_host.read_with(cx, |host, _| host.view.clone());
+    after.update(cx, |view, cx| {
+        view.set_sort(SortSpec::by(SortColumn::Size, false, false), cx);
+    });
+    wait_until(cx, &after, "folder size after filtered service", |view| {
+        matches!(view.folder_size("child"), FolderSize::Known { .. })
+    });
+    assert!(matches!(
+        after.update(cx, |view, _| view.folder_size("child")),
+        FolderSize::Known { bytes: 75, .. }
+    ));
+    after.update(cx, |view, cx| {
+        assert!(!view.media_ok(&fixture.path("After"), cx));
+        assert!(!view.media_is_local(&fixture.path("After"), cx));
+    });
+    check_unreadable_folder_size(&fixture, &after, cx);
+}
+
+#[cfg(target_os = "macos")]
+fn check_unreadable_folder_size(
+    fixture: &HomeIndexFixture,
+    after: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+) {
+    use crate::explorer::FolderSize;
+
+    let denied = fixture.deny_descendant("After/child/denied");
+    let generation = after.update(cx, |view, _| view.model.as_ref().unwrap().generation);
+    cx.simulate_keystrokes(super::explorer_shortcut("refresh"));
+    wait_until(cx, after, "the unreadable descendant count", |view| {
+        view.model
+            .as_ref()
+            .is_some_and(|model| model.complete && model.generation != generation)
+            && !view.folder_sizes_computing()
+    });
+    assert_eq!(
+        after.update(cx, |view, _| view.folder_size("child")),
+        FolderSize::Unknown
+    );
+    denied.allow();
+    let generation = after.update(cx, |view, _| view.model.as_ref().unwrap().generation);
+    cx.simulate_keystrokes(super::explorer_shortcut("refresh"));
+    wait_until(cx, after, "the readable descendant count", |view| {
+        view.model
+            .as_ref()
+            .is_some_and(|model| model.complete && model.generation != generation)
+            && matches!(
+                view.folder_size("child"),
+                FolderSize::Known { bytes: 97, .. }
+            )
+    });
+}
 
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]

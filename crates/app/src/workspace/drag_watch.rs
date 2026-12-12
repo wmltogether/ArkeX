@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::{AnyElement, App, Context, MouseButton, Window, prelude::*, px};
 
 use super::{Workspace, menuprefs, pindrop};
-use crate::explorer::Explorer;
+use crate::explorer::{Explorer, PendingDragOut};
 
 impl Workspace {
     /// When dragged files leave the window, hand off from Arke's drag to Windows drag and drop so they can
@@ -15,7 +15,6 @@ impl Workspace {
         if cfg!(target_os = "macos") {
             return None;
         }
-        use crate::explorer::PendingDragOut;
         if !cx.has_active_drag() {
             if cx.has_global::<PendingDragOut>() {
                 cx.remove_global::<PendingDragOut>();

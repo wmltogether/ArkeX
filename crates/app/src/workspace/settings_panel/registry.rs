@@ -135,6 +135,7 @@ pub(super) enum GroupId {
     Delete,
     SearchTop,
     Index,
+    SearchService,
     Scope,
     Network,
     Ranking,
@@ -282,6 +283,8 @@ pub(super) static GROUPS: &[GroupDef] = &[
         Some("settings.search_index"),
     )
     .needs(global_search_on),
+    GroupDef::boxed(GroupId::SearchService, PageId::Search, None)
+        .needs(|settings| cfg!(target_os = "macos") || global_search_on(settings)),
     GroupDef::boxed(
         GroupId::Scope,
         PageId::Search,
@@ -765,7 +768,6 @@ pub(super) static ROWS: &[Row] = &[
         "settings.folder_sizes",
         files::folder_sizes,
     )
-    .hidden_on_macos()
     .holds(on_off!(folder_sizes)),
     Row::new(
         (P::Browsing, G::Clicking, 10),
@@ -1149,14 +1151,12 @@ pub(super) static ROWS: &[Row] = &[
     .words(&["node_modules", "target"])
     .holds(on_off!(search_skip_build_dirs)),
     Row::new(
-        (P::Search, G::Index, 20),
+        (P::Search, G::SearchService, 10),
         "search-service",
         "settings.service",
         search_page::service,
     )
-    .hidden_on_macos()
-    // Windows: a service reading the NTFS journal; Linux: one following the disks with fanotify.
-    .when(|_| cfg!(windows) || cfg!(target_os = "linux"))
+    .when(|_| crate::platform::search_service::supported())
     .words(&["live updates", "usn", "fanotify"]),
     Row::new(
         (P::Search, G::Scope, 10),
@@ -1304,7 +1304,7 @@ pub(super) static ROWS: &[Row] = &[
     .hidden_on_macos(),
     #[cfg(target_os = "macos")]
     Row::new(
-        (P::About, G::AboutRows, 10),
+        (P::About, G::AboutRows, 15),
         "macos-update",
         "update.title",
         about::macos_update,
@@ -1671,10 +1671,9 @@ mod tests {
         assert!(changed_for(&s, Some(PageId::Integration), true).is_empty());
     }
 
-    /// Unsupported rows are marked `hidden_on_macos`, omitted from `changed` on macOS (both
-    /// global and per-page), and preserved on Windows alongside `Row.windows` semantics.
+    /// Unsupported rows are marked `hidden_on_macos`, while supported rows stay visible.
     #[test]
-    fn macos_hidden_rows_are_gated_and_excluded_from_reset() {
+    fn macos_hidden_rows_are_gated() {
         let hidden: Vec<&str> = ROWS
             .iter()
             .filter(|r| r.hidden_on_macos)
@@ -1689,13 +1688,11 @@ mod tests {
                 "show-protected",
                 "show-thumbnails",
                 "network-thumbnails",
-                "folder-sizes",
                 "recycle-pinned",
                 "drag-default",
                 "fast-copy",
                 "queue-same-drive",
                 "fast-recycle",
-                "search-service",
                 "search-net-auto",
                 "search-net-places",
                 "expand-more-options",
@@ -1717,6 +1714,18 @@ mod tests {
         assert!(!by_key("uninstall").hidden_on_macos);
         assert!(!by_key("portable-general").hidden_on_macos);
         assert!(!by_key("portable-integration").hidden_on_macos);
+        assert!(!by_key("folder-sizes").hidden_on_macos);
+
+        let service = by_key("search-service");
+        let group = GROUPS
+            .iter()
+            .find(|group| group.id == service.group)
+            .unwrap();
+        assert_eq!(
+            group.needs.is_none_or(|needs| needs(&Settings::default())),
+            cfg!(target_os = "macos"),
+            "macOS registration rollback stays usable with search off"
+        );
 
         // `Row.windows` stays strictly the Windows system-side-effect Reset all exclusion.
         let windows_only: Vec<&str> = ROWS.iter().filter(|r| r.windows).map(|r| r.key).collect();
@@ -1747,7 +1756,12 @@ mod tests {
                 "{kept} stays visible on macOS"
             );
         }
+    }
 
+    /// Hidden rows are omitted from macOS resets and preserved in Windows resets according to
+    /// `Row.windows` semantics.
+    #[test]
+    fn macos_hidden_rows_are_excluded_from_reset() {
         let defaults = Settings::default();
         let s = Settings {
             autostart: !defaults.autostart,

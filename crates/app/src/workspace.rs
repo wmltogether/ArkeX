@@ -77,7 +77,8 @@ pub(crate) use report_page::{ReportDraft, ReportNote};
 pub(crate) use settings_panel::SettingsPanel;
 pub(crate) use settings_panel::{OpenSettings, flyout_switch};
 pub(crate) use sidebar::{
-    DraggedPin, leave_drive_everywhere, reload_places_everywhere, reload_remote_everywhere,
+    DraggedPin, invalidate_folder_totals_everywhere, leave_drive_everywhere,
+    reload_places_everywhere, reload_remote_everywhere,
 };
 pub(crate) use tabmove::MovedTab;
 // Tests check that tooltips stay hidden while a menu is open.
@@ -596,7 +597,11 @@ impl Workspace {
             crate::shelf::ShelfStore::global(cx).update(cx, |s, cx| s.recheck(fs, cx));
             // Global search: probe network locations that were unreachable last time.
             if let Some(global) = crate::global_search::GlobalSearch::global(cx) {
-                global.update(cx, super::global_search::GlobalSearch::recheck_network);
+                global.update(cx, |global, cx| {
+                    global.recheck_network(cx);
+                    #[cfg(target_os = "macos")]
+                    global.refresh_service(cx);
+                });
             }
             if let Some(tab) = this.tabs.get(this.active) {
                 for pane in &tab.panes {

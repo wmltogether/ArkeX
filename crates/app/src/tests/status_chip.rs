@@ -336,6 +336,17 @@ fn a_click_on_the_count_shows_the_folders_size(cx: &mut TestAppContext) {
         "the subfolders were walked on the click, not before"
     );
 
+    cx.cx
+        .update(crate::workspace::invalidate_folder_totals_everywhere);
+    wait_row(cx, "retired after a topology rescan", |text| {
+        text == "3 items"
+    });
+    let count = bounds(cx, "status-row-info").center();
+    cx.simulate_click(count, Modifiers::none());
+    wait_row(cx, "recomputed after a topology rescan", |text| {
+        text.contains(&*total)
+    });
+
     // Another click hides it again.
     let count = bounds(cx, "status-row-info").center();
     cx.simulate_click(count, Modifiers::none());

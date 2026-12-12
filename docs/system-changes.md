@@ -12,6 +12,23 @@ The app bundle is `ArkeX.app` (`com.arkex.app`), with `arkex` as its main execut
 
 macOS records and enforces your choices. Standard file ownership and system protections still apply.
 
+### Optional background index service
+
+Settings › Search › Live updates registers the bundled `com.arkex.app.indexd` LaunchAgent through
+SMAppService on macOS 13 or later. It runs `arkex --indexd run` as the signed-in user, without a
+window or administrator privileges. The app never registers it during installation or startup.
+macOS can require approval in System Settings › General › Login Items; ArkeX shows that state
+and a link to the settings. Removing the service unregisters it and stops its process.
+ArkeX waits up to 30 seconds for removal to complete. A timeout does not cancel the system's
+operation: further changes report busy until its completion arrives, while status queries remain
+available. If the system drops the completion entirely, relaunch ArkeX before retrying.
+
+The daemon lists metadata in the same visible-home scope used by This Mac search and does not
+read file contents. Its private socket is under the user's ArkeX cache directory. The bounded
+change journal stays in memory while the process runs; an event gap or daemon restart requires
+a rebuild. SMAppService approval does not bypass Files & Folders permissions, Full Disk Access,
+or POSIX ownership and permissions. Denied or incomplete listings remain errors.
+
 ## Windows
 
 The installer, portable mode, registry integration and service described below apply to Windows.

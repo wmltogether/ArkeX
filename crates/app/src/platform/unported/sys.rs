@@ -12,6 +12,7 @@ use std::sync::Arc;
 #[cfg(not(target_os = "linux"))]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use arke_core::journal::{Cursor, Journal, JournalCallback};
 use arke_core::net::{NetProbe, Reach};
 #[cfg(not(target_os = "linux"))]
@@ -22,10 +23,12 @@ use arke_remote::mtp::{Device, NoDevices, Object, Portable};
 use super::VirtualDrop;
 #[cfg(not(target_os = "linux"))]
 use crate::instance::{Asked, Quit, Reply, Request, SendOutcome};
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use crate::platform::DriveEvent;
 #[cfg(not(target_os = "macos"))]
 use crate::platform::DropEffect;
 #[cfg(not(target_os = "linux"))]
-use crate::platform::{DriveEvent, error::PlatformError};
+use crate::platform::error::PlatformError;
 use crate::shell::{ShellError, WindowRef};
 
 // ─── The current user, the whole-computer search service and remote places
@@ -37,11 +40,11 @@ pub(crate) fn current_user_sid() -> Option<String> {
 
 /// The search service's journal of the drives' changes and file tables: there is no service
 /// here, so no drive has a position, and following or listing one is unsupported.
-#[cfg(not(target_os = "linux"))] // Ported: `arke_indexd::client`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[derive(Default)]
 pub(crate) struct SearchServiceJournal;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 impl SearchServiceJournal {
     /// The service's journal (there is none to connect to).
     pub(crate) fn new() -> Self {
@@ -49,7 +52,7 @@ impl SearchServiceJournal {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 impl Journal for SearchServiceJournal {
     fn cursor(&self, _root: &Path) -> Option<Cursor> {
         None
@@ -66,13 +69,13 @@ impl Journal for SearchServiceJournal {
 }
 
 /// Whether the search service is installed: there is none here.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn search_service_installed() -> bool {
     false
 }
 
 /// The installed search service's version: none here.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn search_service_version() -> Option<String> {
     None
 }
@@ -84,7 +87,7 @@ pub(crate) fn search_service_profiles() -> Option<arke_core::dirsize::Profiles> 
 }
 
 /// Who the search service is installed for: no service here.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn search_service_user() -> Option<String> {
     None
 }
@@ -268,7 +271,7 @@ pub(crate) fn clock() -> arke_core::index_query::Clock {
 pub(crate) fn lower_io_priority() {}
 
 /// Runs `exe` as administrator and waits for it: not supported here.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn run_elevated(_exe: &Path, _args: &str) -> io::Result<u32> {
     Err(io::ErrorKind::Unsupported.into())
 }
@@ -317,7 +320,7 @@ pub(crate) fn network_drive_roots() -> Vec<PathBuf> {
 }
 
 /// Where file systems are mounted: not known here, so no folder gets thumbnails.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn mount_points() -> Vec<PathBuf> {
     Vec::new()
 }
@@ -423,6 +426,10 @@ pub(crate) fn dropped_with_right_button() -> bool {
 /// Runs `f` as the system's file operations need: nothing needs a thread of its own here, so it
 /// runs on this one.
 #[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "shared platform contract: Windows' file operation thread can fail to start"
+)]
 pub(crate) fn run_on_file_op_thread<T: Send>(f: impl FnOnce() -> T + Send) -> io::Result<T> {
     Ok(f())
 }
@@ -640,7 +647,7 @@ pub(crate) fn raw_command_line() -> String {
 // ─── Drives coming and going, the jump list, file types
 
 /// Drives and devices coming and going: not watched here, so the channel is closed at once.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn watch_drives() -> flume::Receiver<DriveEvent> {
     flume::unbounded::<DriveEvent>().1
 }

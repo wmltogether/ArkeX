@@ -366,6 +366,7 @@ struct Shared {
     journaled: Mutex<Vec<bool>>,
     /// Active journal followers (restarted from the new position after a rebuild).
     followers: Mutex<Vec<Box<dyn Send>>>,
+    follow_generation: std::sync::atomic::AtomicU64,
     /// Number of roots caught up with the journal.
     live: std::sync::atomic::AtomicUsize,
     /// Which roots are caught up with the journal (same order as `opts.roots`).
@@ -502,6 +503,7 @@ impl IndexService {
             watchers: Mutex::new(Vec::new()),
             journaled: Mutex::new(Vec::new()),
             followers: Mutex::new(Vec::new()),
+            follow_generation: std::sync::atomic::AtomicU64::new(0),
             live: std::sync::atomic::AtomicUsize::new(0),
             caught_up: Mutex::new(Vec::new()),
             narrow: Mutex::new(Narrows::default()),
@@ -719,9 +721,10 @@ impl CheckpointPolicy {
 
 impl Drop for IndexService {
     fn drop(&mut self) {
-        self.shared.stopped.store(true, Ordering::Relaxed);
+        self.shared.stopped.store(true, Ordering::Release);
         self.shared.watchers.lock().clear();
-        self.shared.followers.lock().clear();
+        let followers = std::mem::take(&mut *self.shared.followers.lock());
+        drop(followers);
     }
 }
 

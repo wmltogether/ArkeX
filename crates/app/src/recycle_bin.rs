@@ -2168,9 +2168,10 @@ impl RecycleBin {
             .map(|row| {
                 let item = self.items.get(self.item_at(row)?)?;
                 let path = PathBuf::from(&item.now);
-                // Only on a local disk: the first look at a drive is answered in the background,
-                // and the page is drawn again then.
-                let local = media.update(cx, |m, _| m.media_allowed(&path));
+                // Sibling rows share their storage directory's pending and completed probes.
+                let local = path
+                    .parent()
+                    .is_some_and(|parent| media.update(cx, |media, _| media.media_allowed(parent)));
                 let entry = row_entry(item);
                 let key = if local {
                     MediaKey::at(path, &entry, thumb_px)

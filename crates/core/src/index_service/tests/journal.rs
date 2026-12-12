@@ -3,6 +3,123 @@
 use super::*;
 use crate::index_service::journal::gap_wait;
 
+struct DelayedJournal {
+    entered: flume::Sender<()>,
+    release: flume::Receiver<()>,
+    calls: AtomicUsize,
+    dropped: Arc<Mutex<Vec<usize>>>,
+}
+
+struct FollowGuard(usize, Arc<Mutex<Vec<usize>>>);
+
+impl Drop for FollowGuard {
+    fn drop(&mut self) {
+        self.1.lock().push(self.0);
+    }
+}
+
+impl Journal for DelayedJournal {
+    fn cursor(&self, _: &Path) -> Option<Cursor> {
+        Some(Cursor { journal: 1, usn: 0 })
+    }
+
+    fn follow(
+        &self,
+        _: &Path,
+        _: Cursor,
+        on_event: crate::journal::JournalCallback,
+    ) -> std::io::Result<Box<dyn Send>> {
+        let call = self.calls.fetch_add(1, Ordering::Relaxed);
+        if call == 0 {
+            self.entered.send(()).unwrap();
+            self.release.recv().unwrap();
+            on_event(crate::journal::JournalEvent::Changed {
+                changes: Vec::new(),
+                cursor: Cursor { journal: 1, usn: 0 },
+            });
+            on_event(crate::journal::JournalEvent::Lost);
+        } else {
+            on_event(crate::journal::JournalEvent::CaughtUp);
+        }
+        Ok(Box::new(FollowGuard(call, Arc::clone(&self.dropped))))
+    }
+}
+
+fn delayed_follow() -> (
+    IndexService,
+    flume::Receiver<()>,
+    flume::Sender<()>,
+    Arc<DelayedJournal>,
+) {
+    let root = if cfg!(windows) { r"C:\" } else { "/root" };
+    let fs = FakeFs::new();
+    fs.insert_dir(root, Vec::new());
+    let (entered_tx, entered) = flume::bounded(1);
+    let (release, release_rx) = flume::bounded(1);
+    let journal = Arc::new(DelayedJournal {
+        entered: entered_tx,
+        release: release_rx,
+        calls: AtomicUsize::new(0),
+        dropped: Arc::new(Mutex::new(Vec::new())),
+    });
+    let options = IndexOptions {
+        roots: vec![root.into()],
+        journal: Some(Arc::clone(&journal) as Arc<dyn Journal>),
+        ..opts(None)
+    };
+    let service = IndexService::start(fs as Arc<dyn Fs>, options, || {});
+    entered.recv_timeout(Duration::from_secs(5)).unwrap();
+    (service, entered, release, journal)
+}
+
+#[test]
+fn dropping_search_does_not_wait_for_a_pending_journal_handshake() {
+    let (service, _, release, journal) = delayed_follow();
+    let (done_tx, done) = flume::bounded(1);
+    let thread = std::thread::spawn(move || {
+        drop(service);
+        done_tx.send(()).unwrap();
+    });
+    let stopped = done.recv_timeout(Duration::from_secs(1)).is_ok();
+    release.send(()).unwrap();
+    thread.join().unwrap();
+    wait("late follower retired", || {
+        journal.dropped.lock().contains(&0)
+    });
+    assert!(stopped, "dropping search must not wait for remote I/O");
+}
+
+#[test]
+fn replacing_a_pending_journal_follow_ignores_its_late_events_and_guard() {
+    let (service, _, release, journal) = delayed_follow();
+    let shared = Arc::clone(&service.shared);
+    let cursor = Cursor { journal: 1, usn: 9 };
+    let (done_tx, done) = flume::bounded(1);
+    let thread = std::thread::spawn(move || {
+        shared.follow_all(&[Some(cursor)]);
+        done_tx.send(()).unwrap();
+    });
+    let replaced = done.recv_timeout(Duration::from_secs(1)).is_ok();
+    release.send(()).unwrap();
+    thread.join().unwrap();
+    wait("late follower retired", || {
+        journal.dropped.lock().contains(&0)
+    });
+    assert!(
+        replaced,
+        "a new generation must not wait for stale remote I/O"
+    );
+    assert!(service.status().live, "the new follower remains caught up");
+    assert_eq!(service.shared.latest.lock()[0], Some(cursor));
+    assert!(
+        service.shared.scheduled.lock().is_none(),
+        "stale loss must not rebuild"
+    );
+    assert!(!journal.dropped.lock().contains(&1));
+    drop(service);
+    assert!(journal.dropped.lock().contains(&1));
+}
+
 #[test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn journal_catches_up_on_changes_made_while_closed() {

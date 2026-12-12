@@ -35,7 +35,8 @@ pub(super) struct Fast<'a> {
 
 /// The index service, when it is installed, for reading drives' file tables.
 pub(super) fn table_reader() -> Option<Arc<dyn arke_core::journal::Journal>> {
-    if cfg!(test) || !crate::platform::sys::search_service_installed() {
+    if cfg!(target_os = "macos") || cfg!(test) || !crate::platform::sys::search_service_installed()
+    {
         return None;
     }
     Some(Arc::new(crate::platform::sys::SearchServiceJournal::new()))

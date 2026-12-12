@@ -489,4 +489,12 @@ fn a_previewed_folder_lists_its_total_size(cx: &mut TestAppContext) {
     // Back on the folder: the total is there (the walk kept the folders it found).
     cx.simulate_keystrokes("up");
     wait_info(cx, &size, &arke_core::format::format_size(1005));
+    view.update(cx, |view, cx| {
+        view.invalidate_folder_totals(cx);
+    });
+    cx.run_until_parked();
+    assert!(
+        info_value(cx, &size).is_none(),
+        "a topology rescan retires displayed totals"
+    );
 }

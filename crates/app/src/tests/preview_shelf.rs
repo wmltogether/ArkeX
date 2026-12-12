@@ -412,6 +412,38 @@ fn shelf_paths(cx: &mut VisualTestContext) -> Vec<(PathBuf, bool, bool)> {
     })
 }
 
+fn assert_shelf_drag_copies_to_another_folder(
+    view: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+    shell: &FakeShell,
+) {
+    // Dragging a shelf item out copies even on the same drive; Shift would move.
+    let dragged = crate::explorer::DraggedFiles::from_shelf(
+        view.downgrade(),
+        ShelfDrag {
+            paths: Arc::new(vec![PathBuf::from(r"C:\one\a.txt")]),
+            kind: FileKind::Text,
+        },
+    );
+    cx.update(|window, cx| {
+        crate::explorer::drop_for_test(
+            &dragged,
+            Target::Folder(Role::ListRow),
+            Some(PathBuf::from(r"C:\two\sub")),
+            window,
+            cx,
+        );
+    });
+    wait_shell("drag copy", || shell.ops().len() == 2);
+    assert_eq!(
+        shell.ops()[1],
+        FileOp::Copy {
+            sources: vec![PathBuf::from(r"C:\one\a.txt")],
+            dest: PathBuf::from(r"C:\two\sub"),
+        }
+    );
+}
+
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn shelf_collects_items_and_copies_or_moves_them(cx: &mut TestAppContext) {
@@ -464,13 +496,14 @@ fn shelf_collects_items_and_copies_or_moves_them(cx: &mut TestAppContext) {
         "ctrl-a {}",
         super::explorer_shortcut("add_to_shelf")
     ));
+    let collected = [
+        (r"C:\one\a.txt", false),
+        (r"C:\two\sub", true),
+        (r"C:\two\c.txt", false),
+    ];
     assert_eq!(
         shelf_paths(cx),
-        [
-            (PathBuf::from(r"C:\one\a.txt"), false, false),
-            (PathBuf::from(r"C:\two\sub"), true, false),
-            (PathBuf::from(r"C:\two\c.txt"), false, false),
-        ]
+        collected.map(|(path, is_dir)| (PathBuf::from(path), is_dir, false))
     );
 
     // "Copy here" copies them all into the current folder and keeps them on the shelf.
@@ -483,42 +516,14 @@ fn shelf_collects_items_and_copies_or_moves_them(cx: &mut TestAppContext) {
     assert_eq!(
         shell.ops()[0],
         FileOp::Copy {
-            sources: vec![
-                PathBuf::from(r"C:\one\a.txt"),
-                PathBuf::from(r"C:\two\sub"),
-                PathBuf::from(r"C:\two\c.txt"),
-            ],
+            sources: collected.map(|(path, _)| PathBuf::from(path)).to_vec(),
             dest: PathBuf::from(r"C:\dest"),
         }
     );
     cx.run_until_parked();
     assert_eq!(shelf_paths(cx).len(), 3);
 
-    // Dragging a shelf item out copies even on the same drive; Shift would move.
-    let dragged = crate::explorer::DraggedFiles::from_shelf(
-        view.downgrade(),
-        ShelfDrag {
-            paths: Arc::new(vec![PathBuf::from(r"C:\one\a.txt")]),
-            kind: FileKind::Text,
-        },
-    );
-    cx.update(|window, cx| {
-        crate::explorer::drop_for_test(
-            &dragged,
-            Target::Folder(Role::ListRow),
-            Some(PathBuf::from(r"C:\two\sub")),
-            window,
-            cx,
-        );
-    });
-    wait_shell("drag copy", || shell.ops().len() == 2);
-    assert_eq!(
-        shell.ops()[1],
-        FileOp::Copy {
-            sources: vec![PathBuf::from(r"C:\one\a.txt")],
-            dest: PathBuf::from(r"C:\two\sub"),
-        }
-    );
+    assert_shelf_drag_copies_to_another_folder(&view, cx, &shell);
 
     // "Move here" moves them; once they're gone from their folders they leave the shelf.
     view.update(cx, |v, cx| v.shelf_to_here(true, cx));

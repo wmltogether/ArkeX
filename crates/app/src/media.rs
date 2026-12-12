@@ -591,13 +591,24 @@ enum MediaEvent {
     /// The thumbnail host couldn't be asked: nothing is kept, so the item is asked again the next
     /// time it's wanted (by then the host may start).
     Unavailable(MediaKey),
-    LocalDisk(PathBuf, bool),
+    LocalDisk {
+        path: PathBuf,
+        local: bool,
+        epoch: u64,
+    },
     /// Unix: the mount points, as read now.
     #[cfg(not(windows))]
-    Mounts(Vec<PathBuf>),
+    Mounts {
+        points: Vec<PathBuf>,
+        epoch: u64,
+    },
 }
 
 struct GlobalMedia(Entity<MediaStore>);
+
+fn locality_path<'a>(dir: &'a Path, root: &'a Path) -> &'a Path {
+    if cfg!(windows) { root } else { dir }
+}
 
 impl Global for GlobalMedia {}
 
@@ -618,14 +629,16 @@ pub(crate) struct MediaStore {
     /// The loaders are told what is wanted at the end of the next frame even if it didn't change
     /// (the thumbnail host couldn't be asked, and may start now).
     resend: bool,
-    /// Whether each volume (by [`MediaStore::volume_of`]'s root) is a local disk.
+    /// Locality by drive root on Windows and by browsed path on POSIX, where aliases can cross mounts.
     local_disk: HashMap<PathBuf, bool>,
     local_pending: HashSet<PathBuf>,
+    /// Mount refreshes invalidate probes made against the previous volume identities.
+    volume_epoch: u64,
     /// Reads for thumbnails and folder pictures take turns on a spinning disk, per volume; there
     /// photos' EXIF previews stand in first ([`MediaKind::Preview`]).
     turns: Arc<DiskTurns>,
     /// Unix: the mount points, the volumes thumbnails go by; `None` until they are first read
-    /// (in the background), the old list kept while they are read again.
+    /// (in the background); cleared while a changed table is read again.
     #[cfg(not(windows))]
     mount_points: Option<Vec<PathBuf>>,
     /// Unix: the mount points are being read.
@@ -1250,6 +1263,7 @@ impl MediaStore {
             resend: false,
             local_disk: HashMap::new(),
             local_pending: HashSet::new(),
+            volume_epoch: 0,
             turns,
             #[cfg(not(windows))]
             mount_points: None,
@@ -1302,15 +1316,21 @@ impl MediaStore {
                 // Asked again when the next frame ends.
                 self.resend = true;
             }
-            MediaEvent::LocalDisk(root, local) => {
-                self.local_pending.remove(&root);
-                self.local_disk.insert(root, local);
+            MediaEvent::LocalDisk { path, local, epoch } => {
+                if epoch != self.volume_epoch {
+                    return;
+                }
+                self.local_pending.remove(&path);
+                self.local_disk.insert(path, local);
             }
             #[cfg(not(windows))]
-            MediaEvent::Mounts(points) => {
+            MediaEvent::Mounts { points, epoch } => {
+                if epoch != self.volume_epoch {
+                    return;
+                }
                 self.mounts_pending = false;
-                // A point no longer mounted is checked again if something is mounted there.
-                self.local_disk.retain(|root, _| points.contains(root));
+                self.local_disk.clear();
+                self.local_pending.clear();
                 self.turns.set_mount_points(points.clone());
                 self.mount_points = Some(points);
             }
@@ -1505,15 +1525,32 @@ impl MediaStore {
         }
     }
 
-    /// Unix: reads the mount points again, in the background; they replace the old ones when
-    /// read (`MediaEvent::Mounts`).
+    #[cfg(not(windows))]
+    fn begin_mount_refresh(&mut self) -> u64 {
+        self.volume_epoch += 1;
+        self.local_disk.clear();
+        self.local_pending.clear();
+        self.mount_points = None;
+        self.mounts_pending = true;
+        self.volume_epoch
+    }
+
+    /// Unix: reads a changed mount table in the background; old volume identities are unusable
+    /// until the new snapshot arrives (`MediaEvent::Mounts`).
     #[cfg(not(windows))]
     fn read_mount_points(&mut self) {
-        self.mounts_pending = true;
+        let epoch = self.begin_mount_refresh();
         let tx = self.tx.clone();
-        crate::platform::spawn_thread("mount-points", move || {
-            let _ = tx.send(MediaEvent::Mounts(crate::platform::sys::mount_points()));
-        });
+        let spawned = std::thread::Builder::new()
+            .name("mount-points".into())
+            .spawn(move || {
+                let points = crate::platform::sys::mount_points();
+                let _ = tx.send(MediaEvent::Mounts { points, epoch });
+            });
+        if let Err(error) = spawned {
+            self.mounts_pending = false;
+            log::error!("cannot spawn mount-points thread: {error}");
+        }
     }
 
     /// Unix: the mount table changed (a disk or share mounted or unmounted): the mount points
@@ -1521,7 +1558,10 @@ impl MediaStore {
     #[cfg(not(windows))]
     pub(crate) fn mounts_changed(cx: &mut App) {
         if let Some(store) = Self::existing(cx) {
-            store.update(cx, |store, _| store.read_mount_points());
+            store.update(cx, |store, cx| {
+                store.read_mount_points();
+                cx.notify();
+            });
         }
     }
 
@@ -1529,28 +1569,39 @@ impl MediaStore {
     /// returns false, and a redraw follows once the background check finishes (drives are never
     /// probed on the UI thread).
     pub(crate) fn media_allowed(&mut self, dir: &Path) -> bool {
+        self.services.shell.supports_file_list_media() && self.local_disk_allowed(dir)
+    }
+
+    /// Whether this folder is on a local volume, independent of available media loaders.
+    /// Volume metadata is probed in the background and its completion requests a redraw.
+    pub(crate) fn local_disk_allowed(&mut self, dir: &Path) -> bool {
         let Some(root) = self.volume_of(dir) else {
             return false;
         };
-        if let Some(&local) = self.local_disk.get(&root) {
+        let path = locality_path(dir, &root).to_path_buf();
+        if let Some(&local) = self.local_disk.get(&path) {
             return local;
         }
-        if self.local_pending.insert(root.clone()) {
+        if self.local_pending.insert(path.clone()) {
+            let epoch = self.volume_epoch;
+            let probe_path = path.clone();
             let shell = Arc::clone(&self.services.shell);
             let turns = Arc::clone(&self.turns);
             let tx = self.tx.clone();
             let spawned = std::thread::Builder::new()
                 .name("local-disk".into())
                 .spawn(move || {
-                    let local = shell.is_local_disk(&root);
+                    let path = probe_path;
+                    let local = shell.is_local_disk(&path);
                     if local {
                         // Whether its disk seeks is known before its first thumbnail is asked
                         // for, so photos' previews come first there (`apply_wanted`).
                         drop(turns.turn(&root));
                     }
-                    let _ = tx.send(MediaEvent::LocalDisk(root, local));
+                    let _ = tx.send(MediaEvent::LocalDisk { path, local, epoch });
                 });
             if let Err(err) = spawned {
+                self.local_pending.remove(&path);
                 log::error!("cannot spawn thread: {err}");
             }
         }
@@ -1563,7 +1614,7 @@ impl MediaStore {
     pub(crate) fn known_remote(&mut self, dir: &Path) -> bool {
         match self.volume_of(dir) {
             // Drive letter or mount point: probed and not local (mapped network drive, share)
-            Some(root) => self.local_disk.get(&root) == Some(&false),
+            Some(root) => self.local_disk.get(locality_path(dir, &root)) == Some(&false),
             // \\server\share is always remote
             None => matches!(
                 dir.components().next(),
@@ -2064,8 +2115,160 @@ mod preview_tests {
 
 #[cfg(all(test, not(windows)))]
 mod mount_root_tests {
-    use super::mount_root;
+    use super::{MediaEvent, MediaStore, mount_root};
+    use gpui::AppContext as _;
     use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    fn store(
+        cx: &mut gpui::TestAppContext,
+        shell: Arc<dyn crate::shell::Shell>,
+    ) -> gpui::Entity<MediaStore> {
+        let services = crate::explorer::Services {
+            fs: arke_core::fake::FakeFs::new(),
+            shell,
+            remotes: crate::remote_shell::test_remotes(),
+        };
+        cx.new(|cx| MediaStore::new(services, cx))
+    }
+
+    #[gpui::test]
+    fn remount_at_the_same_path_discards_the_previous_local_disk_probe(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let store = store(cx, Arc::new(crate::platform::SystemShell));
+        store.update(cx, |store, cx| {
+            let root = PathBuf::from("/mnt/drive");
+            store.mount_points = Some(vec![root.clone()]);
+            store.local_disk.insert(root.clone(), true);
+            let epoch = store.begin_mount_refresh();
+            assert!(store.mount_points.is_none());
+            assert!(!store.local_disk_allowed(&root));
+            store.handle(
+                MediaEvent::Mounts {
+                    points: vec![root.clone()],
+                    epoch,
+                },
+                cx,
+            );
+            assert!(!store.local_disk.contains_key(&root));
+        });
+    }
+
+    #[gpui::test]
+    fn a_late_local_disk_probe_cannot_classify_a_replacement_volume(cx: &mut gpui::TestAppContext) {
+        let store = store(cx, Arc::new(crate::platform::SystemShell));
+        store.update(cx, |store, cx| {
+            let root = PathBuf::from("/mnt/drive");
+            let stale = store.volume_epoch;
+            let epoch = store.begin_mount_refresh();
+            store.handle(
+                MediaEvent::Mounts {
+                    points: vec![root.clone()],
+                    epoch,
+                },
+                cx,
+            );
+            store.local_pending.insert(root.clone());
+            store.handle(
+                MediaEvent::LocalDisk {
+                    path: root.clone(),
+                    local: true,
+                    epoch: stale,
+                },
+                cx,
+            );
+            assert!(store.local_pending.contains(&root));
+            assert!(!store.local_disk.contains_key(&root));
+            store.handle(
+                MediaEvent::LocalDisk {
+                    path: root.clone(),
+                    local: false,
+                    epoch,
+                },
+                cx,
+            );
+            assert!(!store.local_pending.contains(&root));
+            assert_eq!(store.local_disk.get(&root), Some(&false));
+            assert!(!store.local_disk_allowed(&root));
+        });
+    }
+
+    #[gpui::test]
+    fn a_late_mount_snapshot_cannot_replace_the_newer_table(cx: &mut gpui::TestAppContext) {
+        let store = store(cx, Arc::new(crate::platform::SystemShell));
+        store.update(cx, |store, cx| {
+            let stale = store.begin_mount_refresh();
+            let epoch = store.begin_mount_refresh();
+            store.handle(
+                MediaEvent::Mounts {
+                    points: vec![PathBuf::from("/old")],
+                    epoch: stale,
+                },
+                cx,
+            );
+            assert!(store.mount_points.is_none());
+            assert!(store.mounts_pending);
+            store.handle(
+                MediaEvent::Mounts {
+                    points: vec![PathBuf::from("/new")],
+                    epoch,
+                },
+                cx,
+            );
+            assert_eq!(store.mount_points, Some(vec![PathBuf::from("/new")]));
+            assert!(!store.mounts_pending);
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn a_local_volume_does_not_enable_unsupported_file_list_media(cx: &mut gpui::TestAppContext) {
+        let store = store(cx, Arc::new(crate::platform::SystemShell));
+        store.update(cx, |store, _| {
+            let root = PathBuf::from("/");
+            store.mount_points = Some(vec![root]);
+            store.local_disk.insert(PathBuf::from("/tmp"), true);
+            assert!(!store.media_allowed(Path::new("/tmp")));
+            assert!(store.local_disk_allowed(Path::new("/tmp")));
+        });
+    }
+
+    /// A directory alias cannot inherit locality from its lexical parent mount.
+    #[gpui::test]
+    fn a_network_alias_is_probed_by_its_directory_instead_of_the_lexical_local_mount(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let alias = PathBuf::from("/Users/test/share-alias/sub");
+        let shell = Arc::new(crate::tests::FakeShell::locality_fixture(
+            vec![PathBuf::from("/")],
+            vec![PathBuf::from("/Users/test/share-alias")],
+        ));
+        let store = store(cx, Arc::clone(&shell) as Arc<dyn crate::shell::Shell>);
+        store.update(cx, |store, _| {
+            store.mount_points = Some(vec![PathBuf::from("/"), PathBuf::from("/Volumes/share")]);
+            store.local_disk.insert(PathBuf::from("/"), true);
+            assert!(!store.local_disk_allowed(&alias));
+        });
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            if store.read_with(cx, |store, _| store.local_disk.get(&alias) == Some(&false)) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "the alias probe did not finish"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(
+            shell.local_disk_probes().as_slice(),
+            std::slice::from_ref(&alias)
+        );
+        store.update(cx, |store, _| assert!(!store.local_disk_allowed(&alias)));
+    }
 
     /// A folder is on the deepest mount point containing it, whole names only.
     #[test]

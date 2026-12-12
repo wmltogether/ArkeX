@@ -29,6 +29,7 @@ use arke_core::index_service::{IndexOptions, IndexService, IndexStatus};
 use arke_core::journal::Journal;
 use gpui::{App, AppContext, Context, Entity, Global, Subscription, Task};
 
+use crate::platform::search_service::{self, Action, Info, Registration, State, Version};
 use crate::settings::SettingsStore;
 use crate::shell::{PlaceKind, Shell};
 
@@ -136,6 +137,13 @@ pub(crate) struct NetIndex {
     worker: Option<Task<()>>,
 }
 
+struct StartedIndex {
+    service: Arc<IndexService>,
+    registration: Option<std::io::Result<Info>>,
+    #[cfg(target_os = "macos")]
+    journal_ready: Option<bool>,
+}
+
 pub(crate) struct GlobalSearch {
     /// Network locations added by the user (same order as settings)
     pub(crate) net: Vec<NetIndex>,
@@ -151,14 +159,12 @@ pub(crate) struct GlobalSearch {
     enabled: bool,
     service: Option<Arc<IndexService>>,
     pub(crate) status: IndexStatus,
-    /// Whether the background service is installed (`None`: not asked yet, or a system without
-    /// one)
-    pub(crate) service_installed: Option<bool>,
-    /// The installed service's version when it isn't this Arke's (its program was copied at
-    /// install and stays as it was when Arke updates): Settings offers to update it.
-    pub(crate) service_outdated: Option<String>,
-    /// Install or remove in progress (waiting for UAC consent)
-    pub(crate) service_busy: bool,
+    pub(crate) service_registration: Registration,
+    service_task: Option<Task<()>>,
+    #[cfg(target_os = "macos")]
+    journal_ready: Option<bool>,
+    #[cfg(target_os = "macos")]
+    journal_ready_task: Option<Task<()>>,
     _settings: Subscription,
     /// Saves what the index services recorded when Arke quits ([`Self::save_before_quit`]).
     _quit: Subscription,
@@ -207,14 +213,20 @@ impl GlobalSearch {
                 enabled: false,
                 service: None,
                 status: IndexStatus::default(),
-                service_installed: None,
-                service_outdated: None,
-                service_busy: false,
+                service_registration: Registration::default(),
+                service_task: None,
+                #[cfg(target_os = "macos")]
+                journal_ready: None,
+                #[cfg(target_os = "macos")]
+                journal_ready_task: None,
                 _settings: sub,
                 _quit: cx.on_app_quit(Self::save_before_quit),
                 worker: None,
             };
             this.sync(cx);
+            if !this.enabled {
+                this.refresh_service(cx);
+            }
             this
         });
         cx.set_global(GlobalSearchHandle(entity.clone()));
@@ -314,6 +326,11 @@ impl GlobalSearch {
             return;
         }
         self.enabled = want;
+        #[cfg(target_os = "macos")]
+        if !want {
+            self.journal_ready_task = None;
+            self.journal_ready = None;
+        }
         // Off: dropping the service stops the walk and the watcher.
         self.service = None;
         self.worker = None;
@@ -326,23 +343,39 @@ impl GlobalSearch {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        {
+            self.journal_ready_task = None;
+        }
         let fs = Arc::clone(&self.fs);
         let shell = Arc::clone(&self.shell);
         let roots = self.roots.clone();
         let real = matches!(roots, Roots::Local);
+        let probe =
+            (real && search_service::supported() && self.service_registration.error().is_none())
+                .then(|| self.service_registration.begin_probe())
+                .flatten();
+        #[cfg(target_os = "macos")]
+        let readiness_generation = self.service_registration.generation();
         let skip_build_dirs = self.skip_build_dirs;
         let skipped_drives = self.skipped_drives.clone();
         let excluded = self.excluded.clone();
         let cache = self.cache.clone();
         let (changed_tx, changed_rx) = flume::unbounded::<()>();
-        let (service_tx, service_rx) =
-            flume::bounded::<(Arc<IndexService>, bool, Option<String>)>(1);
+        let (service_tx, service_rx) = flume::bounded::<StartedIndex>(1);
         crate::explorer::spawn_thread("index-roots", move || {
             // The background service only applies to real drives, not the fake ones in tests.
-            let installed = real && crate::platform::sys::search_service_installed();
-            let outdated = installed
-                .then(|| service_outdated(crate::platform::sys::search_service_version()))
-                .flatten();
+            let registration = (real && search_service::supported()).then(search_service::query);
+            #[cfg(target_os = "macos")]
+            let journal_ready = registration
+                .as_ref()
+                .and_then(|result| result.as_ref().ok())
+                .and_then(search_service::journal_ready);
+            let installed = registration.as_ref().is_some_and(|result| {
+                result
+                    .as_ref()
+                    .is_ok_and(|info| info.state == State::Enabled)
+            });
             let roots = match roots {
                 Roots::Fixed(roots) => roots,
                 Roots::Local => local_index_roots(shell.as_ref()),
@@ -369,20 +402,37 @@ impl GlobalSearch {
                 let _ = changed_tx.send(());
             });
             // Receiver already gone (turned off again): the service drops here and stops.
-            let _ = service_tx.send((Arc::new(service), installed, outdated));
+            let _ = service_tx.send(StartedIndex {
+                service: Arc::new(service),
+                registration,
+                #[cfg(target_os = "macos")]
+                journal_ready,
+            });
         });
         self.worker = Some(cx.spawn(async move |this, cx| {
-            let Ok((service, installed, outdated)) = service_rx.recv_async().await else {
+            let Ok(started) = service_rx.recv_async().await else {
+                if let Some(probe) = probe {
+                    let _ = this.update(cx, |this, cx| {
+                        this.service_registration
+                            .complete(probe, Err(std::io::ErrorKind::BrokenPipe.into()));
+                        cx.notify();
+                    });
+                }
                 return;
             };
             let stored = this.update(cx, |this, cx| {
-                this.service = Some(service);
-                // Only Windows and Linux have the service to offer; elsewhere nothing asks about
-                // it, so the search panel shows no button to install it.
-                this.service_installed =
-                    (cfg!(windows) || cfg!(target_os = "linux")).then_some(installed);
-                this.service_outdated = outdated;
+                this.service = Some(started.service);
+                if let (Some(probe), Some(registration)) = (probe, started.registration) {
+                    this.service_registration.complete(probe, registration);
+                }
                 this.refresh_status(cx);
+                #[cfg(target_os = "macos")]
+                if real && readiness_generation == this.service_registration.generation() {
+                    if this.record_journal_ready(started.journal_ready) {
+                        this.restart_local_index(cx);
+                    }
+                    this.sync_journal_monitor(cx);
+                }
             });
             if stored.is_err() {
                 return;
@@ -610,10 +660,15 @@ impl GlobalSearch {
         }
     }
 
-    /// The local drives' index service, for folder sizes (it answers only for volumes it follows
-    /// live through the change journal).
+    /// The local search index, including platform-filtered views used by search settings.
     pub(crate) fn local_service(cx: &App) -> Option<Arc<IndexService>> {
         Self::global(cx).and_then(|g| g.read(cx).service.clone())
+    }
+
+    /// The published local index only when it covers the same entries as a full traversal.
+    pub(crate) fn complete_local_service() -> Option<Arc<IndexService>> {
+        let (service, covers_tree) = &*LOCAL_SERVICE.read();
+        covers_tree.then(|| service.upgrade()).flatten()
     }
 
     /// Query in the background; `None` when there's no index yet. Names that match as typed
@@ -657,68 +712,217 @@ impl GlobalSearch {
         }))
     }
 
-    /// Install or remove the background service (Windows: UAC's prompt, Linux: `pkexec`'s).
-    /// Restarts indexing afterwards to use (or stop using) the journal.
-    pub(crate) fn set_service(&mut self, install: bool, cx: &mut Context<Self>) {
-        // It installs into Program Files and the service list; a portable copy writes nothing
-        // outside its folder (#345).
-        if self.service_busy || crate::paths::is_portable() || service_from_config() {
+    pub(crate) fn service_installed(&self) -> Option<bool> {
+        self.service_registration.registered()
+    }
+
+    pub(crate) fn service_busy(&self) -> bool {
+        self.service_registration.busy()
+    }
+
+    pub(crate) fn service_outdated(&self) -> Option<String> {
+        let info = self.service_registration.info()?;
+        if !info.registered() || info.version.is_bundled() {
+            return None;
+        }
+        match &info.version {
+            #[cfg(any(not(target_os = "macos"), test))]
+            Version::Copied(version) => service_outdated(version.clone()),
+            #[cfg(any(target_os = "macos", test))]
+            Version::Bundled => None,
+        }
+    }
+
+    fn restart_local_index(&mut self, cx: &mut Context<Self>) {
+        if !self.enabled {
             return;
         }
-        // Single binary: the service is `arke --indexd …` (Windows copies it to Program Files on
-        // install; Linux uses a package's program where it is, copies another).
-        let Ok(exe) = std::env::current_exe() else {
+        self.service = None;
+        self.worker = None;
+        self.status = IndexStatus::default();
+        self.publish_services();
+        self.start(cx);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn bundled_journal_enabled(&self) -> bool {
+        self.enabled
+            && !self.service_registration.busy()
+            && self
+                .service_registration
+                .info()
+                .is_some_and(|info| info.state == State::Enabled && info.version.is_bundled())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn record_journal_ready(&mut self, ready: Option<bool>) -> bool {
+        if !self.bundled_journal_enabled() {
+            self.journal_ready = None;
+            return false;
+        }
+        ready.is_some_and(|ready| self.journal_ready.replace(ready) == Some(false) && ready)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn sync_journal_monitor(&mut self, cx: &mut Context<Self>) {
+        self.journal_ready_task = None;
+        if !matches!(self.roots, Roots::Local) || !self.bundled_journal_enabled() {
+            self.journal_ready = None;
+            return;
+        }
+        self.watch_journal_ready_events(search_service::watch_journal_ready(), cx);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn watch_journal_ready_events(
+        &mut self,
+        events: flume::Receiver<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.service_registration.generation();
+        // A superseded startup probe cannot prove that choose_sources received a ready journal.
+        self.journal_ready.get_or_insert(false);
+        self.journal_ready_task = Some(cx.spawn(async move |this, cx| {
+            while let Ok(ready) = events.recv_async().await {
+                let keep = this.update(cx, |this, cx| {
+                    if generation != this.service_registration.generation()
+                        || !this.bundled_journal_enabled()
+                    {
+                        return false;
+                    }
+                    if this.record_journal_ready(Some(ready)) {
+                        this.restart_local_index(cx);
+                    }
+                    true
+                });
+                if !keep.unwrap_or(false) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Refreshes registration after activation; ServiceManagement and filesystem queries run off UI.
+    pub(crate) fn refresh_service(&mut self, cx: &mut Context<Self>) {
+        if !matches!(self.roots, Roots::Local) || !search_service::supported() {
+            return;
+        }
+        let Some(generation) = self.service_registration.begin_probe() else {
             return;
         };
-        self.service_busy = true;
-        cx.notify();
-        let (tx, rx) = flume::bounded::<bool>(1);
-        crate::explorer::spawn_thread("index-service-setup", move || {
-            let args = if install {
-                let Some(user) = crate::platform::sys::search_service_user() else {
-                    let _ = tx.send(false);
-                    return;
-                };
-                format!("--indexd install --user {user}")
-            } else {
-                "--indexd uninstall".to_string()
-            };
-            let ok = match crate::platform::sys::run_elevated(&exe, &args) {
-                Ok(0) => true,
-                Ok(code) => {
-                    log::warn!(
-                        "background service {} failed (exit code {code})",
-                        if install { "install" } else { "removal" }
-                    );
-                    false
-                }
-                // e.g. the user declined UAC's or pkexec's prompt
-                Err(err) => {
-                    log::info!(
-                        "background service {} not done: {err}",
-                        if install { "install" } else { "removal" }
-                    );
-                    false
-                }
-            };
-            let _ = tx.send(ok);
+        #[cfg(target_os = "macos")]
+        {
+            self.journal_ready_task = None;
+        }
+        let (tx, rx) = flume::bounded(1);
+        crate::explorer::spawn_thread("index-service-status", move || {
+            let result = search_service::query();
+            let ready = result.as_ref().ok().and_then(search_service::journal_ready);
+            let _ = tx.send((result, ready));
         });
-        cx.spawn(async move |this, cx| {
-            let ok = rx.recv_async().await.unwrap_or(false);
+        self.service_task = Some(cx.spawn(async move |this, cx| {
+            let (result, ready) = rx
+                .recv_async()
+                .await
+                .unwrap_or_else(|_| (Err(std::io::ErrorKind::BrokenPipe.into()), None));
             let _ = this.update(cx, |this, cx| {
-                this.service_busy = false;
-                if ok && this.enabled {
-                    // Restart: query the service and choose journal or watcher.
-                    this.service = None;
-                    this.worker = None;
-                    this.status = IndexStatus::default();
-                    this.publish_services();
-                    this.start(cx);
+                let before = this.service_registration.info().cloned();
+                if !this.service_registration.complete(generation, result) {
+                    return;
                 }
+                let changed = before.as_ref() != this.service_registration.info();
+                #[cfg(not(target_os = "macos"))]
+                let journal_started = ready == Some(true)
+                    && !this.status.live
+                    && this.status.count.is_some()
+                    && this.status.scanning.is_none();
+                #[cfg(target_os = "macos")]
+                let journal_started = this.record_journal_ready(ready);
+                if changed || journal_started {
+                    this.restart_local_index(cx);
+                }
+                #[cfg(target_os = "macos")]
+                this.sync_journal_monitor(cx);
                 cx.notify();
             });
-        })
-        .detach();
+        }));
+    }
+
+    pub(crate) fn set_service(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.run_service_action(Action::SetEnabled(enabled), cx);
+    }
+
+    pub(crate) fn update_service(&mut self, cx: &mut Context<Self>) {
+        let action = Action::SetEnabled(true);
+        #[cfg(any(target_os = "macos", test))]
+        let action = if self
+            .service_registration
+            .info()
+            .is_some_and(|info| info.version.is_bundled())
+        {
+            Action::Restart
+        } else {
+            action
+        };
+        self.run_service_action(action, cx);
+    }
+
+    pub(crate) fn open_service_settings(&mut self, cx: &mut Context<Self>) {
+        self.run_service_action(Action::OpenSettings, cx);
+    }
+
+    fn run_service_action(&mut self, action: Action, cx: &mut Context<Self>) {
+        if crate::paths::is_portable() || service_from_config() {
+            return;
+        }
+        let Some(generation) = self.service_registration.begin_setup() else {
+            return;
+        };
+        #[cfg(target_os = "macos")]
+        {
+            self.journal_ready_task = None;
+        }
+        cx.notify();
+        let (tx, rx) = flume::bounded(1);
+        crate::explorer::spawn_thread("index-service-setup", move || {
+            let result = search_service::execute(action);
+            let observed = result
+                .is_err()
+                .then(search_service::query)
+                .and_then(Result::ok);
+            let _ = tx.send((result, observed));
+        });
+        self.service_task = Some(cx.spawn(async move |this, cx| {
+            let (result, observed) = rx
+                .recv_async()
+                .await
+                .unwrap_or_else(|_| (Err(std::io::ErrorKind::BrokenPipe.into()), None));
+            let _ = this.update(cx, |this, cx| {
+                this.complete_service_action(generation, action, result, observed, cx);
+            });
+        }));
+    }
+
+    pub(crate) fn complete_service_action(
+        &mut self,
+        generation: u64,
+        action: Action,
+        result: std::io::Result<Info>,
+        observed: Option<Info>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(restart) = self
+            .service_registration
+            .complete_action(generation, action, result, observed)
+        else {
+            return;
+        };
+        if restart {
+            self.restart_local_index(cx);
+        }
+        #[cfg(target_os = "macos")]
+        self.sync_journal_monitor(cx);
+        cx.notify();
     }
 
     /// Rewalk everything ("Rebuild").
@@ -743,10 +947,12 @@ pub(crate) fn service_from_config() -> bool {
 /// update must not ask for that approval each time: raise this only in a release that changes
 /// what the service does for the index (journal reading, MFT listing), never for other changes.
 /// 0.12.0: cloud placeholder folders are listed from the MFT.
+#[cfg(any(not(target_os = "macos"), test))]
 const MIN_SERVICE_VERSION: (u64, u64, u64) = (0, 12, 0);
 
 /// `major.minor.patch` of a version text (`0.12.0`, `0.12.0-rc.1`, `0.12.0-nightly.20261201`); the
 /// suffix is ignored: a pre-release of a version has what that version's changes brought.
+#[cfg(any(not(target_os = "macos"), test))]
 fn version_core(text: &str) -> Option<(u64, u64, u64)> {
     let mut parts = text.trim().split('-').next()?.split('.');
     let mut next = || parts.next()?.parse::<u64>().ok();
@@ -755,6 +961,7 @@ fn version_core(text: &str) -> Option<(u64, u64, u64)> {
 
 /// Whether an installed service program of this version serves this Arke: the same version, or
 /// one from [`MIN_SERVICE_VERSION`] on.
+#[cfg(any(not(target_os = "macos"), test))]
 fn service_adequate(installed: &str, this_arke: &str, minimum: (u64, u64, u64)) -> bool {
     if installed == this_arke {
         return true;
@@ -764,23 +971,16 @@ fn service_adequate(installed: &str, this_arke: &str, minimum: (u64, u64, u64)) 
 
 /// The installed service's version if it is too old for this Arke (`installed`: what its program
 /// says; `None` when that can't be read, e.g. the file is gone, which an update repairs too).
+#[cfg(any(not(target_os = "macos"), test))]
 fn service_outdated(installed: Option<String>) -> Option<String> {
     match installed {
-        Some(v) if service_adequate(&v, crate::build_info::VERSION, MIN_SERVICE_VERSION) => None,
-        Some(v) => {
-            log::info!(
-                "search service is version {v}, too old for Arke {}: Settings › Search offers to \
-                 update it",
-                crate::build_info::VERSION
-            );
-            Some(v)
+        Some(version)
+            if service_adequate(&version, crate::build_info::VERSION, MIN_SERVICE_VERSION) =>
+        {
+            None
         }
-        None => {
-            log::info!(
-                "search service program has no readable version; Settings offers to update it"
-            );
-            Some(String::from("?"))
-        }
+        Some(version) => Some(version),
+        None => Some(String::from("?")),
     }
 }
 
@@ -1297,9 +1497,27 @@ pub(crate) fn toggle_network(path: PathBuf, cx: &mut App) {
     });
 }
 
+#[cfg(all(test, target_os = "macos"))]
+mod readiness_tests;
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn publish_home_fixture(
+        global: &Entity<GlobalSearch>,
+        service: Arc<IndexService>,
+        cx: &mut App,
+    ) {
+        global.update(cx, |global, cx| {
+            global.worker = None;
+            global.roots = Roots::Local;
+            global.service = Some(service);
+            global.publish_services();
+            global.refresh_status(cx);
+        });
+    }
 
     /// The service is outdated when its program reports another version, or none at all.
     #[test]

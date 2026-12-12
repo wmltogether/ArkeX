@@ -262,28 +262,25 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> ContextMenu {
         let targets = self.menu_targets();
-        let pinned = {
-            let store = SettingsStore::global(cx);
-            let settings = &store.read(cx).settings;
-            match targets.first() {
+        let (pinned, mut hidden, order) = {
+            let settings = &SettingsStore::global(cx).read(cx).settings;
+            let pinned = match targets.first() {
                 Some((path, _)) => settings.is_pinned(path, &self.places),
                 None => self
                     .current_path()
                     .is_some_and(|p| settings.is_pinned(p, &self.places)),
-            }
+            };
+            (
+                pinned,
+                settings.menu_hidden.clone(),
+                crate::menu_order::ranks(&settings.menu_order),
+            )
         };
         // Background menu: "Undo <operation>" names the operation it would undo.
         let undo = crate::explorer::UndoHistory::last(cx)
             .map(|e| t!("menu.undo_op", op = t!(e.verb)).into_owned());
         let redo = crate::explorer::RedoStack::last(cx)
             .map(|e| t!("menu.redo_op", op = t!(e.verb)).into_owned());
-        let (mut hidden, order) = {
-            let settings = &SettingsStore::global(cx).read(cx).settings;
-            (
-                settings.menu_hidden.clone(),
-                crate::menu_order::ranks(&settings.menu_order),
-            )
-        };
         if !self.services.shell.supports_shell_menu() {
             hidden.push("more_options".to_owned());
         }

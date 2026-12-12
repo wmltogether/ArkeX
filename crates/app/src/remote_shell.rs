@@ -1453,6 +1453,12 @@ impl Shell for RemoteShell {
     fn clipboard_data(&self) -> Result<Option<crate::shell::ClipboardData>, ShellError> {
         self.inner.clipboard_data()
     }
+    fn supports_file_list_media(&self) -> bool {
+        self.inner.supports_file_list_media()
+    }
+    fn folder_size_fs(&self, fs: Arc<dyn arke_core::Fs>) -> Arc<dyn arke_core::Fs> {
+        self.inner.folder_size_fs(fs)
+    }
     fn is_local_disk(&self, path: &Path) -> bool {
         remote(path).is_none() && self.inner.is_local_disk(path)
     }

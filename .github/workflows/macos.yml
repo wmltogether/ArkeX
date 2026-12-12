@@ -20,7 +20,7 @@ jobs:
       - name: Install the pinned Rust compiler
         run: |
           channel=$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal
+          rustup toolchain install "$channel" --profile minimal --component clippy --component rustfmt
           echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
       - name: Build the native bundle
         run: |
@@ -32,6 +32,11 @@ jobs:
           minimum=$(plutil -extract LSMinimumSystemVersion raw "$contents/Info.plist")
           test "$minimum" = 13.0
           test "$(otool -l "$contents/MacOS/arkex" | awk '$1 == "minos" { print $2 }')" = "$minimum"
+          agent="$contents/Library/LaunchAgents/com.arkex.app.indexd.plist"
+          test "$(plutil -extract Label raw "$agent")" = com.arkex.app.indexd
+          test "$(plutil -extract BundleProgram raw "$agent")" = Contents/MacOS/arkex
+          test "$(plutil -extract ProgramArguments.1 raw "$agent")" = --indexd
+          test "$(plutil -extract ProgramArguments.2 raw "$agent")" = run
           echo "MACOSX_DEPLOYMENT_TARGET=$minimum" >> "$GITHUB_ENV"
           for key in NSDesktopFolderUsageDescription NSDocumentsFolderUsageDescription NSDownloadsFolderUsageDescription NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription NSLocalNetworkUsageDescription; do
             test -n "$(plutil -extract "$key" raw "$contents/Info.plist")"
@@ -48,6 +53,24 @@ jobs:
           tool: cargo-nextest
       - name: Check macOS paths, browsing, settings and appearance
         run: cargo nextest run --locked -p arke-core -p arke-platform -p arke-app -p arke-ui --lib -E 'test(macos_)'
+      - name: Check background indexing and incomplete listings
+        run: cargo nextest run --locked -p arke-indexd --profile ci
+      - name: Check service lifecycle, volume changes and complete folder sizes
+        run: |
+          cargo nextest run --locked -p arke-core -p arke-platform --lib --profile ci -E 'test(fs::macos::) | test(index_service::tests::journal::) | test(macos::search::) | test(macos::index_service::) | test(macos::volumes::)'
+          cargo nextest run --locked -p arke-app --lib --profile ci -E '
+            test(platform::search_service::) | test(platform::macos::index_service::) |
+            test(global_search::readiness_tests::) | test(media::) | test(explorer::sizes::) |
+            test(workspace::settings_panel::registry::) | test(tests::source_checks::) |
+            test(multi_window_setting_opens_each_folder_in_its_own_window) |
+            test(posix_drive_membership) | test(a_previewed_folder_lists_its_total_size) |
+            test(a_click_on_the_count_shows_the_folders_size)'
+      - name: Check architecture, formatting and workspace lints
+        run: |
+          node tools/check-architecture.mjs
+          node --test tools/check-architecture.test.mjs
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Check matching and ranking on native paths
         run: cargo test --locked -p arke-core --lib index::tests::search
       - name: Check archive readers and POSIX links

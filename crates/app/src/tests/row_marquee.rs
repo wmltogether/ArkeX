@@ -260,12 +260,131 @@ fn the_column_view_draws_a_marquee_from_beside_a_name(cx: &mut TestAppContext) {
     assert_drags(&view, cx, name.center(), "the name");
 }
 
+#[cfg(target_os = "macos")]
+fn assert_command_double_click_opens_background_tab(
+    ws: &Entity<Workspace>,
+    view: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+    root: &str,
+    sub: &Path,
+) {
+    use gpui::{MouseDownEvent, MouseUpEvent};
+    let names = |cx: &mut VisualTestContext| view.update(cx, |v, _| selected_names(v));
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    let row0 = drawn(cx, "name:dir_a").center();
+    let row1 = drawn(cx, "name:b.txt").center();
+    cx.simulate_click(row1, Modifiers::none());
+    assert_eq!(names(cx), ["b.txt"]);
+    for click_count in [1, 2] {
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: row0,
+            modifiers: secondary,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            button: MouseButton::Left,
+            position: row0,
+            modifiers: secondary,
+            click_count,
+        });
+    }
+    cx.run_until_parked();
+    assert!(
+        view.update(cx, |v, _| loaded(root)(v)),
+        "Cmd+double-click must keep the current tab in the original folder"
+    );
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            tab_paths(ws, cx),
+            [Some(PathBuf::from(root)), Some(sub.to_path_buf())],
+            "Cmd+double-click opens exactly one background directory tab"
+        );
+        assert_eq!(ws.active, 0, "new tab opens in the background");
+    });
+    assert_eq!(
+        names(cx),
+        ["dir_a", "b.txt"],
+        "Cmd+double-click keeps the clicked folder selected"
+    );
+}
+
+fn assert_single_click_secondary_selection(
+    view: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+    root: &str,
+    sub: &Path,
+) {
+    let names = |cx: &mut VisualTestContext| view.update(cx, |v, _| selected_names(v));
+    let secondary = cx.update(|_, cx| Modifiers::secondary_key(cx));
+    let row0 = drawn(cx, "name:dir_a").center();
+    // Single-click mode: secondary+click selects/toggles without entering the folder, even if
+    // Command is released between press and release on macOS; a plain click still opens it.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.single_click = true, cx));
+        crate::prefs::apply(
+            &crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .clone(),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    cx.simulate_click(row0, secondary);
+    assert!(
+        view.update(cx, |v, _| loaded(root)(v)),
+        "secondary+click in single-click mode must not open the folder"
+    );
+    assert_eq!(names(cx), ["dir_a"]);
+    cx.simulate_click(row0, secondary);
+    assert!(names(cx).is_empty(), "second secondary+click unselects");
+    #[cfg(target_os = "macos")]
+    {
+        cx.simulate_mouse_down(row0, MouseButton::Left, secondary);
+        cx.simulate_mouse_up(row0, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            view.update(cx, |v, _| loaded(root)(v)),
+            "releasing Cmd before mouse-up must not open in single-click mode"
+        );
+        assert_eq!(names(cx), ["dir_a"]);
+        cx.simulate_mouse_down(row0, MouseButton::Left, secondary);
+        cx.simulate_mouse_up(row0, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            view.update(cx, |v, _| loaded(root)(v)),
+            "releasing Cmd before mouse-up on a selected row must not open"
+        );
+        assert!(names(cx).is_empty(), "release still unselects dir_a");
+    }
+    cx.simulate_click(row0, Modifiers::none());
+    wait_until(
+        cx,
+        view,
+        "plain click opens folder in single-click mode",
+        loaded(sub.to_str().expect("utf-8 path")),
+    );
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.single_click = false, cx));
+        crate::prefs::apply(
+            &crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .clone(),
+            cx,
+        );
+    });
+}
+
 /// Secondary+click, Shift+click, secondary+Shift+click, additive marquee starts, and single-click
 /// mode follow the platform secondary modifier (Cmd on macOS, Ctrl elsewhere) without opening
 /// items on secondary clicks.
 #[gpui::test]
 fn secondary_modifier_click_and_marquee_selection_in_folder_list(cx: &mut TestAppContext) {
-    use gpui::{MouseDownEvent, MouseUpEvent};
     let root = if cfg!(windows) { r"C:\m" } else { "/m" };
     let sub = std::path::Path::new(root).join("dir_a");
     let fs = FakeFs::new();
@@ -316,46 +435,9 @@ fn secondary_modifier_click_and_marquee_selection_in_folder_list(cx: &mut TestAp
     cx.simulate_click(row3, secondary_shift);
     assert_eq!(names(cx), ["dir_a", "b.txt", "c.txt", "d.txt"]);
 
-    // Cmd+double-click on macOS opens a single new background directory tab, keeps the current
-    // tab and selection intact, and is not treated as a plain/single-click open.
+    // Cmd+double-click preserves the current tab and selection while opening in the background.
     #[cfg(target_os = "macos")]
-    {
-        cx.simulate_click(row1, Modifiers::none());
-        assert_eq!(names(cx), ["b.txt"]);
-        for click_count in [1, 2] {
-            cx.simulate_event(MouseDownEvent {
-                button: MouseButton::Left,
-                position: row0,
-                modifiers: secondary,
-                click_count,
-                first_mouse: false,
-            });
-            cx.simulate_event(MouseUpEvent {
-                button: MouseButton::Left,
-                position: row0,
-                modifiers: secondary,
-                click_count,
-            });
-        }
-        cx.run_until_parked();
-        assert!(
-            view.update(cx, |v, _| loaded(root)(v)),
-            "Cmd+double-click must keep the current tab in the original folder"
-        );
-        ws.update(cx, |ws, cx| {
-            assert_eq!(
-                tab_paths(ws, cx),
-                [Some(PathBuf::from(root)), Some(sub.clone())],
-                "Cmd+double-click opens exactly one background directory tab"
-            );
-            assert_eq!(ws.active, 0, "new tab opens in the background");
-        });
-        assert_eq!(
-            names(cx),
-            ["dir_a", "b.txt"],
-            "Cmd+double-click keeps the clicked folder selected"
-        );
-    }
+    assert_command_double_click_opens_background_tab(&ws, &view, cx, root, &sub);
 
     // Additive marquee from blank space of an unselected row keeps the existing selection.
     cx.simulate_click(row0, Modifiers::none());
@@ -399,63 +481,5 @@ fn secondary_modifier_click_and_marquee_selection_in_folder_list(cx: &mut TestAp
         );
     }
 
-    // Single-click mode: secondary+click selects/toggles without entering the folder, even if
-    // Command is released between press and release on macOS; a plain click still opens it.
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx)
-            .update(cx, |s, cx| s.update(|st| st.single_click = true, cx));
-        crate::prefs::apply(
-            &crate::settings::SettingsStore::global(cx)
-                .read(cx)
-                .settings
-                .clone(),
-            cx,
-        );
-    });
-    cx.run_until_parked();
-    cx.simulate_click(row0, secondary);
-    assert!(
-        view.update(cx, |v, _| loaded(root)(v)),
-        "secondary+click in single-click mode must not open the folder"
-    );
-    assert_eq!(names(cx), ["dir_a"]);
-    cx.simulate_click(row0, secondary);
-    assert!(names(cx).is_empty(), "second secondary+click unselects");
-    #[cfg(target_os = "macos")]
-    {
-        cx.simulate_mouse_down(row0, MouseButton::Left, secondary);
-        cx.simulate_mouse_up(row0, MouseButton::Left, Modifiers::none());
-        cx.run_until_parked();
-        assert!(
-            view.update(cx, |v, _| loaded(root)(v)),
-            "releasing Cmd before mouse-up must not open in single-click mode"
-        );
-        assert_eq!(names(cx), ["dir_a"]);
-        cx.simulate_mouse_down(row0, MouseButton::Left, secondary);
-        cx.simulate_mouse_up(row0, MouseButton::Left, Modifiers::none());
-        cx.run_until_parked();
-        assert!(
-            view.update(cx, |v, _| loaded(root)(v)),
-            "releasing Cmd before mouse-up on a selected row must not open"
-        );
-        assert!(names(cx).is_empty(), "release still unselects dir_a");
-    }
-    cx.simulate_click(row0, Modifiers::none());
-    wait_until(
-        cx,
-        &view,
-        "plain click opens folder in single-click mode",
-        loaded(sub.to_str().expect("utf-8 path")),
-    );
-    cx.update(|_, cx| {
-        crate::settings::SettingsStore::global(cx)
-            .update(cx, |s, cx| s.update(|st| st.single_click = false, cx));
-        crate::prefs::apply(
-            &crate::settings::SettingsStore::global(cx)
-                .read(cx)
-                .settings
-                .clone(),
-            cx,
-        );
-    });
+    assert_single_click_secondary_selection(&view, cx, root, &sub);
 }

@@ -44,6 +44,12 @@ struct Shown {
     walk: Option<TotalWalk>,
 }
 
+impl StatusTotal {
+    pub(super) fn invalidate(&mut self) {
+        self.shown = None;
+    }
+}
+
 impl Explorer {
     /// Whether a click on the item count shows the folder's size: in a folder that is listed.
     pub(super) fn status_total_available(&self) -> bool {
@@ -84,7 +90,9 @@ impl Explorer {
             let tx = self.events_tx.clone();
             let walk = TotalWalk::start(
                 dir.clone(),
-                Arc::clone(&self.services.fs),
+                self.services
+                    .shell
+                    .folder_size_fs(Arc::clone(&self.services.fs)),
                 cx,
                 move |bytes| {
                     let _ = tx.send(AppEvent::StatusFolderTotal { request, bytes });
@@ -118,6 +126,7 @@ impl Explorer {
             .as_mut()
             .filter(|s| s.request == request)
         {
+            let bytes = bytes.filter(|_| !shown.walk.as_ref().is_some_and(TotalWalk::is_cancelled));
             shown.total = Total::found(bytes);
             shown.walk = None;
             cx.notify();

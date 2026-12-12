@@ -18,7 +18,7 @@ fn macos_command_clipboard_shortcuts_copy_and_move_native_paths(cx: &mut TestApp
         [PathBuf::from("/source/a.txt")]
     );
     view.update(cx, |v, cx| {
-        v.navigate(PathBuf::from("/target"), NavKind::New, cx)
+        v.navigate(PathBuf::from("/target"), NavKind::New, cx);
     });
     wait_until(cx, &view, "target loaded", loaded("/target"));
     cx.simulate_keystrokes("cmd-v");
@@ -33,7 +33,7 @@ fn macos_command_clipboard_shortcuts_copy_and_move_native_paths(cx: &mut TestApp
         }
     );
     view.update(cx, |v, cx| {
-        v.navigate(PathBuf::from("/source"), NavKind::New, cx)
+        v.navigate(PathBuf::from("/source"), NavKind::New, cx);
     });
     wait_until(cx, &view, "source reopened", loaded("/source"));
     cx.simulate_keystrokes("end cmd-x");
@@ -41,7 +41,7 @@ fn macos_command_clipboard_shortcuts_copy_and_move_native_paths(cx: &mut TestApp
         shell.clipboard().is_some_and(|files| files.cut)
     });
     view.update(cx, |v, cx| {
-        v.navigate(PathBuf::from("/target"), NavKind::New, cx)
+        v.navigate(PathBuf::from("/target"), NavKind::New, cx);
     });
     wait_until(cx, &view, "target reopened", loaded("/target"));
     cx.simulate_keystrokes("cmd-v");
@@ -84,9 +84,9 @@ fn macos_file_operations_finish_through_the_explorer(cx: &mut TestAppContext) {
                 parent: root.clone(),
                 name: "a.txt".into(),
             },
-            Default::default(),
+            crate::explorer::ops::OpFollowUp::default(),
             cx,
-        )
+        );
     });
     wait_until(cx, &view, "create finished", |v| v.running.count() == 0);
     let source = root.join("a.txt");
@@ -101,9 +101,9 @@ fn macos_file_operations_finish_through_the_explorer(cx: &mut TestAppContext) {
                 path: source,
                 new_name: "Rename?.txt".into(),
             },
-            Default::default(),
+            crate::explorer::ops::OpFollowUp::default(),
             cx,
-        )
+        );
     });
     wait_until(cx, &view, "rename finished", |v| v.running.count() == 0);
     let renamed = root.join("Rename?.txt");
@@ -114,7 +114,7 @@ fn macos_file_operations_finish_through_the_explorer(cx: &mut TestAppContext) {
             dest.clone(),
             false,
             cx,
-        )
+        );
     });
     wait_until(cx, &view, "partial copy finished", |v| {
         v.running.count() == 0 && v.error.is_some()
@@ -123,7 +123,7 @@ fn macos_file_operations_finish_through_the_explorer(cx: &mut TestAppContext) {
     let other_name = root.join("move.txt");
     std::fs::write(&other_name, "fixture").unwrap();
     view.update(cx, |v, cx| {
-        v.run_transfer(vec![other_name.clone()], dest.clone(), true, cx)
+        v.run_transfer(vec![other_name.clone()], dest.clone(), true, cx);
     });
     wait_until(cx, &view, "move finished", |v| v.running.count() == 0);
     assert!(!other_name.exists());

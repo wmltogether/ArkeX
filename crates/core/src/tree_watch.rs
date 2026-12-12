@@ -6,7 +6,7 @@
 //! the system's limit on watched folders runs out it gives up: the whole watch fails, or, when
 //! it happens later, its error became a rescan, so a rebuild that watched everything again.
 //! Here instead:
-//! - The folders are the index walk's ([`crate::index::Boundary`]): not into other file systems,
+//! - The folders are the index walk's ([`crate::fs::boundary::Boundary`]): not into other file systems,
 //!   never `/proc`, `/sys`, `/dev` or `/run`.
 //! - Breadth first, so when there are too many the upper levels are the ones watched.
 //! - All tree watches together use at most a quarter of `fs.inotify.max_user_watches`
@@ -31,8 +31,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
+use crate::fs::boundary::Boundary;
 use crate::fs::{WatchCallback, WatchEvent};
-use crate::index::Boundary;
 use crate::watches::Armed;
 
 /// What each folder's watch reports: entries created, deleted, moved in or out, written or

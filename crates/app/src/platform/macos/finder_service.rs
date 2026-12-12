@@ -439,6 +439,7 @@ mod tests {
     fn single_window_routes_multiple_folders_in_order_and_reports_skipped_items(
         cx: &mut TestAppContext,
     ) {
+        cx.executor().allow_parking();
         let temp = tempfile::tempdir().unwrap();
         let first = temp.path().join("01 First Folder");
         let second = temp.path().join("02 資料夾");
@@ -482,6 +483,7 @@ mod tests {
 
     #[gpui::test]
     fn multi_window_setting_opens_each_folder_in_its_own_window(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
         let temp = tempfile::tempdir().unwrap();
         let first = temp.path().join("one");
         let second = temp.path().join("two");
@@ -512,6 +514,7 @@ mod tests {
 
     #[gpui::test]
     fn invalid_only_request_keeps_existing_window_and_reports_notice(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
         let temp = tempfile::tempdir().unwrap();
         let existing = temp.path().join("existing");
         let file = temp.path().join("plain.txt");

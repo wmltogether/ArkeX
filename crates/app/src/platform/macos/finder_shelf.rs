@@ -339,7 +339,7 @@ fn validate_lexical_local_path(path: &Path) -> Option<()> {
 fn is_valid_inbox_filename(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('.')
-        && name.ends_with(".json")
+        && Path::new(name).extension() == Some(std::ffi::OsStr::new("json"))
         && !name.contains('\0')
         && !name.contains('/')
         && !name.contains('\\')
@@ -447,8 +447,14 @@ fn read_scopes_in(container_dir: &Path) -> Result<Vec<PathBuf>, FinderShelfScope
         }
         Err(BoundedReadError::Io(kind)) => return Err(FinderShelfScopeError::Io(kind)),
     };
-    let parsed: ScopeFile =
-        serde_json::from_slice(&bytes).map_err(|_| FinderShelfScopeError::Invalid)?;
+    // JSON error text can contain configured paths; retain only its category in diagnostics.
+    let parsed: ScopeFile = serde_json::from_slice(&bytes).map_err(|err| {
+        log::warn!(
+            "finder shelf: malformed scopes config ({:?})",
+            err.classify()
+        );
+        FinderShelfScopeError::Invalid
+    })?;
     if parsed.version != SCHEMA_VERSION {
         return Err(FinderShelfScopeError::Invalid);
     }
@@ -487,7 +493,13 @@ fn write_scopes_in(
         version: SCHEMA_VERSION,
         roots: serialized_roots,
     };
-    let json = serde_json::to_vec_pretty(&payload).map_err(|_| FinderShelfScopeError::Encode)?;
+    let json = serde_json::to_vec_pretty(&payload).map_err(|err| {
+        log::warn!(
+            "finder shelf: failed to encode scopes config ({:?})",
+            err.classify()
+        );
+        FinderShelfScopeError::Encode
+    })?;
     if json.len() as u64 > MAX_SCOPES_FILE_BYTES {
         return Err(FinderShelfScopeError::Invalid);
     }
@@ -645,72 +657,81 @@ fn drain_inbox(container_dir: &Path) -> DrainResult {
     let mut seen_in_drain = HashSet::new();
 
     for (_, _, batch_path) in batch_files {
-        let bytes = match read_bounded_regular_file(&batch_path, MAX_BATCH_FILE_BYTES) {
-            Ok(bytes) => bytes,
-            Err(BoundedReadError::NotFound | BoundedReadError::NotRegularFile) => continue,
-            Err(BoundedReadError::Oversized) => {
-                log::warn!("finder shelf: dropped oversized inbox batch");
-                result.skipped += 1;
-                if remove_batch_file(&batch_path) {
-                    result.unlinked_during_scan += 1;
-                }
-                continue;
-            }
-            Err(BoundedReadError::Io(kind)) => {
-                log::warn!("finder shelf: failed to read inbox batch ({kind:?})");
-                result.skipped += 1;
-                continue;
-            }
-        };
+        drain_batch(batch_path, &roots, &mut seen_in_drain, &mut result);
+    }
 
-        let parsed: BatchFile = match serde_json::from_slice(&bytes) {
-            Ok(parsed) => parsed,
-            Err(err) => {
-                log::warn!(
-                    "finder shelf: dropped malformed inbox batch ({:?})",
-                    err.classify()
-                );
-                result.skipped += 1;
-                if remove_batch_file(&batch_path) {
-                    result.unlinked_during_scan += 1;
-                }
-                continue;
-            }
-        };
+    result
+}
 
-        if parsed.version != SCHEMA_VERSION || parsed.paths.len() > MAX_PATHS_PER_BATCH {
-            log::warn!("finder shelf: dropped invalid inbox batch schema or path count");
+fn drain_batch(
+    batch_path: PathBuf,
+    roots: &[PathBuf],
+    seen_in_drain: &mut HashSet<PathBuf>,
+    result: &mut DrainResult,
+) {
+    let bytes = match read_bounded_regular_file(&batch_path, MAX_BATCH_FILE_BYTES) {
+        Ok(bytes) => bytes,
+        Err(BoundedReadError::NotFound | BoundedReadError::NotRegularFile) => return,
+        Err(BoundedReadError::Oversized) => {
+            log::warn!("finder shelf: dropped oversized inbox batch");
             result.skipped += 1;
             if remove_batch_file(&batch_path) {
                 result.unlinked_during_scan += 1;
             }
-            continue;
+            return;
         }
+        Err(BoundedReadError::Io(kind)) => {
+            log::warn!("finder shelf: failed to read inbox batch ({kind:?})");
+            result.skipped += 1;
+            return;
+        }
+    };
 
-        let mut accepted_in_batch = 0usize;
-        for raw in parsed.paths {
-            match validate_requested_path(&raw, &roots) {
-                Some((canonical, is_dir)) => {
-                    accepted_in_batch += 1;
-                    if seen_in_drain.insert(canonical.clone()) {
-                        result.items.push((canonical, is_dir));
-                    }
-                }
-                None => {
-                    result.skipped += 1;
+    let parsed: BatchFile = match serde_json::from_slice(&bytes) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            log::warn!(
+                "finder shelf: dropped malformed inbox batch ({:?})",
+                err.classify()
+            );
+            result.skipped += 1;
+            if remove_batch_file(&batch_path) {
+                result.unlinked_during_scan += 1;
+            }
+            return;
+        }
+    };
+
+    if parsed.version != SCHEMA_VERSION || parsed.paths.len() > MAX_PATHS_PER_BATCH {
+        log::warn!("finder shelf: dropped invalid inbox batch schema or path count");
+        result.skipped += 1;
+        if remove_batch_file(&batch_path) {
+            result.unlinked_during_scan += 1;
+        }
+        return;
+    }
+
+    let mut accepted_in_batch = 0usize;
+    for raw in parsed.paths {
+        match validate_requested_path(&raw, roots) {
+            Some((canonical, is_dir)) => {
+                accepted_in_batch += 1;
+                if seen_in_drain.insert(canonical.clone()) {
+                    result.items.push((canonical, is_dir));
                 }
             }
-        }
-
-        if accepted_in_batch > 0 {
-            // Retain valid batches until ShelfStore durably saves the updated shelf.
-            result.ack_batches.push(batch_path);
-        } else if remove_batch_file(&batch_path) {
-            result.unlinked_during_scan += 1;
+            None => {
+                result.skipped += 1;
+            }
         }
     }
 
-    result
+    if accepted_in_batch > 0 {
+        // Retain valid batches until ShelfStore durably saves the updated shelf.
+        result.ack_batches.push(batch_path);
+    } else if remove_batch_file(&batch_path) {
+        result.unlinked_during_scan += 1;
+    }
 }
 
 /// Removes `path` and returns `true` only when an existing file was actually unlinked.

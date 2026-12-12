@@ -1,6 +1,6 @@
 [package]
 name = "arke-indexd"
-description = "Optional ArkeX background service for whole-computer search: the NTFS MFT and USN journal on Windows, fanotify on Linux"
+description = "Optional ArkeX search service: NTFS on Windows, fanotify on Linux, current-user home indexing on macOS"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -16,14 +16,20 @@ path = "src/main.rs"
 
 [dependencies]
 arke-core.workspace = true
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 flume.workspace = true
 log.workspace = true
-parking_lot.workspace = true
 env_logger.workspace = true
+
+[target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
+parking_lot.workspace = true
+
+[target.'cfg(windows)'.dependencies]
 thiserror.workspace = true
 
 # fanotify, Unix socket credentials, per-thread file system identities; see src/linux.rs
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies.windows]
@@ -45,6 +51,5 @@ features = [
 [lints]
 workspace = true
 
-[dev-dependencies]
+[target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dev-dependencies]
 tempfile.workspace = true
-env_logger.workspace = true

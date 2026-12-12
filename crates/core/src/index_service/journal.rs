@@ -79,14 +79,37 @@ impl Shared {
         let Some(journal) = self.opts.journal.clone() else {
             return;
         };
-        let journaled = self.journaled.lock().clone();
-        *self.latest.lock() = cursors.to_vec();
-        let mut followers = self.followers.lock();
-        followers.clear();
-        self.live.store(0, Ordering::Relaxed);
-        *self.caught_up.lock() = vec![false; self.opts.roots.len()];
+        let (journaled, generation, retired) = {
+            let journaled = self.journaled.lock();
+            let mut followers = self.followers.lock();
+            let generation = self.follow_generation.fetch_add(1, Ordering::AcqRel) + 1;
+            (
+                journaled.clone(),
+                generation,
+                std::mem::take(&mut *followers),
+            )
+        };
+        drop(retired);
+        {
+            let mut latest = self.latest.lock();
+            if !self.following(generation) {
+                return;
+            }
+            *latest = cursors.to_vec();
+        }
+        {
+            let mut caught_up = self.caught_up.lock();
+            if !self.following(generation) {
+                return;
+            }
+            self.live.store(0, Ordering::Relaxed);
+            *caught_up = vec![false; self.opts.roots.len()];
+        }
         let mut fallback = Vec::new();
         for (i, root) in self.opts.roots.iter().enumerate() {
+            if !self.following(generation) {
+                return;
+            }
             if !journaled.get(i).copied().unwrap_or(false) {
                 continue;
             }
@@ -94,23 +117,42 @@ impl Shared {
                 fallback.push(i);
                 continue;
             };
-            match self.follow_root(journal.as_ref(), i, cursor) {
-                Ok(f) => followers.push(f),
+            match self.follow_root(journal.as_ref(), i, cursor, generation) {
+                Ok(f) => self.keep_follower(generation, f),
                 Err(err) => {
                     log::warn!("can't follow journal {}: {err}", root.display());
                     fallback.push(i);
                 }
             }
         }
-        drop(followers);
-        if !fallback.is_empty() {
+        if self.following(generation) && !fallback.is_empty() {
             {
                 let mut journaled = self.journaled.lock();
+                if !self.following(generation) {
+                    return;
+                }
                 for &i in &fallback {
                     journaled[i] = false;
                 }
             }
-            self.watch_roots_at(&Arc::downgrade(self), &fallback);
+            if self.following(generation) {
+                self.watch_roots_at(&Arc::downgrade(self), &fallback);
+            }
+        }
+    }
+
+    fn following(&self, generation: u64) -> bool {
+        !self.stopped.load(Ordering::Acquire)
+            && self.follow_generation.load(Ordering::Acquire) == generation
+    }
+
+    fn keep_follower(&self, generation: u64, follower: Box<dyn Send>) {
+        let mut followers = self.followers.lock();
+        if self.following(generation) {
+            followers.push(follower);
+        } else {
+            drop(followers);
+            drop(follower);
         }
     }
 
@@ -120,6 +162,7 @@ impl Shared {
         journal: &dyn Journal,
         i: usize,
         cursor: Cursor,
+        generation: u64,
     ) -> std::io::Result<Box<dyn Send>> {
         let root = self.opts.roots.get(i).cloned().unwrap_or_default();
         let weak = Arc::downgrade(self);
@@ -129,7 +172,7 @@ impl Shared {
             cursor,
             Box::new(move |event| {
                 if let Some(shared) = weak.upgrade() {
-                    shared.on_journal(i, event, &caught_up);
+                    shared.on_journal(i, event, &caught_up, generation);
                 }
             }),
         )
@@ -139,7 +182,7 @@ impl Shared {
     /// followed again from its last position, which misses nothing, instead of rebuilding the
     /// whole index (#343). Only if it doesn't come back is it a journal gap. A rebuild that
     /// starts meanwhile follows every root itself.
-    fn follow_again(self: &Arc<Self>, i: usize) {
+    fn follow_again(self: &Arc<Self>, i: usize, generation: u64) {
         let weak = Arc::downgrade(self);
         let spawned = std::thread::Builder::new()
             .name("arke-index-refollow".into())
@@ -147,9 +190,7 @@ impl Shared {
                 for wait in REFOLLOW_WAITS {
                     std::thread::sleep(*wait);
                     let Some(shared) = weak.upgrade() else { return };
-                    if shared.stopped.load(Ordering::Relaxed)
-                        || shared.building.load(Ordering::Acquire)
-                    {
+                    if !shared.following(generation) || shared.building.load(Ordering::Acquire) {
                         return;
                     }
                     let (Some(journal), Some(cursor)) = (
@@ -158,25 +199,31 @@ impl Shared {
                     ) else {
                         break;
                     };
-                    match shared.follow_root(journal.as_ref(), i, cursor) {
+                    match shared.follow_root(journal.as_ref(), i, cursor, generation) {
                         Ok(follower) => {
-                            shared.followers.lock().push(follower);
+                            shared.keep_follower(generation, follower);
                             return;
                         }
                         Err(err) => log::info!("global search: index service not back yet: {err}"),
                     }
                 }
-                if let Some(shared) = weak.upgrade() {
+                if let Some(shared) = weak.upgrade().filter(|s| s.following(generation)) {
                     shared.journal_gap();
                 }
             });
-        if spawned.is_err() {
+        if spawned.is_err() && self.following(generation) {
             self.journal_gap();
         }
     }
 
-    fn on_journal(self: &Arc<Self>, root: usize, event: JournalEvent, caught_up: &AtomicBool) {
-        if self.stopped.load(Ordering::Relaxed) {
+    fn on_journal(
+        self: &Arc<Self>,
+        root: usize,
+        event: JournalEvent,
+        caught_up: &AtomicBool,
+        generation: u64,
+    ) {
+        if !self.following(generation) {
             return;
         }
         match event {
@@ -188,25 +235,25 @@ impl Shared {
                 );
                 // Queue first, then record the position, so a checkpoint sees pending work and
                 // never skips it.
-                if let Some(slot) = self.latest.lock().get_mut(root) {
+                let mut latest = self.latest.lock();
+                if !self.following(generation) {
+                    return;
+                }
+                if let Some(slot) = latest.get_mut(root) {
                     *slot = Some(cursor);
                 }
             }
             JournalEvent::CaughtUp => {
-                if let Some(slot) = self.caught_up.lock().get_mut(root) {
-                    *slot = true;
-                }
-                if !caught_up.swap(true, Ordering::Relaxed) {
-                    self.live.fetch_add(1, Ordering::Relaxed);
+                if self.set_caught_up(root, caught_up, generation, true) == Some(true) {
                     (self.on_change)();
                 }
             }
             JournalEvent::Lost => {
-                if let Some(slot) = self.caught_up.lock().get_mut(root) {
-                    *slot = false;
-                }
-                if caught_up.swap(false, Ordering::Relaxed) {
-                    self.live.fetch_sub(1, Ordering::Relaxed);
+                if self
+                    .set_caught_up(root, caught_up, generation, false)
+                    .is_none()
+                {
+                    return;
                 }
                 log::info!(
                     "global search: journal gap on {}",
@@ -218,11 +265,11 @@ impl Shared {
                 self.journal_gap();
             }
             JournalEvent::Disconnected => {
-                if let Some(slot) = self.caught_up.lock().get_mut(root) {
-                    *slot = false;
-                }
-                if caught_up.swap(false, Ordering::Relaxed) {
-                    self.live.fetch_sub(1, Ordering::Relaxed);
+                if self
+                    .set_caught_up(root, caught_up, generation, false)
+                    .is_none()
+                {
+                    return;
                 }
                 log::info!(
                     "global search: index service gone while following {}, following again once it's back",
@@ -231,9 +278,33 @@ impl Shared {
                         .get(root)
                         .map_or_default(|r| r.display().to_string())
                 );
-                self.follow_again(root);
+                self.follow_again(root, generation);
             }
         }
+    }
+
+    fn set_caught_up(
+        &self,
+        root: usize,
+        follower: &AtomicBool,
+        generation: u64,
+        value: bool,
+    ) -> Option<bool> {
+        let mut caught_up = self.caught_up.lock();
+        if !self.following(generation) {
+            return None;
+        }
+        *caught_up.get_mut(root)? = value;
+        let changed = follower.swap(value, Ordering::Relaxed) != value;
+        if changed {
+            if value {
+                self.live.fetch_add(1, Ordering::Relaxed);
+            } else {
+                self.live.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        drop(caught_up);
+        Some(changed)
     }
 
     /// The journal can't be followed any more: rebuild, after a short wait, and spaced further

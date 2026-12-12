@@ -37,7 +37,9 @@ impl PreviewPane {
         let tx = self.events_tx.clone();
         let walk = TotalWalk::start(
             preview.path.clone(),
-            Arc::clone(&self.services.fs),
+            self.services
+                .shell
+                .folder_size_fs(Arc::clone(&self.services.fs)),
             cx,
             move |bytes| {
                 let _ = tx.send(AppEvent::PreviewFolderTotal { generation, bytes });
@@ -59,11 +61,24 @@ impl PreviewPane {
         cx: &mut gpui::Context<Self>,
     ) {
         let state = &mut self.previewer.folder_total;
-        if generation != self.previewer.generation || state.generation != generation {
+        if generation != self.previewer.generation
+            || state.generation != generation
+            || state.walk.is_none()
+        {
             return;
         }
+        let bytes = bytes.filter(|_| !state.walk.as_ref().is_some_and(TotalWalk::is_cancelled));
         state.total = Some(Total::found(bytes));
         state.walk = None;
+        cx.notify();
+    }
+
+    pub(in crate::explorer) fn invalidate_folder_total(&mut self, cx: &mut gpui::Context<Self>) {
+        self.previewer.folder_total = FolderTotal {
+            generation: self.previewer.generation,
+            total: Some(Total::Unknown),
+            walk: None,
+        };
         cx.notify();
     }
 

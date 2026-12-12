@@ -1384,8 +1384,8 @@ fn index_control_state(cx: &App) -> (Option<(bool, bool)>, bool) {
     }
     let status = g.status;
     (
-        g.service_installed
-            .map(|installed| (installed, g.service_busy)),
+        g.service_installed()
+            .map(|installed| (installed, g.service_busy())),
         status.scanning.is_none() && status.count.is_some(),
     )
 }
@@ -1403,6 +1403,14 @@ fn index_controls(cursor: Option<PanelItem>, cx: &mut Context<Explorer>) -> Vec<
     if let Some((installed, busy)) = service {
         let tip = if busy {
             t!("search.service_busy")
+        } else if crate::platform::search_service::requires_approval(
+            global
+                .read(cx)
+                .service_registration
+                .info()
+                .map(|info| info.state),
+        ) {
+            t!("settings.service_requires_approval")
         } else if !installed && from_config {
             t!("settings.service_from_config")
         } else if !installed {

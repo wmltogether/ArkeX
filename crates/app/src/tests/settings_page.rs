@@ -526,8 +526,16 @@ fn an_outdated_search_service_offers_an_update(cx: &mut TestAppContext) {
         cx.update(|_, cx| {
             let global = crate::global_search::GlobalSearch::global(cx).expect("global search");
             global.update(cx, |g, cx| {
-                g.service_installed = Some(true);
-                g.service_outdated = outdated.map(str::to_owned);
+                let generation = g.service_registration.begin_probe().unwrap();
+                g.service_registration.complete(
+                    generation,
+                    Ok(crate::platform::search_service::Info {
+                        state: crate::platform::search_service::State::Enabled,
+                        version: crate::platform::search_service::Version::Copied(Some(
+                            outdated.unwrap_or(crate::build_info::VERSION).to_owned(),
+                        )),
+                    }),
+                );
                 cx.notify();
             });
             cx.refresh_windows();
@@ -540,6 +548,159 @@ fn an_outdated_search_service_offers_an_update(cx: &mut TestAppContext) {
     set(cx, Some("0.5.2"));
     assert!(cx.debug_bounds("search-service-update").is_some(), "Update");
     assert!(cx.debug_bounds("search-service").is_some(), "Remove stays");
+}
+
+/// Approval and rollback remain visible independently of whether This Mac search is enabled.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_search_service_approval_restart_and_error_follow_actual_registration(
+    cx: &mut TestAppContext,
+) {
+    use crate::platform::search_service::{Info, State, Version};
+    use crate::settings::SettingsStore;
+
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (_ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), "/p");
+    cx.update(|_, cx| {
+        crate::global_search::GlobalSearch::init(
+            fs as Arc<dyn arke_core::Fs>,
+            shell as Arc<dyn crate::shell::Shell>,
+            crate::global_search::Roots::Fixed(vec![PathBuf::from("/p")]),
+            None,
+            cx,
+        );
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.global_search = false, cx);
+        });
+    });
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.search"));
+    let set = |cx: &mut VisualTestContext, state, failed| {
+        cx.update(|_, cx| {
+            crate::global_search::GlobalSearch::global(cx)
+                .unwrap()
+                .update(cx, |global, cx| {
+                    let generation = global.service_registration.begin_setup().unwrap();
+                    let info = Info {
+                        state,
+                        version: Version::Bundled,
+                    };
+                    if failed {
+                        global.service_registration.complete_observed(
+                            generation,
+                            Err(std::io::Error::other("registration refused")),
+                            Some(info),
+                        );
+                    } else {
+                        global.service_registration.complete(generation, Ok(info));
+                    }
+                    cx.notify();
+                });
+            cx.refresh_windows();
+        });
+        cx.run_until_parked();
+    };
+    set(cx, State::RequiresApproval, false);
+    assert!(cx.debug_bounds("search-service-approval").is_some());
+    assert!(
+        cx.debug_bounds("search-service").is_some(),
+        "pending registration can be disabled"
+    );
+    assert!(cx.debug_bounds("search-service-update").is_none());
+    set(cx, State::Enabled, false);
+    assert!(cx.debug_bounds("search-service-approval").is_none());
+    assert!(
+        cx.debug_bounds("search-service-update").is_some(),
+        "bundled service can be restarted"
+    );
+    set(cx, State::NotRegistered, true);
+    assert!(cx.debug_bounds("search-service-error").is_some());
+    assert!(cx.debug_bounds("search-service-update").is_none());
+    set(cx, State::Enabled, false);
+    assert!(cx.debug_bounds("search-service-error").is_none());
+}
+
+/// Cancelling registration or opening approval settings does not discard the ready index.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn search_service_actions_with_unchanged_registration_keep_the_ready_index(
+    cx: &mut TestAppContext,
+) {
+    use crate::global_search::{GlobalSearch, Roots};
+    use crate::platform::search_service::{Action, Info, State, Version};
+    use crate::settings::SettingsStore;
+
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (_ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), "/p");
+    cx.update(|_, cx| {
+        GlobalSearch::init(
+            fs as Arc<dyn arke_core::Fs>,
+            shell as Arc<dyn crate::shell::Shell>,
+            Roots::Fixed(vec![PathBuf::from("/p")]),
+            None,
+            cx,
+        );
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.global_search = true, cx);
+        });
+    });
+    wait_screen(cx, "ready index", |cx| {
+        cx.update(|_, cx| {
+            GlobalSearch::global(cx).is_some_and(|global| {
+                let status = global.read(cx).status;
+                status.count.is_some() && status.scanning.is_none()
+            })
+        })
+    });
+    let original = cx.update(|_, cx| GlobalSearch::local_service(cx).unwrap());
+    let info = || Info {
+        state: State::RequiresApproval,
+        version: Version::Bundled,
+    };
+    cx.update(|_, cx| {
+        GlobalSearch::global(cx).unwrap().update(cx, |global, _| {
+            let generation = global.service_registration.begin_probe().unwrap();
+            global.service_registration.complete(generation, Ok(info()));
+        });
+    });
+    for action in [
+        Action::SetEnabled(false),
+        Action::SetEnabled(true),
+        Action::Restart,
+        Action::OpenSettings,
+    ] {
+        cx.update(|_, cx| {
+            GlobalSearch::global(cx).unwrap().update(cx, |global, cx| {
+                let before = global.status;
+                let generation = global.service_registration.begin_setup().unwrap();
+                let (result, observed) = match action {
+                    Action::SetEnabled(false) | Action::Restart => (
+                        Err(std::io::ErrorKind::PermissionDenied.into()),
+                        Some(info()),
+                    ),
+                    Action::SetEnabled(true) | Action::OpenSettings => (Ok(info()), None),
+                };
+                global.complete_service_action(generation, action, result, observed, cx);
+                assert_eq!(
+                    (
+                        global.status.count,
+                        global.status.scanning,
+                        global.status.live
+                    ),
+                    (before.count, before.scanning, before.live)
+                );
+            });
+            assert!(Arc::ptr_eq(
+                &original,
+                &GlobalSearch::local_service(cx).unwrap()
+            ));
+        });
+    }
 }
 
 /// Settings › Search › Drives: part of a name finds folders (no files) to leave out of the search,

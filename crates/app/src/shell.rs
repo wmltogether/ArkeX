@@ -1252,6 +1252,14 @@ pub(crate) trait Shell: Send + Sync + 'static {
         Ok(None)
     }
 
+    /// Whether file lists can request thumbnails and custom icons from the media loaders.
+    fn supports_file_list_media(&self) -> bool {
+        true
+    }
+    /// The filesystem view for automatic folder totals. Construction performs no I/O.
+    fn folder_size_fs(&self, fs: Arc<dyn arke_core::Fs>) -> Arc<dyn arke_core::Fs> {
+        fs
+    }
     /// Whether the path is on a local disk: internal, USB stick, SD card or RAM disk, but not a
     /// network or optical drive (thumbnails, folder sizes and cloud status are local only). Background thread.
     fn is_local_disk(&self, path: &Path) -> bool;

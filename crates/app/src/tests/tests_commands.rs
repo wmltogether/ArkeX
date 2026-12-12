@@ -1142,101 +1142,49 @@ fn focus_path_and_search_dispatch_in_explorer_and_covered_pages(cx: &mut TestApp
     assert_eq!(typing_in(&view, cx), None);
 }
 
-#[gpui::test]
-fn focus_shortcuts_overrides_unbind_collision_and_hints(cx: &mut TestAppContext) {
-    use crate::explorer::TypingIn;
-    use crate::settings::{TabLayout, TabStripPlace};
-
-    let (ws, cx) = start_native(cx);
-    let view = ws.update(cx, |ws, _| ws.active_view().clone());
-    let (default_path_hint, default_search_hint) = if cfg!(target_os = "macos") {
-        ("⌘L", "⌘F")
-    } else {
-        ("Ctrl+L", "Ctrl+F")
-    };
-
-    cx.update(|_, cx| {
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(
-                |s| {
-                    s.tab_layout = TabLayout::Horizontal;
-                    s.tab_strip_place = TabStripPlace::TitleBar;
-                },
-                cx,
-            );
-        });
+fn path_menu_hint(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Option<String> {
+    let edit_label = t!("menu.edit_address").into_owned();
+    view.update_in(cx, |v, window, cx| {
+        v.open_path_menu(gpui::point(gpui::px(300.), gpui::px(20.)), window, cx);
     });
+    cx.run_until_parked();
+    let hint = view.update(cx, |v, _| {
+        v.context_menu
+            .open
+            .as_ref()
+            .and_then(|m| m.shortcut_of(&edit_label))
+            .map(|s| s.to_string())
+    });
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    hint
+}
+
+fn magnifier_shortcut(cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
+    screen::connect(cx);
+    let placeholder = t!("filter.placeholder").into_owned();
+    screen::Screen::read(cx)
+        .with_role("Button")
+        .find(|n| n.label() == placeholder)
+        .expect("path search magnifier button")
+        .keyboard_shortcut()
+        .map(str::to_owned)
+}
 
-    let edit_label = t!("menu.edit_address").into_owned();
-    let path_menu_hint = |cx: &mut VisualTestContext| {
-        view.update_in(cx, |v, window, cx| {
-            v.open_path_menu(gpui::point(gpui::px(300.), gpui::px(20.)), window, cx);
-        });
-        cx.run_until_parked();
-        let hint = view.update(cx, |v, _| {
-            v.context_menu
-                .open
-                .as_ref()
-                .and_then(|m| m.shortcut_of(&edit_label))
-                .map(|s| s.to_string())
-        });
-        cx.simulate_keystrokes("escape");
-        cx.run_until_parked();
-        hint
-    };
-    let magnifier_shortcut = |cx: &mut VisualTestContext| {
-        cx.update(|window, _| window.refresh());
-        cx.run_until_parked();
-        screen::connect(cx);
-        let placeholder = t!("filter.placeholder").into_owned();
-        screen::Screen::read(cx)
-            .with_role("Button")
-            .find(|n| n.label() == placeholder)
-            .expect("path search magnifier button")
-            .keyboard_shortcut()
-            .map(str::to_owned)
-    };
-
-    // Default dynamic hints agree across registry, path menu, and magnifier aria_keyshortcuts.
-    assert_eq!(
-        cx.update(|_, cx| crate::commands::hint("focus_path_bar", cx))
-            .as_deref(),
-        Some(default_path_hint)
-    );
-    assert_eq!(
-        cx.update(|_, cx| crate::commands::hint("focus_filter", cx))
-            .as_deref(),
-        Some(default_search_hint)
-    );
-    if cfg!(target_os = "macos") {
-        assert_eq!(
-            cx.update(|_, cx| crate::commands::hint("toggle_hidden", cx))
-                .as_deref(),
-            Some("⇧⌘.")
-        );
-        assert_eq!(
-            cx.update(|_, cx| crate::commands::hint("copy_as_path", cx))
-                .as_deref(),
-            Some("⌥⌘C")
-        );
-        assert_eq!(
-            cx.update(|_, cx| crate::commands::hint("focus_search", cx))
-                .as_deref(),
-            Some("⇧⌘F")
-        );
-    }
-    assert_eq!(path_menu_hint(cx).as_deref(), Some(default_path_hint));
-    assert_eq!(magnifier_shortcut(cx).as_deref(), Some(default_search_hint));
-
+fn assert_workspace_overrides_take_focus(
+    ws: &Entity<Workspace>,
+    view: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+) {
     // Persisted Workspace overrides take precedence over macOS defaults in deeper contexts.
     set_shortcuts(cx, |s| {
         s.insert("new_tab".to_owned(), vec!["win-f".to_owned()]);
         s.insert("go_to_folder".to_owned(), vec!["win-l".to_owned()]);
     });
     assert_eq!(
-        path_menu_hint(cx).as_deref(),
+        path_menu_hint(view, cx).as_deref(),
         (!cfg!(target_os = "macos")).then_some("Ctrl+L")
     );
     assert_eq!(
@@ -1247,7 +1195,7 @@ fn focus_shortcuts_overrides_unbind_collision_and_hints(cx: &mut TestAppContext)
     cx.simulate_keystrokes("cmd-f");
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
-    assert_eq!(typing_in(&view, cx), None);
+    assert_eq!(typing_in(view, cx), None);
 
     cx.simulate_keystrokes("cmd-l");
     cx.run_until_parked();
@@ -1283,6 +1231,72 @@ fn focus_shortcuts_overrides_unbind_collision_and_hints(cx: &mut TestAppContext)
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
     }
+}
+
+fn assert_default_focus_shortcut_hints(
+    view: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+    default_path_hint: &str,
+    default_search_hint: &str,
+) {
+    // Default dynamic hints agree across registry, path menu, and magnifier aria_keyshortcuts.
+    assert_eq!(
+        cx.update(|_, cx| crate::commands::hint("focus_path_bar", cx))
+            .as_deref(),
+        Some(default_path_hint)
+    );
+    assert_eq!(
+        cx.update(|_, cx| crate::commands::hint("focus_filter", cx))
+            .as_deref(),
+        Some(default_search_hint)
+    );
+    if cfg!(target_os = "macos") {
+        for (id, expected) in [
+            ("toggle_hidden", "⇧⌘."),
+            ("copy_as_path", "⌥⌘C"),
+            ("focus_search", "⇧⌘F"),
+        ] {
+            assert_eq!(
+                cx.update(|_, cx| crate::commands::hint(id, cx)).as_deref(),
+                Some(expected),
+                "{id}"
+            );
+        }
+    }
+    assert_eq!(path_menu_hint(view, cx).as_deref(), Some(default_path_hint));
+    assert_eq!(magnifier_shortcut(cx).as_deref(), Some(default_search_hint));
+}
+
+#[gpui::test]
+fn focus_shortcuts_overrides_unbind_collision_and_hints(cx: &mut TestAppContext) {
+    use crate::explorer::TypingIn;
+    use crate::settings::{TabLayout, TabStripPlace};
+
+    let (ws, cx) = start_native(cx);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    let (default_path_hint, default_search_hint) = if cfg!(target_os = "macos") {
+        ("⌘L", "⌘F")
+    } else {
+        ("Ctrl+L", "Ctrl+F")
+    };
+
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(
+                |s| {
+                    s.tab_layout = TabLayout::Horizontal;
+                    s.tab_strip_place = TabStripPlace::TitleBar;
+                },
+                cx,
+            );
+        });
+    });
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+
+    assert_default_focus_shortcut_hints(&view, cx, default_path_hint, default_search_hint);
+
+    assert_workspace_overrides_take_focus(&ws, &view, cx);
 
     // Explicit remap and explicit unbind precedence.
     set_shortcuts(cx, |s| {
@@ -1291,7 +1305,7 @@ fn focus_shortcuts_overrides_unbind_collision_and_hints(cx: &mut TestAppContext)
         s.insert("focus_filter".to_owned(), vec!["ctrl-f".to_owned()]);
     });
     assert_eq!(
-        path_menu_hint(cx).as_deref(),
+        path_menu_hint(&view, cx).as_deref(),
         Some(if cfg!(target_os = "macos") {
             "⌃⇧U"
         } else {
@@ -1323,7 +1337,7 @@ fn focus_shortcuts_overrides_unbind_collision_and_hints(cx: &mut TestAppContext)
         crate::commands::clear(s, "focus_path_bar");
         crate::commands::clear(s, "focus_filter");
     });
-    assert_eq!(path_menu_hint(cx), None);
+    assert_eq!(path_menu_hint(&view, cx), None);
     assert_eq!(magnifier_shortcut(cx), None);
     for chord in ["cmd-l", "ctrl-l", "alt-d", "cmd-f", "ctrl-f"] {
         cx.simulate_keystrokes(chord);
@@ -1333,6 +1347,9 @@ fn focus_shortcuts_overrides_unbind_collision_and_hints(cx: &mut TestAppContext)
 
     // Reset restores defaults and their hints.
     set_shortcuts(cx, Overrides::clear);
-    assert_eq!(path_menu_hint(cx).as_deref(), Some(default_path_hint));
+    assert_eq!(
+        path_menu_hint(&view, cx).as_deref(),
+        Some(default_path_hint)
+    );
     assert_eq!(magnifier_shortcut(cx).as_deref(), Some(default_search_hint));
 }

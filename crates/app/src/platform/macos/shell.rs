@@ -191,13 +191,24 @@ impl Shell for MacShell {
         clipboard::general().has_files()
     }
 
-    /// Volume probing is not wired for macOS yet, so report the cautious answer.
-    fn is_local_disk(&self, _path: &Path) -> bool {
+    fn supports_file_list_media(&self) -> bool {
         false
     }
 
-    /// Volume probing is not wired for macOS yet, so report the cautious answer.
+    fn folder_size_fs(&self, fs: Arc<dyn arke_core::Fs>) -> Arc<dyn arke_core::Fs> {
+        arke_platform::macos::volumes::local_size_fs(fs)
+    }
+
+    fn is_local_disk(&self, path: &Path) -> bool {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "volume probes must run off the UI thread"
+        );
+        arke_platform::macos::volumes::volume_info(path).is_ok_and(|volume| volume.local)
+    }
+
     fn is_fixed_disk(&self, _path: &Path) -> bool {
+        // This enables the Windows writable-bit workaround in drag and drop.
         false
     }
 
@@ -328,7 +339,7 @@ mod tests {
 
         assert_eq!(shell.format_time(UNIX_EPOCH), "1970-01-01 00:00");
         assert_eq!(
-            shell.format_time(UNIX_EPOCH + Duration::from_secs(90_060)),
+            shell.format_time(UNIX_EPOCH + Duration::from_mins(1501)),
             "1970-01-02 01:01"
         );
         assert_eq!(shell.format_time(UNIX_EPOCH - Duration::from_secs(1)), "");
@@ -344,8 +355,25 @@ mod tests {
             Err(ShellError::Unsupported)
         ));
         assert!(shell.file_icon(Path::new("/"), 16).is_none());
-        assert!(!shell.is_local_disk(Path::new("/")));
-        assert!(!shell.is_fixed_disk(Path::new("/")));
+    }
+
+    #[test]
+    fn mac_shell_reports_real_local_volumes_and_rejects_unavailable_paths() {
+        let shell: &dyn Shell = &MacShell;
+        let fixture = tempfile::tempdir().unwrap();
+        let volume = arke_platform::macos::volumes::volume_info(fixture.path()).unwrap();
+        assert!(volume.local);
+        assert!(!shell.supports_file_list_media());
+        assert!(shell.is_local_disk(fixture.path()));
+        assert!(!shell.is_fixed_disk(fixture.path()));
+        for unavailable in [
+            fixture.path().join("missing"),
+            PathBuf::from("relative/path"),
+            PathBuf::from("sftp://host/path"),
+        ] {
+            assert!(!shell.is_local_disk(&unavailable));
+            assert!(!shell.is_fixed_disk(&unavailable));
+        }
     }
 
     #[test]
@@ -401,6 +429,7 @@ mod tests {
             crate::remote_shell::test_remotes(),
         );
         assert_eq!(remote_shell.properties_capabilities(), caps);
+        assert!(!remote_shell.supports_file_list_media());
         assert!(matches!(
             remote_shell.read_posix_permissions(Path::new("sftp://example.com/file.txt")),
             Err(ShellError::NotOnRemote)

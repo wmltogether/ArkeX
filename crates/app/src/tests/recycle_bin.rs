@@ -1471,3 +1471,47 @@ fn bin_rows_ask_for_their_icons_like_a_file_list(cx: &mut TestAppContext) {
         "once, and never for .txt"
     );
 }
+
+#[cfg(not(windows))]
+#[gpui::test]
+fn recycle_media_probes_one_actual_parent_directory_for_sibling_items(cx: &mut TestAppContext) {
+    let parent = PathBuf::from("/private/tmp/arkex-recycle-fixture/files");
+    let shell = Arc::new(FakeShell {
+        local_roots: vec![PathBuf::from("/")],
+        ..Default::default()
+    });
+    *shell.recycled.lock() = (0..3)
+        .map(|i| {
+            let name = format!("note-{i}.txt");
+            crate::shell::RecycledItem {
+                now: parent.join(&name).to_string_lossy().into_owned(),
+                name,
+                from: PathBuf::from("/original"),
+                deleted: None,
+                size: 1,
+                is_dir: false,
+            }
+        })
+        .collect();
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\o");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    shell.local_disk_probes.lock().clear();
+    read_bin(cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_external(
+                arke_core::takeover::Target::RecycleBin,
+                Vec::new(),
+                window,
+                cx,
+            );
+        });
+    });
+    wait_screen(cx, "recycled sibling media", |cx| {
+        bin_count(cx) == 3 && !shell.local_disk_probes.lock().is_empty()
+    });
+    assert_eq!(shell.local_disk_probes(), [parent]);
+}
