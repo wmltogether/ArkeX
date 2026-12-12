@@ -38,7 +38,7 @@ jobs:
           test "$(plutil -extract ProgramArguments.1 raw "$agent")" = --indexd
           test "$(plutil -extract ProgramArguments.2 raw "$agent")" = run
           echo "MACOSX_DEPLOYMENT_TARGET=$minimum" >> "$GITHUB_ENV"
-          for key in NSDesktopFolderUsageDescription NSDocumentsFolderUsageDescription NSDownloadsFolderUsageDescription NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription NSLocalNetworkUsageDescription; do
+          for key in NSAppleEventsUsageDescription NSDesktopFolderUsageDescription NSDocumentsFolderUsageDescription NSDownloadsFolderUsageDescription NSRemovableVolumesUsageDescription NSNetworkVolumesUsageDescription NSLocalNetworkUsageDescription; do
             test -n "$(plutil -extract "$key" raw "$contents/Info.plist")"
           done
           codesign --verify --strict "$contents/.."

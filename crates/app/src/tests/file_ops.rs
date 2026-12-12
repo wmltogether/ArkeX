@@ -4,6 +4,29 @@ use super::*;
 
 #[cfg(target_os = "macos")]
 #[gpui::test]
+fn macos_edit_menu_follows_list_and_path_field_focus(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/source", vec![file("a.txt", 1), file("b.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), "/source");
+    wait_until(cx, &view, "source loaded", loaded("/source"));
+    cx.dispatch_action(crate::text_input::SelectAll);
+    cx.dispatch_action(crate::text_input::Copy);
+    wait_shell("file list copied", || shell.clipboard().is_some());
+    assert_eq!(shell.clipboard().unwrap().paths.len(), 2);
+    cx.dispatch_action(crate::explorer::FocusPathBar);
+    cx.dispatch_action(crate::text_input::SelectAll);
+    cx.dispatch_action(crate::text_input::Copy);
+    cx.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("/source")
+        );
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
 fn macos_command_clipboard_shortcuts_copy_and_move_native_paths(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir("/source", vec![file("a.txt", 1), file("b.txt", 1)]);

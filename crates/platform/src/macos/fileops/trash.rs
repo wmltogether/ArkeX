@@ -15,6 +15,55 @@ use objc2_foundation::{
 
 use super::copy::native_path;
 
+/// Asks Finder to empty the user's Trash across mounted volumes. Call on a worker
+/// after confirmation, since macOS may wait for Automation consent.
+pub fn empty_trash() -> io::Result<()> {
+    use objc2_foundation::{NSAppleEventDescriptor as Event, NSAppleEventSendOptions, ns_string};
+
+    autoreleasepool(|_| {
+        let finder = Event::descriptorWithBundleIdentifier(ns_string!("com.apple.finder"));
+        // Finder.sdef declares "empty" as fndrempt with an optional direct parameter.
+        let event = Event::appleEventWithEventClass_eventID_targetDescriptor_returnID_transactionID(
+            u32::from_be_bytes(*b"fndr"),
+            u32::from_be_bytes(*b"empt"),
+            Some(&finder),
+            -1,
+            0,
+        );
+        let status = match event
+            .sendEventWithOptions_timeout_error(NSAppleEventSendOptions::DefaultOptions, 120.0)
+        {
+            Ok(reply) => reply
+                .paramDescriptorForKeyword(u32::from_be_bytes(*b"errn"))
+                .map_or(0, |code| code.int32Value() as isize),
+            Err(error) => error.code(),
+        };
+        finder_result(status)
+    })
+}
+
+fn finder_result(status: isize) -> io::Result<()> {
+    match status {
+        0 | -128 => Ok(()), // Finder's userCanceledErr needs no second alert.
+        -1743 | -1744 => Err(io::ErrorKind::PermissionDenied.into()),
+        _ => Err(io::Error::other(format!("Finder returned {status}"))),
+    }
+}
+
+#[test]
+fn finder_cancellation_is_silent_but_denial_and_failures_are_reported() {
+    for code in [0, -128] {
+        assert!(finder_result(code).is_ok());
+    }
+    for code in [-1743, -1744] {
+        assert_eq!(
+            finder_result(code).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+    assert!(finder_result(-1712).is_err());
+}
+
 fn trash_error(error: &NSError) -> io::Error {
     let domain = error.domain();
     // SAFETY: Foundation exports this immutable, process-lifetime error domain string.

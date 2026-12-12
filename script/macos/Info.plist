@@ -22,6 +22,8 @@
     <string>public.app-category.utilities</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>ArkeX asks Finder to empty the Trash only after you confirm.</string>
     <key>NSDesktopFolderUsageDescription</key>
     <string>ArkeX shows and opens items when you browse your Desktop.</string>
     <key>NSDocumentsFolderUsageDescription</key>

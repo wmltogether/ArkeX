@@ -1482,10 +1482,10 @@ impl Explorer {
             self.view().map_or(0, |v| v.len())
         };
         // A refresh just landed: the list fades back in from blank (#612), styled in place.
-        self.refresh_flash
-            .list(div(), window)
-            .id("file-list")
-            .debug_selector(|| "file-list".to_owned())
+        let list = self.refresh_flash.list(div(), window).id("file-list");
+        #[cfg(target_os = "macos")]
+        let list = list.when(focused, crate::platform::app_menu_file_list_actions);
+        list.debug_selector(|| "file-list".to_owned())
             .a11y_list(|| self.list_a11y_label(), count)
             .key_context("FileList")
             .track_focus(&self.list_focus)

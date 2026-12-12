@@ -21,6 +21,7 @@ use crate::types::{
 };
 
 use self::copy::{copy_item, native_path, rename_exclusive};
+pub use self::trash::empty_trash;
 use self::trash::trash_item;
 
 type Outcome = Result<OpOutcome, PlatformError>;

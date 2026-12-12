@@ -18,6 +18,149 @@ window.minimize:
   fr: "Réduire"
   ko: "최소화"
 # ─── Application menu bar (macOS)
+app_menu.about:
+  en: About ArkeX
+  zh-TW: 關於 ArkeX
+  zh-CN: 关于 ArkeX
+  de: Über ArkeX
+  es: Acerca de ArkeX
+  pt-BR: Sobre o ArkeX
+  ja: ArkeX について
+  ru: Об ArkeX
+  fr: À propos d’ArkeX
+  ko: ArkeX에 관하여
+app_menu.file:
+  en: File
+  zh-TW: 檔案
+  zh-CN: 文件
+  de: Ablage
+  es: Archivo
+  pt-BR: Arquivo
+  ja: ファイル
+  ru: Файл
+  fr: Fichier
+  ko: 파일
+app_menu.edit:
+  en: Edit
+  zh-TW: 編輯
+  zh-CN: 编辑
+  de: Bearbeiten
+  es: Edición
+  pt-BR: Editar
+  ja: 編集
+  ru: Правка
+  fr: Édition
+  ko: 편집
+app_menu.view:
+  en: View
+  zh-TW: 顯示方式
+  zh-CN: 显示
+  de: Darstellung
+  es: Visualización
+  pt-BR: Visualizar
+  ja: 表示
+  ru: Вид
+  fr: Présentation
+  ko: 보기
+app_menu.go:
+  en: Go
+  zh-TW: 前往
+  zh-CN: 前往
+  de: Gehe zu
+  es: Ir
+  pt-BR: Ir
+  ja: 移動
+  ru: Переход
+  fr: Aller
+  ko: 이동
+app_menu.help:
+  en: Help
+  zh-TW: 輔助說明
+  zh-CN: 帮助
+  de: Hilfe
+  es: Ayuda
+  pt-BR: Ajuda
+  ja: ヘルプ
+  ru: Справка
+  fr: Aide
+  ko: 도움말
+app_menu.get_info:
+  en: Get Info
+  zh-TW: 取得資訊
+  zh-CN: 显示简介
+  de: Informationen
+  es: Obtener información
+  pt-BR: Obter Informações
+  ja: 情報を見る
+  ru: Свойства
+  fr: Lire les informations
+  ko: 정보 가져오기
+app_menu.zoom:
+  en: Zoom
+  zh-TW: 縮放
+  zh-CN: 缩放
+  de: Zoomen
+  es: Zoom
+  pt-BR: Zoom
+  ja: 拡大／縮小
+  ru: Масштаб
+  fr: Réduire/agrandir
+  ko: 확대/축소
+app_menu.fullscreen:
+  en: Toggle Full Screen
+  zh-TW: 切換全螢幕
+  zh-CN: 切换全屏幕
+  de: Vollbild umschalten
+  es: Alternar pantalla completa
+  pt-BR: Alternar tela cheia
+  ja: フルスクリーンを切り替える
+  ru: Полноэкранный режим
+  fr: Basculer en plein écran
+  ko: 전체 화면 전환
+app_menu.empty:
+  en: Empty Trash
+  zh-TW: 清空垃圾桶
+  zh-CN: 清倒废纸篓
+  de: Papierkorb entleeren
+  es: Vaciar papelera
+  pt-BR: Esvaziar Lixo
+  ja: ゴミ箱を空にする
+  ru: Очистить Корзину
+  fr: Vider la Corbeille
+  ko: 휴지통 비우기
+app_menu.empty_warning:
+  en: All items in the Trash will be permanently deleted. This cannot be undone.
+  zh-TW: 垃圾桶裡的所有項目都會永久刪除。此操作無法還原。
+  zh-CN: 废纸篓中的所有项目都将被永久删除。此操作无法撤销。
+  de: Alle Objekte im Papierkorb werden endgültig gelöscht. Dies kann nicht rückgängig gemacht werden.
+  es: Todos los ítems de la papelera se eliminarán permanentemente. Esta acción no se puede deshacer.
+  pt-BR: Todos os itens do Lixo serão apagados permanentemente. Esta ação não pode ser desfeita.
+  ja: ゴミ箱内のすべての項目が完全に削除されます。この操作は取り消せません。
+  ru: Все объекты в Корзине будут удалены безвозвратно. Это действие нельзя отменить.
+  fr: Tous les éléments de la Corbeille seront supprimés définitivement. Cette action est irréversible.
+  ko: 휴지통의 모든 항목이 영구적으로 삭제됩니다. 이 작업은 취소할 수 없습니다.
+app_menu.empty_denied:
+  en: To empty the Trash, allow ArkeX to control Finder in System Settings → Privacy & Security → Automation.
+  zh-TW: 若要清空垃圾桶，請在「系統設定」→「隱私權與安全性」→「自動化」中允許 ArkeX 控制 Finder。
+  zh-CN: 如需清倒废纸篓，请在“系统设置”→“隐私与安全性”→“自动化”中允许 ArkeX 控制“访达”。
+  de: Erlaube ArkeX unter Systemeinstellungen → Datenschutz & Sicherheit → Automation, den Finder zu steuern.
+  es: Permite que ArkeX controle Finder en Ajustes del Sistema → Privacidad y seguridad → Automatización.
+  pt-BR: Permita que o ArkeX controle o Finder em Ajustes do Sistema → Privacidade e Segurança → Automação.
+  ja: 「システム設定」→「プライバシーとセキュリティ」→「オートメーション」で ArkeX による Finder の操作を許可してください。
+  ru: Разрешите ArkeX управлять Finder в разделе «Системные настройки» → «Конфиденциальность и безопасность» → «Автоматизация».
+  fr: Autorisez ArkeX à contrôler le Finder dans Réglages Système → Confidentialité et sécurité → Automatisation.
+  ko: 시스템 설정 → 개인정보 보호 및 보안 → 자동화에서 ArkeX가 Finder를 제어하도록 허용하세요.
+app_menu.empty_failed:
+  en: Finder could not confirm that the Trash was emptied. Check the Trash in Finder.
+  zh-TW: Finder 無法確認垃圾桶是否已清空。請在 Finder 中檢查垃圾桶。
+  zh-CN: “访达”未能确认废纸篓已清倒。请在“访达”中检查废纸篓。
+  de: Der Finder konnte das Entleeren nicht bestätigen. Prüfe den Papierkorb im Finder.
+  es: Finder no pudo confirmar el vaciado. Comprueba la papelera en Finder.
+  pt-BR: O Finder não confirmou o esvaziamento. Verifique o Lixo no Finder.
+  ja: ゴミ箱が空になったことを確認できませんでした。Finder でゴミ箱を確認してください。
+  ru: Finder не подтвердил очистку Корзины. Проверьте Корзину в Finder.
+  fr: Le Finder n’a pas confirmé que la Corbeille était vide. Vérifiez-la dans le Finder.
+  ko: Finder가 휴지통이 비었는지 확인하지 못했습니다. Finder에서 휴지통을 확인하세요.
 app_menu.hide:
   en: Hide Arke
   zh-TW: 隱藏 Arke
