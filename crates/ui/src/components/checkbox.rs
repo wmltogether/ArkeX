@@ -49,6 +49,7 @@ pub struct Checkbox {
     state: CheckState,
     disabled: bool,
     key_stop: bool,
+    hide_label: bool,
     on_toggle: Option<ToggleHandler>,
     children: Vec<AnyElement>,
     refine: StyleRefinement,
@@ -68,10 +69,17 @@ impl Checkbox {
             state: state.into(),
             disabled: false,
             key_stop: false,
+            hide_label: false,
             on_toggle: None,
             children: Vec::new(),
             refine: StyleRefinement::default(),
         }
+    }
+
+    /// Keep the accessible name when row and column headings supply the visible label.
+    pub fn hide_label(mut self) -> Self {
+        self.hide_label = true;
+        self
     }
 
     /// Grey and inert: no click, not a Tab stop, and read as unavailable.
@@ -180,6 +188,7 @@ impl RenderOnce for Checkbox {
             state,
             disabled,
             key_stop,
+            hide_label,
             on_toggle,
             children,
             refine,
@@ -205,7 +214,7 @@ impl RenderOnce for Checkbox {
             .when(disabled, |d| d.text_color(theme::text_disabled()))
             .child(check_box(state, group))
             .map(|d| {
-                if children.is_empty() {
+                if children.is_empty() && !hide_label {
                     d.child(label)
                 } else {
                     d.children(children)

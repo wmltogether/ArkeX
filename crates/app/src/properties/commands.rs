@@ -147,8 +147,7 @@ impl Properties {
 
     // ───────────────────────────── POSIX permissions ─────────────────────────────
 
-    /// Toggles one ordinary `0o777` bit in the staged POSIX permission draft.
-    pub(super) fn toggle_posix_bit(&mut self, bit: u16, cx: &mut Context<Self>) {
+    pub(super) fn stage_posix_bits(&mut self, mask: u16, bits: u16, cx: &mut Context<Self>) {
         if self.renaming {
             return;
         }
@@ -158,7 +157,7 @@ impl Properties {
             ..
         } = &mut self.posix_perms
         {
-            *draft ^= bit & 0o777;
+            *draft = (*draft & !mask) | (bits & mask);
             self.perm_error = None;
             cx.notify();
         }

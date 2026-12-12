@@ -12,7 +12,7 @@ use rust_i18n::t;
 use super::{Counting, Drive, EST_GAP, EST_HEADING, HashState, PosixPermState, Properties, Tri};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::components::{Button, ButtonVariant, CheckState, Checkbox};
+use crate::components::{Button, CheckState, Checkbox};
 use crate::keynav::KeyStop as _;
 use crate::shell::{ATTR_HIDDEN, ATTR_READONLY};
 use crate::theme;
@@ -109,6 +109,7 @@ fn card(icon: Icon, title: String, rows: Vec<CardRow>) -> (AnyElement, f32) {
     let element = div()
         .flex()
         .flex_col()
+        .flex_grow_1()
         .child(
             div()
                 .pt(theme::s_4())
@@ -136,6 +137,7 @@ fn card(icon: Icon, title: String, rows: Vec<CardRow>) -> (AnyElement, f32) {
             div()
                 .flex()
                 .flex_col()
+                .flex_grow_1()
                 .rounded(theme::r_8())
                 .bg(theme::card())
                 .border_1()
@@ -143,6 +145,10 @@ fn card(icon: Icon, title: String, rows: Vec<CardRow>) -> (AnyElement, f32) {
                 .overflow_hidden()
                 .children(rows.into_iter().enumerate().map(|(ix, row)| {
                     div()
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .flex_grow_1()
                         .when(ix > 0, |d| d.border_t_1().border_color(theme::line()))
                         .child(row.element)
                 })),
@@ -260,12 +266,60 @@ fn category_name(category: Category) -> String {
 }
 
 impl Properties {
+    #[cfg(target_os = "macos")]
+    fn copy_location_row(info: super::InfoRow, cx: &mut Context<Self>) -> CardRow {
+        let path = info.value;
+        let name = format!("{}, {path}", info.label);
+        let value = div()
+            .flex()
+            .items_center()
+            .gap(theme::s_8())
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .text_size(theme::fs_13())
+                    .text_color(theme::signal())
+                    .child(path.clone()),
+            )
+            .child(
+                svg()
+                    .path(Icon::Copy.path())
+                    .flex_none()
+                    .size(theme::icon_sm())
+                    .text_color(theme::text_muted()),
+            );
+        let row = field(info.label, value.into_any_element(), ROW_H);
+        CardRow {
+            element: div()
+                .id(info.id)
+                .debug_selector(move || info.id.to_owned())
+                .a11y_button(name)
+                .key_stop()
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::wash()))
+                .tooltip(crate::workspace::tooltip(t!("menu.copy_path").into_owned()))
+                .on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, _| this.copy_text(path.clone())),
+                )
+                .child(row.element)
+                .into_any_element(),
+            height: row.height,
+        }
+    }
+
     pub(super) fn general_card(&self, cx: &mut Context<Self>) -> (AnyElement, f32) {
         let mut rows = Vec::new();
         for info in self.info_rows().into_iter().filter(|r| !r.time) {
             let id = info.id;
             let stoppable = info.stoppable;
             let value: AnyElement = match info.link {
+                #[cfg(target_os = "macos")]
+                Some(_) => {
+                    rows.push(Self::copy_location_row(info, cx));
+                    continue;
+                }
+                #[cfg(not(target_os = "macos"))]
                 Some(path) => div()
                     .id(id)
                     .debug_selector(move || id.to_owned())
@@ -330,6 +384,10 @@ impl Properties {
                 target,
                 cx,
             ));
+        }
+        let caps = self.services.shell.properties_capabilities();
+        if caps.posix_permissions {
+            rows.extend(self.checksum_row(cx));
         }
         card(Icon::Info, t!("props.general").into_owned(), rows)
     }
@@ -484,6 +542,53 @@ impl Properties {
         )
     }
 
+    #[cfg(target_os = "macos")]
+    fn checksum_result(&self, hex: &str, cx: &mut Context<Self>) -> CardRow {
+        use crate::components::{IconButton, IconButtonSize};
+
+        let (first, second) = hex.split_at(hex.len() / 2);
+        let digest = hex.to_owned();
+        let label = format!("SHA-256, {}", t!("props.hash_copy"));
+        let copy = IconButton::new("props-hash-copy", Icon::Copy, label.clone())
+            .size(IconButtonSize::Compact)
+            .key_stop()
+            .tooltip(crate::workspace::tooltip(label))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, _| this.copy_text(digest.clone())))
+            .into_div()
+            .track_focus(&self.hash_focus.clone().tab_stop(true));
+        let compact = self.columns.get() == 2;
+        let full = format!("{first}\n{second}");
+        let preview = if compact {
+            format!("{}…{}", &hex[..8], &hex[hex.len() - 8..])
+        } else {
+            full.clone()
+        };
+        let value = div()
+            .flex()
+            .items_center()
+            .gap(theme::s_8())
+            .child(
+                theme::type_mono(div())
+                    .id("props-hash-value")
+                    .debug_selector(|| "props-hash-value".to_owned())
+                    .a11y_row_text(hex.to_owned().into())
+                    .flex_1()
+                    .min_w_0()
+                    .text_color(theme::text())
+                    .when(compact, |d| {
+                        d.truncate().tooltip(crate::workspace::tooltip(full))
+                    })
+                    .child(preview),
+            )
+            .child(copy)
+            .into_any_element();
+        field(
+            "SHA-256".to_owned(),
+            value,
+            if compact { ROW_H } else { 56. },
+        )
+    }
+
     fn checksum_row(&self, cx: &mut Context<Self>) -> Option<CardRow> {
         self.single()
             .filter(|r| !r.entry.is_dir_like() && !r.entry.is_cloud_placeholder())?;
@@ -509,6 +614,9 @@ impl Properties {
                     cx.listener(|this, _: &ClickEvent, _, cx| this.cancel_hash(cx)),
                 ))
                 .into_any_element(),
+            #[cfg(target_os = "macos")]
+            HashState::Done(hex) => return Some(self.checksum_result(hex, cx)),
+            #[cfg(not(target_os = "macos"))]
             HashState::Done(hex) => {
                 let copy = hex.clone();
                 let (a, b) = hex.split_at(hex.len() / 2);
@@ -606,7 +714,9 @@ impl Properties {
         if let Some(e) = self.unblock_error.as_ref() {
             rows.push(problem_text("props-unblock-error", e));
         }
-        rows.extend(self.checksum_row(cx));
+        if !caps.posix_permissions {
+            rows.extend(self.checksum_row(cx));
+        }
         if rows.is_empty() {
             return None;
         }
@@ -641,61 +751,19 @@ impl Properties {
                 saving,
             } => {
                 let effective = (saved.full_mode & !0o777) | (*draft & 0o777);
+                let mode = format_posix_mode(effective);
                 rows.push(field(
                     t!("props.perm_mode").into_owned(),
-                    text_value("props-perm-mode", format_posix_mode(effective)),
+                    theme::type_mono(div())
+                        .id("props-perm-mode")
+                        .debug_selector(|| "props-perm-mode".to_owned())
+                        .a11y_row_text(mode.clone().into())
+                        .text_color(theme::text())
+                        .child(mode)
+                        .into_any_element(),
                     ROW_H,
                 ));
-                let perm_labels = [
-                    t!("props.perm_read").into_owned(),
-                    t!("props.perm_write").into_owned(),
-                    t!("props.perm_execute").into_owned(),
-                ];
-                let scopes = [
-                    (t!("props.perm_owner").into_owned(), POSIX_OWNER_BITS),
-                    (t!("props.perm_group").into_owned(), POSIX_GROUP_BITS),
-                    (t!("props.perm_other").into_owned(), POSIX_OTHER_BITS),
-                ];
-                let busy = *saving || self.renaming;
-                for (scope_label, bits) in scopes {
-                    rows.push(Self::posix_scope_row(
-                        scope_label,
-                        &perm_labels,
-                        bits,
-                        *draft,
-                        busy,
-                        cx,
-                    ));
-                }
-                let dirty = *draft != saved.mode;
-                let disabled = !dirty || busy;
-                let actions = div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(theme::s_8())
-                    .child(
-                        Button::new("props-perm-reset", t!("props.perm_reset").into_owned())
-                            .disabled(disabled)
-                            .key_stop()
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                window.focus(&this.focus, cx);
-                                this.reset_posix_permissions(cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("props-perm-apply", t!("props.perm_apply").into_owned())
-                            .variant(ButtonVariant::Primary)
-                            .disabled(disabled)
-                            .key_stop()
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                window.focus(&this.focus, cx);
-                                this.apply_posix_permissions(cx);
-                            })),
-                    )
-                    .into_any_element();
-                rows.push(wide(actions, ROW_H));
+                rows.push(self.permission_grid(*draft, *saving || self.renaming, cx));
             }
         }
         if let Some(e) = self.perm_error.as_ref() {
@@ -704,41 +772,88 @@ impl Properties {
         rows
     }
 
-    fn posix_scope_row(
-        scope_label: String,
-        perm_labels: &[String; 3],
-        bits: [(&'static str, u16); 3],
-        draft: u16,
-        saving: bool,
-        cx: &mut Context<Self>,
-    ) -> CardRow {
-        let mut group = div().flex().flex_wrap().items_center().gap(theme::s_12());
-        for ((id, bit), perm_label) in bits.into_iter().zip(perm_labels.iter()) {
-            let checked = (draft & bit) != 0;
-            let this = cx.entity().downgrade();
-            let spoken = format!("{scope_label}, {perm_label}");
-            group = group.child(
-                Checkbox::new(id, spoken, checked)
-                    .disabled(saving)
-                    .key_stop()
-                    .on_toggle(move |_, _, cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            this.toggle_posix_bit(bit, cx);
-                        });
-                    })
+    fn permission_grid(&self, draft: u16, busy: bool, cx: &mut Context<Self>) -> CardRow {
+        let execute = if self.any_folder() {
+            t!("props.perm_traverse")
+        } else {
+            t!("props.perm_execute")
+        };
+        let row = || div().w_full().flex().items_center();
+        let mut grid = div()
+            .flex()
+            .flex_col()
+            .px(theme::s_16())
+            .py(theme::s_8())
+            .child(
+                theme::type_detail(row())
+                    .h(theme::h_ctl_sm())
+                    .child(div().w(relative(0.32)).child(t!("col.name").into_owned()))
                     .child(
                         div()
-                            .text_size(theme::fs_13())
-                            .text_color(if saving {
-                                theme::text_disabled()
-                            } else {
-                                theme::text()
-                            })
-                            .child(perm_label.clone()),
+                            .w(relative(0.46))
+                            .pl(theme::s_8())
+                            .child(t!("props.perm_access").into_owned()),
+                    )
+                    .child(
+                        div()
+                            .w(relative(0.22))
+                            .text_center()
+                            .whitespace_nowrap()
+                            .child(execute.to_string()),
+                    ),
+            );
+        for (scope, id, exec_id, unit) in [
+            (
+                t!("props.perm_owner"),
+                "props-perm-u",
+                "props-perm-u-x",
+                0o100,
+            ),
+            (
+                t!("props.perm_group"),
+                "props-perm-g",
+                "props-perm-g-x",
+                0o010,
+            ),
+            (
+                t!("props.perm_other"),
+                "props-perm-o",
+                "props-perm-o-x",
+                0o001,
+            ),
+        ] {
+            let this = cx.entity().downgrade();
+            grid = grid.child(
+                row()
+                    .h(theme::scaled_px(34.))
+                    .child(
+                        div()
+                            .w(relative(0.32))
+                            .text_size(theme::fs_12())
+                            .whitespace_nowrap()
+                            .child(scope.to_string()),
+                    )
+                    .child(self.access_picker(id, &scope, unit, draft, busy, cx))
+                    .child(
+                        Checkbox::new(exec_id, format!("{scope}, {execute}"), draft & unit != 0)
+                            .hide_label()
+                            .w(relative(0.22))
+                            .h_full()
+                            .justify_center()
+                            .disabled(busy)
+                            .key_stop()
+                            .on_toggle(move |on, _, cx| {
+                                let _ = this.update(cx, |this, cx| {
+                                    this.stage_posix_bits(unit, if on { unit } else { 0 }, cx);
+                                });
+                            }),
                     ),
             );
         }
-        field(scope_label, group.into_any_element(), ROW_H)
+        CardRow {
+            element: grid.into_any_element(),
+            height: 16. + 26. + 3. * 34.,
+        }
     }
 
     #[expect(
@@ -927,22 +1042,6 @@ impl Properties {
         Some(card(Icon::Sort, t!("props.space").into_owned(), rows))
     }
 }
-
-const POSIX_OWNER_BITS: [(&str, u16); 3] = [
-    ("props-perm-u-r", 0o400),
-    ("props-perm-u-w", 0o200),
-    ("props-perm-u-x", 0o100),
-];
-const POSIX_GROUP_BITS: [(&str, u16); 3] = [
-    ("props-perm-g-r", 0o040),
-    ("props-perm-g-w", 0o020),
-    ("props-perm-g-x", 0o010),
-];
-const POSIX_OTHER_BITS: [(&str, u16); 3] = [
-    ("props-perm-o-r", 0o004),
-    ("props-perm-o-w", 0o002),
-    ("props-perm-o-x", 0o001),
-];
 
 fn format_posix_mode(full_mode: u16) -> String {
     let bits = full_mode & 0o7777;

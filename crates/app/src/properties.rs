@@ -4,9 +4,8 @@
 //! the same material and title bar, cards like the settings page. From the top: what the item is
 //! (a picture or icon, the name, a line or two about it), quick actions, then cards for the
 //! general facts, the times, attributes and security, and, for folders, drives and several items,
-//! where the space goes. Everything applies the moment it is changed, nothing is written that the
-//! user did not change, and a failure shows under the thing that failed. The pages only Windows
-//! has (security, sharing, previous versions, ...) are one button away.
+//! where the space goes. POSIX permission edits stay in a draft until Apply. Other changes
+//! apply immediately. Failures appear under the affected control.
 //!
 //! Nothing here reads file contents unasked: sizes, times and attributes come from listings and
 //! `GetCompressedFileSize`, so a cloud file that is not on this device is never downloaded. The
@@ -39,6 +38,7 @@ mod commands;
 mod count;
 mod facts;
 mod hash;
+mod permissions;
 mod read;
 mod view;
 mod window;
@@ -55,6 +55,7 @@ actions!(
     properties,
     [
         CloseProperties,
+        CancelProperties,
         /// Tab: the window's next control.
         NextControl,
         /// Shift+Tab: the window's previous control.
@@ -80,7 +81,7 @@ const EST_GAP: f32 = 14.;
 
 pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("escape", CloseProperties, Some(CONTEXT)),
+        KeyBinding::new("escape", CancelProperties, Some(CONTEXT)),
         KeyBinding::new(
             if cfg!(target_os = "macos") {
                 "cmd-w"
@@ -249,6 +250,7 @@ pub(crate) struct Properties {
     renaming: bool,
     rename_generation: u64,
     posix_perms: PosixPermState,
+    permission_menu: Option<permissions::PermissionMenu>,
     perm_generation: u64,
     app_generation: u64,
     app_request: Option<ApplicationRequest>,
@@ -386,6 +388,7 @@ impl Properties {
             renaming: false,
             rename_generation: 0,
             posix_perms: PosixPermState::None,
+            permission_menu: None,
             perm_generation: 0,
             app_generation: 0,
             app_request: None,
@@ -710,7 +713,7 @@ struct InfoRow {
     id: &'static str,
     label: String,
     value: String,
-    /// Clicking the value shows this in Arke.
+    /// The reveal target for Location on platforms that open the item in Arke.
     link: Option<PathBuf>,
     /// A "Stop" link follows while it is still being counted.
     stoppable: bool,

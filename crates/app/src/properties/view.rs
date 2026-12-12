@@ -12,11 +12,12 @@ use super::cards::button;
 use super::window::window_title;
 use super::{
     CONTEXT, EST_ACTIONS, EST_FOOTER, EST_GAP, EST_LINE, EST_NAME, EST_TITLE, HERO_H, NextControl,
-    PrevControl, Properties, is_drive_root, sc,
+    PosixPermState, PrevControl, Properties, is_drive_root, sc,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::chrome::ChromeExt as _;
+use crate::components::{Button, ButtonVariant};
 use crate::explorer::{caption_buttons, kind_icon};
 use crate::theme::{self, UiFont as _};
 
@@ -353,6 +354,44 @@ impl Properties {
             .into_any_element()
     }
 
+    fn permission_actions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let PosixPermState::Editable {
+            saved,
+            draft,
+            saving,
+        } = &self.posix_perms
+        else {
+            return None;
+        };
+        let disabled = *draft == saved.mode || *saving || self.renaming;
+        Some(
+            div()
+                .flex()
+                .gap(theme::s_8())
+                .child(
+                    Button::new("props-perm-reset", t!("props.perm_reset").into_owned())
+                        .variant(ButtonVariant::Quiet)
+                        .disabled(disabled)
+                        .key_stop()
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            window.focus(&this.focus, cx);
+                            this.reset_posix_permissions(cx);
+                        })),
+                )
+                .child(
+                    Button::new("props-perm-apply", t!("props.perm_apply").into_owned())
+                        .variant(ButtonVariant::Primary)
+                        .disabled(disabled)
+                        .key_stop()
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            window.focus(&this.focus, cx);
+                            this.apply_posix_permissions(cx);
+                        })),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let native = self.services.shell.properties_capabilities().native_dialog;
         div()
@@ -390,6 +429,8 @@ impl Properties {
                             ))
                         } else {
                             d.justify_end()
+                                .gap(theme::s_8())
+                                .children(self.permission_actions(cx))
                         }
                     })
                     .child(button(
@@ -430,22 +471,26 @@ impl Render for Properties {
             // A drive has no attributes to set here.
             let security = (!self.is_drive()).then(|| self.security_card(cx)).flatten();
             let space = self.space_card();
-            // Where the attributes and the space card go: in two columns, wherever the sides end
-            // up closest in height, so the shorter one doesn't leave a blank below it.
-            let (security_left, space_left) = if columns {
-                balanced_sides(
-                    general.1,
-                    time.as_ref().map_or(0., |t| t.1),
-                    security.as_ref().map(|s| s.1),
-                    space.as_ref().map(|s| s.1),
-                )
+            let cards = if matches!(self.posix_perms, PosixPermState::None) {
+                let (security_left, space_left) = if columns {
+                    balanced_sides(
+                        general.1,
+                        time.as_ref().map_or(0., |t| t.1),
+                        security.as_ref().map(|s| s.1),
+                        space.as_ref().map(|s| s.1),
+                    )
+                } else {
+                    (true, false)
+                };
+                [(space, space_left), (security, security_left)]
             } else {
-                (true, false)
+                // Keep the permission editor in place as the folder totals change.
+                [(security, false), (space, columns)]
             };
             let mut left: Vec<(AnyElement, f32)> = vec![general];
             let mut right: Vec<(AnyElement, f32)> = Vec::new();
             right.extend(time);
-            for (card, to_left) in [(space, space_left), (security, security_left)] {
+            for (card, to_left) in cards {
                 if to_left {
                     left.extend(card);
                 } else {
@@ -468,6 +513,13 @@ impl Render for Properties {
                 div()
                     .flex()
                     .items_start()
+                    .when(
+                        self.services
+                            .shell
+                            .properties_capabilities()
+                            .posix_permissions,
+                        gpui::Styled::items_stretch,
+                    )
                     .gap(theme::s_16())
                     .child(
                         left.id("props-col-left")
@@ -521,13 +573,27 @@ impl Render for Properties {
             .a11y_lazy(gpui::Role::Dialog, || window_title(&self.targets))
             .key_context(CONTEXT)
             .track_focus(&self.focus)
+            .when(self.permission_menu.is_some(), |d| d.capture_key_down(cx.listener(Self::permission_key)))
+            .on_action(cx.listener(|this, _: &super::CancelProperties, window, cx| {
+                if this.permission_menu.take().is_some() {
+                    cx.notify();
+                } else {
+                    this.close_window(window);
+                }
+            }))
             .on_action(cx.listener(Self::close))
             // Tab and Shift+Tab go round the window's controls: the name, the actions, the
             // links, the check boxes and the buttons (#795). Not `keynav::next`: its scrolling
             // into view follows the page that set it last, which may be in another window, and
             // this window is sized to show its content.
-            .on_action(|_: &NextControl, window, cx| window.focus_next(cx))
-            .on_action(|_: &PrevControl, window, cx| window.focus_prev(cx))
+            .on_action(cx.listener(|this, _: &NextControl, window, cx| {
+                this.permission_menu = None;
+                window.focus_next(cx);
+            }))
+            .on_action(cx.listener(|this, _: &PrevControl, window, cx| {
+                this.permission_menu = None;
+                window.focus_prev(cx);
+            }))
             .relative()
             .size_full()
             .flex()
@@ -555,6 +621,7 @@ impl Render for Properties {
                     ),
             )
             .child(self.footer(cx))
+            .when(self.permission_menu.is_some(), |d| d.child(Self::permission_scrim(window, cx)))
             // Over everything: the edges that resize the window where the system doesn't.
             .children(crate::chrome::resize_frame(window))
     }

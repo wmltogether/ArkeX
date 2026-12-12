@@ -3128,28 +3128,72 @@ props.perm_other:
   ru: "Все"
   fr: "Tout le monde"
   ko: "모든 사용자"
+props.perm_access:
+  en: Access
+  zh-TW: 讀寫權限
+  zh-CN: 读写权限
+  de: Zugriff
+  es: Acceso
+  pt-BR: Acesso
+  ja: アクセス権
+  ru: Доступ
+  fr: Accès
+  ko: 접근 권한
+props.perm_read_write:
+  en: Read & Write
+  zh-TW: 讀與寫
+  zh-CN: 读与写
+  de: Lesen & Schreiben
+  es: Leer y escribir
+  pt-BR: Ler e gravar
+  ja: 読み／書き
+  ru: Чтение и запись
+  fr: Lire et écrire
+  ko: 읽기 및 쓰기
 props.perm_read:
-  en: Read
-  zh-TW: 讀取
-  zh-CN: 读取
-  de: Lesen
-  es: Lectura
-  pt-BR: Leitura
-  ja: 読み出し
-  ru: "Чтение"
-  fr: "Lecture"
-  ko: "읽기"
+  en: Read only
+  zh-TW: 唯讀
+  zh-CN: 只读
+  de: Nur lesen
+  es: Solo lectura
+  pt-BR: Só leitura
+  ja: 読み出しのみ
+  ru: Только чтение
+  fr: Lecture seule
+  ko: 읽기 전용
 props.perm_write:
-  en: Write
-  zh-TW: 寫入
-  zh-CN: 写入
-  de: Schreiben
-  es: Escritura
-  pt-BR: Gravação
-  ja: 書き込み
-  ru: "Запись"
-  fr: "Écriture"
-  ko: "쓰기"
+  en: Write only
+  zh-TW: 唯寫
+  zh-CN: 只写
+  de: Nur schreiben
+  es: Solo escritura
+  pt-BR: Só gravação
+  ja: 書き込みのみ
+  ru: Только запись
+  fr: Écriture seule
+  ko: 쓰기 전용
+props.perm_neither:
+  en: No read/write
+  zh-TW: 不可讀寫
+  zh-CN: 无读写权限
+  de: Weder noch
+  es: Ninguno
+  pt-BR: Nenhum
+  ja: 読み書き不可
+  ru: Ни то ни другое
+  fr: Aucun des deux
+  ko: 읽기 및 쓰기 불가
+props.perm_traverse:
+  en: Traverse
+  zh-TW: 進入
+  zh-CN: 进入
+  de: Betreten
+  es: Entrar
+  pt-BR: Entrar
+  ja: 移動
+  ru: Переход
+  fr: Parcourir
+  ko: 진입
 props.perm_execute:
   en: Execute
   zh-TW: 執行

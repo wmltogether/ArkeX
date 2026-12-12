@@ -1270,6 +1270,213 @@ mod macos_native {
         })
     }
 
+    #[gpui::test]
+    fn macos_properties_copies_the_full_parent_and_digest_across_layouts(cx: &mut TestAppContext) {
+        use gpui::{px, size};
+        let parent = "/資料 folder/long folder name that does not fit in the Location row";
+        let path = format!("{parent}/sample.txt");
+        let fs = FakeFs::new();
+        fs.insert_dir(parent, vec![file("sample.txt", 3)]);
+        fs.set_content(&path, b"abc".to_vec());
+        let shell = Arc::new(FakeShell::default());
+        let (view, cx) = props(cx, &fs, &shell, &[(&path, false)]);
+        ready(cx, &view);
+        cx.simulate_resize(size(px(680.), px(840.)));
+        cx.run_until_parked();
+        let location = cx.debug_bounds("props-location").unwrap();
+        cx.simulate_click(
+            gpui::point(location.left() + px(28.), location.center().y),
+            Modifiers::none(),
+        );
+        cx.run_until_parked();
+        wait_shell("copied the containing folder", || {
+            shell.clipboard_text.lock().is_some()
+        });
+        assert_eq!(shell.clipboard_text.lock().take().as_deref(), Some(parent));
+        click(cx, "props-hash");
+        wait_screen(cx, "checksum", |cx| {
+            cx.debug_bounds("props-hash-value").is_some()
+        });
+        let digest = cx.debug_bounds("props-hash-value").unwrap();
+        let copy = cx.debug_bounds("props-hash-copy").unwrap();
+        assert!(digest.size.height <= px(20.) && digest.right() <= copy.left());
+        assert!(copy.size.width <= px(26.));
+        assert_eq!(
+            info(cx, "SHA-256").as_deref(),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        );
+        let expected = info(cx, "SHA-256").unwrap();
+        click(cx, "props-hash-copy");
+        wait_shell("copied the full digest", || {
+            shell.clipboard_text.lock().is_some()
+        });
+        assert_eq!(shell.clipboard_text.lock().take(), Some(expected.clone()));
+        cx.simulate_resize(size(px(620.), px(900.)));
+        cx.run_until_parked();
+        let full = cx.debug_bounds("props-hash-value").unwrap();
+        assert!(full.size.height > digest.size.height && full.size.height <= px(42.));
+        assert_eq!(info(cx, "SHA-256"), Some(expected));
+    }
+
+    #[gpui::test]
+    fn macos_properties_aligns_permission_columns_and_footer(cx: &mut TestAppContext) {
+        use gpui::{px, size};
+
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("sample.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        let (view, cx) = mac_props(cx, &[(file, false)]);
+        ready(cx, &view);
+        let original_scale = crate::theme::scale_pct();
+        for (locale, width, scale) in [
+            ("zh-CN", 620., 100),
+            ("en", 668., 100),
+            ("fr", 680., 100),
+            ("de", 760., 100),
+            ("ru", 680., 150),
+        ] {
+            rust_i18n::set_locale(locale);
+            crate::theme::set_scale(scale);
+            cx.simulate_resize(size(
+                crate::theme::scaled_px(width),
+                crate::theme::scaled_px(1100.),
+            ));
+            cx.run_until_parked();
+            let mut bounds = |id| {
+                cx.debug_bounds(id)
+                    .unwrap_or_else(|| panic!("missing {id}"))
+            };
+            let mode = bounds("props-perm-mode");
+            let hash = bounds("props-hash");
+            let modified = bounds("props-modified");
+            assert!(mode.top() > modified.bottom());
+            if width >= 680. {
+                let left = bounds("props-col-left");
+                let right = bounds("props-col-right");
+                assert!(hash.right() <= right.left() && mode.left() >= right.left());
+                assert_eq!(left.top(), right.top());
+                assert_eq!(left.bottom(), right.bottom());
+            } else {
+                assert!(modified.top() > hash.bottom());
+            }
+            let mut last = mode.bottom();
+            let first = bounds("props-perm-u");
+            for (picker, execute) in [
+                ("props-perm-u", "props-perm-u-x"),
+                ("props-perm-g", "props-perm-g-x"),
+                ("props-perm-o", "props-perm-o-x"),
+            ] {
+                let cell = bounds(picker);
+                let check = bounds(execute);
+                assert_eq!(cell.left(), first.left());
+                assert_eq!(cell.right(), first.right());
+                assert!(cell.right() <= check.left() + px(1.));
+                assert!((cell.center().y - check.center().y).abs() < px(1.));
+                assert!(cell.top() >= last);
+                last = cell.bottom();
+            }
+            let close = bounds("props-close");
+            let apply = bounds("props-perm-apply");
+            let reset = bounds("props-perm-reset");
+            assert!(last <= close.top());
+            assert!(reset.right() < apply.left() && apply.right() < close.left());
+            assert_eq!(reset.center().y, close.center().y);
+            assert_eq!(apply.center().y, close.center().y);
+        }
+        crate::theme::set_scale(original_scale);
+        rust_i18n::set_locale("en");
+    }
+
+    #[gpui::test]
+    fn macos_properties_keeps_folder_totals_out_of_the_permission_grid(cx: &mut TestAppContext) {
+        use gpui::{px, size};
+
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::write(temp.path().join("sample.txt"), b"hello").unwrap();
+        let (view, cx) = mac_props(cx, &[(temp.path().to_owned(), true)]);
+        ready(cx, &view);
+        wait_for(cx, &view, "folder totals", |v| !v.is_counting_for_test());
+        cx.simulate_resize(size(px(760.), px(900.)));
+        cx.run_until_parked();
+        let space = cx.debug_bounds("props-space-bar").unwrap();
+        let right = cx.debug_bounds("props-col-right").unwrap();
+        assert!(space.right() <= right.left());
+        assert_eq!(
+            cx.debug_bounds("props-col-left").unwrap().bottom(),
+            right.bottom()
+        );
+        assert!(cx.debug_bounds("props-perm-mode").unwrap().left() >= right.left());
+
+        cx.simulate_resize(size(px(620.), px(1100.)));
+        cx.run_until_parked();
+        let space = cx.debug_bounds("props-space-bar").unwrap();
+        assert!(cx.debug_bounds("props-perm-o-x").unwrap().bottom() < space.top());
+    }
+
+    #[gpui::test]
+    fn macos_properties_access_choices_preserve_execute_and_cancel(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("sample.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o750)).unwrap();
+        let (view, cx) = mac_props(cx, &[(file.clone(), false)]);
+        ready(cx, &view);
+        click(cx, "props-perm-g");
+        cx.simulate_keystrokes("down escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("props-perm-menu").is_none());
+        assert_eq!(info(cx, "Mode").as_deref(), Some("rwxr-x--- (0750)"));
+        click(cx, "props-perm-g");
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        assert_eq!(info(cx, "Mode").as_deref(), Some("rwx-wx--- (0730)"));
+        for (id, expected) in [
+            ("props-perm-choice-0", "rwxrwx--- (0770)"),
+            ("props-perm-choice-1", "rwxr-x--- (0750)"),
+            ("props-perm-choice-2", "rwx-wx--- (0730)"),
+            ("props-perm-choice-3", "rwx--x--- (0710)"),
+        ] {
+            click(cx, "props-perm-g");
+            click(cx, id);
+            assert_eq!(info(cx, "Mode").as_deref(), Some(expected));
+            assert_eq!(mode_on_disk(&file), 0o750);
+        }
+        click(cx, "props-perm-g");
+        click(cx, "props-perm-apply");
+        assert!(cx.debug_bounds("props-perm-menu").is_none());
+        assert_eq!(mode_on_disk(&file), 0o750);
+    }
+
+    #[gpui::test]
+    fn macos_properties_permission_grid_edits_a_draft_by_keyboard(cx: &mut TestAppContext) {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("sample.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let (view, cx) = mac_props(cx, &[(file.clone(), false)]);
+        ready(cx, &view);
+        for target in ["Owner, Execute", "Reset"] {
+            let reached = (0..30).any(|_| {
+                cx.simulate_keystrokes("tab");
+                cx.run_until_parked();
+                read(cx)
+                    .focused()
+                    .is_some_and(|node| node.label() == target)
+            });
+            assert!(reached, "Tab did not reach {target}");
+            cx.simulate_keystrokes("space");
+            super::super::dialog_keys::release(cx, "space");
+            cx.run_until_parked();
+            let mode = if target == "Reset" {
+                "rw-r----- (0640)"
+            } else {
+                "rwxr----- (0740)"
+            };
+            assert_eq!(info(cx, "Mode").as_deref(), Some(mode));
+            assert_eq!(mode_on_disk(&file), 0o640);
+        }
+    }
+
     /// On macOS, Properties hides Windows-only controls, preserves SHA-256 and inline rename, and
     /// edits ordinary POSIX permission bits with explicit Apply/Reset commit semantics.
     #[gpui::test]
@@ -1301,14 +1508,10 @@ mod macos_native {
         assert!(cx.debug_bounds("props-close").is_some());
         assert!(cx.debug_bounds("props-hash").is_some());
 
-        // Accessibility exposes POSIX permission checkboxes with scope + bit names.
+        // Each scope exposes a read/write combo and an independent execute checkbox.
         assert_eq!(info(cx, "Mode").as_deref(), Some("rw-r----- (0640)"));
         let screen = read(cx);
-        let owner_read = screen
-            .with_role("CheckBox")
-            .find(|n| n.label() == "Owner, Read")
-            .expect("Owner, Read checkbox is accessible");
-        assert_eq!(owner_read.json()["aria"]["toggled"], "True");
+        assert!(screen.with_role("ComboBox").any(|n| n.label() == "Owner"));
         let owner_exec = screen
             .with_role("CheckBox")
             .find(|n| n.label() == "Owner, Execute")
@@ -1331,7 +1534,8 @@ mod macos_native {
 
         // Apply writes the requested 0o777 bits and refreshes on-disk state.
         click(cx, "props-perm-u-x");
-        click(cx, "props-perm-o-r");
+        click(cx, "props-perm-o");
+        click(cx, "props-perm-choice-1");
         click(cx, "props-perm-apply");
         wait_screen(cx, "applied POSIX mode", |cx| {
             mode_on_disk(&file) == 0o744 && info(cx, "Mode").as_deref() == Some("rwxr--r-- (0744)")
@@ -1375,7 +1579,8 @@ mod macos_native {
             let (view, vcx) = mac_props(cx, &[(dir.clone(), true)]);
             ready(vcx, &view);
             assert_eq!(info(vcx, "Mode").as_deref(), Some("rwxr-xr-t (1755)"));
-            click(vcx, "props-perm-o-w");
+            click(vcx, "props-perm-o");
+            click(vcx, "props-perm-choice-0");
             click(vcx, "props-perm-apply");
             wait_screen(vcx, "updated directory mode", |vcx| {
                 mode_on_disk(&dir) == 0o1757
@@ -1395,7 +1600,7 @@ mod macos_native {
             let (view, vcx) = mac_props(cx, &[(link, false)]);
             ready(vcx, &view);
             assert!(vcx.debug_bounds("props-perm-unavailable").is_some());
-            assert!(vcx.debug_bounds("props-perm-u-r").is_none());
+            assert!(vcx.debug_bounds("props-perm-u").is_none());
             assert_eq!(mode_on_disk(&target), 0o644);
             vcx.simulate_keystrokes("cmd-w");
             vcx.run_until_parked();
@@ -1445,7 +1650,7 @@ mod macos_native {
                 vcx.debug_bounds("props-perm-error").is_some()
                     && vcx.debug_bounds("props-perm-unavailable").is_some()
             });
-            assert!(vcx.debug_bounds("props-perm-u-r").is_none());
+            assert!(vcx.debug_bounds("props-perm-u").is_none());
             assert!(vcx.debug_bounds("props-perm-apply").is_none());
             assert_eq!(mode_on_disk(&stale), 0o600, "replacement inode untouched");
         }
@@ -1699,7 +1904,8 @@ mod macos_native {
         wait_screen(cx, "rename completes", |cx| {
             title(cx) == "b.txt - Properties"
         });
-        click(cx, "props-perm-o-r");
+        click(cx, "props-perm-o");
+        click(cx, "props-perm-choice-3");
         click(cx, "props-perm-apply");
         wait_shell_in(cx, "second Apply on renamed path", || {
             shell.posix_perm_calls.lock().len() == 2
