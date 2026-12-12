@@ -1,4 +1,4 @@
-//! Filesystem view used only by automatic macOS folder-size walks.
+//! Bound macOS Properties walks before entering mounted volumes or private libraries.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -9,41 +9,82 @@ use arke_core::fs::{ChangeCallback, DirIter, Fs, ReadSeek, SizeItem, WatchCallba
 
 use super::{VolumeInfo, volume_info};
 
-/// A metadata-only traversal view that refuses non-local or unclassified directories.
+/// Rejects mount roots and unclassified native paths before reading their children.
 /// Constructing the view performs no I/O; each traversal checks its own mounted filesystem.
-pub fn local_size_fs(fs: Arc<dyn Fs>) -> Arc<dyn Fs> {
-    Arc::new(LocalSizeFs {
+pub fn folder_size_fs(fs: Arc<dyn Fs>) -> Arc<dyn Fs> {
+    Arc::new(FolderSizeFs {
         fs,
         classify: volume_info,
+        home: crate::paths::home_dir(),
     })
 }
 
-struct LocalSizeFs {
+struct FolderSizeFs {
     fs: Arc<dyn Fs>,
     classify: fn(&Path) -> io::Result<VolumeInfo>,
+    home: Option<PathBuf>,
 }
 
-impl LocalSizeFs {
-    fn require_local(&self, path: &Path) -> io::Result<()> {
-        if (self.classify)(path)?.local {
-            Ok(())
-        } else {
-            Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "automatic folder sizes only traverse local filesystems",
-            ))
+fn library_package(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        ext.eq_ignore_ascii_case("photoslibrary") || ext.eq_ignore_ascii_case("musiclibrary")
+    })
+}
+
+fn private_library(path: &Path, home: Option<&Path>) -> bool {
+    if path.ancestors().any(library_package) {
+        return true;
+    }
+    let Some(relative) = home.and_then(|root| path.strip_prefix(root).ok()) else {
+        return false;
+    };
+    [
+        "Library/Mobile Documents",
+        "Library/CloudStorage",
+        "Music/Music",
+    ]
+    .iter()
+    .any(|prefix| relative.starts_with(prefix))
+}
+
+impl FolderSizeFs {
+    fn require_folder(&self, path: &Path) -> io::Result<()> {
+        if arke_core::remote::is_remote(path) {
+            return Ok(());
         }
+        if private_library(path, self.home.as_deref()) {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        if (self.classify)(path)?.mount_point == path {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "volume roots use capacity instead of a recursive size",
+            ));
+        }
+        Ok(())
     }
 }
 
-impl Fs for LocalSizeFs {
+impl Fs for FolderSizeFs {
     fn read_dir(&self, path: &Path) -> io::Result<DirIter> {
-        self.require_local(path)?;
-        self.fs.read_dir(path)
+        self.require_folder(path)?;
+        let entries = self.fs.read_dir(path)?;
+        if arke_core::remote::is_remote(path) {
+            return Ok(entries);
+        }
+        let parent = path.to_owned();
+        let home = self.home.clone();
+        Ok(Box::new(entries.map(move |entry| {
+            let entry = entry?;
+            if entry.is_dir_like() && private_library(&parent.join(&*entry.name), home.as_deref()) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            Ok(entry)
+        })))
     }
 
     fn scan_sizes(&self, path: &Path, each: &mut dyn FnMut(SizeItem)) -> io::Result<()> {
-        self.require_local(path)?;
+        self.require_folder(path)?;
         self.fs.scan_sizes(path, each)
     }
 

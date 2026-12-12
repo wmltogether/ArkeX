@@ -768,6 +768,7 @@ pub(super) static ROWS: &[Row] = &[
         "settings.folder_sizes",
         files::folder_sizes,
     )
+    .hidden_on_macos()
     .holds(on_off!(folder_sizes)),
     Row::new(
         (P::Browsing, G::Clicking, 10),
@@ -1688,6 +1689,7 @@ mod tests {
                 "show-protected",
                 "show-thumbnails",
                 "network-thumbnails",
+                "folder-sizes",
                 "recycle-pinned",
                 "drag-default",
                 "fast-copy",
@@ -1714,7 +1716,6 @@ mod tests {
         assert!(!by_key("uninstall").hidden_on_macos);
         assert!(!by_key("portable-general").hidden_on_macos);
         assert!(!by_key("portable-integration").hidden_on_macos);
-        assert!(!by_key("folder-sizes").hidden_on_macos);
 
         let service = by_key("search-service");
         let group = GROUPS

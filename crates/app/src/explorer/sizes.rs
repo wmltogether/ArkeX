@@ -537,7 +537,9 @@ impl Explorer {
             self.folder_sizes.clear();
             self.ensure_sorted(cx);
         }
-        let on = enabled(cx) && !self.search.mode;
+        let on = self.services.shell.supports_explorer_folder_sizes()
+            && enabled(cx)
+            && !self.search.mode;
         let shown = self.model.as_ref().map(|m| m.path.as_path());
         // Folder changed (or turned off): drop the previous folder's sizes, or same-named
         // subfolders would show wrong values.

@@ -144,6 +144,12 @@ impl PreviewPane {
         if !props.look_open {
             self.look_first.get_mut().take();
         }
+        if self.props.look_open != props.look_open
+            && self.preview.as_ref().is_some_and(|p| p.entry.is_dir_like())
+            && !self.services.shell.supports_explorer_folder_sizes()
+        {
+            self.forget(cx);
+        }
         if self.props != props {
             self.props = props;
             cx.notify();
@@ -651,6 +657,9 @@ impl PreviewPane {
     fn size_row(&self, preview: &Preview) -> Option<String> {
         if !preview.entry.is_dir_like() {
             return Some(format_size(preview.entry.size));
+        }
+        if !self.services.shell.supports_explorer_folder_sizes() {
+            return None;
         }
         match self.folder_total() {
             Some(Total::Known(bytes)) => Some(format_size(bytes)),

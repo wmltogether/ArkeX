@@ -1273,7 +1273,11 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn supports_file_list_media(&self) -> bool {
         true
     }
-    /// The filesystem view for automatic folder totals. Construction performs no I/O.
+    /// Whether browsing may enumerate selected folders and compute recursive totals outside Properties.
+    fn supports_explorer_folder_sizes(&self) -> bool {
+        true
+    }
+    /// The filesystem view for folder totals. Construction performs no I/O.
     fn folder_size_fs(&self, fs: Arc<dyn arke_core::Fs>) -> Arc<dyn arke_core::Fs> {
         fs
     }

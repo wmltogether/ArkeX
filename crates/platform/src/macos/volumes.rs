@@ -12,7 +12,7 @@ mod desktop;
 mod size_fs;
 
 pub use desktop::{DesktopVolume, desktop_volume, desktop_volumes, eject_drive, is_ejectable};
-pub use size_fs::local_size_fs;
+pub use size_fs::folder_size_fs;
 
 // sys/mount.h exposes this flag, but libc 0.2.191 does not export it.
 const MNT_REMOVABLE: u32 = 0x00000200;
@@ -382,7 +382,7 @@ mod tests {
                 .unwrap()
                 .len();
         assert_eq!(bytes, 75);
-        let size_fs = local_size_fs(std::sync::Arc::new(arke_core::RealFs));
+        let size_fs = folder_size_fs(std::sync::Arc::new(arke_core::RealFs));
         let size = arke_core::dirsize::dir_size(
             &*size_fs,
             &counted,

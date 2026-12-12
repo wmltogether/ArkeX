@@ -124,9 +124,9 @@ impl Shell for MacShell {
             .map(|volume| volume.info)
     }
     fn volume_root(&self, path: &Path) -> Option<PathBuf> {
-        arke_platform::macos::volumes::desktop_volume(path)
+        arke_platform::macos::volumes::volume_info(path)
             .ok()
-            .map(|volume| volume.root)
+            .map(|volume| volume.mount_point)
     }
 
     fn disk_spaces(&self, roots: &[PathBuf]) -> Vec<(PathBuf, (u64, u64))> {
@@ -245,8 +245,12 @@ impl Shell for MacShell {
         false
     }
 
+    fn supports_explorer_folder_sizes(&self) -> bool {
+        false
+    }
+
     fn folder_size_fs(&self, fs: Arc<dyn arke_core::Fs>) -> Arc<dyn arke_core::Fs> {
-        arke_platform::macos::volumes::local_size_fs(fs)
+        arke_platform::macos::volumes::folder_size_fs(fs)
     }
 
     fn is_local_disk(&self, path: &Path) -> bool {
@@ -410,6 +414,7 @@ mod tests {
         let volume = arke_platform::macos::volumes::volume_info(fixture.path()).unwrap();
         assert!(volume.local);
         assert!(!shell.supports_file_list_media());
+        assert!(!shell.supports_explorer_folder_sizes());
         assert!(shell.is_local_disk(fixture.path()));
         assert!(!shell.is_fixed_disk(fixture.path()));
         for unavailable in [
@@ -477,6 +482,7 @@ mod tests {
         );
         assert_eq!(remote_shell.properties_capabilities(), caps);
         assert!(!remote_shell.supports_file_list_media());
+        assert!(!remote_shell.supports_explorer_folder_sizes());
         assert!(matches!(
             remote_shell.read_posix_permissions(Path::new("sftp://example.com/file.txt")),
             Err(ShellError::NotOnRemote)

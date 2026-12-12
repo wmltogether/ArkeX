@@ -53,7 +53,8 @@ impl StatusTotal {
 impl Explorer {
     /// Whether a click on the item count shows the folder's size: in a folder that is listed.
     pub(super) fn status_total_available(&self) -> bool {
-        !self.search.mode
+        self.services.shell.supports_explorer_folder_sizes()
+            && !self.search.mode
             && !self.show_loading
             && self.failed.is_none()
             && self.model.as_ref().is_some_and(|m| m.complete)

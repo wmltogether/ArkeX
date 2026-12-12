@@ -171,9 +171,176 @@ impl Drop for HomeIndexFixture {
     }
 }
 
+pub(super) fn enable_folder_sizes(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|s| s.folder_sizes = true, cx);
+        });
+    });
+}
+
+#[test]
+fn folder_sizes_default_and_import_follow_the_platform() {
+    use crate::settings::Settings;
+    let supported = !cfg!(target_os = "macos");
+    assert_eq!(Settings::default().folder_sizes, supported);
+    for (json, expected) in [
+        ("{}", supported),
+        (r#"{"version":2,"folder_sizes":true}"#, supported),
+        (r#"{"version":2,"folder_sizes":false}"#, false),
+    ] {
+        let settings: Settings = serde_json::from_str(json).unwrap();
+        assert_eq!(settings.folder_sizes, expected);
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::*;
+    use crate::explorer::{FolderSize, PreviewBody};
+    use arke_core::fs::{DirIter, Fs, SizeItem, WatchCallback};
+    use gpui::{AppContext as _, px};
+    use std::io;
+
+    #[derive(Default)]
+    struct AccessLog {
+        fs: FakeFs,
+        listings: Mutex<Vec<PathBuf>>,
+        scans: Mutex<Vec<PathBuf>>,
+        stats: Mutex<Vec<PathBuf>>,
+    }
+
+    impl Fs for AccessLog {
+        fn read_dir(&self, path: &Path) -> io::Result<DirIter> {
+            self.listings.lock().push(path.to_owned());
+            self.fs.read_dir(path)
+        }
+        fn scan_sizes(&self, path: &Path, each: &mut dyn FnMut(SizeItem)) -> io::Result<()> {
+            self.scans.lock().push(path.to_owned());
+            self.fs.scan_sizes(path, each)
+        }
+        fn stat(&self, path: &Path) -> io::Result<Entry> {
+            self.stats.lock().push(path.to_owned());
+            self.fs.stat(path)
+        }
+        fn watch(&self, path: &Path, callback: WatchCallback) -> io::Result<Box<dyn Send>> {
+            self.fs.watch(path, callback)
+        }
+        fn read(&self, path: &Path, max: u64) -> io::Result<Vec<u8>> {
+            self.fs.read(path, max)
+        }
+        fn read_head(&self, path: &Path, max: u64) -> io::Result<Vec<u8>> {
+            self.fs.read_head(path, max)
+        }
+    }
+
+    fn root_with_access_log(
+        cx: &mut TestAppContext,
+    ) -> (Arc<AccessLog>, Entity<Explorer>, &mut VisualTestContext) {
+        let log = Arc::new(AccessLog::default());
+        log.fs
+            .insert_dir("/", vec![dir("Users"), file("note.txt", 7)]);
+        log.fs
+            .insert_dir("/Users", vec![dir("Pictures"), dir("Music")]);
+        log.fs
+            .insert_dir("/Users/Pictures", vec![file("photo.jpg", 75)]);
+        log.fs.insert_dir("/Users/Music", vec![]);
+        let remotes = crate::remote_shell::test_remotes();
+        let services = Services {
+            fs: Arc::clone(&log) as Arc<dyn Fs>,
+            shell: Arc::new(crate::remote_shell::RemoteShell::new(
+                Arc::new(crate::platform::SystemShell),
+                Arc::clone(&remotes),
+            )),
+            remotes,
+        };
+        cx.executor().allow_parking();
+        enable_folder_sizes(cx);
+        cx.update(crate::explorer::bind_keys);
+        let (host, cx) = cx.add_window_view(move |window, cx| {
+            let view =
+                cx.new(|cx| Explorer::new(services, "/".into(), None, Instant::now(), window, cx));
+            let focus_lost =
+                cx.on_focus_lost(window, |_, window, _| crate::workspace::focus_lost(window));
+            PaneHost {
+                view,
+                title: crate::explorer::TitleLayout::default(),
+                _focus_lost: focus_lost,
+            }
+        });
+        let view = host.read_with(cx, |host, _| host.view.clone());
+        wait_until(cx, &view, "root listing", loaded("/"));
+        cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+        (log, view, cx)
+    }
+
+    #[gpui::test]
+    fn totals_are_properties_only(cx: &mut TestAppContext) {
+        let (log, view, cx) = root_with_access_log(cx);
+        view.update(cx, |v, cx| {
+            v.display.preview_pane = true;
+            v.set_sort(SortSpec::by(SortColumn::Size, false, false), cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let count = cx.debug_bounds("status-row-info").unwrap().center();
+        cx.simulate_click(count, gpui::Modifiers::none());
+        assert_eq!(
+            view.update(cx, |v, cx| v.status_line(cx)),
+            Some("2 items".into())
+        );
+        view.update(cx, |v, cx| {
+            let ix = names(v).iter().position(|n| n == "Users").unwrap();
+            v.select_index(ix, cx);
+        });
+        wait_until_app(cx, &view, "folder preview", |v, cx| {
+            v.preview
+                .read(cx)
+                .shown()
+                .is_some_and(|p| !matches!(p.body, PreviewBody::Loading(_)))
+        });
+        assert_eq!(
+            view.update(cx, |v, _| v.folder_size("Users")),
+            FolderSize::Unknown
+        );
+        assert_eq!(
+            super::super::preview_info::info_value(cx, &t!("col.size")),
+            None
+        );
+        assert_eq!(*log.listings.lock(), [Path::new("/")]);
+        assert!(log.stats.lock().iter().all(|p| p == Path::new("/")));
+        assert!(log.scans.lock().is_empty());
+        cx.simulate_keystrokes("space");
+        wait_until_app(cx, &view, "explicit Quick Look", |v, cx| {
+            v.preview
+                .read(cx)
+                .shown()
+                .is_some_and(|p| matches!(p.body, PreviewBody::Folder { total: 2, .. }))
+        });
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(*log.listings.lock(), [Path::new("/"), Path::new("/Users")]);
+        assert!(log.scans.lock().is_empty());
+        view.update(cx, |v, cx| {
+            let ix = names(v).iter().position(|n| n == "note.txt").unwrap();
+            v.select_index(ix, cx);
+        });
+        wait_until_app(cx, &view, "file details", |v, cx| {
+            v.preview
+                .read(cx)
+                .shown()
+                .is_some_and(|p| p.entry.name.as_ref() == "note.txt")
+        });
+        assert_eq!(
+            super::super::preview_info::info_value(cx, &t!("col.size")),
+            Some(arke_core::format::format_size(7))
+        );
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[gpui::test]
-fn macos_folder_sizes_include_hidden_files_before_and_after_filtered_service(
+fn enabled_folder_sizes_on_a_supporting_shell_include_hidden_files_with_filtered_service(
     cx: &mut TestAppContext,
 ) {
     use crate::explorer::FolderSize;
@@ -904,6 +1071,7 @@ fn a_relisting_while_sizes_compute_keeps_the_size_order(cx: &mut TestAppContext)
 /// unknown, the others are computed, and the list is sorted by size.
 #[gpui::test]
 fn a_folder_size_walk_that_panics_still_lets_the_list_sort(cx: &mut TestAppContext) {
+    enable_folder_sizes(cx);
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\q6", vec![dir("a-crash"), dir("b-small"), dir("c-big")]);
     fs.insert_dir(r"C:\q6\a-crash", vec![file("x", 50)]);

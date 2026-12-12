@@ -1459,6 +1459,10 @@ impl Shell for RemoteShell {
     fn supports_file_list_media(&self) -> bool {
         self.inner.supports_file_list_media()
     }
+    fn supports_explorer_folder_sizes(&self) -> bool {
+        self.inner.supports_explorer_folder_sizes()
+    }
+
     fn folder_size_fs(&self, fs: Arc<dyn arke_core::Fs>) -> Arc<dyn arke_core::Fs> {
         self.inner.folder_size_fs(fs)
     }

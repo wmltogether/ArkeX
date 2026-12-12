@@ -46,28 +46,38 @@ fn classification(path: &Path) -> io::Result<VolumeInfo> {
         return Err(io::Error::from_raw_os_error(libc::EIO));
     }
     Ok(VolumeInfo {
-        mount_point: path.to_path_buf(),
+        mount_point: if path.ends_with("remote") || path.ends_with("Image") {
+            path.to_owned()
+        } else {
+            PathBuf::from("/")
+        },
         local: !path.ends_with("remote"),
         removable: false,
         read_only: path.ends_with("readonly"),
     })
 }
 
-fn view(fs: &Arc<RecordingFs>) -> LocalSizeFs {
-    LocalSizeFs {
+fn view(fs: &Arc<RecordingFs>) -> FolderSizeFs {
+    FolderSizeFs {
         fs: Arc::clone(fs) as Arc<dyn Fs>,
         classify: classification,
+        home: Some("/home".into()),
     }
 }
 
 #[test]
-fn macos_size_view_rejects_remote_and_unknown_before_any_underlying_traversal() {
+fn macos_size_view_rejects_local_and_remote_mounts_and_unknown_paths_before_traversal() {
     let fs = Arc::new(RecordingFs::default());
-    for path in ["/remote", "/unknown"] {
+    for path in ["/", "/Volumes/Image", "/remote", "/unknown"] {
         fs.inner.insert_dir(path, Vec::new());
     }
     let view = view(&fs);
-    for (path, error) in [("/remote", None), ("/unknown", Some(libc::EIO))] {
+    for (path, error) in [
+        ("/", None),
+        ("/Volumes/Image", None),
+        ("/remote", None),
+        ("/unknown", Some(libc::EIO)),
+    ] {
         let path = Path::new(path);
         let listing = view.read_dir(path).err().expect("refused listing");
         let scan = view
@@ -95,7 +105,7 @@ fn macos_size_view_marks_nested_remote_and_unknown_directories_partial() {
         "/local",
         vec![Entry::new("local-file", EntryKind::File, 25, None, 0)],
     );
-    for name in ["remote", "unknown"] {
+    for name in ["Image", "remote", "unknown"] {
         fs.inner.insert_dir(
             format!("/local/{name}"),
             vec![Entry::new("unvisited-file", EntryKind::File, 50, None, 0)],
@@ -141,9 +151,10 @@ fn macos_size_view_construction_and_nontraversal_operations_do_not_classify() {
         vec![Entry::new("file", EntryKind::File, 50, None, 0)],
     );
     fs.inner.set_content("/remote/file", b"fixture".to_vec());
-    let _public_view = local_size_fs(Arc::clone(&fs) as Arc<dyn Fs>);
-    let view = LocalSizeFs {
+    let _public_view = folder_size_fs(Arc::clone(&fs) as Arc<dyn Fs>);
+    let view = FolderSizeFs {
         fs: Arc::clone(&fs) as Arc<dyn Fs>,
+        home: None,
         classify: |_| panic!("non-traversal operations must not classify a volume"),
     };
     assert_eq!(view.stat(Path::new("/remote/file")).unwrap().size, 50);
@@ -154,4 +165,74 @@ fn macos_size_view_construction_and_nontraversal_operations_do_not_classify() {
     assert!(fs.listings.lock().is_empty());
     assert!(fs.scans.lock().is_empty());
     assert_eq!(fs.inner.read_dir_calls(), 0);
+}
+
+#[test]
+fn properties_skip_media_libraries_and_cloud_roots_before_volume_queries() {
+    let fs = Arc::new(RecordingFs::default());
+    let mut guarded = view(&fs);
+    guarded.classify = |_| panic!("excluded paths must not trigger volume probes");
+    for path in [
+        "/home/Library/Mobile Documents/com~apple~CloudDocs",
+        "/home/Library/CloudStorage/Provider",
+        "/home/Music/Music",
+        "/Volumes/Media/Moved.PhotosLibrary/originals",
+        "/home/Albums/Alternate.musiclibrary",
+    ] {
+        let path = Path::new(path);
+        assert_eq!(
+            guarded.read_dir(path).err().unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert!(guarded.scan_sizes(path, &mut |_| unreachable!()).is_err());
+    }
+    assert!(fs.listings.lock().is_empty());
+    assert!(fs.scans.lock().is_empty());
+}
+
+#[test]
+fn properties_count_readable_siblings_and_mark_exclusions_partial() {
+    let fs = Arc::new(RecordingFs::default());
+    for path in [
+        "/home/Library/Mobile Documents",
+        "/home/Library/CloudStorage",
+        "/home/Music/Music",
+        "/home/Pictures/Local.photoslibrary",
+        "/home/Music/Other.musiclibrary",
+    ] {
+        fs.inner.insert_dir(
+            path,
+            vec![Entry::new("skipped", EntryKind::File, 50, None, 0)],
+        );
+    }
+    for path in [
+        "/home/Pictures/Trips",
+        "/home/Music/Demos",
+        "/home/Library/CloudStorageBackup",
+        "/home/Projects/Music",
+    ] {
+        fs.inner.insert_dir(
+            path,
+            vec![Entry::new(".hidden", EntryKind::File, 7, None, 0)],
+        );
+    }
+    let space = dirsize::usage(
+        &view(&fs),
+        Path::new("/home"),
+        0,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(space.usage.partial);
+    assert_eq!(
+        (space.usage.bytes, space.usage.files, space.usage.folders),
+        (28, 4, 8)
+    );
+    assert!(
+        fs.listings
+            .lock()
+            .iter()
+            .all(|path| !private_library(path, Some(Path::new("/home"))))
+    );
 }

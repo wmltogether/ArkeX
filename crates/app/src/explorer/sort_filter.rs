@@ -225,6 +225,7 @@ impl Explorer {
             return;
         };
         let settled = !self.sort.uses(SortColumn::Size)
+            || !self.services.shell.supports_explorer_folder_sizes()
             || (self.folder_sizes.of(&model.path)
                 && !self.folder_sizes.computing()
                 && self.folder_sizes.revision().is_some());

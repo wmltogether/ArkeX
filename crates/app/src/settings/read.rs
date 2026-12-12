@@ -69,6 +69,8 @@ macro_rules! settings {
     ) => {
         /// The settings in `keys`: the defaults, with what the file holds on top.
         fn from_keys(mut keys: Map<String, Value>) -> serde_json::Result<Settings> {
+            #[cfg(target_os = "macos")]
+            keys.remove("folder_sizes");
             let mut settings = Settings::default();
             let Settings {
                 version,

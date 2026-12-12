@@ -731,6 +731,20 @@ impl PreviewPane {
             );
             return;
         }
+        if entry.is_dir_like()
+            && !self.props.look_open
+            && !self.services.shell.supports_explorer_folder_sizes()
+        {
+            self.set_preview(
+                Some(Preview {
+                    path,
+                    entry,
+                    body: PreviewBody::Nothing,
+                }),
+                cx,
+            );
+            return;
+        }
         if entry.is_cloud_placeholder() {
             // OneDrive online-only: downloading on cursor hover would be alarming, so only on open.
             self.set_preview(
@@ -1001,7 +1015,7 @@ impl PreviewPane {
             cx.notify();
         }
         // The folder's contents are in: its total size, which takes longer, is worked out now.
-        if folder {
+        if folder && self.services.shell.supports_explorer_folder_sizes() {
             self.start_folder_total(cx);
         }
     }

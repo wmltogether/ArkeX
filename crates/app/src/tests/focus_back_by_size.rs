@@ -6,6 +6,7 @@ use super::*;
 /// which moves that folder: it has to stay selected, and the cursor has to follow it.
 #[gpui::test]
 fn the_folder_we_came_from_stays_selected_while_sizes_re_sort_the_list(cx: &mut TestAppContext) {
+    super::folder_sizes::enable_folder_sizes(cx);
     let fs = FakeFs::new();
     let root = Path::new(r"C:\sz");
     let subs: Vec<String> = (0..40).map(|i| format!("d{i:02}")).collect();

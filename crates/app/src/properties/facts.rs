@@ -69,6 +69,27 @@ impl Properties {
         }
     }
 
+    fn partial_size(&self) -> bool {
+        cfg!(target_os = "macos")
+            && self.counting == Counting::Done
+            && (self.usage().is_some_and(|usage| usage.partial)
+                || self
+                    .loaded
+                    .as_ref()
+                    .is_some_and(|items| items.unreadable > 0))
+    }
+
+    fn displayed_size(&self, format: fn(u64) -> String) -> Option<String> {
+        if self.partial_size() && self.usage().is_some_and(|usage| usage.files == 0) {
+            return Some("-".into());
+        }
+        let mut text = format(self.size_bytes()?);
+        if self.walking() {
+            text.push_str(" …");
+        }
+        Some(text)
+    }
+
     /// The lines under the name: what it is, how big, and what is worth knowing at a glance.
     pub(super) fn summary(&self) -> Vec<String> {
         let Some(loaded) = self.loaded.as_ref() else {
@@ -94,11 +115,10 @@ impl Properties {
             lines.push(parts.join(dot));
             return lines;
         }
-        let size = self.size_bytes().map(format_size);
-        let more = if self.walking() { " …" } else { "" };
+        let size = self.displayed_size(format_size);
         if let Some(row) = self.single() {
             let mut parts = vec![type_label(&row.entry)];
-            parts.extend(size.map(|s| format!("{s}{more}")));
+            parts.extend(size);
             if let Some(photo) = loaded.photo.as_ref() {
                 parts.push(format!("{} × {}", photo.width, photo.height));
                 if let Some(camera) = photo.info.as_ref().and_then(|i| i.camera.clone()) {
@@ -106,6 +126,7 @@ impl Properties {
                 }
             }
             if row.entry.is_dir_like()
+                && !self.partial_size()
                 && let Some(usage) = self.usage()
             {
                 parts.push(Self::contains_text(usage));
@@ -113,9 +134,12 @@ impl Properties {
             lines.push(parts.join(dot));
         } else {
             let mut parts = vec![tn!("props.items", self.targets.len()).into_owned()];
-            parts.extend(size.map(|s| format!("{s}{more}")));
+            parts.extend(size);
             lines.push(parts.join(dot));
-            if let Some(usage) = self.usage().filter(|_| self.any_folder()) {
+            if let Some(usage) = self
+                .usage()
+                .filter(|_| self.any_folder() && !self.partial_size())
+            {
                 lines.push(Self::contains_text(usage));
             }
         }
@@ -152,37 +176,31 @@ impl Properties {
                 }
                 _ => self.usage().map(|u| u.on_disk),
             };
-            let mut size_row = InfoRow::plain(
-                "props-size",
-                t!("col.size"),
-                self.size_bytes().map_or_else(
-                    || calculating.clone(),
-                    |b| {
-                        let mut text = Self::size_text(b);
-                        if walking {
-                            text.push_str(" …");
-                        }
-                        if self.usage().is_some_and(|u| u.partial) && !walking {
-                            text = t!("props.at_least", size = text).into_owned();
-                        }
-                        text
-                    },
-                ),
-            );
+            let mut size = self
+                .displayed_size(Self::size_text)
+                .unwrap_or_else(|| calculating.clone());
+            if !cfg!(target_os = "macos") && !walking && self.usage().is_some_and(|u| u.partial) {
+                size = t!("props.at_least", size = size).into_owned();
+            }
+            let mut size_row = InfoRow::plain("props-size", t!("col.size"), size);
             size_row.stoppable = walking;
             out.push(size_row);
-            out.push(InfoRow::plain(
-                "props-ondisk",
-                t!("props.size_on_disk"),
-                on_disk.map_or(calculating, Self::size_text),
-            ));
-            if self.any_folder() {
+            if !self.partial_size() {
                 out.push(InfoRow::plain(
-                    "props-contains",
-                    t!("props.contains_label"),
-                    self.usage()
-                        .map_or_else(|| t!("props.calculating").into_owned(), Self::contains_text),
+                    "props-ondisk",
+                    t!("props.size_on_disk"),
+                    on_disk.map_or(calculating, Self::size_text),
                 ));
+                if self.any_folder() {
+                    out.push(InfoRow::plain(
+                        "props-contains",
+                        t!("props.contains_label"),
+                        self.usage().map_or_else(
+                            || t!("props.calculating").into_owned(),
+                            Self::contains_text,
+                        ),
+                    ));
+                }
             }
             // A picture's size in pixels, which was only in the line under the name.
             if let Some(photo) = loaded.photo.as_ref() {

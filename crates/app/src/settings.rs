@@ -1266,7 +1266,7 @@ impl Default for Settings {
             verify_copies: false,
             external_copy: String::new(),
             double_click_up: false,
-            folder_sizes: true,
+            folder_sizes: !cfg!(target_os = "macos"),
             // As every Linux file manager does: the home folder is full of them.
             hide_dotfiles: cfg!(unix),
             show_protected: false,

@@ -336,6 +336,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                         | "settings.show_protected"
                         | "settings.show_thumbnails"
                         | "settings.network_thumbnails"
+                        | "settings.folder_sizes"
                         | "settings.recycle_pinned"
                         | "settings.drag_default"
                         | "settings.fast_copy"

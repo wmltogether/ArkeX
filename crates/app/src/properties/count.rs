@@ -330,29 +330,22 @@ pub(super) fn count_space(
         usage: base,
         children: Vec::new(),
     };
+    let fs = services.shell.folder_size_fs(Arc::clone(&services.fs));
     let mut throttle = Throttle::new(PROGRESS_EVERY);
     for row in rows.iter().filter(|r| r.entry.is_dir_like()) {
         let before = done.clone();
-        let walked = count_folder(
-            &*services.fs,
-            fast,
-            &row.path,
-            cluster,
-            cancel,
-            tx,
-            &mut |so_far| {
-                if throttle.ready(Instant::now()) {
-                    let mut shown = before.clone();
-                    shown.usage += so_far.usage;
-                    if single {
-                        shown.children.clone_from(&so_far.children);
-                    } else {
-                        shown.children.push((row.path.clone(), so_far.usage.bytes));
-                    }
-                    let _ = tx.send(Msg::Space(shown, Counting::Running));
+        let walked = count_folder(&*fs, fast, &row.path, cluster, cancel, tx, &mut |so_far| {
+            if throttle.ready(Instant::now()) {
+                let mut shown = before.clone();
+                shown.usage += so_far.usage;
+                if single {
+                    shown.children.clone_from(&so_far.children);
+                } else {
+                    shown.children.push((row.path.clone(), so_far.usage.bytes));
                 }
-            },
-        );
+                let _ = tx.send(Msg::Space(shown, Counting::Running));
+            }
+        });
         match walked {
             Some(space) => {
                 done.usage += space.usage;
@@ -526,6 +519,56 @@ mod count_folder_tests {
         fn list(&self, _: &Path, _: ListSink) -> std::io::Result<()> {
             panic!("simulated bug in the file table read");
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_properties_skip_roots_and_unclassified_directories_in_mixed_selections() {
+        let folder = tempfile::tempdir().unwrap();
+        let missing = folder.path().join("missing-volume");
+        let fs = FakeFs::new();
+        fs.insert_dir(
+            "/",
+            vec![Entry::new("private", EntryKind::File, 100, None, 0)],
+        );
+        fs.insert_dir(
+            &missing,
+            vec![Entry::new("other", EntryKind::File, 200, None, 0)],
+        );
+        fs.insert_dir(
+            folder.path(),
+            vec![Entry::new(".hidden", EntryKind::File, 17, None, 0)],
+        );
+        let services = Services {
+            fs: Arc::clone(&fs) as Arc<dyn arke_core::Fs>,
+            shell: Arc::new(crate::platform::SystemShell),
+            remotes: crate::remote_shell::test_remotes(),
+        };
+        let rows = [folder.path(), Path::new("/"), &missing].map(|path| Row {
+            path: path.to_owned(),
+            entry: Entry::new("folder", EntryKind::Dir, 0, None, 0),
+        });
+        let fast = Fast {
+            index: None,
+            table: None,
+            profiles: None,
+            table_times: &parking_lot::Mutex::default(),
+            seeks: ssd,
+        };
+        let (tx, rx) = flume::unbounded();
+        count_space(
+            &services,
+            &fast,
+            &rows,
+            FileDetails::default(),
+            0,
+            &AtomicBool::new(false),
+            &tx,
+        );
+        assert_eq!(fs.read_dir_calls(), 1);
+        assert!(
+            matches!(rx.try_iter().last(), Some(Msg::Space(space, Counting::Done)) if space.usage.partial && space.usage.bytes == 17)
+        );
     }
 
     const fn ssd(_: &Path) -> bool {

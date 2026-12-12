@@ -83,7 +83,49 @@ fn macos_properties_include_hidden_files_before_and_after_filtered_service(
         partial.update(cx, |view, _| view.space_view().unwrap().total),
         75
     );
-    assert!(texts(cx).iter().any(|text| text.contains("at least")));
+    ready(cx, &partial);
+    assert_eq!(info(cx, "Size").as_deref(), Some("75 bytes"));
+    assert!(!texts(cx).iter().any(|text| text.contains("at least")));
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn an_unreadable_folder_has_no_invented_zero_total(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/parent", vec![dir("denied")]);
+    let (view, cx) = props(cx, &fs, &Arc::default(), &[("/parent/denied", true)]);
+    ready(cx, &view);
+    wait_for(cx, &view, "the inaccessible folder", |v| {
+        !v.is_counting_for_test()
+    });
+    assert_eq!(info(cx, "Size").as_deref(), Some("-"));
+    assert_eq!(info(cx, "Size on disk"), None);
+    assert_eq!(info(cx, "Contains"), None);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_readable_zero_byte_file_with_an_unreadable_sibling_still_counts(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/parent", vec![file("empty", 0), dir("denied")]);
+    let (view, cx) = props(cx, &fs, &Arc::default(), &[("/parent", true)]);
+    ready(cx, &view);
+    wait_for(cx, &view, "the readable zero-byte file", |v| {
+        !v.is_counting_for_test()
+    });
+    assert_eq!(info(cx, "Size").as_deref(), Some("0 bytes"));
+    assert_eq!(info(cx, "Contains"), None);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn an_empty_readable_folder_has_a_zero_total(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/empty", vec![]);
+    let (view, cx) = props(cx, &fs, &Arc::default(), &[("/empty", true)]);
+    ready(cx, &view);
+    wait_for(cx, &view, "empty folder", |v| !v.is_counting_for_test());
+    assert_eq!(info(cx, "Size").as_deref(), Some("0 bytes"));
 }
 
 fn png(width: u32, height: u32) -> Vec<u8> {
