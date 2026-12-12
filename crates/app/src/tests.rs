@@ -335,6 +335,7 @@ struct FakeShell {
     resource_icons: Mutex<Vec<(PathBuf, i32, u32)>>,
     system_menus: Mutex<Vec<Vec<PathBuf>>>,
     shell_menu_unavailable: bool,
+    properties_caps: Option<crate::shell::PropertiesCapabilities>,
     shell_invoked: Mutex<Vec<(u64, u32)>>,
     shell_released: Mutex<Vec<u64>>,
     /// Folders whose background "Show more options" menu was read.
@@ -503,6 +504,16 @@ struct FakeShell {
     unblocked: Mutex<Vec<PathBuf>>,
     /// Windows' own Properties window was asked for these items.
     native_properties: Mutex<Vec<Vec<PathBuf>>>,
+    /// When set, `show_properties` returns a host error to test notice reporting.
+    fail_native_properties: std::sync::atomic::AtomicBool,
+    /// When set, `file_op_undoable` returns `OpOutcome::Cancelled` without running the op.
+    cancel_file_ops: std::sync::atomic::AtomicBool,
+    /// Fake POSIX permission snapshot for Properties concurrency/gating tests.
+    posix_perms: Mutex<Option<crate::shell::PosixPermissions>>,
+    /// Calls to `set_posix_permissions` (`(path, mode)`).
+    posix_perm_calls: Mutex<Vec<(PathBuf, u16)>>,
+    /// While set, `set_posix_permissions` waits on it before applying.
+    posix_perm_gate: Mutex<Option<flume::Receiver<()>>>,
     /// Drives holding a blank disc.
     blank_discs: Mutex<Vec<PathBuf>>,
     /// Drives that can be ejected (USB sticks); ejecting one fails as a drive in use does.
@@ -809,6 +820,12 @@ impl Shell for FakeShell {
                     .collect(),
             )
         };
+        if let Some(gate) = self.op_gate.lock().clone() {
+            let _ = gate.recv_timeout(Duration::from_secs(20));
+        }
+        if self.cancel_file_ops.load(Ordering::Relaxed) {
+            return (Ok(OpOutcome::Cancelled), None);
+        }
         if let Some(refused) = self.refused_rename(op) {
             return (Err(refused), None);
         }
@@ -1249,6 +1266,17 @@ impl Shell for FakeShell {
 
     fn has_shell_menu(&self) -> bool {
         !self.shell_menu_unavailable
+    }
+
+    fn properties_capabilities(&self) -> crate::shell::PropertiesCapabilities {
+        self.properties_caps
+            .unwrap_or(crate::shell::PropertiesCapabilities {
+                native_dialog: !self.shell_menu_unavailable,
+                dos_attributes: true,
+                choose_app: true,
+                default_app: true,
+                posix_permissions: false,
+            })
     }
 
     fn shell_menu(
@@ -1810,8 +1838,56 @@ impl Shell for FakeShell {
     }
 
     fn show_properties(&self, paths: &[PathBuf], _: Option<WindowRef>) -> Result<(), ShellError> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "show_properties called on the UI thread"
+        );
         self.native_properties.lock().push(paths.to_vec());
+        if self.fail_native_properties.load(Ordering::Relaxed) {
+            return Err(ShellError::Host("properties failed".into()));
+        }
         Ok(())
+    }
+
+    fn read_posix_permissions(
+        &self,
+        _path: &Path,
+    ) -> Result<crate::shell::PosixPermissions, ShellError> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "read_posix_permissions called on the UI thread"
+        );
+        self.posix_perms.lock().ok_or(ShellError::Unsupported)
+    }
+
+    fn set_posix_permissions(
+        &self,
+        path: &Path,
+        expected: crate::shell::PosixPermissions,
+        mode: u16,
+    ) -> Result<crate::shell::PosixPermissions, ShellError> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "set_posix_permissions called on the UI thread"
+        );
+        if let Some(gate) = self.posix_perm_gate.lock().clone() {
+            let _ = gate.recv_timeout(Duration::from_secs(20));
+        }
+        self.posix_perm_calls
+            .lock()
+            .push((path.to_path_buf(), mode));
+        let mut slot = self.posix_perms.lock();
+        let current = (*slot).ok_or(ShellError::Unsupported)?;
+        if current != expected {
+            return Err(ShellError::PosixTargetChanged);
+        }
+        let updated = crate::shell::PosixPermissions {
+            mode: mode & 0o777,
+            full_mode: (current.full_mode & !0o777) | (mode & 0o777),
+            ..current
+        };
+        *slot = Some(updated);
+        Ok(updated)
     }
 
     /// Every fake PDF has 5 pages; the page is a gray image fitting the box.

@@ -693,13 +693,21 @@ fn escape_closes_the_window(cx: &mut TestAppContext) {
     assert!(cx.windows().is_empty(), "the window is gone");
 }
 
-/// Ctrl+W closes the window too, like Esc (#566).
+/// Cmd+W on macOS (Ctrl+W elsewhere) closes the window too, like Esc (#566).
 #[gpui::test]
 fn ctrl_w_closes_the_window(cx: &mut TestAppContext) {
     let fs = file_fs();
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\a.txt", false)]);
     ready(cx, &view);
+    #[cfg(target_os = "macos")]
+    {
+        cx.simulate_keystrokes("ctrl-w");
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1, "Ctrl+W does not close on macOS");
+        cx.simulate_keystrokes("cmd-w");
+    }
+    #[cfg(not(target_os = "macos"))]
     cx.simulate_keystrokes("ctrl-w");
     cx.run_until_parked();
     assert!(cx.windows().is_empty(), "the window is gone");
@@ -724,41 +732,39 @@ fn closing_the_window_stops_the_count(cx: &mut TestAppContext) {
     fs.release(Path::new(r"C:\big\slow"));
 }
 
-/// Alt+Enter in a folder opens a window for the selection, one per request; with nothing selected
-/// it is the folder itself.
+/// Alt+Enter in a folder routes directly to the native Windows Properties shell dialog; with
+/// nothing selected it targets the folder itself.
+#[cfg(windows)]
 #[gpui::test]
 fn alt_enter_opens_the_window(cx: &mut TestAppContext) {
     let fs = file_fs();
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\p");
     wait_until(cx, &view, "the folder", loaded(r"C:\p"));
-    let windows = |cx: &mut VisualTestContext| {
-        cx.windows()
-            .into_iter()
-            .filter_map(|w| w.downcast::<Properties>())
-            .collect::<Vec<_>>()
-    };
-    assert!(windows(cx).is_empty());
+    assert!(properties_windows(cx).is_empty());
 
     let row = cx.debug_bounds("name:a.txt").expect("the row is drawn");
     cx.simulate_click(row.center(), Modifiers::none());
     cx.run_until_parked();
     cx.simulate_keystrokes("alt-enter");
-    cx.run_until_parked();
-    let first = windows(cx);
-    assert_eq!(first.len(), 1, "a window of its own");
+    wait_shell_in(cx, "native properties call", || {
+        shell.native_properties.lock().len() == 1
+    });
+    assert!(properties_windows(cx).is_empty());
     assert_eq!(
-        shown_item(first[0], cx),
-        ("a.txt - Properties".to_owned(), r"C:\p".to_owned())
+        *shell.native_properties.lock(),
+        vec![vec![PathBuf::from(r"C:\p\a.txt")]]
     );
 
-    // The list still has the focus; a second request opens a second window.
+    // The list still has the focus; a second request dispatches again.
     cx.simulate_keystrokes("alt-enter");
-    cx.run_until_parked();
-    assert_eq!(windows(cx).len(), 2, "several can be open");
+    wait_shell_in(cx, "second native properties call", || {
+        shell.native_properties.lock().len() == 2
+    });
+    assert!(properties_windows(cx).is_empty());
 }
 
-/// #337: Alt+double-click opens the Properties window for the item, instead of opening it.
+/// #337: Alt+double-click dispatches Windows native Properties for the item, instead of opening it.
 #[gpui::test]
 fn alt_double_click_opens_the_window(cx: &mut TestAppContext) {
     use gpui::{MouseButton, MouseDownEvent, MouseUpEvent};
@@ -788,16 +794,13 @@ fn alt_double_click_opens_the_window(cx: &mut TestAppContext) {
         button: MouseButton::Left,
         click_count: 2,
     });
-    cx.run_until_parked();
-    let windows: Vec<_> = cx
-        .windows()
-        .into_iter()
-        .filter_map(|w| w.downcast::<Properties>())
-        .collect();
-    assert_eq!(windows.len(), 1, "the Properties window");
+    wait_shell_in(cx, "native properties call", || {
+        !shell.native_properties.lock().is_empty()
+    });
+    assert!(properties_windows(cx).is_empty());
     assert_eq!(
-        shown_item(windows[0], cx),
-        ("a.txt - Properties".to_owned(), r"C:\p".to_owned())
+        *shell.native_properties.lock(),
+        vec![vec![PathBuf::from(r"C:\p").join("a.txt")]]
     );
     assert!(shell.opened.lock().is_empty(), "not opened");
 }
@@ -845,8 +848,8 @@ fn set_single_click(on: bool, cx: &TestAppContext) {
     });
 }
 
-/// #493: with "Open items with a single click", Alt+click opens the Properties window for the
-/// item, without opening it.
+/// #493: with "Open items with a single click", Alt+click dispatches Windows native Properties
+/// for the item, without opening it.
 #[gpui::test]
 fn alt_click_opens_the_window_in_single_click_mode(cx: &mut TestAppContext) {
     let fs = file_fs();
@@ -863,19 +866,22 @@ fn alt_click_opens_the_window_in_single_click_mode(cx: &mut TestAppContext) {
         ..Modifiers::default()
     };
     press_release(cx, row, alt, 1);
+    wait_shell_in(cx, "native properties call", || {
+        !shell.native_properties.lock().is_empty()
+    });
     let windows = properties_windows(cx);
     set_single_click(false, cx);
-    assert_eq!(windows.len(), 1, "the Properties window");
+    assert!(windows.is_empty());
     assert_eq!(
-        shown_item(windows[0], cx),
-        ("a.txt - Properties".to_owned(), r"C:\p".to_owned())
+        *shell.native_properties.lock(),
+        vec![vec![PathBuf::from(r"C:\p").join("a.txt")]]
     );
     assert!(shell.opened.lock().is_empty(), "not opened");
     assert!(view.update(cx, |v, _| loaded(r"C:\p")(v)), "not navigated");
 }
 
-/// #493: Alt+double-click in single-click mode opens one Properties window, not two, and does
-/// not open the item.
+/// #493: Alt+double-click in single-click mode dispatches native Properties once, not twice, and
+/// does not open the item.
 #[gpui::test]
 fn alt_double_click_opens_one_window_in_single_click_mode(cx: &mut TestAppContext) {
     let fs = file_fs();
@@ -893,9 +899,17 @@ fn alt_double_click_opens_one_window_in_single_click_mode(cx: &mut TestAppContex
     };
     press_release(cx, row, alt, 1);
     press_release(cx, row, alt, 2);
+    wait_shell_in(cx, "native properties call", || {
+        !shell.native_properties.lock().is_empty()
+    });
     let count = properties_windows(cx).len();
     set_single_click(false, cx);
-    assert_eq!(count, 1, "one Properties window");
+    assert_eq!(count, 0);
+    assert_eq!(
+        *shell.native_properties.lock(),
+        vec![vec![PathBuf::from(r"C:\p").join("a.txt")]],
+        "one native Properties call"
+    );
     assert!(shell.opened.lock().is_empty(), "not opened");
 }
 
@@ -915,11 +929,12 @@ fn plain_click_still_opens_in_single_click_mode(cx: &mut TestAppContext) {
     let windows = properties_windows(cx).len();
     set_single_click(false, cx);
     assert_eq!(windows, 0, "no Properties window");
+    assert!(shell.native_properties.lock().is_empty());
     wait_shell_in(cx, "a.txt opened", || !shell.opened.lock().is_empty());
 }
 
-/// The folder background menu has Arke's own Properties, for the folder shown (as Alt+Enter with
-/// nothing selected); Windows' one under "Show more options" opened Explorer's dialog.
+/// The folder background menu routes Windows Properties directly to the native shell for the
+/// folder shown (as Alt+Enter with nothing selected).
 #[gpui::test]
 fn the_background_menu_opens_the_folders_window(cx: &mut TestAppContext) {
     let fs = file_fs();
@@ -933,15 +948,601 @@ fn the_background_menu_opens_the_folders_window(cx: &mut TestAppContext) {
         "{labels:?}"
     );
     run_command(&view, cx, MenuCommand::Properties);
-    cx.run_until_parked();
-    let windows: Vec<_> = cx
-        .windows()
-        .into_iter()
-        .filter_map(|w| w.downcast::<Properties>())
-        .collect();
-    assert_eq!(windows.len(), 1);
+    wait_shell_in(cx, "native properties call", || {
+        !shell.native_properties.lock().is_empty()
+    });
+    assert!(properties_windows(cx).is_empty());
     assert_eq!(
-        shown_item(windows[0], cx),
-        ("p - Properties".to_owned(), r"C:\".to_owned())
+        *shell.native_properties.lock(),
+        vec![vec![PathBuf::from(r"C:\p")]]
     );
+}
+
+#[cfg(target_os = "macos")]
+mod macos_native {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use arke_core::fs::RealFs;
+
+    use super::*;
+
+    fn mac_props<'a>(
+        cx: &'a mut TestAppContext,
+        targets: &[(PathBuf, bool)],
+    ) -> (Entity<Properties>, &'a mut VisualTestContext) {
+        arke_core::fs::mark_ui_thread();
+        rust_i18n::set_locale("en");
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            crate::text_input::bind_keys(cx);
+            crate::explorer::bind_keys(cx);
+        });
+        let services = Services {
+            fs: Arc::new(RealFs),
+            shell: Arc::new(crate::platform::SystemShell),
+            remotes: crate::remote_shell::test_remotes(),
+        };
+        let targets = targets.to_vec();
+        cx.add_window_view(move |window, cx| Properties::new(services, targets, window, cx))
+    }
+
+    fn mode_on_disk(path: &Path) -> u16 {
+        (std::fs::symlink_metadata(path)
+            .expect("target exists")
+            .permissions()
+            .mode()
+            & 0o7777) as u16
+    }
+
+    fn properties_menu_shortcut(
+        view: &Entity<Explorer>,
+        cx: &mut VisualTestContext,
+    ) -> Option<String> {
+        view.update(cx, |v, _| {
+            v.context_menu.open.as_ref().and_then(|menu| {
+                menu.entries.iter().find_map(|entry| match entry {
+                    crate::explorer::MenuEntryForTest::Item(item)
+                        if item.command == MenuCommand::Properties =>
+                    {
+                        item.shortcut.as_ref().map(ToString::to_string)
+                    }
+                    _ => None,
+                })
+            })
+        })
+    }
+
+    /// On macOS, Properties hides Windows-only controls, preserves SHA-256 and inline rename, and
+    /// edits ordinary POSIX permission bits with explicit Apply/Reset commit semantics.
+    #[gpui::test]
+    fn macos_properties_gates_windows_controls_edits_posix_bits_and_renames(
+        cx: &mut TestAppContext,
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("sample.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+
+        let (view, cx) = mac_props(cx, &[(file.clone(), false)]);
+        ready(cx, &view);
+
+        // Windows-only footer, association and DOS attribute controls are absent.
+        for hidden in [
+            "props-native",
+            "props-act-with",
+            "props-change-app",
+            "props-readonly",
+            "props-hidden",
+            "props-recursive",
+        ] {
+            assert!(
+                cx.debug_bounds(hidden).is_none(),
+                "{hidden} should be hidden on macOS"
+            );
+        }
+        assert!(cx.debug_bounds("props-close").is_some());
+        assert!(cx.debug_bounds("props-hash").is_some());
+
+        // Accessibility exposes POSIX permission checkboxes with scope + bit names.
+        assert_eq!(info(cx, "Mode").as_deref(), Some("rw-r----- (0640)"));
+        let screen = read(cx);
+        let owner_read = screen
+            .with_role("CheckBox")
+            .find(|n| n.label() == "Owner, Read")
+            .expect("Owner, Read checkbox is accessible");
+        assert_eq!(owner_read.json()["aria"]["toggled"], "True");
+        let owner_exec = screen
+            .with_role("CheckBox")
+            .find(|n| n.label() == "Owner, Execute")
+            .expect("Owner, Execute checkbox is accessible");
+        assert_eq!(owner_exec.json()["aria"]["toggled"], "False");
+
+        // Toggling a bit updates the draft preview without writing until Apply.
+        click(cx, "props-perm-u-x");
+        assert_eq!(info(cx, "Mode").as_deref(), Some("rwxr----- (0740)"));
+        assert_eq!(
+            mode_on_disk(&file),
+            0o640,
+            "draft must not write before Apply"
+        );
+
+        // Reset restores the saved mode.
+        click(cx, "props-perm-reset");
+        assert_eq!(info(cx, "Mode").as_deref(), Some("rw-r----- (0640)"));
+        assert_eq!(mode_on_disk(&file), 0o640);
+
+        // Apply writes the requested 0o777 bits and refreshes on-disk state.
+        click(cx, "props-perm-u-x");
+        click(cx, "props-perm-o-r");
+        click(cx, "props-perm-apply");
+        wait_screen(cx, "applied POSIX mode", |cx| {
+            mode_on_disk(&file) == 0o744 && info(cx, "Mode").as_deref() == Some("rwxr--r-- (0744)")
+        });
+        assert!(errors(cx).is_empty(), "{:?}", errors(cx));
+
+        // Shared SHA-256 still works on macOS.
+        click(cx, "props-hash");
+        wait_screen(cx, "SHA-256 hash", |cx| {
+            cx.debug_bounds("props-hash-value").is_some()
+        });
+
+        // Existing inline rename path still works on macOS through MacShell.
+        let input = view.update(cx, |v, _| v.name_input_for_test());
+        let focus = input.read_with(cx, gpui::Focusable::focus_handle);
+        cx.update(|window, cx| window.focus(&focus, cx));
+        input.update(cx, |i, cx| i.set_text("renamed.txt", cx));
+        cx.simulate_keystrokes("enter");
+        wait_screen(cx, "renamed Properties window", |cx| {
+            title(cx) == "renamed.txt - Properties"
+        });
+        let renamed = temp.path().join("renamed.txt");
+        assert!(renamed.is_file());
+        assert!(!file.exists());
+        assert_eq!(mode_on_disk(&renamed), 0o744);
+    }
+
+    /// Directory special bits (sticky) are preserved when changing 0o777 bits; symlinks are refused
+    /// without editing their target; a replaced target fails safely and refreshes to the new mode.
+    #[gpui::test]
+    fn macos_properties_preserves_special_bits_and_rejects_symlink_and_stale_target(
+        cx: &mut TestAppContext,
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+
+        // 1. Directory with sticky bit preserved.
+        let dir = temp.path().join("sticky");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o1755)).unwrap();
+        {
+            let (view, vcx) = mac_props(cx, &[(dir.clone(), true)]);
+            ready(vcx, &view);
+            assert_eq!(info(vcx, "Mode").as_deref(), Some("rwxr-xr-t (1755)"));
+            click(vcx, "props-perm-o-w");
+            click(vcx, "props-perm-apply");
+            wait_screen(vcx, "updated directory mode", |vcx| {
+                mode_on_disk(&dir) == 0o1757
+                    && info(vcx, "Mode").as_deref() == Some("rwxr-xrwt (1757)")
+            });
+            vcx.simulate_keystrokes("cmd-w");
+            vcx.run_until_parked();
+        }
+
+        // 2. Symlink is marked unavailable and leaves its target untouched.
+        let target = temp.path().join("target.txt");
+        std::fs::write(&target, b"real").unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let link = temp.path().join("target-link");
+        symlink(&target, &link).unwrap();
+        {
+            let (view, vcx) = mac_props(cx, &[(link, false)]);
+            ready(vcx, &view);
+            assert!(vcx.debug_bounds("props-perm-unavailable").is_some());
+            assert!(vcx.debug_bounds("props-perm-u-r").is_none());
+            assert_eq!(mode_on_disk(&target), 0o644);
+            vcx.simulate_keystrokes("cmd-w");
+            vcx.run_until_parked();
+        }
+
+        // 3. External chmod on the same inode is retained, UI refreshes, and requires a new Apply.
+        let drift = temp.path().join("drift.txt");
+        std::fs::write(&drift, b"same").unwrap();
+        std::fs::set_permissions(&drift, std::fs::Permissions::from_mode(0o644)).unwrap();
+        {
+            let (view, vcx) = mac_props(cx, &[(drift.clone(), false)]);
+            ready(vcx, &view);
+            click(vcx, "props-perm-u-x");
+            std::fs::set_permissions(&drift, std::fs::Permissions::from_mode(0o600)).unwrap();
+            click(vcx, "props-perm-apply");
+            wait_screen(vcx, "same-inode drift error and refreshed mode", |vcx| {
+                vcx.debug_bounds("props-perm-error").is_some()
+                    && info(vcx, "Mode").as_deref() == Some("rw------- (0600)")
+            });
+            assert_eq!(mode_on_disk(&drift), 0o600, "external chmod retained");
+            // Apply is disabled until an explicit new edit is made.
+            click(vcx, "props-perm-apply");
+            assert_eq!(mode_on_disk(&drift), 0o600);
+            click(vcx, "props-perm-u-x");
+            click(vcx, "props-perm-apply");
+            wait_screen(vcx, "explicit new Apply succeeds", |vcx| {
+                mode_on_disk(&drift) == 0o700
+                    && info(vcx, "Mode").as_deref() == Some("rwx------ (0700)")
+            });
+            vcx.simulate_keystrokes("cmd-w");
+            vcx.run_until_parked();
+        }
+
+        // 4. Replaced inode fails safely and keeps editor unavailable until reload/reopen.
+        let stale = temp.path().join("stale.txt");
+        std::fs::write(&stale, b"old").unwrap();
+        std::fs::set_permissions(&stale, std::fs::Permissions::from_mode(0o644)).unwrap();
+        {
+            let (view, vcx) = mac_props(cx, &[(stale.clone(), false)]);
+            ready(vcx, &view);
+            click(vcx, "props-perm-u-x");
+            std::fs::remove_file(&stale).unwrap();
+            std::fs::write(&stale, b"new").unwrap();
+            std::fs::set_permissions(&stale, std::fs::Permissions::from_mode(0o600)).unwrap();
+            click(vcx, "props-perm-apply");
+            wait_screen(vcx, "replaced inode marks editor unavailable", |vcx| {
+                vcx.debug_bounds("props-perm-error").is_some()
+                    && vcx.debug_bounds("props-perm-unavailable").is_some()
+            });
+            assert!(vcx.debug_bounds("props-perm-u-r").is_none());
+            assert!(vcx.debug_bounds("props-perm-apply").is_none());
+            assert_eq!(mode_on_disk(&stale), 0o600, "replacement inode untouched");
+        }
+    }
+
+    /// Windows capabilities on a POSIX-hosted test still render the Windows footer, association
+    /// and DOS attribute controls while keeping the POSIX editor hidden.
+    #[gpui::test]
+    fn windows_capabilities_preserve_windows_controls(cx: &mut TestAppContext) {
+        let fs = FakeFs::new();
+        fs.insert_dir(
+            "/p",
+            vec![Entry::new(
+                "a.txt",
+                EntryKind::File,
+                128,
+                Some(at(1_600_000_000)),
+                0,
+            )],
+        );
+        let shell = Arc::new(FakeShell::default());
+        let (view, cx) = props(cx, &fs, &shell, &[("/p/a.txt", false)]);
+        ready(cx, &view);
+
+        for shown in [
+            "props-native",
+            "props-act-with",
+            "props-change-app",
+            "props-readonly",
+            "props-hidden",
+            "props-hash",
+        ] {
+            assert!(
+                cx.debug_bounds(shown).is_some(),
+                "{shown} should remain visible with Windows capabilities"
+            );
+        }
+        assert!(cx.debug_bounds("props-perm-mode").is_none());
+        assert!(cx.debug_bounds("props-perm-unavailable").is_none());
+    }
+
+    /// Multi-selection on macOS omits the single-item POSIX editor and Windows controls while
+    /// keeping the shared summary and location rows.
+    #[gpui::test]
+    fn macos_properties_multi_selection_hides_posix_editor_and_windows_controls(
+        cx: &mut TestAppContext,
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let a = temp.path().join("a.txt");
+        let b = temp.path().join("b.txt");
+        std::fs::write(&a, b"abc").unwrap();
+        std::fs::write(&b, b"defg").unwrap();
+
+        let (view, cx) = mac_props(cx, &[(a, false), (b, false)]);
+        ready(cx, &view);
+
+        assert!(cx.debug_bounds("props-perm-mode").is_none());
+        assert!(cx.debug_bounds("props-perm-unavailable").is_none());
+        assert!(cx.debug_bounds("props-readonly").is_none());
+        assert!(cx.debug_bounds("props-native").is_none());
+        assert_eq!(
+            info(cx, "Location").as_deref(),
+            Some(temp.path().to_string_lossy().as_ref())
+        );
+    }
+
+    /// Cmd+I opens Properties on macOS (Alt+Enter does not), and both item and background context
+    /// menus show the macOS ⌘I shortcut hint.
+    #[gpui::test]
+    fn macos_cmd_i_opens_properties_and_menu_shows_cmd_i_hint(cx: &mut TestAppContext) {
+        let fs = FakeFs::new();
+        fs.insert_dir(
+            "/p",
+            vec![Entry::new(
+                "a.txt",
+                EntryKind::File,
+                128,
+                Some(at(1_600_000_000)),
+                0,
+            )],
+        );
+        let shell = Arc::new(FakeShell {
+            properties_caps: Some(crate::shell::PropertiesCapabilities {
+                posix_permissions: true,
+                ..Default::default()
+            }),
+            ..FakeShell::default()
+        });
+        let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), "/p");
+        wait_until(cx, &view, "the folder", loaded("/p"));
+
+        // Item context menu hint.
+        right_click(&view, cx, Some(0));
+        assert_eq!(
+            properties_menu_shortcut(&view, cx).as_deref(),
+            Some("⌘I"),
+            "item menu shows ⌘I on macOS"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+
+        // Background context menu hint.
+        right_click(&view, cx, None);
+        assert_eq!(
+            properties_menu_shortcut(&view, cx).as_deref(),
+            Some("⌘I"),
+            "background menu shows ⌘I on macOS"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+
+        // Alt+Enter does not open Properties on macOS; Cmd+I does.
+        let row = cx.debug_bounds("name:a.txt").expect("the row is drawn");
+        cx.simulate_click(row.center(), Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("alt-enter");
+        cx.run_until_parked();
+        assert!(
+            properties_windows(cx).is_empty(),
+            "Alt+Enter should not open Properties on macOS"
+        );
+
+        cx.simulate_keystrokes("cmd-i");
+        cx.run_until_parked();
+        let windows = properties_windows(cx);
+        assert_eq!(windows.len(), 1, "Cmd+I opens Properties");
+        assert_eq!(
+            shown_item(windows[0], cx),
+            ("a.txt - Properties".to_owned(), "/p".to_owned())
+        );
+    }
+
+    fn apply_disabled(cx: &mut VisualTestContext) -> bool {
+        read(cx)
+            .with_role("Button")
+            .find(|n| n.label() == "Apply")
+            .is_some_and(|n| n.json()["aria"]["disabled"] == true)
+    }
+
+    fn mac_fake_shell(mode: u16) -> Arc<FakeShell> {
+        let shell = Arc::new(FakeShell {
+            properties_caps: Some(crate::shell::PropertiesCapabilities {
+                posix_permissions: true,
+                ..Default::default()
+            }),
+            ..FakeShell::default()
+        });
+        *shell.posix_perms.lock() = Some(crate::shell::PosixPermissions {
+            mode,
+            full_mode: mode,
+            dev: 1,
+            ino: 42,
+            is_dir: false,
+        });
+        shell
+    }
+
+    /// Inline rename and POSIX permission Apply cannot race against different paths, and both
+    /// recover cleanly after cancellation or failure.
+    #[gpui::test]
+    fn macos_properties_prevents_rename_and_permission_apply_race_and_recovers(
+        cx: &mut TestAppContext,
+    ) {
+        let fs = FakeFs::new();
+        fs.insert_dir(
+            "/p",
+            vec![Entry::new(
+                "a.txt",
+                EntryKind::File,
+                128,
+                Some(at(1_600_000_000)),
+                0,
+            )],
+        );
+        let shell = mac_fake_shell(0o644);
+        let (view, cx) = props(cx, &fs, &shell, &[("/p/a.txt", false)]);
+        ready(cx, &view);
+
+        // Stage a permission change, then start an in-flight rename that will be cancelled.
+        click(cx, "props-perm-u-x");
+        let (tx_rename, rx_rename) = flume::bounded(1);
+        *shell.op_gate.lock() = Some(rx_rename);
+        shell.cancel_file_ops.store(true, Ordering::Relaxed);
+        let input = view.update(cx, |v, _| v.name_input_for_test());
+        let focus = input.read_with(cx, gpui::Focusable::focus_handle);
+        cx.update(|window, cx| window.focus(&focus, cx));
+        input.update(cx, |i, cx| i.set_text("b.txt", cx));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+
+        // While rename is in flight, Apply is disabled and must not fire.
+        assert!(apply_disabled(cx), "Apply is disabled while renaming");
+        click(cx, "props-perm-apply");
+        assert!(shell.posix_perm_calls.lock().is_empty());
+
+        // Cancel completes: both rename and Apply recover cleanly.
+        let _ = tx_rename.send(());
+        *shell.op_gate.lock() = None;
+        wait_screen(cx, "Apply re-enabled after rename cancel", |cx| {
+            !apply_disabled(cx)
+        });
+        shell.cancel_file_ops.store(false, Ordering::Relaxed);
+        assert!(errors(cx).is_empty());
+
+        // Rename error also clears the in-flight lock and keeps Apply usable.
+        shell.fail_delete.lock().push((
+            PathBuf::from("/p/a.txt"),
+            arke_core::failure::FailReason::AccessDenied,
+            Vec::new(),
+        ));
+        cx.update(|window, cx| window.focus(&focus, cx));
+        cx.simulate_keystrokes("enter");
+        wait_screen(cx, "rename failure alert", |cx| {
+            cx.debug_bounds("props-name-error").is_some() && !apply_disabled(cx)
+        });
+        shell.fail_delete.lock().clear();
+        // Revert the failed name edit before clicking Apply so blur doesn't retry the rename.
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+
+        // Hold permission Apply in flight: Enter must not dispatch a competing rename.
+        let (tx_perm, rx_perm) = flume::bounded(1);
+        *shell.posix_perm_gate.lock() = Some(rx_perm);
+        click(cx, "props-perm-apply");
+        assert!(apply_disabled(cx), "Apply is disabled while saving");
+        let ops_before = shell.ops().len();
+        cx.update(|window, cx| window.focus(&focus, cx));
+        input.update(cx, |i, cx| i.set_text("b.txt", cx));
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(
+            shell.ops().len(),
+            ops_before,
+            "rename blocked while Apply is in flight: {:?}",
+            shell.ops()
+        );
+
+        let _ = tx_perm.send(());
+        *shell.posix_perm_gate.lock() = None;
+        wait_screen(cx, "Apply finished", |cx| {
+            info(cx, "Mode").as_deref() == Some("rwxr--r-- (0744)")
+        });
+        assert_eq!(
+            *shell.posix_perm_calls.lock(),
+            vec![(PathBuf::from("/p/a.txt"), 0o744)]
+        );
+
+        // Rename now completes and subsequent Apply targets the renamed path.
+        cx.update(|window, cx| window.focus(&focus, cx));
+        cx.simulate_keystrokes("enter");
+        wait_screen(cx, "rename completes", |cx| {
+            title(cx) == "b.txt - Properties"
+        });
+        click(cx, "props-perm-o-r");
+        click(cx, "props-perm-apply");
+        wait_shell_in(cx, "second Apply on renamed path", || {
+            shell.posix_perm_calls.lock().len() == 2
+        });
+        assert_eq!(
+            shell.posix_perm_calls.lock()[1],
+            (PathBuf::from("/p/b.txt"), 0o740)
+        );
+    }
+
+    /// Windows native Properties spy: local menus, multi-selection, Alt+double-click, preview,
+    /// sidebar, empty selection, remote targets, and native errors all route through
+    /// `Explorer::open_properties` safely.
+    #[gpui::test]
+    fn windows_native_properties_dispatch_spy_covers_entry_points_remote_and_errors(
+        cx: &mut TestAppContext,
+    ) {
+        let fs = FakeFs::new();
+        fs.insert_dir(
+            "/p",
+            vec![
+                Entry::new("a.txt", EntryKind::File, 10, Some(at(1_600_000_000)), 0),
+                Entry::new("b.txt", EntryKind::File, 20, Some(at(1_600_000_000)), 0),
+            ],
+        );
+        let shell = Arc::new(FakeShell::default());
+        let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), "/p");
+        wait_until(cx, &view, "the folder", loaded("/p"));
+
+        // Item context menu -> single file.
+        right_click(&view, cx, Some(0));
+        run_command(&view, cx, MenuCommand::Properties);
+        wait_shell_in(cx, "single native call", || {
+            shell.native_properties.lock().len() == 1
+        });
+        assert_eq!(
+            shell.native_properties.lock()[0],
+            vec![PathBuf::from("/p/a.txt")]
+        );
+        assert!(properties_windows(cx).is_empty());
+
+        // Background context menu -> current folder.
+        right_click(&view, cx, None);
+        run_command(&view, cx, MenuCommand::Properties);
+        wait_shell_in(cx, "folder native call", || {
+            shell.native_properties.lock().len() == 2
+        });
+        assert_eq!(shell.native_properties.lock()[1], vec![PathBuf::from("/p")]);
+
+        // Multi-selection & sidebar/preview boundary -> direct open_properties dispatch.
+        view.update_in(cx, |v, window, cx| {
+            v.open_properties(
+                vec![
+                    (PathBuf::from("/p/a.txt"), false),
+                    (PathBuf::from("/p/b.txt"), false),
+                ],
+                window,
+                cx,
+            );
+        });
+        wait_shell_in(cx, "multi-selection native call", || {
+            shell.native_properties.lock().len() == 3
+        });
+        assert_eq!(
+            shell.native_properties.lock()[2],
+            vec![PathBuf::from("/p/a.txt"), PathBuf::from("/p/b.txt")]
+        );
+
+        // Empty selection with no target -> no native call and no GPUI window.
+        view.update_in(cx, |v, window, cx| {
+            v.open_properties(Vec::new(), window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(shell.native_properties.lock().len(), 3);
+        assert!(properties_windows(cx).is_empty());
+
+        // Remote path -> never reaches native shell, reports NotOnRemote notice.
+        view.update_in(cx, |v, window, cx| {
+            v.open_properties(
+                vec![(PathBuf::from("sftp://example.com/a.txt"), false)],
+                window,
+                cx,
+            );
+        });
+        wait_until(cx, &view, "remote properties notice", |v| {
+            v.error.as_deref() == Some(crate::shell::ShellError::NotOnRemote.to_string().as_str())
+        });
+        assert_eq!(shell.native_properties.lock().len(), 3);
+        assert!(properties_windows(cx).is_empty());
+
+        // Native shell error -> reported through existing Explorer notice.
+        shell.fail_native_properties.store(true, Ordering::Relaxed);
+        view.update_in(cx, |v, window, cx| {
+            v.open_properties(vec![(PathBuf::from("/p/a.txt"), false)], window, cx);
+        });
+        wait_until(cx, &view, "native failure notice", |v| {
+            v.error
+                .as_deref()
+                .is_some_and(|text| text.contains("properties failed"))
+        });
+        assert_eq!(shell.native_properties.lock().len(), 4);
+        assert!(properties_windows(cx).is_empty());
+    }
 }

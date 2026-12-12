@@ -15,6 +15,7 @@ use crate::explorer::ops::{
 use crate::explorer::preview::PreviewPane;
 use crate::explorer::{AppEvent, Explorer, ExplorerEvent, Refresh, ViewDetails, spawn_thread};
 use crate::settings::SettingsStore;
+use crate::shell::ShellError;
 
 impl Explorer {
     #[expect(
@@ -220,7 +221,7 @@ impl Explorer {
                 {
                     targets.push((path.to_path_buf(), true));
                 }
-                self.open_properties(targets, cx);
+                self.open_properties(targets, window, cx);
             }
             C::ChooseApp => {
                 if let Some((path, false)) = targets.first().cloned() {
@@ -524,8 +525,37 @@ impl Explorer {
         });
     }
 
-    /// Arke's own Properties window for `targets` (full path, whether it is a folder).
-    pub(crate) fn open_properties(&self, targets: Vec<(PathBuf, bool)>, cx: &mut Context<Self>) {
+    /// Opens Properties for `targets` (full path, whether it is a folder). On Windows (or any
+    /// shell with a native Properties dialog), local targets go directly to
+    /// [`crate::shell::Shell::show_properties`] on a background worker with `window` as owner;
+    /// otherwise opens Arke's GPUI Properties window.
+    pub(crate) fn open_properties(
+        &self,
+        targets: Vec<(PathBuf, bool)>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if targets.is_empty() {
+            return;
+        }
+        if targets.iter().any(|(p, _)| arke_core::remote::is_remote(p)) {
+            let _ = self
+                .events_tx
+                .send(AppEvent::Notice(Err(ShellError::NotOnRemote.to_string())));
+            return;
+        }
+        if self.services.shell.properties_capabilities().native_dialog {
+            let paths: Vec<PathBuf> = targets.into_iter().map(|(p, _)| p).collect();
+            let shell = Arc::clone(&self.services.shell);
+            let owner = Self::owner_from(window);
+            let tx = self.events_tx.clone();
+            spawn_thread("properties-native", move || {
+                if let Err(err) = shell.show_properties(&paths, owner) {
+                    let _ = tx.send(AppEvent::Notice(Err(err.to_string())));
+                }
+            });
+            return;
+        }
         let services = self.services.clone();
         // Opened once the menu or key press that asked for it is done with this window.
         cx.defer(move |cx| {

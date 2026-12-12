@@ -32,8 +32,9 @@ pub(crate) use crate::platform::types::Holder;
 pub(crate) use crate::platform::types::{
     Access, ClipboardData, ClipboardFiles, CloudScan, DragImage, DragImageRequest, DragOffers,
     FileDetails, FileOp, FolderVisit, Found, ItemFailure, Landing, NetConnect, OpOutcome,
-    OpProgress, OsError, PdfRender, PickRequest, Placed, PutBack, RecycleIds, RecycledItem, Seen,
-    SettledOp, ShellMenu, ShellMenuEntry, TypeApp, Undo, VolumeInfo, WindowRef, tidy_separators,
+    OpProgress, OsError, PdfRender, PickRequest, Placed, PosixPermissions,
+    PosixPermissionsUnsupported, PutBack, RecycleIds, RecycledItem, Seen, SettledOp, ShellMenu,
+    ShellMenuEntry, TypeApp, Undo, VolumeInfo, WindowRef, tidy_separators,
 };
 
 /// The system window GPUI draws `window` in, where the platform has one.
@@ -270,6 +271,23 @@ pub(crate) enum ShellError {
         /// Relative paths and what is wrong with each, in order.
         failed: Vec<String>,
     },
+    /// POSIX permissions cannot be inspected or edited for this target.
+    #[error("{}", posix_unsupported_text(*.0))]
+    PosixUnsupported(PosixPermissionsUnsupported),
+    /// The target on disk changed identity since its permissions were read.
+    #[error("{}", t!("props.perm_changed"))]
+    PosixTargetChanged,
+}
+
+/// Localized explanation for why a target's POSIX permissions cannot be edited here.
+pub(crate) fn posix_unsupported_text(reason: PosixPermissionsUnsupported) -> String {
+    match reason {
+        PosixPermissionsUnsupported::Symlink => t!("props.perm_unsupported_symlink"),
+        PosixPermissionsUnsupported::RootOrVolume => t!("props.perm_unsupported_volume"),
+        PosixPermissionsUnsupported::SpecialFile => t!("props.perm_unsupported_special"),
+        PosixPermissionsUnsupported::InvalidTarget => t!("props.perm_unsupported_target"),
+    }
+    .into_owned()
 }
 
 /// What went wrong with one item: "“a.txt” is in use by Microsoft Word (PID 1234)".
@@ -572,6 +590,8 @@ impl From<PlatformError> for ShellError {
                 let message = t!("ops.virtual_failed", name = name, error = error).into_owned();
                 std::io::Error::other(message).into()
             }
+            PlatformError::PosixUnsupported(reason) => Self::PosixUnsupported(reason),
+            PlatformError::PosixTargetChanged => Self::PosixTargetChanged,
         }
     }
 }
@@ -777,7 +797,47 @@ pub(crate) fn run_menu_verb(
     Ok(true)
 }
 
+/// Which Properties-window capabilities a [`Shell`] implementation supports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent platform capability flags for the Properties window"
+)]
+pub(crate) struct PropertiesCapabilities {
+    /// Windows native Properties dialog footer ("Windows properties…").
+    pub(crate) native_dialog: bool,
+    /// Windows Read-only, Hidden, and recursive attribute controls.
+    pub(crate) dos_attributes: bool,
+    /// One-off "Open with…" app chooser (`Shell::choose_app`).
+    pub(crate) choose_app: bool,
+    /// Default-app query and "Change…" action (`Shell::default_app`, `Shell::set_default_app`).
+    pub(crate) default_app: bool,
+    /// In-app ordinary POSIX (`0o777`) permission read and write.
+    pub(crate) posix_permissions: bool,
+}
+
 pub(crate) trait Shell: Send + Sync + 'static {
+    /// Capabilities available in the Properties window for this shell.
+    fn properties_capabilities(&self) -> PropertiesCapabilities {
+        PropertiesCapabilities::default()
+    }
+    /// Reads ordinary POSIX permission bits and inode identity for one local regular file or
+    /// directory. Background thread.
+    fn read_posix_permissions(&self, path: &Path) -> Result<PosixPermissions, ShellError> {
+        let _ = path;
+        Err(ShellError::Unsupported)
+    }
+    /// Updates ordinary POSIX (`0o777`) permission bits on `path` after verifying it still matches
+    /// `expected`, preserving special mode bits and returning the refreshed state. Background thread.
+    fn set_posix_permissions(
+        &self,
+        path: &Path,
+        expected: PosixPermissions,
+        mode: u16,
+    ) -> Result<PosixPermissions, ShellError> {
+        let _ = (path, expected, mode);
+        Err(ShellError::Unsupported)
+    }
     /// Last access time and space on disk of an item. Reads attributes only: a cloud file that is
     /// not on this device is never downloaded. Background thread.
     fn file_details(&self, path: &Path) -> FileDetails {

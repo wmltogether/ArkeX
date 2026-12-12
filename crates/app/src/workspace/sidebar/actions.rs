@@ -141,8 +141,9 @@ impl Workspace {
                 });
             }
             SidebarAction::Properties(path, folder) => {
-                self.active_view()
-                    .update(cx, |e, cx| e.open_properties(vec![(path, folder)], cx));
+                self.active_view().update(cx, |e, cx| {
+                    e.open_properties(vec![(path, folder)], window, cx);
+                });
             }
             SidebarAction::OpenTerminal(path) => {
                 let shell = Arc::clone(&self.services.shell);

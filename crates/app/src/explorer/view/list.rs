@@ -354,7 +354,7 @@ impl Explorer {
                 if std::mem::take(&mut this.press.after_marquee) {
                     return;
                 }
-                if this.on_row_click(ix, event, cx) {
+                if this.on_row_click(ix, event, window, cx) {
                     return;
                 }
                 this.on_row_released(ix, event, window, cx);

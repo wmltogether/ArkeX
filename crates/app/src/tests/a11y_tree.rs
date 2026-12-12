@@ -2334,7 +2334,15 @@ fn the_context_menu_rows_tell_their_keys(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("down shift-f10");
     let t = tree(cx);
     let props = named_as(&t, "MenuItem", &t!("menu.properties"));
-    assert_eq!(props["aria"]["keyboard_shortcut"], "Alt+Enter", "{props}");
+    let expected_shortcut = if cfg!(target_os = "macos") {
+        "⌘I"
+    } else {
+        "Alt+Enter"
+    };
+    assert_eq!(
+        props["aria"]["keyboard_shortcut"], expected_shortcut,
+        "{props}"
+    );
     assert_eq!(
         props["aria"]["access_key"].as_str(),
         Some(t!("access.props").to_uppercase().as_str()),

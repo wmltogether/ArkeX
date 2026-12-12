@@ -9,9 +9,9 @@ use arke_core::filetype::{can_thumbnail, can_video_thumbnail, wants_system_icon,
 use arke_core::{Entry, EntryKind};
 use gpui::RenderImage;
 
-use super::{Drive, Loaded, PhotoMeta, Row, is_drive_root, root_of};
+use super::{Drive, Loaded, PhotoMeta, PosixPermState, Row, is_drive_root, root_of};
 use crate::explorer::Services;
-use crate::shell::FileDetails;
+use crate::shell::{FileDetails, PosixPermissionsUnsupported, posix_unsupported_text};
 
 /// The picture is decoded this big (device pixels).
 const HERO_DECODE: u32 = 320;
@@ -63,9 +63,29 @@ pub(super) fn read_items(
     let link_target = single
         .filter(|r| r.entry.is_link())
         .and_then(|r| services.fs.read_link(&r.path).ok());
+    let caps = shell.properties_capabilities();
     let app = single
-        .filter(|r| !r.entry.is_dir_like())
+        .filter(|r| caps.default_app && !r.entry.is_dir_like())
         .and_then(|r| shell.default_app(&r.path));
+    let posix_perms = if caps.posix_permissions && targets.len() == 1 {
+        let path = &targets[0].0;
+        if is_drive_root(path) || path.parent().is_none() {
+            PosixPermState::Unavailable(posix_unsupported_text(
+                PosixPermissionsUnsupported::RootOrVolume,
+            ))
+        } else {
+            match shell.read_posix_permissions(path) {
+                Ok(perms) => PosixPermState::Editable {
+                    saved: perms,
+                    draft: perms.mode,
+                    saving: false,
+                },
+                Err(err) => PosixPermState::Unavailable(err.to_string()),
+            }
+        }
+    } else {
+        PosixPermState::None
+    };
     let drive = single.filter(|r| is_drive_root(&r.path)).map(|r| {
         let (free, total) = shell
             .disk_spaces(std::slice::from_ref(&r.path))
@@ -103,6 +123,7 @@ pub(super) fn read_items(
         photo,
         blocked,
         places,
+        posix_perms,
     }
 }
 

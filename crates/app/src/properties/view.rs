@@ -132,7 +132,7 @@ impl Properties {
             .border_color(theme::line())
             .when(picture, |d| d.shadow(theme::elev_1()))
             .child(inner);
-        let editable = single.is_some_and(|r| !is_drive_root(&r.path));
+        let editable = single.is_some_and(|r| r.path.parent().is_some() && !is_drive_root(&r.path));
         let title: AnyElement = if editable {
             div()
                 .id("props-name")
@@ -244,7 +244,9 @@ impl Properties {
                     t!("menu.open_in_new_tab"),
                     cx.listener(|this, _: &ClickEvent, _, cx| this.open_in_new_tab(cx)),
                 ));
-            } else if !item.entry.is_dir_like() {
+            } else if !item.entry.is_dir_like()
+                && self.services.shell.properties_capabilities().choose_app
+            {
                 row = row.child(action(
                     "props-act-with",
                     Icon::OpenWith,
@@ -343,6 +345,7 @@ impl Properties {
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let native = self.services.shell.properties_capabilities().native_dialog;
         div()
             .flex_none()
             .px(theme::s_16())
@@ -350,29 +353,36 @@ impl Properties {
             .flex()
             .flex_col()
             .gap(theme::s_6())
-            .when_some(self.native_error.as_ref(), |d, e| {
-                d.child(
-                    div()
-                        .id("props-native-error")
-                        .debug_selector(|| "props-native-error".to_owned())
-                        .a11y_live(gpui::Role::Alert, e.clone())
-                        .text_size(theme::fs_12())
-                        .text_color(theme::danger())
-                        .child(e.clone()),
-                )
+            .when(native, |d| {
+                d.when_some(self.native_error.as_ref(), |d, e| {
+                    d.child(
+                        div()
+                            .id("props-native-error")
+                            .debug_selector(|| "props-native-error".to_owned())
+                            .a11y_live(gpui::Role::Alert, e.clone())
+                            .text_size(theme::fs_12())
+                            .text_color(theme::danger())
+                            .child(e.clone()),
+                    )
+                })
             })
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .child(button(
-                        "props-native",
-                        t!("props.windows_properties"),
-                        cx.listener(|this, _: &ClickEvent, window, _| {
-                            this.windows_properties(window);
-                        }),
-                    ))
+                    .map(|d| {
+                        if native {
+                            d.justify_between().child(button(
+                                "props-native",
+                                t!("props.windows_properties"),
+                                cx.listener(|this, _: &ClickEvent, window, _| {
+                                    this.windows_properties(window);
+                                }),
+                            ))
+                        } else {
+                            d.justify_end()
+                        }
+                    })
                     .child(button(
                         "props-close",
                         t!("props.close"),
@@ -409,7 +419,7 @@ impl Render for Properties {
             let general = self.general_card(cx);
             let time = self.time_card();
             // A drive has no attributes to set here.
-            let security = (!self.is_drive()).then(|| self.security_card(cx));
+            let security = (!self.is_drive()).then(|| self.security_card(cx)).flatten();
             let space = self.space_card();
             // Where the attributes and the space card go: in two columns, wherever the sides end
             // up closest in height, so the shorter one doesn't leave a blank below it.

@@ -9,10 +9,10 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::{Counting, Drive, EST_GAP, EST_HEADING, HashState, Properties, Tri};
+use super::{Counting, Drive, EST_GAP, EST_HEADING, HashState, PosixPermState, Properties, Tri};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::components::{CheckState, Checkbox};
+use crate::components::{Button, ButtonVariant, CheckState, Checkbox};
 use crate::keynav::KeyStop as _;
 use crate::shell::{ATTR_HIDDEN, ATTR_READONLY};
 use crate::theme;
@@ -411,6 +411,9 @@ impl Properties {
     }
 
     fn opens_with_row(&self, cx: &mut Context<Self>) -> Option<CardRow> {
+        if !self.services.shell.properties_capabilities().default_app {
+            return None;
+        }
         self.single().filter(|r| !r.entry.is_dir_like())?;
         let app = self
             .loaded
@@ -534,41 +537,46 @@ impl Properties {
         Some(field("SHA-256".to_owned(), value, height))
     }
 
-    pub(super) fn security_card(&self, cx: &mut Context<Self>) -> (AnyElement, f32) {
-        let mut rows = vec![
-            self.attribute_row(
+    pub(super) fn security_card(&self, cx: &mut Context<Self>) -> Option<(AnyElement, f32)> {
+        let caps = self.services.shell.properties_capabilities();
+        let mut rows = Vec::new();
+        if caps.dos_attributes {
+            rows.push(self.attribute_row(
                 "props-readonly",
                 t!("props.read_only").into_owned(),
                 ATTR_READONLY,
                 cx,
-            ),
-            self.attribute_row(
+            ));
+            rows.push(self.attribute_row(
                 "props-hidden",
                 t!("props.hidden").into_owned(),
                 ATTR_HIDDEN,
                 cx,
-            ),
-        ];
-        if self.any_folder() && !self.is_drive() {
-            let state = if self.recursive { Tri::On } else { Tri::Off };
-            let this = cx.entity().downgrade();
-            rows.push(wide(
-                check_row(
-                    "props-recursive",
-                    t!("props.apply_inside").to_string(),
-                    state,
-                    move |want, _, cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            this.recursive = want;
-                            cx.notify();
-                        });
-                    },
-                ),
-                ROW_H,
             ));
+            if self.any_folder() && !self.is_drive() {
+                let state = if self.recursive { Tri::On } else { Tri::Off };
+                let this = cx.entity().downgrade();
+                rows.push(wide(
+                    check_row(
+                        "props-recursive",
+                        t!("props.apply_inside").to_string(),
+                        state,
+                        move |want, _, cx| {
+                            let _ = this.update(cx, |this, cx| {
+                                this.recursive = want;
+                                cx.notify();
+                            });
+                        },
+                    ),
+                    ROW_H,
+                ));
+            }
+            if let Some(e) = self.attr_error.as_ref() {
+                rows.push(problem_text("props-attr-error", e));
+            }
         }
-        if let Some(e) = self.attr_error.as_ref() {
-            rows.push(problem_text("props-attr-error", e));
+        if caps.posix_permissions {
+            rows.extend(self.posix_permission_rows(cx));
         }
         if self.loaded.as_ref().is_some_and(|l| l.blocked) {
             rows.push(field(
@@ -589,7 +597,138 @@ impl Properties {
             rows.push(problem_text("props-unblock-error", e));
         }
         rows.extend(self.checksum_row(cx));
-        card(Icon::Settings, t!("props.attributes").into_owned(), rows)
+        if rows.is_empty() {
+            return None;
+        }
+        let title = if caps.posix_permissions && !caps.dos_attributes {
+            t!("props.permissions")
+        } else {
+            t!("props.attributes")
+        };
+        Some(card(Icon::Settings, title.into_owned(), rows))
+    }
+
+    fn posix_permission_rows(&self, cx: &mut Context<Self>) -> Vec<CardRow> {
+        let mut rows = Vec::new();
+        match &self.posix_perms {
+            PosixPermState::None => {}
+            PosixPermState::Unavailable(reason) => {
+                rows.push(wide(
+                    div()
+                        .id("props-perm-unavailable")
+                        .debug_selector(|| "props-perm-unavailable".to_owned())
+                        .a11y_row_text(reason.clone().into())
+                        .text_size(theme::fs_12())
+                        .text_color(theme::text_muted())
+                        .child(reason.clone())
+                        .into_any_element(),
+                    ROW_H,
+                ));
+            }
+            PosixPermState::Editable {
+                saved,
+                draft,
+                saving,
+            } => {
+                let effective = (saved.full_mode & !0o777) | (*draft & 0o777);
+                rows.push(field(
+                    t!("props.perm_mode").into_owned(),
+                    text_value("props-perm-mode", format_posix_mode(effective)),
+                    ROW_H,
+                ));
+                let perm_labels = [
+                    t!("props.perm_read").into_owned(),
+                    t!("props.perm_write").into_owned(),
+                    t!("props.perm_execute").into_owned(),
+                ];
+                let scopes = [
+                    (t!("props.perm_owner").into_owned(), POSIX_OWNER_BITS),
+                    (t!("props.perm_group").into_owned(), POSIX_GROUP_BITS),
+                    (t!("props.perm_other").into_owned(), POSIX_OTHER_BITS),
+                ];
+                let busy = *saving || self.renaming;
+                for (scope_label, bits) in scopes {
+                    rows.push(Self::posix_scope_row(
+                        scope_label,
+                        &perm_labels,
+                        bits,
+                        *draft,
+                        busy,
+                        cx,
+                    ));
+                }
+                let dirty = *draft != saved.mode;
+                let disabled = !dirty || busy;
+                let actions = div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(theme::s_8())
+                    .child(
+                        Button::new("props-perm-reset", t!("props.perm_reset").into_owned())
+                            .disabled(disabled)
+                            .key_stop()
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                window.focus(&this.focus, cx);
+                                this.reset_posix_permissions(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("props-perm-apply", t!("props.perm_apply").into_owned())
+                            .variant(ButtonVariant::Primary)
+                            .disabled(disabled)
+                            .key_stop()
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                window.focus(&this.focus, cx);
+                                this.apply_posix_permissions(cx);
+                            })),
+                    )
+                    .into_any_element();
+                rows.push(wide(actions, ROW_H));
+            }
+        }
+        if let Some(e) = self.perm_error.as_ref() {
+            rows.push(problem_text("props-perm-error", e));
+        }
+        rows
+    }
+
+    fn posix_scope_row(
+        scope_label: String,
+        perm_labels: &[String; 3],
+        bits: [(&'static str, u16); 3],
+        draft: u16,
+        saving: bool,
+        cx: &mut Context<Self>,
+    ) -> CardRow {
+        let mut group = div().flex().flex_wrap().items_center().gap(theme::s_12());
+        for ((id, bit), perm_label) in bits.into_iter().zip(perm_labels.iter()) {
+            let checked = (draft & bit) != 0;
+            let this = cx.entity().downgrade();
+            let spoken = format!("{scope_label}, {perm_label}");
+            group = group.child(
+                Checkbox::new(id, spoken, checked)
+                    .disabled(saving)
+                    .key_stop()
+                    .on_toggle(move |_, _, cx| {
+                        let _ = this.update(cx, |this, cx| {
+                            this.toggle_posix_bit(bit, cx);
+                        });
+                    })
+                    .child(
+                        div()
+                            .text_size(theme::fs_13())
+                            .text_color(if saving {
+                                theme::text_disabled()
+                            } else {
+                                theme::text()
+                            })
+                            .child(perm_label.clone()),
+                    ),
+            );
+        }
+        field(scope_label, group.into_any_element(), ROW_H)
     }
 
     #[expect(
@@ -776,5 +915,60 @@ impl Properties {
             });
         }
         Some(card(Icon::Sort, t!("props.space").into_owned(), rows))
+    }
+}
+
+const POSIX_OWNER_BITS: [(&str, u16); 3] = [
+    ("props-perm-u-r", 0o400),
+    ("props-perm-u-w", 0o200),
+    ("props-perm-u-x", 0o100),
+];
+const POSIX_GROUP_BITS: [(&str, u16); 3] = [
+    ("props-perm-g-r", 0o040),
+    ("props-perm-g-w", 0o020),
+    ("props-perm-g-x", 0o010),
+];
+const POSIX_OTHER_BITS: [(&str, u16); 3] = [
+    ("props-perm-o-r", 0o004),
+    ("props-perm-o-w", 0o002),
+    ("props-perm-o-x", 0o001),
+];
+
+fn format_posix_mode(full_mode: u16) -> String {
+    let bits = full_mode & 0o7777;
+    let exec_char =
+        |exec: bool, special: bool, special_lower: char, special_upper: char| match (exec, special)
+        {
+            (true, true) => special_lower,
+            (false, true) => special_upper,
+            (true, false) => 'x',
+            (false, false) => '-',
+        };
+    let mut symbolic = String::with_capacity(9);
+    symbolic.push(if bits & 0o400 != 0 { 'r' } else { '-' });
+    symbolic.push(if bits & 0o200 != 0 { 'w' } else { '-' });
+    symbolic.push(exec_char(bits & 0o100 != 0, bits & 0o4000 != 0, 's', 'S'));
+    symbolic.push(if bits & 0o040 != 0 { 'r' } else { '-' });
+    symbolic.push(if bits & 0o020 != 0 { 'w' } else { '-' });
+    symbolic.push(exec_char(bits & 0o010 != 0, bits & 0o2000 != 0, 's', 'S'));
+    symbolic.push(if bits & 0o004 != 0 { 'r' } else { '-' });
+    symbolic.push(if bits & 0o002 != 0 { 'w' } else { '-' });
+    symbolic.push(exec_char(bits & 0o001 != 0, bits & 0o1000 != 0, 't', 'T'));
+    format!("{symbolic} ({bits:04o})")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_posix_mode;
+
+    #[test]
+    fn formats_ordinary_and_special_posix_modes() {
+        assert_eq!(format_posix_mode(0o0644), "rw-r--r-- (0644)");
+        assert_eq!(format_posix_mode(0o0755), "rwxr-xr-x (0755)");
+        assert_eq!(format_posix_mode(0o1755), "rwxr-xr-t (1755)");
+        assert_eq!(format_posix_mode(0o1744), "rwxr--r-T (1744)");
+        assert_eq!(format_posix_mode(0o4755), "rwsr-xr-x (4755)");
+        assert_eq!(format_posix_mode(0o2750), "rwxr-s--- (2750)");
+        assert_eq!(format_posix_mode(0o6640), "rwSr-S--- (6640)");
     }
 }

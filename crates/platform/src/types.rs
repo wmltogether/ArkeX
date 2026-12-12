@@ -909,6 +909,35 @@ pub struct PickRequest {
     pub folder: Option<PathBuf>,
 }
 
+/// Ordinary POSIX permission bits (`0o777`) and inode identity of one local regular file or
+/// directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PosixPermissions {
+    /// Ordinary owner/group/other bits (`st_mode & 0o777`).
+    pub mode: u16,
+    /// Full permission and special mode bits (`st_mode & 0o7777`).
+    pub full_mode: u16,
+    /// Device ID (`st_dev`) of the inspected inode.
+    pub dev: u64,
+    /// Inode number (`st_ino`) of the inspected inode.
+    pub ino: u64,
+    /// `true` for a directory, `false` for a regular file.
+    pub is_dir: bool,
+}
+
+/// Why one target's POSIX permissions cannot be edited in Properties.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PosixPermissionsUnsupported {
+    /// Symbolic link (never followed by the permission editor).
+    Symlink,
+    /// Filesystem root, volume mount point, sealed system volume, or non-local mount.
+    RootOrVolume,
+    /// Non-regular, non-directory filesystem node (FIFO, socket, device).
+    SpecialFile,
+    /// Relative or malformed path.
+    InvalidTarget,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

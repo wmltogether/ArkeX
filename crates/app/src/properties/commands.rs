@@ -10,10 +10,13 @@ use arke_core::takeover::Target;
 use gpui::{App, Context, Window};
 
 use super::hash::hash_file;
-use super::{CloseProperties, Counting, HashState, Msg, Properties, Tri, is_drive_root};
+use super::{
+    CloseProperties, Counting, HashState, Msg, PosixPermState, Properties, RenameOutcome, Tri,
+    is_drive_root,
+};
 use crate::explorer::{Explorer, spawn_thread};
 use crate::settings::SettingsStore;
-use crate::shell::{FileOp, OpOutcome};
+use crate::shell::{FileOp, OpOutcome, ShellError};
 
 impl Properties {
     // ───────────────────────────── Name ─────────────────────────────
@@ -28,7 +31,13 @@ impl Properties {
 
     /// Renames to what is typed, if that is a change.
     pub(super) fn commit_name(&mut self, cx: &mut Context<Self>) {
-        let Some(row) = self.single().filter(|r| !is_drive_root(&r.path)) else {
+        if self.renaming || self.is_saving_permissions() {
+            return;
+        }
+        let Some(row) = self
+            .single()
+            .filter(|r| r.path.parent().is_some() && !is_drive_root(&r.path))
+        else {
             return;
         };
         let typed = self.name_input.read(cx).text().trim().to_owned();
@@ -46,18 +55,28 @@ impl Properties {
             path: from,
             new_name: typed,
         };
+        self.renaming = true;
+        self.rename_generation += 1;
+        let generation = self.rename_generation;
+        self.name_error = None;
         let shell = Arc::clone(&self.services.shell);
         let tx = self.tx.clone();
         spawn_thread("properties-rename", move || {
             let (result, undo) = shell.file_op_undoable(&op, None);
             let result = match result {
-                Ok(OpOutcome::Done) => Ok(undo),
+                Ok(OpOutcome::Done) => Ok(RenameOutcome::Done(undo)),
                 // Cancelled in Windows' own dialog (a name that is taken, say): nothing changed.
-                Ok(OpOutcome::Cancelled) => return,
+                Ok(OpOutcome::Cancelled) => Ok(RenameOutcome::Cancelled),
                 Err(err) => Err(err.to_string()),
             };
-            let _ = tx.send(Msg::Renamed { op, to, result });
+            let _ = tx.send(Msg::Renamed {
+                generation,
+                op,
+                to,
+                result,
+            });
         });
+        cx.notify();
     }
 
     // ───────────────────────────── Attributes ─────────────────────────────
@@ -117,6 +136,100 @@ impl Properties {
                 .set_attributes(&paths, set, clear)
                 .map_err(|e| e.to_string());
             let _ = tx.send(Msg::Attribute { before, result });
+        });
+        cx.notify();
+    }
+
+    // ───────────────────────────── POSIX permissions ─────────────────────────────
+
+    /// Toggles one ordinary `0o777` bit in the staged POSIX permission draft.
+    pub(super) fn toggle_posix_bit(&mut self, bit: u16, cx: &mut Context<Self>) {
+        if self.renaming {
+            return;
+        }
+        if let PosixPermState::Editable {
+            draft,
+            saving: false,
+            ..
+        } = &mut self.posix_perms
+        {
+            *draft ^= bit & 0o777;
+            self.perm_error = None;
+            cx.notify();
+        }
+    }
+
+    /// Reverts staged POSIX permission edits back to the last verified on-disk mode.
+    pub(super) fn reset_posix_permissions(&mut self, cx: &mut Context<Self>) {
+        if self.renaming {
+            return;
+        }
+        if let PosixPermState::Editable {
+            saved,
+            draft,
+            saving: false,
+        } = &mut self.posix_perms
+        {
+            *draft = saved.mode;
+            self.perm_error = None;
+            cx.notify();
+        }
+    }
+
+    /// Commits staged ordinary `0o777` permission bits through `Shell` on a background thread and
+    /// refreshes actual state from disk on completion or error.
+    pub(super) fn apply_posix_permissions(&mut self, cx: &mut Context<Self>) {
+        if self.renaming {
+            return;
+        }
+        let Some(path) = self.single().map(|r| r.path.clone()) else {
+            return;
+        };
+        let (expected, mode) = match &mut self.posix_perms {
+            PosixPermState::Editable {
+                saved,
+                draft,
+                saving,
+            } if !*saving && *draft != saved.mode => {
+                *saving = true;
+                (*saved, *draft)
+            }
+            _ => return,
+        };
+        self.perm_error = None;
+        self.perm_generation += 1;
+        let generation = self.perm_generation;
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.tx.clone();
+        spawn_thread("properties-permissions", move || {
+            let msg = match shell.set_posix_permissions(&path, expected, mode) {
+                Ok(fresh) => Msg::PosixPermissions {
+                    generation,
+                    target: path,
+                    result: Ok(fresh),
+                    refreshed: None,
+                },
+                Err(err) => {
+                    let refreshed = match shell.read_posix_permissions(&path) {
+                        Ok(fresh)
+                            if fresh.dev == expected.dev
+                                && fresh.ino == expected.ino
+                                && fresh.is_dir == expected.is_dir =>
+                        {
+                            Ok(fresh)
+                        }
+                        Ok(_) => Err(ShellError::PosixTargetChanged.to_string()),
+                        Err(read_err) => Err(read_err.to_string()),
+                    };
+                    Msg::PosixPermissions {
+                        generation,
+                        target: path,
+                        result: Err(err.to_string()),
+                        refreshed: Some(refreshed),
+                    }
+                }
+            };
+            let _ = tx.send(msg);
         });
         cx.notify();
     }

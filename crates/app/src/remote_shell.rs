@@ -1169,6 +1169,29 @@ fn outcome(result: Result<(), ShellError>) -> Result<OpOutcome, ShellError> {
 }
 
 impl Shell for RemoteShell {
+    fn properties_capabilities(&self) -> crate::shell::PropertiesCapabilities {
+        self.inner.properties_capabilities()
+    }
+    fn read_posix_permissions(
+        &self,
+        path: &Path,
+    ) -> Result<crate::shell::PosixPermissions, ShellError> {
+        if remote(path).is_some() {
+            return Err(ShellError::NotOnRemote);
+        }
+        self.inner.read_posix_permissions(path)
+    }
+    fn set_posix_permissions(
+        &self,
+        path: &Path,
+        expected: crate::shell::PosixPermissions,
+        mode: u16,
+    ) -> Result<crate::shell::PosixPermissions, ShellError> {
+        if remote(path).is_some() {
+            return Err(ShellError::NotOnRemote);
+        }
+        self.inner.set_posix_permissions(path, expected, mode)
+    }
     fn load_places(&self) -> Vec<Place> {
         let mut places = self.inner.load_places();
         places.extend(phone_places());

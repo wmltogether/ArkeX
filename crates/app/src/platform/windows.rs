@@ -689,6 +689,16 @@ fn handler_string(path: &Path, what: windows::Win32::UI::Shell::ASSOCSTR) -> Opt
 }
 
 impl Shell for WinShell {
+    fn properties_capabilities(&self) -> crate::shell::PropertiesCapabilities {
+        crate::shell::PropertiesCapabilities {
+            native_dialog: true,
+            dos_attributes: true,
+            choose_app: true,
+            default_app: true,
+            posix_permissions: false,
+        }
+    }
+
     fn quick_access_pinned(&self) -> Option<Vec<PathBuf>> {
         quick_access::read_pins()
     }

@@ -3050,6 +3050,182 @@ props.close:
   ru: "Закрыть"
   fr: "Fermer"
   ko: "닫기"
+props.permissions:
+  en: Permissions
+  zh-TW: 權限
+  zh-CN: 权限
+  de: Zugriffsrechte
+  es: Permisos
+  pt-BR: Permissões
+  ja: アクセス権
+  ru: "Права доступа"
+  fr: "Permissions"
+  ko: "권한"
+props.perm_mode:
+  en: Mode
+  zh-TW: 模式
+  zh-CN: 模式
+  de: Modus
+  es: Modo
+  pt-BR: Modo
+  ja: モード
+  ru: "Режим"
+  fr: "Mode"
+  ko: "모드"
+props.perm_owner:
+  en: Owner
+  zh-TW: 擁有者
+  zh-CN: 所有者
+  de: Eigentümer
+  es: Propietario
+  pt-BR: Proprietário
+  ja: オーナー
+  ru: "Владелец"
+  fr: "Propriétaire"
+  ko: "소유자"
+props.perm_group:
+  en: Group
+  zh-TW: 群組
+  zh-CN: 群组
+  de: Gruppe
+  es: Grupo
+  pt-BR: Grupo
+  ja: グループ
+  ru: "Группа"
+  fr: "Groupe"
+  ko: "그룹"
+props.perm_other:
+  en: Everyone
+  zh-TW: 其他人
+  zh-CN: 其他人
+  de: Alle
+  es: Todos
+  pt-BR: Todos
+  ja: その他
+  ru: "Все"
+  fr: "Tout le monde"
+  ko: "모든 사용자"
+props.perm_read:
+  en: Read
+  zh-TW: 讀取
+  zh-CN: 读取
+  de: Lesen
+  es: Lectura
+  pt-BR: Leitura
+  ja: 読み出し
+  ru: "Чтение"
+  fr: "Lecture"
+  ko: "읽기"
+props.perm_write:
+  en: Write
+  zh-TW: 寫入
+  zh-CN: 写入
+  de: Schreiben
+  es: Escritura
+  pt-BR: Gravação
+  ja: 書き込み
+  ru: "Запись"
+  fr: "Écriture"
+  ko: "쓰기"
+props.perm_execute:
+  en: Execute
+  zh-TW: 執行
+  zh-CN: 执行
+  de: Ausführen
+  es: Ejecución
+  pt-BR: Execução
+  ja: 実行
+  ru: "Выполнение"
+  fr: "Exécution"
+  ko: "실행"
+props.perm_apply:
+  en: Apply
+  zh-TW: 套用
+  zh-CN: 应用
+  de: Anwenden
+  es: Aplicar
+  pt-BR: Aplicar
+  ja: 適用
+  ru: "Применить"
+  fr: "Appliquer"
+  ko: "적용"
+props.perm_reset:
+  en: Reset
+  zh-TW: 重設
+  zh-CN: 重置
+  de: Zurücksetzen
+  es: Restablecer
+  pt-BR: Redefinir
+  ja: リセット
+  ru: "Сбросить"
+  fr: "Réinitialiser"
+  ko: "재설정"
+props.perm_failed:
+  en: "Could not change permissions: %{error}"
+  zh-TW: "無法變更權限：%{error}"
+  zh-CN: "无法更改权限：%{error}"
+  de: "Zugriffsrechte konnten nicht geändert werden: %{error}"
+  es: "No se pudieron cambiar los permisos: %{error}"
+  pt-BR: "Não foi possível alterar as permissões: %{error}"
+  ja: "アクセス権を変更できませんでした: %{error}"
+  ru: "Не удалось изменить права доступа: %{error}"
+  fr: "Impossible de modifier les permissions : %{error}"
+  ko: "권한을 변경할 수 없습니다: %{error}"
+props.perm_changed:
+  en: The item changed on disk before permissions were applied.
+  zh-TW: 套用權限前，磁碟上的項目已變更。
+  zh-CN: 应用权限前，磁盘上的项目已更改。
+  de: Das Element auf dem Datenträger wurde geändert, bevor die Zugriffsrechte angewendet wurden.
+  es: El elemento cambió en el disco antes de aplicar los permisos.
+  pt-BR: O item foi alterado no disco antes de as permissões serem aplicadas.
+  ja: アクセス権を適用する前に、ディスク上の項目が変更されました。
+  ru: "Элемент на диске изменился до применения прав доступа."
+  fr: "L'élément sur le disque a changé avant l'application des permissions."
+  ko: "권한을 적용하기 전에 디스크의 항목이 변경되었습니다."
+props.perm_unsupported_symlink:
+  en: Permissions for symbolic links can't be changed here.
+  zh-TW: 無法在這裡變更符號連結的權限。
+  zh-CN: 无法在此更改符号链接的权限。
+  de: Zugriffsrechte für symbolische Links können hier nicht geändert werden.
+  es: Los permisos de los enlaces simbólicos no se pueden cambiar aquí.
+  pt-BR: As permissões de links simbólicos não podem ser alteradas aqui.
+  ja: シンボリックリンクのアクセス権はここでは変更できません。
+  ru: "Права доступа для символических ссылок здесь нельзя изменить."
+  fr: "Les permissions des liens symboliques ne peuvent pas être modifiées ici."
+  ko: "심볼릭 링크의 권한은 여기에서 변경할 수 없습니다."
+props.perm_unsupported_volume:
+  en: Permissions for root and system volumes can't be changed here.
+  zh-TW: 無法在這裡變更根目錄與系統卷宗的權限。
+  zh-CN: 无法在此更改根目录和系统卷的权限。
+  de: Zugriffsrechte für Stamm- und Systemvolumes können hier nicht geändert werden.
+  es: Los permisos de los volúmenes raíz y del sistema no se pueden cambiar aquí.
+  pt-BR: As permissões de volumes raiz e do sistema não podem ser alteradas aqui.
+  ja: ルートボリュームおよびシステムボリュームのアクセス権はここでは変更できません。
+  ru: "Права доступа для корневых и системных томов здесь нельзя изменить."
+  fr: "Les permissions des volumes racine et système ne peuvent pas être modifiées ici."
+  ko: "루트 및 시스템 볼륨의 권한은 여기에서 변경할 수 없습니다."
+props.perm_unsupported_special:
+  en: Permissions for this type of item can't be changed here.
+  zh-TW: 無法在這裡變更這種類型項目的權限。
+  zh-CN: 无法在此更改此类型项目的权限。
+  de: Zugriffsrechte für diesen Elementtyp können hier nicht geändert werden.
+  es: Los permisos de este tipo de elemento no se pueden cambiar aquí.
+  pt-BR: As permissões para este tipo de item não podem ser alteradas aqui.
+  ja: この種類の項目のアクセス権はここでは変更できません。
+  ru: "Права доступа для элементов этого типа здесь нельзя изменить."
+  fr: "Les permissions pour ce type d'élément ne peuvent pas être modifiées ici."
+  ko: "이 유형의 항목 권한은 여기에서 변경할 수 없습니다."
+props.perm_unsupported_target:
+  en: Permissions for this item can't be changed here.
+  zh-TW: 無法在這裡變更這個項目的權限。
+  zh-CN: 无法在此更改此项目的权限。
+  de: Zugriffsrechte für dieses Element können hier nicht geändert werden.
+  es: Los permisos de este elemento no se pueden cambiar aquí.
+  pt-BR: As permissões deste item não podem ser alteradas aqui.
+  ja: この項目のアクセス権はここでは変更できません。
+  ru: "Права доступа для этого элемента здесь нельзя изменить."
+  fr: "Les permissions de cet élément ne peuvent pas être modifiées ici."
+  ko: "이 항목의 권한은 여기에서 변경할 수 없습니다."
 # ─── Tab dragging
 split.drop_here:
   en: Drop to open “%{name}” side by side

@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use crate::types::{ItemFailure, OsError};
+use crate::types::{ItemFailure, OsError, PosixPermissionsUnsupported};
 
 /// Why a platform call failed.
 #[derive(Debug, thiserror::Error)]
@@ -97,6 +97,12 @@ pub enum PlatformError {
         /// Why.
         error: Box<Self>,
     },
+    /// POSIX permissions cannot be read or edited for this target.
+    #[error("POSIX permissions cannot be changed for this target ({0:?})")]
+    PosixUnsupported(PosixPermissionsUnsupported),
+    /// The target on disk changed identity since its permissions were read.
+    #[error("the item changed on disk before permissions were applied")]
+    PosixTargetChanged,
 }
 
 #[cfg(windows)]

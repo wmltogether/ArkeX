@@ -7,8 +7,8 @@ use std::time::SystemTime;
 use arke_platform::macos::clipboard;
 
 use crate::shell::{
-    ClipboardFiles, FileOp, KnownFolder, OpOutcome, OpProgress, Place, PlaceKind, SettledOp, Shell,
-    ShellError, ShellMenu, TypeApp, Undo, WindowRef,
+    ClipboardFiles, FileOp, KnownFolder, OpOutcome, OpProgress, Place, PlaceKind, PosixPermissions,
+    PropertiesCapabilities, SettledOp, Shell, ShellError, ShellMenu, TypeApp, Undo, WindowRef,
 };
 
 #[derive(Default)]
@@ -38,6 +38,37 @@ impl MacShell {
 }
 
 impl Shell for MacShell {
+    fn properties_capabilities(&self) -> PropertiesCapabilities {
+        PropertiesCapabilities {
+            native_dialog: false,
+            dos_attributes: false,
+            choose_app: false,
+            default_app: false,
+            posix_permissions: true,
+        }
+    }
+
+    fn read_posix_permissions(&self, path: &Path) -> Result<PosixPermissions, ShellError> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "read_posix_permissions must not run on the UI thread"
+        );
+        arke_platform::macos::permissions::read(path).map_err(ShellError::from)
+    }
+
+    fn set_posix_permissions(
+        &self,
+        path: &Path,
+        expected: PosixPermissions,
+        mode: u16,
+    ) -> Result<PosixPermissions, ShellError> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "set_posix_permissions must not run on the UI thread"
+        );
+        arke_platform::macos::permissions::set(path, expected, mode).map_err(ShellError::from)
+    }
+
     fn load_places(&self) -> Vec<Place> {
         let mut places = vec![Place {
             label: "/".to_owned(),
@@ -215,6 +246,7 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     use super::*;
+    use crate::shell::PosixPermissionsUnsupported;
 
     #[test]
     fn system_shell_is_mac_shell_and_executes_native_file_ops_through_trait() {
@@ -314,5 +346,71 @@ mod tests {
         assert!(shell.file_icon(Path::new("/"), 16).is_none());
         assert!(!shell.is_local_disk(Path::new("/")));
         assert!(!shell.is_fixed_disk(Path::new("/")));
+    }
+
+    #[test]
+    fn mac_shell_exposes_posix_properties_and_remote_shell_rejects_remote_paths() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let shell: &dyn Shell = &crate::platform::SystemShell;
+        let caps = shell.properties_capabilities();
+        assert!(!caps.native_dialog);
+        assert!(!caps.dos_attributes);
+        assert!(!caps.choose_app);
+        assert!(!caps.default_app);
+        assert!(caps.posix_permissions);
+
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("note.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+
+        let initial = shell.read_posix_permissions(&file).unwrap();
+        assert_eq!(initial.mode, 0o640);
+        assert!(!initial.is_dir);
+
+        let updated = shell.set_posix_permissions(&file, initial, 0o600).unwrap();
+        assert_eq!(updated.mode, 0o600);
+        assert_eq!(
+            std::fs::symlink_metadata(&file)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+
+        let link = temp.path().join("note-link");
+        symlink(&file, &link).unwrap();
+        assert!(matches!(
+            shell.read_posix_permissions(&link),
+            Err(ShellError::PosixUnsupported(
+                PosixPermissionsUnsupported::Symlink
+            ))
+        ));
+        assert!(matches!(
+            shell.read_posix_permissions(Path::new("/")),
+            Err(ShellError::PosixUnsupported(
+                PosixPermissionsUnsupported::RootOrVolume
+            ))
+        ));
+
+        let remote_shell = crate::remote_shell::RemoteShell::new(
+            Arc::new(crate::platform::SystemShell),
+            crate::remote_shell::test_remotes(),
+        );
+        assert_eq!(remote_shell.properties_capabilities(), caps);
+        assert!(matches!(
+            remote_shell.read_posix_permissions(Path::new("sftp://example.com/file.txt")),
+            Err(ShellError::NotOnRemote)
+        ));
+        assert!(matches!(
+            remote_shell.set_posix_permissions(
+                Path::new("sftp://example.com/file.txt"),
+                updated,
+                0o644
+            ),
+            Err(ShellError::NotOnRemote)
+        ));
     }
 }

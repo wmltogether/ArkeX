@@ -600,11 +600,11 @@ impl Explorer {
                 ),
                 MenuEntry::Separator,
                 item(pin_label(pinned), None, C::TogglePin),
-                // The folder's own, as Alt+Enter with nothing selected; Windows' would open
-                // Explorer's dialog from "Show more options" otherwise.
+                // The folder's own, as the Properties shortcut with nothing selected; Windows'
+                // would open Explorer's dialog from "Show more options" otherwise.
                 item(
                     lab("props", t!("menu.properties")),
-                    Some("Alt+Enter"),
+                    Some(properties_shortcut_hint()),
                     C::Properties,
                 ),
                 MenuEntry::Separator,
@@ -845,7 +845,7 @@ impl Explorer {
             ),
             item(
                 lab("props", t!("menu.properties")),
-                Some("Alt+Enter"),
+                Some(properties_shortcut_hint()),
                 C::Properties,
             ),
             MenuEntry::Separator,
@@ -1266,6 +1266,14 @@ fn menu_name(name: &str) -> String {
     let head = graphemes[..HEAD].concat();
     let tail = graphemes[graphemes.len() - TAIL..].concat();
     format!("{head}…{tail}")
+}
+
+const fn properties_shortcut_hint() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘I"
+    } else {
+        "Alt+Enter"
+    }
 }
 
 fn pin_label(pinned: bool) -> Label {

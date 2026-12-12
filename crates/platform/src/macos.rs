@@ -8,6 +8,7 @@ pub mod clipboard;
 pub mod fileops;
 pub mod http;
 mod launch;
+pub mod permissions;
 mod search;
 
 pub use launch::{associated_apps, open_file, open_web_url, open_with_application, show_in_finder};

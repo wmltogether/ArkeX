@@ -260,7 +260,6 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Escape, list),
         KeyBinding::new("enter", OpenSelected, list),
         KeyBinding::new("ctrl-enter", OpenInNewTab, list),
-        KeyBinding::new("alt-enter", ShowProperties, list),
         KeyBinding::new("shift-enter", OpenLocation, list),
         KeyBinding::new("backspace", GoUp, list),
         // Grid view: move one cell left or right (no-op in details view).
@@ -286,6 +285,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     ]);
     #[cfg(not(target_os = "macos"))]
     cx.bind_keys([
+        KeyBinding::new("alt-enter", ShowProperties, list),
         KeyBinding::new("ctrl-up", CursorPrev, list),
         KeyBinding::new("ctrl-down", CursorNext, list),
         KeyBinding::new("ctrl-left", CursorLeft, list),
@@ -299,6 +299,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
     ]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([
+        KeyBinding::new("cmd-i", ShowProperties, list),
         KeyBinding::new("cmd-up", CursorPrev, list),
         KeyBinding::new("cmd-down", CursorNext, list),
         KeyBinding::new("cmd-left", CursorLeft, list),

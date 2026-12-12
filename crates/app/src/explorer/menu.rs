@@ -372,7 +372,7 @@ pub(crate) struct MenuItem {
     pub(crate) label: SharedString,
     /// The key that picks it while the menu is open (`&O` in its text).
     access: Option<Access>,
-    shortcut: Option<SharedString>,
+    pub(crate) shortcut: Option<SharedString>,
     pub(crate) command: MenuCommand,
     pub(crate) enabled: bool,
     icon: Option<MenuIcon>,

@@ -30,7 +30,7 @@ use rust_i18n::t;
 
 use crate::explorer::{Services, spawn_thread};
 use crate::settings::SettingsStore;
-use crate::shell::{FileDetails, FileOp, Place};
+use crate::shell::{FileDetails, FileOp, Place, PosixPermissions};
 use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 
@@ -81,7 +81,15 @@ const EST_GAP: f32 = 14.;
 pub(crate) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", CloseProperties, Some(CONTEXT)),
-        KeyBinding::new("ctrl-w", CloseProperties, Some(CONTEXT)),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-w"
+            } else {
+                "ctrl-w"
+            },
+            CloseProperties,
+            Some(CONTEXT),
+        ),
         KeyBinding::new("tab", NextControl, Some(CONTEXT)),
         KeyBinding::new("shift-tab", PrevControl, Some(CONTEXT)),
     ]);
@@ -128,6 +136,22 @@ struct Loaded {
     /// The file came from the internet (`Zone.Identifier`).
     blocked: bool,
     places: Vec<Place>,
+    posix_perms: PosixPermState,
+}
+
+/// Ordinary POSIX (`0o777`) permission editing state for one local target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PosixPermState {
+    /// Not applicable (multi-selection, drive root, or shell without POSIX permission editing).
+    None,
+    /// Verified snapshot from disk with staged edits before explicit Apply.
+    Editable {
+        saved: PosixPermissions,
+        draft: u16,
+        saving: bool,
+    },
+    /// Target cannot be edited here (symlink, root/volume, special file, remote, unreadable).
+    Unavailable(String),
 }
 
 /// Where counting a folder stands.
@@ -156,6 +180,12 @@ pub(crate) enum HashState {
     Failed(String),
 }
 
+/// Outcome of an inline rename in the Properties window.
+enum RenameOutcome {
+    Done(Option<crate::shell::Undo>),
+    Cancelled,
+}
+
 /// What background work reports back.
 enum Msg {
     Loaded(Box<Loaded>),
@@ -166,9 +196,10 @@ enum Msg {
         result: Result<(), String>,
     },
     Renamed {
+        generation: u64,
         op: FileOp,
         to: PathBuf,
-        result: Result<Option<crate::shell::Undo>, String>,
+        result: Result<RenameOutcome, String>,
     },
     App(Result<Option<String>, String>),
     Native(Result<(), String>),
@@ -178,6 +209,13 @@ enum Msg {
     TableTime(String, crate::settings::TableTime),
     /// An action from the quick row that failed.
     Action(Result<(), String>),
+    /// Result of applying POSIX permission bits, with a refreshed read when a write fails.
+    PosixPermissions {
+        generation: u64,
+        target: PathBuf,
+        result: Result<PosixPermissions, String>,
+        refreshed: Option<Result<PosixPermissions, String>>,
+    },
 }
 
 pub(crate) struct Properties {
@@ -204,9 +242,14 @@ pub(crate) struct Properties {
     hash_focus: FocusHandle,
     /// Attribute changes on a folder reach what is inside too.
     recursive: bool,
+    renaming: bool,
+    rename_generation: u64,
+    posix_perms: PosixPermState,
+    perm_generation: u64,
     tx: flume::Sender<Msg>,
     name_error: Option<String>,
     attr_error: Option<String>,
+    perm_error: Option<String>,
     app_error: Option<String>,
     native_error: Option<String>,
     action_error: Option<String>,
@@ -340,9 +383,14 @@ impl Properties {
             hash_cancel: Arc::new(AtomicBool::new(false)),
             hash_focus: cx.focus_handle(),
             recursive: false,
+            renaming: false,
+            rename_generation: 0,
+            posix_perms: PosixPermState::None,
+            perm_generation: 0,
             tx,
             name_error: None,
             attr_error: None,
+            perm_error: None,
             app_error: None,
             native_error: None,
             action_error: None,
@@ -423,6 +471,7 @@ impl Properties {
     fn handle(&mut self, msg: Msg, cx: &mut Context<Self>) {
         match msg {
             Msg::Loaded(loaded) => {
+                self.posix_perms = loaded.posix_perms.clone();
                 self.loaded = Some(*loaded);
             }
             Msg::TableTime(volume, time) => {
@@ -452,23 +501,16 @@ impl Properties {
                     self.attr_error = Some(t!("props.attr_failed", error = error).into_owned());
                 }
             },
-            Msg::Renamed { op, to, result } => match result {
-                Ok(undo) => {
-                    self.name_error = None;
-                    if let FileOp::Rename { path, new_name } = &op {
-                        // Tabs showing the folder (or one under it) follow it (#690).
-                        crate::workspace::follow_rename_everywhere(path, &to, cx);
-                        self.renamed(to, new_name);
-                    }
-                    if let Some(undo) = undo {
-                        let redo = crate::shell::redo_of(&op, &undo);
-                        crate::explorer::UndoHistory::push(cx, op.verb(), undo, redo, true);
-                    }
+            Msg::Renamed {
+                generation,
+                op,
+                to,
+                result,
+            } => {
+                if !self.handle_renamed(generation, op, to, result, cx) {
+                    return;
                 }
-                Err(error) => {
-                    self.name_error = Some(t!("props.rename_failed", error = error).into_owned());
-                }
-            },
+            }
             Msg::App(result) => match result {
                 Ok(app) => {
                     self.app_error = None;
@@ -495,8 +537,104 @@ impl Properties {
                 Err(error) => self.unblock_error = Some(error),
             },
             Msg::Action(result) => self.action_error = result.err(),
+            Msg::PosixPermissions {
+                generation,
+                target,
+                result,
+                refreshed,
+            } => {
+                if !self.handle_posix_permissions(generation, &target, result, refreshed) {
+                    return;
+                }
+            }
         }
         cx.notify();
+    }
+
+    const fn is_saving_permissions(&self) -> bool {
+        matches!(
+            self.posix_perms,
+            PosixPermState::Editable { saving: true, .. }
+        )
+    }
+
+    fn handle_renamed(
+        &mut self,
+        generation: u64,
+        op: FileOp,
+        to: PathBuf,
+        result: Result<RenameOutcome, String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if generation != self.rename_generation {
+            return false;
+        }
+        self.renaming = false;
+        match result {
+            Ok(RenameOutcome::Done(undo)) => {
+                self.name_error = None;
+                if let FileOp::Rename { path, new_name } = &op
+                    && self.single().is_some_and(|r| r.path == *path)
+                {
+                    // Tabs showing the folder (or one under it) follow it (#690).
+                    crate::workspace::follow_rename_everywhere(path, &to, cx);
+                    self.renamed(to, new_name);
+                    self.perm_generation += 1;
+                }
+                if let Some(undo) = undo {
+                    let redo = crate::shell::redo_of(&op, &undo);
+                    crate::explorer::UndoHistory::push(cx, op.verb(), undo, redo, true);
+                }
+            }
+            Ok(RenameOutcome::Cancelled) => {}
+            Err(error) => {
+                self.name_error = Some(t!("props.rename_failed", error = error).into_owned());
+            }
+        }
+        true
+    }
+
+    fn handle_posix_permissions(
+        &mut self,
+        generation: u64,
+        target: &Path,
+        result: Result<PosixPermissions, String>,
+        refreshed: Option<Result<PosixPermissions, String>>,
+    ) -> bool {
+        if generation != self.perm_generation || self.single().is_none_or(|r| r.path != target) {
+            return false;
+        }
+        match result {
+            Ok(fresh) => {
+                self.perm_error = None;
+                self.posix_perms = PosixPermState::Editable {
+                    saved: fresh,
+                    draft: fresh.mode,
+                    saving: false,
+                };
+            }
+            Err(error) => {
+                self.perm_error = Some(t!("props.perm_failed", error = error).into_owned());
+                match refreshed {
+                    Some(Ok(fresh)) => {
+                        self.posix_perms = PosixPermState::Editable {
+                            saved: fresh,
+                            draft: fresh.mode,
+                            saving: false,
+                        };
+                    }
+                    Some(Err(reason)) => {
+                        self.posix_perms = PosixPermState::Unavailable(reason);
+                    }
+                    None => {
+                        if let PosixPermState::Editable { saving, .. } = &mut self.posix_perms {
+                            *saving = false;
+                        }
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// The single item now lives at `to`.
