@@ -536,7 +536,7 @@ pub(crate) fn on_crash(_handler: fn(u32, usize, &str)) {}
 
 /// Whether the process `pid` still runs: not told here, so it counts as running and nothing of
 /// it is cleaned up.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn process_running(_pid: u32) -> bool {
     true
 }

@@ -33,3 +33,15 @@ pub fn application_support() -> Option<PathBuf> {
 pub(crate) fn caches() -> Option<PathBuf> {
     crate::paths::home_dir().map(|home| home.join("Library/Caches"))
 }
+
+/// Whether a positive PID still exists. Unknown access failures preserve the process's files.
+pub fn process_running(pid: u32) -> bool {
+    let Some(pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0) else {
+        return false;
+    };
+    // SAFETY: a positive PID selects one process; signal zero sends no signal.
+    if unsafe { libc::kill(pid, 0) } == 0 {
+        return true;
+    }
+    std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}

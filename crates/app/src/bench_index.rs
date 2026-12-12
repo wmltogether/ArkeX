@@ -481,6 +481,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn report_lists_volumes_and_numbers() {
         let mb = 1024 * 1024;
         let report = Report {
@@ -512,6 +513,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn walking_without_the_service_points_to_the_setting() {
         let report = Report {
             volumes: vec![(PathBuf::from(r"C:\"), Source::Walk(WalkReason::NoService))],
@@ -523,6 +525,26 @@ mod tests {
         let body = report.body();
         assert!(body.contains("directory walk (search service not installed)"));
         assert!(body.contains("Settings › Search › Live updates installs the search service"));
+        assert!(body.contains("index file not saved"));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_posix_walk_report_does_not_offer_windows_service_installation() {
+        let report = Report {
+            volumes: vec![(
+                PathBuf::from("/home/fixture"),
+                Source::Walk(WalkReason::NoService),
+            )],
+            items: 10,
+            elapsed: Duration::from_secs(60),
+            memory: Memory::default(),
+            index_file: None,
+        };
+        let body = report.body();
+        assert!(body.contains("directory walk (search service not installed)"));
+        assert!(!body.contains("NTFS"));
+        assert!(!body.contains("Live updates installs"));
         assert!(body.contains("index file not saved"));
     }
 
@@ -541,7 +563,7 @@ mod tests {
 
     #[test]
     fn temp_folders_are_per_process_and_recognized_later() {
-        let base = Path::new(r"C:\Users\me\AppData\Local\Temp");
+        let base = Path::new("fixture-temp");
         let dir = temp_dir_in(base, 4242);
         assert_eq!(dir, base.join("arkex-bench-index-4242"));
         let name = dir.file_name().and_then(|n| n.to_str()).unwrap();
