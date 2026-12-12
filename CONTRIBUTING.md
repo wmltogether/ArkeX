@@ -18,6 +18,10 @@ Install Xcode with the macOS SDK, CMake, Python 3 and the Rust toolchain named i
 ./script/build_and_run.sh --build-only
 ```
 
+The script prepares the [Apple renderer patches](third_party/README.md#gpui-pre-apple-0314)
+under `target/`. Before using Cargo directly on macOS, run `cargo xtask gpui-patches prepare-apple`
+once per checkout, after `cargo clean` and when the GPUI patches change.
+
 Use the same script for the Codex Run action and local GUI debugging. It builds first, then requests a normal quit of the development app at the exact bundle path and waits for it to exit before launching. If it is still quitting, the script stops and reports it. Concurrent runs sharing a Cargo target directory are serialized. Use `--build-only` for compile checks while keeping the current window open. When comparing appearance settings or launch arguments, rerun the script so each check replaces the previous instance.
 
 The build targets macOS 13.0. `script/macos/Info.plist` sets the deployment version and declares the permissions described in [system changes](docs/system-changes.md#macos). The development script signs the complete bundle ad hoc by default. Set `ARKEX_MACOS_SIGN_IDENTITY` to an Apple-issued signing identity from your keychain when testing permissions across rebuilds. For distribution outside the Mac App Store, sign with Developer ID and notarize the bundle.

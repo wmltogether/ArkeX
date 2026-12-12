@@ -4,6 +4,9 @@ Copies of crates.io packages with Arke's fixes on top. `[patch.crates-io]` in th
 `Cargo.toml` uses them instead of the published version. They keep their own license
 (`LICENSE-APACHE`) and are listed in `THIRD_PARTY_LICENSES.md` like any other dependency.
 
+The Apple renderer is patch-only. Its generated source stays in `target/`. See
+[gpui-pre-apple](#gpui-pre-apple-0314) for the macOS build and upgrade steps.
+
 The lists below describe each change. The changes themselves are also kept as patches against
 the pristine package, so an upgrade re-applies them and a check catches an edit nobody recorded.
 
@@ -24,6 +27,7 @@ index and caches it in `target/gpui-upstream/`. Line endings are compared as LF,
 
 | Command | Does |
 | --- | --- |
+| `prepare-apple` | Replays the Apple patches under `target/` and reuses identical output. |
 | `check` | Fails unless each copy is exactly its package plus the patches, naming the files that differ. |
 | `export [--per-file]` | Writes the patches from the copies. Existing patches keep their order and description and are rewritten as what they change in the copy's version; changes no patch has go into a new last patch, `NNNN-unsorted.patch`. With no patches yet, or `--per-file`, one patch per changed file. |
 | `apply <version> [--force]` | Builds the pristine `<version>` plus the patches in `target/gpui-upstream/work/`, reports each patch as applied, merged (3-way), already upstream or conflicting, and only then swaps the copy in (the old one goes to `target/gpui-upstream/backup/`). With a conflict it replaces nothing, unless `--force` puts the result with its conflict markers in place. |
@@ -61,18 +65,30 @@ When gpui-pre is upgraded:
 
 ## gpui-pre-apple 0.3.14
 
-- `0001-shared-shader-inputs` generates Metal layouts from the adjacent patched `gpui-pre`.
-  The duplicate `vendor/` inputs are excluded by `removed.txt`.
-- `0002-bgra-surfaces` draws immutable premultiplied BGRA8 Core Video buffers alongside NV12.
+The macOS build script runs `cargo xtask gpui-patches prepare-apple` before compiling.
+It verifies the patch version against `gpui-pre-macos`, replays the series on the original
+package and installs the result in `target/gpui-pre-apple/` only after a clean replay.
+Cargo keeps the registry version and checksum in `Cargo.lock`. The path override requires
+the package dependency graph to stay unchanged. After `cargo clean`, run the script or
+prepare again before using Cargo directly. Other platforms do not need this step.
+
+`check` replays the series even on a clean checkout. It also compares the generated crate
+when present. To change the renderer, edit the generated crate and run
+`cargo xtask gpui-patches export --crate gpui-pre-apple` **before** building again.
+Only commit the patch series. Use the same `apply` and `export` steps as above on upgrades.
+
+- `0001-bgra-surfaces` draws immutable premultiplied BGRA8 Core Video buffers alongside NV12.
   The renderer retains texture wrappers through GPU completion. Run
   `cargo test --locked -p gpui-pre-apple --lib surface` on a Mac with Metal.
-- `0003-lilex-fixture` defers loading Zed's unpublished Lilex test font until its ligature test runs.
+- `0002-lilex-fixture` defers loading Zed's unpublished Lilex test font until its ligature test runs.
   That test still requires the upstream fixture.
+- `0003-cargo-path` supplies the optional Cargo configuration inside the generated crate.
+  Removing the generated crate removes its override.
 - Upgrade together with `gpui-pre` patch `0028-native-bgra-images`. Check
   [Zed #67679](https://github.com/zed-industries/zed/pull/67679) before rebasing.
   Once upstream covers BGRA, verify premultiplied transparency, clipping, grayscale, opacity
-  and GPU completion before dropping the corresponding hunks. Remove the Apple override and
-  xtask entry when all renderer changes are redundant.
+  and GPU completion before dropping the corresponding hunks. Remove the optional Cargo include, build guard,
+  preparation step and xtask entry when all renderer changes are redundant.
 
 ## gpui-pre-macos 0.3.14
 

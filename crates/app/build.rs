@@ -327,6 +327,16 @@ fn main() {
         return;
     }
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        let renderer = manifest.join("../../target/gpui-pre-apple/arkex.toml");
+        println!("cargo:rerun-if-changed={}", renderer.display());
+        if !renderer.is_file() {
+            println!(
+                "cargo::error=Run `cargo xtask gpui-patches prepare-apple` before building the macOS app."
+            );
+            return;
+        }
+    }
     let version = env_or("ARKE_VERSION", || {
         std::env::var("CARGO_PKG_VERSION").unwrap_or_default()
     });

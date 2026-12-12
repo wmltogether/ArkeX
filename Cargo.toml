@@ -250,7 +250,6 @@ incremental = false
 [patch.crates-io]
 # Test windows build the accessibility tree, so tests can read it (#322).
 gpui-pre = { path = "third_party/gpui-pre" }
-gpui-pre-apple = { path = "third_party/gpui-pre-apple" }
 gpui-pre-macos = { path = "third_party/gpui-pre-macos" }
 gpui-pre-windows = { path = "third_party/gpui-pre-windows" }
 gpui-pre-linux = { path = "third_party/gpui-pre-linux" }

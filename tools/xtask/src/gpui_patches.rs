@@ -1,4 +1,4 @@
-//! Arke's GPUI changes as patch files: `cargo xtask gpui-patches <export|apply|check>`.
+//! Arke's GPUI changes as patch files: `cargo xtask gpui-patches <export|apply|check|prepare-apple>`.
 //!
 //! The GPUI copies in `third_party/` are crates.io packages with Arke's
 //! changes on top (`[patch.crates-io]` in the workspace `Cargo.toml`). Kept only as edited
@@ -6,6 +6,7 @@
 //! one wrote down. So the changes also live as patches against the pristine package:
 //!
 //! ```text
+//! cargo xtask gpui-patches prepare-apple         replay the Apple patches into target/ for macOS
 //! cargo xtask gpui-patches export [--per-file]   write third_party/patches/<crate>/ from the
 //!                                                difference between the pristine package and
 //!                                                third_party/<crate>
@@ -56,10 +57,11 @@ use std::process::{Command, Output};
 use anyhow::{Context as _, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 
-/// The patched crates, in `third_party/<name>`.
+const APPLE: &str = "gpui-pre-apple";
+
 const CRATES: [&str; 6] = [
     "gpui-pre",
-    "gpui-pre-apple",
+    APPLE,
     "gpui-pre-macos",
     "gpui-pre-windows",
     "gpui-pre-linux",
@@ -72,7 +74,7 @@ const CARGO_ADDED: [&str; 3] = [".cargo_vcs_info.json", "Cargo.toml.orig", "Carg
 const REMOVED: &str = "removed.txt";
 const VERSION: &str = "version.txt";
 
-const USAGE: &str = "usage: cargo xtask gpui-patches <export [--per-file] | apply <version> [--force] | check> [--crate <name>] [--root <dir>]";
+const USAGE: &str = "usage: cargo xtask gpui-patches <export [--per-file] | apply <version> [--force] | check | prepare-apple> [--crate <name>] [--root <dir>]";
 
 /// A package's files by path (`/`-separated, relative to the package), text with LF endings.
 type Tree = BTreeMap<String, Vec<u8>>;
@@ -87,7 +89,13 @@ struct Ctx {
 
 impl Ctx {
     fn copy_dir(&self, krate: &str) -> PathBuf {
-        self.root.join("third_party").join(krate)
+        self.root
+            .join(if krate == APPLE {
+                "target"
+            } else {
+                "third_party"
+            })
+            .join(krate)
     }
 
     fn patch_dir(&self, krate: &str) -> PathBuf {
@@ -139,6 +147,13 @@ pub(crate) fn run(workspace: &Path, args: &[String]) -> Result<()> {
     match args.first().map(String::as_str) {
         Some("export") => {
             for krate in crates {
+                if krate == APPLE && !ctx.copy_dir(APPLE).exists() {
+                    ensure!(
+                        !flag("--crate"),
+                        "run cargo xtask gpui-patches prepare-apple first"
+                    );
+                    continue;
+                }
                 export(&ctx, krate, flag("--per-file"))?;
             }
         }
@@ -160,9 +175,13 @@ pub(crate) fn run(workspace: &Path, args: &[String]) -> Result<()> {
                 }
             }
         }
+        Some("prepare-apple") => {
+            ensure!(!flag("--crate"), "{USAGE}");
+            ensure!(check(&ctx, APPLE, true)?, "failed to prepare {APPLE}");
+        }
         Some("check") => {
             for krate in crates {
-                if !check(&ctx, krate)? {
+                if !check(&ctx, krate, false)? {
                     failed.push(krate);
                 }
             }
@@ -413,18 +432,31 @@ fn apply(ctx: &Ctx, krate: &str, version: &str, force: bool) -> Result<bool> {
         return Ok(false);
     }
 
+    install_copy(ctx, krate, &repo.work, &copy_dir)?;
+    if conflicts > 0 {
+        println!(
+            "  fix the conflict markers there, then run cargo xtask gpui-patches export --crate \
+             {krate}"
+        );
+    } else if old != version {
+        println!("  run cargo xtask gpui-patches export --crate {krate} to rebase the patches");
+    }
+    Ok(true)
+}
+
+fn install_copy(ctx: &Ctx, krate: &str, work: &Path, copy_dir: &Path) -> Result<()> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     let backup = ctx.cache.join("backup").join(format!("{krate}-{stamp}"));
     let had_copy = copy_dir.exists();
     if had_copy {
-        move_dir(&copy_dir, &backup)?;
+        move_dir(copy_dir, &backup)?;
     }
-    if let Err(e) = move_dir(&repo.work, &copy_dir) {
+    if let Err(e) = move_dir(work, copy_dir) {
         // Put the old copy back rather than leave no copy at all.
         if had_copy && !copy_dir.exists() {
-            move_dir(&backup, &copy_dir)?;
+            move_dir(&backup, copy_dir)?;
         }
         return Err(e);
     }
@@ -437,15 +469,7 @@ fn apply(ctx: &Ctx, krate: &str, version: &str, force: bool) -> Result<bool> {
     } else {
         println!("  wrote {}", copy_dir.display());
     }
-    if conflicts > 0 {
-        println!(
-            "  fix the conflict markers there, then run cargo xtask gpui-patches export --crate \
-             {krate}"
-        );
-    } else if old != version {
-        println!("  run cargo xtask gpui-patches export --crate {krate} to rebase the patches");
-    }
-    Ok(true)
+    Ok(())
 }
 
 /// Renames `from` to `to`, or copies and deletes when a rename can't (another volume).
@@ -484,11 +508,15 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
 
 // ─── check
 
-/// Returns false on any difference between the copy and the package plus the patches.
-fn check(ctx: &Ctx, krate: &str) -> Result<bool> {
+/// Strict replay. Only prepare-apple may install the result in the build cache.
+fn check(ctx: &Ctx, krate: &str, prepare: bool) -> Result<bool> {
     let copy_dir = ctx.copy_dir(krate);
     let patch_dir = ctx.patch_dir(krate);
-    let version = package_version(&copy_dir)?;
+    let version = if krate == APPLE {
+        package_version(&ctx.copy_dir("gpui-pre-macos"))?
+    } else {
+        package_version(&copy_dir)?
+    };
     let Some(recorded) = read_version(&patch_dir)? else {
         println!(
             "{krate} {version}: no patches in {}; run cargo xtask gpui-patches export",
@@ -524,7 +552,11 @@ fn check(ctx: &Ctx, krate: &str) -> Result<bool> {
             }
         }
     }
-    if problems.is_empty() {
+    if problems.is_empty() && prepare {
+        if !copy_dir.exists() || load_tree(&copy_dir)? != load_tree(&repo.work)? {
+            install_copy(ctx, krate, &repo.work, &copy_dir)?;
+        }
+    } else if problems.is_empty() && (krate != APPLE || copy_dir.exists()) {
         let expected = repo.write_tree()?;
         let actual = repo.snapshot(&load_tree(&copy_dir)?)?;
         for path in repo.changed(&expected, &actual)? {
@@ -983,6 +1015,43 @@ mod tests {
             .iter()
             .map(|p| ((*p).to_owned(), Vec::new()))
             .collect()
+    }
+
+    #[test]
+    fn apple_replay_is_generated_only_and_preserves_the_last_good_build() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let root = root.path();
+        let patches = root.join("third_party/patches/gpui-pre-apple");
+        let macos = root.join("third_party/gpui-pre-macos");
+        let upstream = root.join("target/gpui-upstream/gpui-pre-apple-1.0.0");
+        std::fs::create_dir_all(&patches)?;
+        for dir in [&macos, &upstream] {
+            std::fs::create_dir_all(dir)?;
+            std::fs::write(dir.join("Cargo.toml"), "[package]\nversion = \"1.0.0\"\n")?;
+        }
+        std::fs::write(patches.join(VERSION), "1.0.0\n")?;
+        std::fs::write(upstream.join("renderer"), "original\n")?;
+        let patch = patches.join("0001-renderer.patch");
+        std::fs::write(
+            &patch,
+            "--- a/renderer\n+++ b/renderer\n@@ -1 +1 @@\n-original\n+patched\n",
+        )?;
+        let generated = root.join("target/gpui-pre-apple/renderer");
+        let prepare = ["prepare-apple".to_owned()];
+        run(root, &["check".into(), "--crate".into(), APPLE.into()])?;
+        assert!(!generated.exists());
+        run(root, &prepare)?;
+        assert!(!root.join("third_party/gpui-pre-apple").exists());
+        assert_eq!(std::fs::read_to_string(&generated)?, "patched\n");
+        run(root, &prepare)?;
+        assert!(!root.join("target/gpui-upstream/backup").exists());
+        std::fs::write(
+            patch,
+            "--- a/renderer\n+++ b/renderer\n@@ -1 +1 @@\n-missing\n+new\n",
+        )?;
+        assert!(run(root, &prepare).is_err());
+        assert_eq!(std::fs::read_to_string(generated)?, "patched\n");
+        Ok(())
     }
 
     #[test]

@@ -45,6 +45,7 @@ jobs:
       - name: Verify the macOS text and shader backends
         run: |
           features=$(cargo tree --locked -p arke-app -e normal -f '{p} {f}')
+          grep -F "($PWD/target/gpui-pre-apple)" <<< "$features" >/dev/null
           for feature in font-kit runtime_shaders; do
             grep -E "^.*gpui-pre-macos v[^ ]+ .*\b${feature}\b" <<< "$features" >/dev/null
           done
