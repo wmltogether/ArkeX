@@ -64,7 +64,7 @@ use parking_lot::Mutex;
 use crate::disk_turns::DiskTurns;
 use crate::explorer::Services;
 use crate::media_budget::{Decoded, Pins};
-use crate::shell::KnownFolder;
+use crate::shell::{ImagePurpose, KnownFolder};
 
 /// System icon pixel size (the grid shows them at 64 px, the list at 16).
 pub(crate) const SYSTEM_ICON_SIZE: u32 = 64;
@@ -340,6 +340,17 @@ impl MediaKey {
                 });
             }
         }
+        if let Some(px) = thumbnail_px
+            && shell.supports_native_thumbnail(entry)
+        {
+            return Some(Self {
+                path: dir.join(&*entry.name),
+                modified: entry.modified,
+                size: entry.size,
+                kind: MediaKind::Thumbnail,
+                px,
+            });
+        }
         Self::sized(dir, entry, thumbnail_px)
     }
 
@@ -597,8 +608,32 @@ impl MediaKey {
     }
 }
 
+fn load_native(
+    shell: &dyn crate::shell::Shell,
+    key: &MediaKey,
+    purpose: ImagePurpose,
+    cancelled: &dyn Fn() -> bool,
+    tx: &flume::Sender<MediaEvent>,
+) -> bool {
+    let side = if key.px == 0 {
+        SYSTEM_ICON_SIZE
+    } else {
+        key.px
+    };
+    if let Some(result) = shell.native_image(&key.path, side, purpose, cancelled) {
+        let _ = tx.send(MediaEvent::Rendered(key.clone(), result.image));
+        return true;
+    }
+    if cancelled() {
+        let _ = tx.send(MediaEvent::Unavailable(key.clone()));
+        return true;
+    }
+    false
+}
+
 enum MediaEvent {
     Loaded(MediaKey, Option<Thumbnail>),
+    Rendered(MediaKey, Arc<RenderImage>),
     /// A folder's `desktop.ini` says it is one of Windows' own folders (#915): it has no picture,
     /// and the list draws Arke's icon for that folder.
     Known(MediaKey, KnownFolder),
@@ -1039,7 +1074,8 @@ impl MediaStore {
             let fs = Arc::clone(&services.fs);
             let turns = Arc::clone(&turns);
             let tx = tx.clone();
-            Loader::new("thumbnail", 3, move |key: &MediaKey| {
+            let shell = Arc::clone(&services.shell);
+            Loader::with_cancellation("thumbnail", 3, move |key: &MediaKey, cancelled| {
                 if key.kind == MediaKind::Preview {
                     load_preview(fs.as_ref(), &turns, key, &tx);
                     return;
@@ -1053,6 +1089,12 @@ impl MediaStore {
                     .map_or_else(String::new, str::to_ascii_lowercase);
                 let design = design_file(&ext);
                 let raw = arke_core::raw::is_raw_extension(&ext);
+                if design.is_none()
+                    && !raw
+                    && load_native(shell.as_ref(), key, ImagePurpose::Thumbnail, cancelled, &tx)
+                {
+                    return;
+                }
                 let thumb = thumb_cache().load(&key.thumb_key(), || match design {
                     // Only the part that holds the picture is read, however big the file is.
                     Some(design) => arke_core::thumbs::design_thumbnail(
@@ -1095,33 +1137,43 @@ impl MediaStore {
             let shell = Arc::clone(&services.shell);
             let fs = Arc::clone(&services.fs);
             let tx = tx.clone();
-            Loader::new("system-icon", 1, move |key: &MediaKey| {
-                // Asked at the size it is drawn at (Windows then returns its hand-made small
-                // frame), and brought down to exactly that: drawn from a bigger bitmap the GPU
-                // samples every few source pixels and drops one-pixel lines.
-                let icon = if key.kind == MediaKind::FolderIcon {
-                    let px = if key.px == 0 {
-                        SYSTEM_ICON_SIZE
-                    } else {
-                        key.px
-                    };
-                    match folder_look(fs.as_ref(), shell.as_ref(), &key.path, px) {
-                        Some(FolderLook::Known(kind)) => {
-                            let _ = tx.send(MediaEvent::Known(key.clone(), kind));
-                            return;
+            Loader::with_cancellation(
+                "system-icon",
+                shell.icon_workers(),
+                move |key: &MediaKey, cancelled| {
+                    if key.type_icon_extension().is_none()
+                        && (key.kind != MediaKind::FolderIcon || shell.is_package(&key.path))
+                        && load_native(shell.as_ref(), key, ImagePurpose::Icon, cancelled, &tx)
+                    {
+                        return;
+                    }
+                    // Asked at the size it is drawn at (Windows then returns its hand-made small
+                    // frame), and brought down to exactly that: drawn from a bigger bitmap the GPU
+                    // samples every few source pixels and drops one-pixel lines.
+                    let icon = if key.kind == MediaKind::FolderIcon {
+                        let px = if key.px == 0 {
+                            SYSTEM_ICON_SIZE
+                        } else {
+                            key.px
+                        };
+                        match folder_look(fs.as_ref(), shell.as_ref(), &key.path, px) {
+                            Some(FolderLook::Known(kind)) => {
+                                let _ = tx.send(MediaEvent::Known(key.clone(), kind));
+                                return;
+                            }
+                            Some(FolderLook::Icon(icon)) => Some(icon),
+                            None => None,
                         }
-                        Some(FolderLook::Icon(icon)) => Some(icon),
-                        None => None,
+                    } else {
+                        match key.type_icon_extension() {
+                            Some(ext) => shell.type_icon(ext, key.px),
+                            None => shell.file_icon(&key.path, icon_request_px(key.px)),
+                        }
                     }
-                } else {
-                    match key.type_icon_extension() {
-                        Some(ext) => shell.type_icon(ext, key.px),
-                        None => shell.file_icon(&key.path, icon_request_px(key.px)),
-                    }
-                }
-                .and_then(|icon| fit_icon(icon, key.px));
-                let _ = tx.send(MediaEvent::Loaded(key.clone(), icon));
-            })
+                    .and_then(|icon| fit_icon(icon, key.px));
+                    let _ = tx.send(MediaEvent::Loaded(key.clone(), icon));
+                },
+            )
         };
         let videos = {
             let shell = Arc::clone(&services.shell);
@@ -1318,6 +1370,17 @@ impl MediaStore {
                     self.evict(cx);
                 }
             }
+            MediaEvent::Rendered(key, image) => {
+                match key.kind {
+                    MediaKind::Thumbnail => self.thumbs.acknowledge(&key),
+                    _ => self.icons.acknowledge(&key),
+                }
+                if self.pins.is_pinned(&key) {
+                    self.drop_preview(&key, cx);
+                    self.insert_image(key, Some(image));
+                    self.evict(cx);
+                }
+            }
             MediaEvent::Known(key, kind) => {
                 self.icons.acknowledge(&key);
                 self.known.insert(key.path.clone(), kind);
@@ -1327,6 +1390,8 @@ impl MediaStore {
             }
             MediaEvent::Unavailable(key) => {
                 match key.kind {
+                    MediaKind::Thumbnail => self.thumbs.acknowledge(&key),
+                    MediaKind::SystemIcon | MediaKind::FolderIcon => self.icons.acknowledge(&key),
                     MediaKind::Pdf => self.pdfs.acknowledge(&key),
                     _ => self.videos.acknowledge(&key),
                 }
@@ -1356,7 +1421,10 @@ impl MediaStore {
     }
 
     fn insert(&mut self, key: MediaKey, thumb: Option<Thumbnail>) {
-        let image = thumb.and_then(to_render_image);
+        self.insert_image(key, thumb.and_then(to_render_image));
+    }
+
+    fn insert_image(&mut self, key: MediaKey, image: Option<Arc<RenderImage>>) {
         let pixels = image.as_deref().map_or(0, image_bytes);
         let preview = key.kind == MediaKind::Preview;
         if preview && let Some(image) = &image {
@@ -1802,8 +1870,7 @@ fn is_ts_stream(
 }
 
 fn image_bytes(image: &RenderImage) -> usize {
-    let size = image.size(0);
-    (size.width.0 as usize) * (size.height.0 as usize) * 4
+    image.byte_len(0)
 }
 
 /// Frees `image` from every window's GPU atlas once the update under way is done. GPUI leaves out

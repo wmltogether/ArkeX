@@ -8,6 +8,7 @@ pub mod clipboard;
 pub mod fileops;
 pub mod http;
 pub mod icons;
+pub mod images;
 pub mod index_service;
 mod launch;
 pub mod permissions;

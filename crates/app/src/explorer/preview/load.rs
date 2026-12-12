@@ -467,7 +467,10 @@ fn photo_data(photo: arke_core::thumbs::Photo) -> PreviewData {
 /// has no pixel size of its own.
 pub(super) fn shows_pixel_size(path: &Path, entry: &Entry) -> bool {
     !entry.is_dir_like()
-        && !matches!(known_kind(path, entry), FileKind::Video | FileKind::Audio)
+        && !matches!(
+            known_kind(path, entry),
+            FileKind::Video | FileKind::Audio | FileKind::Pdf
+        )
         && entry.extension() != "svg"
         && arke_core::filetype::design_file(entry.extension()).is_none()
 }
@@ -513,6 +516,54 @@ pub(super) fn media_details_of(
     known.insert(key, read);
     drop(known);
     read
+}
+
+fn native_preview(
+    fs: &dyn Fs,
+    shell: &dyn Shell,
+    path: &Path,
+    entry: &Entry,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<PreviewData> {
+    use crate::shell::ImagePurpose;
+    use image::ImageDecoder as _;
+    let (purpose, side) = if entry.is_dir_like() && shell.is_package(path) {
+        (ImagePurpose::Icon, 512)
+    } else if shell.supports_native_thumbnail(entry) {
+        (ImagePurpose::Preview, IMAGE_SIDE)
+    } else {
+        return None;
+    };
+    let native = shell.native_image(path, side, purpose, cancelled)?;
+    let (width, height) = if shows_pixel_size(path, entry) {
+        native.original_size?
+    } else {
+        let dimensions = native.image.size(0);
+        (
+            u32::try_from(dimensions.width.0).ok()?,
+            u32::try_from(dimensions.height.0).ok()?,
+        )
+    };
+    let info = if arke_core::filetype::can_read_photo_header(entry) && !cancelled() {
+        fs.read_head(path, arke_core::thumbs::PICTURE_HEAD)
+            .ok()
+            .and_then(|head| {
+                image::ImageReader::new(std::io::Cursor::new(head))
+                    .with_guessed_format()
+                    .ok()
+            })
+            .and_then(|reader| reader.into_decoder().ok())
+            .and_then(|mut decoder| decoder.exif_metadata().ok().flatten())
+            .and_then(|raw| arke_core::exif::parse(&raw))
+    } else {
+        None
+    };
+    Some(PreviewData::Image {
+        image: native.image,
+        width,
+        height,
+        info,
+    })
 }
 
 /// Read and decode on a background thread.
@@ -711,6 +762,7 @@ impl PreviewPane {
         cx: &mut Context<Self>,
     ) {
         let generation = self.previewer.next_generation();
+        let token = Arc::downgrade(&self.previewer.read_token);
         let show_hidden = self.props.show_hidden;
         let sort = self.props.sort;
         let target = entry.clone();
@@ -840,16 +892,24 @@ impl PreviewPane {
                         created,
                     });
                 }
-                let data = load(
-                    fs.as_ref(),
-                    shell.as_ref(),
-                    &path,
-                    &target,
-                    show_hidden,
-                    sort,
-                    pdf_target,
-                    &svg,
-                );
+                let cancelled = || token.strong_count() == 0;
+                let native =
+                    native_preview(fs.as_ref(), shell.as_ref(), &path, &target, &cancelled);
+                if cancelled() {
+                    return;
+                }
+                let data = native.unwrap_or_else(|| {
+                    load(
+                        fs.as_ref(),
+                        shell.as_ref(),
+                        &path,
+                        &target,
+                        show_hidden,
+                        sort,
+                        pdf_target,
+                        &svg,
+                    )
+                });
                 // The pictures a Markdown file shows from its folder (#554) come after its text,
                 // which shows first.
                 let pictures = match &data {

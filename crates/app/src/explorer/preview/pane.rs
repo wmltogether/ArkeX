@@ -230,6 +230,7 @@ impl PreviewPane {
 pub(crate) struct Previewer {
     /// Bumped by every read; a result of an older one is dropped when it arrives.
     pub(crate) generation: u64,
+    pub(super) read_token: Arc<()>,
     pub(super) task: Option<gpui::Task<()>>,
     /// Quick Look actual-size mode.
     pub(super) zoom: Zoom,
@@ -277,6 +278,7 @@ impl Previewer {
     pub(super) fn new() -> Self {
         Self {
             generation: 0,
+            read_token: Arc::new(()),
             task: None,
             zoom: Zoom::default(),
             pdf_cache: PdfCache,
@@ -306,15 +308,15 @@ impl Previewer {
     /// The folder size being worked out for the item before stops.
     pub(super) fn next_generation(&mut self) -> u64 {
         self.generation += 1;
+        self.read_token = Arc::new(());
         self.stop_folder_total();
         self.generation
     }
 
     /// Drops the read in flight, and its result should it arrive anyway.
     pub(super) fn drop_read(&mut self) {
-        self.generation += 1;
+        self.next_generation();
         self.task = None;
-        self.stop_folder_total();
     }
 
     /// The boundary under the pane's frame is being dragged.

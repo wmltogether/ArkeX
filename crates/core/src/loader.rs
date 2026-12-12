@@ -34,13 +34,15 @@ struct State<K> {
     shutdown: bool,
 }
 
+type Work<K> = dyn Fn(&K, &dyn Fn() -> bool) + Send + Sync;
+
 struct Shared<K> {
     state: Mutex<State<K>>,
     ready: Condvar,
     name: String,
     max_workers: usize,
     idle_exit: Duration,
-    work: Box<dyn Fn(&K) + Send + Sync>,
+    work: Box<Work<K>>,
 }
 
 /// Priority load queue served by a pool of worker threads; dropping it stops the workers.
@@ -64,6 +66,24 @@ where
         threads: usize,
         idle_exit: Duration,
         work: impl Fn(&K) + Send + Sync + 'static,
+    ) -> Self {
+        Self::build(name, threads, idle_exit, move |key, _| work(key))
+    }
+
+    /// A loader whose work can stop when its key is no longer wanted or the loader is dropped.
+    pub fn with_cancellation(
+        name: &str,
+        threads: usize,
+        work: impl Fn(&K, &dyn Fn() -> bool) + Send + Sync + 'static,
+    ) -> Self {
+        Self::build(name, threads, IDLE_EXIT, work)
+    }
+
+    fn build(
+        name: &str,
+        threads: usize,
+        idle_exit: Duration,
+        work: impl Fn(&K, &dyn Fn() -> bool) + Send + Sync + 'static,
     ) -> Self {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
@@ -161,6 +181,8 @@ fn worker<K: Clone + Eq + Hash>(shared: &Shared<K>) {
                         && !state.delivered.contains(&key)
                     {
                         state.in_flight.insert(key.clone());
+                        // A receiver may acknowledge the result before the callback returns.
+                        state.delivered.insert(key.clone());
                         drop(state);
                         break key;
                     }
@@ -178,12 +200,18 @@ fn worker<K: Clone + Eq + Hash>(shared: &Shared<K>) {
             }
         };
         // A panic in `work` fails only this item; the thread survives.
-        let ok =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (shared.work)(&key))).is_ok();
+        let cancelled = || {
+            let state = shared.state.lock();
+            state.shutdown || !state.wanted.contains(&key)
+        };
+        let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            (shared.work)(&key, &cancelled);
+        }))
+        .is_ok();
         let mut state = shared.state.lock();
         state.in_flight.remove(&key);
-        if ok {
-            state.delivered.insert(key);
+        if !ok {
+            state.delivered.remove(&key);
         }
     }
 }
@@ -204,6 +232,26 @@ mod tests {
         while !pred() {
             assert!(Instant::now() < deadline, "timed out");
             std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn in_flight_work_observes_scroll_and_shutdown() {
+        for shutdown in [false, true] {
+            let (tx, rx) = flume::unbounded();
+            let loader = Loader::with_cancellation("cancel", 1, move |_: &u32, cancelled| {
+                tx.send(cancelled()).unwrap();
+                wait_for(cancelled);
+                tx.send(cancelled()).unwrap();
+            });
+            loader.set_wanted(vec![1]);
+            assert!(!rx.recv_timeout(Duration::from_secs(2)).unwrap());
+            if shutdown {
+                drop(loader);
+            } else {
+                loader.set_wanted(vec![]);
+            }
+            assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap());
         }
     }
 

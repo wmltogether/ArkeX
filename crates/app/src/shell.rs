@@ -876,6 +876,18 @@ pub(crate) struct NetworkCapabilities {
     pub(crate) remember_passwords: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ImagePurpose {
+    Icon,
+    Thumbnail,
+    Preview,
+}
+
+pub(crate) struct NativeImage {
+    pub image: Arc<gpui::RenderImage>,
+    pub original_size: Option<(u32, u32)>,
+}
+
 pub(crate) trait Shell: Send + Sync + 'static {
     fn network_capabilities(&self) -> NetworkCapabilities {
         NetworkCapabilities::default()
@@ -1312,6 +1324,25 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = path;
         true
     }
+    fn icon_workers(&self) -> usize {
+        1
+    }
+
+    fn supports_native_thumbnail(&self, _entry: &arke_core::Entry) -> bool {
+        false
+    }
+
+    /// A local file image ready for the renderer. A miss uses the ordinary decoder.
+    fn native_image(
+        &self,
+        _path: &Path,
+        _side: u32,
+        _purpose: ImagePurpose,
+        _cancelled: &dyn Fn() -> bool,
+    ) -> Option<NativeImage> {
+        None
+    }
+
     /// System file or package icon. Background thread; may read the file.
     fn file_icon(&self, path: &Path, size: u32) -> Option<arke_core::thumbs::Thumbnail>;
 

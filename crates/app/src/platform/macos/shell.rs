@@ -349,6 +349,48 @@ impl Shell for MacShell {
         false
     }
 
+    fn icon_workers(&self) -> usize {
+        2
+    }
+
+    fn supports_native_thumbnail(&self, entry: &arke_core::Entry) -> bool {
+        use arke_core::filetype::{FileKind, file_kind};
+        entry.kind == arke_core::EntryKind::File
+            && entry.size > 0
+            && !entry.is_cloud_placeholder()
+            && matches!(file_kind(entry), FileKind::Image | FileKind::Pdf)
+            && !arke_core::raw::is_raw_extension(entry.extension())
+            && arke_core::filetype::design_file(entry.extension()).is_none()
+    }
+
+    fn native_image(
+        &self,
+        path: &Path,
+        side: u32,
+        purpose: crate::shell::ImagePurpose,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<crate::shell::NativeImage> {
+        use crate::shell::{ImagePurpose, NativeImage};
+        use arke_platform::macos::images;
+        if !super::is_local_path(path) {
+            return None;
+        }
+        let buffer = images::load(path, side, purpose == ImagePurpose::Icon, cancelled).ok()?;
+        if cancelled() {
+            return None;
+        }
+        // SAFETY: Core Image has completed all writes to a fresh buffer. Ownership transfers
+        // to GPUI and the producer keeps no writable alias or pool reference.
+        let image = unsafe { gpui::RenderImage::from_pixel_buffer(buffer) }.ok()?;
+        let original_size = (purpose == ImagePurpose::Preview)
+            .then(|| images::original_size(path))
+            .flatten();
+        Some(NativeImage {
+            image: Arc::new(image),
+            original_size,
+        })
+    }
+
     fn file_icon(&self, path: &Path, size: u32) -> Option<arke_core::thumbs::Thumbnail> {
         arke_platform::macos::icons::file_icon(path, size)
     }
@@ -402,6 +444,46 @@ mod tests {
 
     use super::*;
     use crate::shell::PosixPermissionsUnsupported;
+
+    #[test]
+    fn native_media_through_remote_shell_keeps_local_dimensions_and_skips_remote_files() {
+        use crate::shell::ImagePurpose;
+        use arke_core::{Entry, EntryKind};
+        let shell = crate::remote_shell::RemoteShell::new(
+            Arc::new(MacShell),
+            crate::remote_shell::test_remotes(),
+        );
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("image.png");
+        image::RgbaImage::from_pixel(320, 160, image::Rgba([220, 120, 10, 255]))
+            .save(&path)
+            .unwrap();
+        let preview = shell
+            .native_image(&path, 128, ImagePurpose::Preview, &|| false)
+            .unwrap();
+        assert_eq!(preview.original_size, Some((320, 160)));
+        assert_eq!(preview.image.frame_count(), 1);
+        assert!(preview.image.as_bytes(0).is_none());
+        assert!(preview.image.byte_len(0) >= 128 * 64 * 4);
+        assert!(
+            shell
+                .native_image(
+                    Path::new("sftp://host/photo.jpg"),
+                    64,
+                    ImagePurpose::Thumbnail,
+                    &|| false
+                )
+                .is_none()
+        );
+        for ext in [
+            "heic", "heif", "svg", "avif", "webp", "jpg", "png", "pdf", "ico",
+        ] {
+            let entry = Entry::new(format!("test.{ext}"), EntryKind::File, 50, None, 0);
+            assert!(shell.supports_native_thumbnail(&entry), "{ext}");
+        }
+        let folder = Entry::new("folder.png", EntryKind::Dir, 0, None, 0);
+        assert!(!shell.supports_native_thumbnail(&folder));
+    }
 
     #[test]
     fn application_packages_are_local_paths_and_remain_directories_elsewhere() {

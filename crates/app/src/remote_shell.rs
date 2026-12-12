@@ -1487,6 +1487,27 @@ impl Shell for RemoteShell {
     fn has_recycle_bin(&self, path: &Path) -> bool {
         remote(path).is_none() && self.inner.has_recycle_bin(path)
     }
+    fn icon_workers(&self) -> usize {
+        self.inner.icon_workers()
+    }
+
+    fn supports_native_thumbnail(&self, entry: &arke_core::Entry) -> bool {
+        self.inner.supports_native_thumbnail(entry)
+    }
+
+    fn native_image(
+        &self,
+        path: &Path,
+        side: u32,
+        purpose: crate::shell::ImagePurpose,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Option<crate::shell::NativeImage> {
+        if remote(path).is_some() {
+            return None;
+        }
+        self.inner.native_image(path, side, purpose, cancelled)
+    }
+
     fn file_icon(&self, path: &Path, size: u32) -> Option<arke_core::thumbs::Thumbnail> {
         if remote(path).is_some() {
             return None;
