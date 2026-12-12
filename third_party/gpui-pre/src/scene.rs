@@ -1172,6 +1172,14 @@ pub struct PaintSurface {
     pub content_mask: ContentMask<ScaledPixels>,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub image_buffer: objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub corner_bounds: Bounds<ScaledPixels>,
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub corner_radii: Corners<ScaledPixels>,
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub opacity: f32,
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    pub grayscale: bool,
     /// Arke: the shared texture ring and which of its frames to draw (Windows)
     #[cfg(target_os = "windows")]
     pub texture: crate::SharedTexture,

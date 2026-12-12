@@ -1,0 +1,17 @@
+Read the upstream-only Lilex fixture when its test runs so unrelated renderer tests can compile.
+
+diff --git a/src/text_system.rs b/src/text_system.rs
+index 74cd7cc7ce0fcae2990ea9e8fd1d3f78af5014cf..be4e5de2e5c4aefa0dcacc70924ea67156cba74b 100644
+--- a/src/text_system.rs
++++ b/src/text_system.rs
+@@ -868,8 +868,8 @@ mod tests {
+         let fonts = AppleTextSystem::new();
+         fonts
+             .add_fonts(vec![
+-                include_bytes!("../../../assets/fonts/lilex/Lilex-Regular.ttf")
+-                    .as_slice()
++                std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/lilex/Lilex-Regular.ttf"))
++                    .expect("the ligature test requires Zed's Lilex fixture")
+                     .into(),
+             ])
+             .unwrap();

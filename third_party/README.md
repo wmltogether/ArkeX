@@ -28,7 +28,7 @@ index and caches it in `target/gpui-upstream/`. Line endings are compared as LF,
 | `export [--per-file]` | Writes the patches from the copies. Existing patches keep their order and description and are rewritten as what they change in the copy's version; changes no patch has go into a new last patch, `NNNN-unsorted.patch`. With no patches yet, or `--per-file`, one patch per changed file. |
 | `apply <version> [--force]` | Builds the pristine `<version>` plus the patches in `target/gpui-upstream/work/`, reports each patch as applied, merged (3-way), already upstream or conflicting, and only then swaps the copy in (the old one goes to `target/gpui-upstream/backup/`). With a conflict it replaces nothing, unless `--force` puts the result with its conflict markers in place. |
 
-Use `--crate gpui-pre`, `--crate gpui-pre-macos`, `--crate gpui-pre-windows`,
+Use `--crate gpui-pre`, `--crate gpui-pre-apple`, `--crate gpui-pre-macos`, `--crate gpui-pre-windows`,
 `--crate gpui-pre-linux` or `--crate gpui-pre-wgpu` to select one crate. Use `--root <dir>`
 to work on the `third_party` folder in `<dir>`.
 
@@ -51,13 +51,28 @@ re-applies the patches in order and rewrites their line numbers, and `check`.
 When gpui-pre is upgraded:
 1. `cargo xtask gpui-patches apply <new version>`. On a conflict, update the patch by hand and
    run it again, or run it with `--force` and fix the conflict markers in the copy.
-2. Set the `=` versions of `gpui`, `gpui_platform` and `gpui_windows` in the workspace
-   `Cargo.toml`, then build and test (on Windows and on Linux).
+2. Set the `=` versions of `gpui`, `gpui_platform`, `gpui_macos` and `gpui_windows` in the workspace
+   `Cargo.toml`, then build and test on macOS, Windows and Linux.
 3. `cargo xtask gpui-patches export` rebases the patches on the new version. It drops the ones
    upstream now has and reports the ones that no longer apply (their changes go to
    `NNNN-unsorted.patch`; sort them back in).
 4. `cargo xtask gpui-patches check`, then update the versions in the headings below and drop
    the entries of changes upstream has.
+
+## gpui-pre-apple 0.3.14
+
+- `0001-shared-shader-inputs` generates Metal layouts from the adjacent patched `gpui-pre`.
+  The duplicate `vendor/` inputs are excluded by `removed.txt`.
+- `0002-bgra-surfaces` draws immutable premultiplied BGRA8 Core Video buffers alongside NV12.
+  The renderer retains texture wrappers through GPU completion. Run
+  `cargo test --locked -p gpui-pre-apple --lib surface` on a Mac with Metal.
+- `0003-lilex-fixture` defers loading Zed's unpublished Lilex test font until its ligature test runs.
+  That test still requires the upstream fixture.
+- Upgrade together with `gpui-pre` patch `0028-native-bgra-images`. Check
+  [Zed #67679](https://github.com/zed-industries/zed/pull/67679) before rebasing.
+  Once upstream covers BGRA, verify premultiplied transparency, clipping, grayscale, opacity
+  and GPU completion before dropping the corresponding hunks. Remove the Apple override and
+  xtask entry when all renderer changes are redundant.
 
 ## gpui-pre-macos 0.3.14
 
@@ -614,6 +629,10 @@ except for:
   the same version by hand.
 
 ## gpui-pre 0.3.14
+
+- `0028-native-bgra-images` accepts immutable, completed Core Video buffers through
+  `RenderImage` and routes them through `PaintSurface` on Apple platforms. Ordinary images
+  keep the atlas path. Frame storage accounting includes Core Video row padding.
 
 - `App::has_platform_owned_drag` lets ArkeX keep the original file selection while AppKit
   owns the gesture. The test context exposes the handoff result and the paths sent to its

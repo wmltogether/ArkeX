@@ -5663,6 +5663,25 @@ impl Window {
             return Ok(());
         }
 
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        if let Some(buffer) = data.pixel_buffer(frame_index) {
+            let mut content_mask = self.snapped_content_mask();
+            let visible = self.snap_bounds(visible_bounds);
+            content_mask.bounds = content_mask.bounds.intersect(&visible);
+            self.next_frame.scene.insert_primitive(crate::PaintSurface {
+                order: 0,
+                bounds: self.snap_bounds(image_bounds),
+                content_mask,
+                image_buffer: buffer.clone(),
+                corner_bounds: visible,
+                corner_radii: corner_radii.clamp_radii_for_quad_size(visible_bounds.size)
+                    .scale(self.scale_factor()),
+                opacity: self.element_opacity(),
+                grayscale,
+            });
+            return Ok(());
+        }
+
         let params = RenderImageParams {
             image_id: data.id,
             frame_index,
@@ -5762,6 +5781,10 @@ impl Window {
             bounds,
             content_mask,
             image_buffer,
+            corner_bounds: bounds,
+            corner_radii: Corners::default(),
+            opacity: self.element_opacity(),
+            grayscale: false,
         });
     }
 

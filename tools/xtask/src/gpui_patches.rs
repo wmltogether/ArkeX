@@ -57,8 +57,9 @@ use anyhow::{Context as _, Result, bail, ensure};
 use sha2::{Digest, Sha256};
 
 /// The patched crates, in `third_party/<name>`.
-const CRATES: [&str; 5] = [
+const CRATES: [&str; 6] = [
     "gpui-pre",
+    "gpui-pre-apple",
     "gpui-pre-macos",
     "gpui-pre-windows",
     "gpui-pre-linux",
