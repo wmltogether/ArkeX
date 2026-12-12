@@ -89,6 +89,11 @@ impl Explorer {
                 }
             }
             C::Open => self.open_targets(&targets, cx),
+            C::ShowPackageContents => {
+                if let [(path, true)] = targets.as_slice() {
+                    self.navigate(path.clone(), arke_core::NavKind::New, cx);
+                }
+            }
             C::OpenInNewTab => {
                 if let Some((path, true)) = targets.first().cloned() {
                     cx.emit(ExplorerEvent::OpenInNewTab {
@@ -337,15 +342,17 @@ impl Explorer {
     }
 
     fn open_targets(&mut self, targets: &[(PathBuf, bool)], cx: &mut Context<Self>) {
-        if let [(path, true)] = targets {
+        if let [(path, true)] = targets
+            && !self.services.shell.is_package(path)
+        {
             self.navigate(path.clone(), arke_core::NavKind::New, cx);
             return;
         }
-        // Multiple selection: open all files at once (#747). Only one folder could be entered,
-        // so folders are ignored.
+        // Multiple selection opens files and packages at once (#747). Only one ordinary folder
+        // could be entered, so those folders are ignored.
         let files = targets
             .iter()
-            .filter(|(_, is_dir)| !is_dir)
+            .filter(|(path, is_dir)| !is_dir || self.services.shell.is_package(path))
             .map(|(path, _)| path.clone())
             .collect();
         self.open_files(files, cx);

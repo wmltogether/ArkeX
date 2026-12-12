@@ -702,6 +702,17 @@ menu.open:
   ru: "Открыть"
   fr: "Ouvrir"
   ko: "열기"
+menu.show_package_contents:
+  en: Show package contents
+  zh-TW: 顯示套件內容
+  zh-CN: 显示包内容
+  de: Paketinhalt zeigen
+  es: Mostrar contenido del paquete
+  pt-BR: Mostrar conteúdo do pacote
+  ja: パッケージの内容を表示
+  ru: Показать содержимое пакета
+  fr: Afficher le contenu du paquet
+  ko: 패키지 내용 보기
 menu.open_in_new_tab:
   en: Open in new tab
   zh-TW: 在新分頁開啟

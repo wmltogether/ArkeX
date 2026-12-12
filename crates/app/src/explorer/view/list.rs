@@ -591,6 +591,7 @@ impl Explorer {
         // thumbnails on, and only on local disks: it reads the folder, which a network share or a
         // cloud folder must not be made to do for every subfolder shown.
         let folder_px = thumb_px
+            .filter(|_| self.services.shell.supports_folder_pictures())
             .filter(|_| self.icons.size >= crate::explorer::IconSize::MEDIUM)
             .filter(|_| self.media_is_local(&dir, cx));
         // Known folders (Desktop, Downloads...) show their own icon instead (#915). Those found by
@@ -609,9 +610,12 @@ impl Explorer {
             entries.get(ix).and_then(|e| {
                 if allowed {
                     folder_px
+                        .filter(|_| !self.services.shell.is_package(&dir.join(&*e.name)))
                         .filter(|_| known.as_ref().is_none_or(|here| here.of(e).is_none()))
                         .and_then(|px| MediaKey::folder_pictures(&dir, e, px))
-                        .or_else(|| MediaKey::sized(&dir, e, thumb_px))
+                        .or_else(|| {
+                            MediaKey::listed(&dir, e, thumb_px, self.services.shell.as_ref())
+                        })
                 } else {
                     MediaKey::unread(&dir, e, thumb_px.is_some())
                 }
@@ -863,7 +867,8 @@ impl Explorer {
                                         Some(pictures)
                                             if !shares
                                                 && known.is_none()
-                                                && MediaKey::shows_pictures(entry) =>
+                                                && MediaKey::shows_pictures(entry)
+                                                && !self.current_path().is_some_and(|dir| self.services.shell.is_package(&dir.join(&*entry.name))) =>
                                         {
                                             folder_with_pictures(pictures, tile.icon)
                                         }

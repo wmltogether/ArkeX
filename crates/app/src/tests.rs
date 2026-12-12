@@ -304,6 +304,7 @@ pub(crate) struct FakeShell {
     /// What Windows' Quick Access has pinned (`None`: unreadable).
     quick_access: Mutex<Option<Vec<PathBuf>>>,
     opened: Mutex<Vec<PathBuf>>,
+    packages: Vec<PathBuf>,
     /// The view order each `opened` file was opened in.
     opened_sorts: Mutex<Vec<Option<SortSpec>>>,
     /// The files of each `open_many` call (they are in `opened` too).
@@ -675,6 +676,10 @@ impl Shell for FakeShell {
         self.opened.lock().extend(paths.iter().cloned());
         self.opened_batches.lock().push(paths.to_vec());
         Vec::new()
+    }
+
+    fn is_package(&self, path: &Path) -> bool {
+        self.packages.iter().any(|package| package == path)
     }
 
     fn opens_with_arke(&self, path: &Path) -> bool {

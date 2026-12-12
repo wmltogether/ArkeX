@@ -147,6 +147,7 @@ pub(crate) enum MenuCommand {
     DropDelete,
     DropCancel,
     Open,
+    ShowPackageContents,
     OpenInNewTab,
     /// Folder: open it in the other side of a split tab, splitting the tab when it isn't.
     OpenInSplit,
@@ -328,7 +329,9 @@ const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::ImportSettings => Icon::Settings,
         C::SetBackground => Icon::Image,
         C::KeepOnDevice => Icon::Drive,
-        C::OpenFileLocation | C::OpenHitLocation | C::GoToLinkTarget => Icon::Folder,
+        C::OpenFileLocation | C::OpenHitLocation | C::GoToLinkTarget | C::ShowPackageContents => {
+            Icon::Folder
+        }
         C::ToggleSearchNetwork | C::SearchInFolder => Icon::Search,
         C::FreeUpSpace => Icon::Cloud,
         C::AddToShelf => Icon::Shelf,

@@ -466,7 +466,8 @@ fn photo_data(photo: arke_core::thumbs::Photo) -> PreviewData {
 /// picture that stands for a video, an audio file or a design file, nor for a drawing (SVG), which
 /// has no pixel size of its own.
 pub(super) fn shows_pixel_size(path: &Path, entry: &Entry) -> bool {
-    !matches!(known_kind(path, entry), FileKind::Video | FileKind::Audio)
+    !entry.is_dir_like()
+        && !matches!(known_kind(path, entry), FileKind::Video | FileKind::Audio)
         && entry.extension() != "svg"
         && arke_core::filetype::design_file(entry.extension()).is_none()
 }
@@ -529,6 +530,11 @@ pub(super) fn load(
     let kind = sniffed_kind(fs, path, entry);
     let size = entry.size;
     if entry.is_dir_like() {
+        if shell.is_package(path) {
+            return shell
+                .file_icon(path, 512)
+                .map_or(PreviewData::Nothing, picture_data);
+        }
         return load_folder(fs, path, show_hidden, sort);
     }
     if let Some(office) = arke_core::office::office_kind(&entry.name) {
@@ -734,6 +740,7 @@ impl PreviewPane {
         if entry.is_dir_like()
             && !self.props.look_open
             && !self.services.shell.supports_explorer_folder_sizes()
+            && !self.services.shell.is_package(&path)
         {
             self.set_preview(
                 Some(Preview {
@@ -784,6 +791,13 @@ impl PreviewPane {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
         let svg = cx.svg_renderer();
+        let cached_image = arke_core::filetype::can_read_photo_header(&target)
+            .then(|| crate::media::MediaKey::at(path.clone(), &target, Some(IMAGE_SIDE)))
+            .flatten()
+            .and_then(|key| {
+                crate::media::MediaStore::existing(cx)
+                    .and_then(|media| media.read(cx).get_or_nearby(&key))
+            });
         self.previewer.task = Some(cx.spawn(async move |this, cx| {
             if !PREVIEW_DELAY.is_zero() {
                 cx.background_executor().timer(PREVIEW_DELAY).await;
@@ -795,6 +809,26 @@ impl PreviewPane {
                 return;
             }
             spawn_thread("preview", move || {
+                if let Some(image) = cached_image {
+                    let meta = arke_core::photo_meta::load(
+                        crate::media::thumb_cache(),
+                        fs.as_ref(),
+                        &path,
+                        target.modified,
+                        target.size,
+                    );
+                    if meta.width > 0 && meta.height > 0 {
+                        let _ = tx.send(AppEvent::Preview {
+                            generation,
+                            data: PreviewData::Image {
+                                image,
+                                width: meta.width,
+                                height: meta.height,
+                                info: None,
+                            },
+                        });
+                    }
+                }
                 // Search hits come without a creation time; a local stat is cheap, a server
                 // round trip isn't worth it for one row.
                 if target.created.is_none()

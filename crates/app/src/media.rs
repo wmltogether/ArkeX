@@ -52,7 +52,7 @@ use arke_core::filetype::{
 use arke_core::loader::Loader;
 use arke_core::thumb_cache::{ThumbCache, ThumbKey};
 use arke_core::thumbs::{
-    PICTURE_HEAD, SOURCE_SIZES, THUMBNAIL_SIZE, Thumbnail, decode_thumbnail, exif_preview_unscaled,
+    PICTURE_HEAD, SOURCE_SIZES, Thumbnail, decode_thumbnail, exif_preview_unscaled,
     picture_thumbnail,
 };
 use gpui::{
@@ -111,8 +111,7 @@ pub(crate) enum MediaKind {
     Video,
     /// A PDF's first page, rendered by Windows in process (the same renderer as the preview).
     Pdf,
-    /// A folder's custom icon, named by its `desktop.ini` (#274), at `px` (up to the 256 px of
-    /// an `.ico`'s largest frame, which then fills a large tile like a thumbnail).
+    /// A native folder/package icon or a Windows `desktop.ini` custom icon, at `px`.
     FolderIcon,
     /// The first pictures of a folder, as two small prints on a transparent square that the
     /// icons view draws between the folder icon's back and its front (#324). Made from one read of
@@ -323,14 +322,29 @@ pub(crate) fn start_icon_probe(
 }
 
 impl MediaKey {
-    /// Whether (and which) media this item needs, with thumbnails at the default size. With
-    /// `thumbnails` false (Details view) only system icons.
-    pub(crate) fn for_entry(dir: &Path, entry: &Entry, thumbnails: bool) -> Option<Self> {
-        Self::sized(dir, entry, thumbnails.then_some(THUMBNAIL_SIZE))
+    pub(crate) fn listed(
+        dir: &Path,
+        entry: &Entry,
+        thumbnail_px: Option<u32>,
+        shell: &dyn crate::shell::Shell,
+    ) -> Option<Self> {
+        if entry.is_dir_like() && !entry.is_cloud_placeholder() {
+            let path = dir.join(&*entry.name);
+            if shell.is_package(&path) {
+                return Some(Self {
+                    path,
+                    modified: entry.modified,
+                    size: entry.size,
+                    kind: MediaKind::FolderIcon,
+                    px: thumbnail_px.unwrap_or(0),
+                });
+            }
+        }
+        Self::sized(dir, entry, thumbnail_px)
     }
 
-    /// Like [`Self::for_entry`], with thumbnails decoded at `thumbnail_px` (`None`: no
-    /// thumbnails). `entry.name` may be a nested tree row's relative path.
+    /// Media with thumbnails decoded at `thumbnail_px` (`None`: only icons).
+    /// `entry.name` may be a nested tree row's relative path.
     pub(crate) fn sized(dir: &Path, entry: &Entry, thumbnail_px: Option<u32>) -> Option<Self> {
         Self::at(dir.join(&*entry.name), entry, thumbnail_px)
     }
@@ -718,6 +732,9 @@ fn folder_look(
     dir: &Path,
     px: u32,
 ) -> Option<FolderLook> {
+    if shell.is_package(dir) {
+        return shell.file_icon(dir, px).map(FolderLook::Icon);
+    }
     if !fs
         .stat(dir)
         .is_ok_and(|e| crate::localized::may_have_name(e.attributes))
@@ -2223,14 +2240,16 @@ mod mount_root_tests {
 
     #[cfg(target_os = "macos")]
     #[gpui::test]
-    fn a_local_volume_does_not_enable_unsupported_file_list_media(cx: &mut gpui::TestAppContext) {
+    fn macos_file_list_media_requires_a_confirmed_local_volume(cx: &mut gpui::TestAppContext) {
         let store = store(cx, Arc::new(crate::platform::SystemShell));
         store.update(cx, |store, _| {
             let root = PathBuf::from("/");
             store.mount_points = Some(vec![root]);
             store.local_disk.insert(PathBuf::from("/tmp"), true);
-            assert!(!store.media_allowed(Path::new("/tmp")));
+            assert!(store.media_allowed(Path::new("/tmp")));
             assert!(store.local_disk_allowed(Path::new("/tmp")));
+            store.local_disk.insert(PathBuf::from("/tmp"), false);
+            assert!(!store.media_allowed(Path::new("/tmp")));
         });
     }
 

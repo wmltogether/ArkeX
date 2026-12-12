@@ -201,7 +201,9 @@ fn terminal_command(path: &Path) -> io::Result<Command> {
     Ok(launch)
 }
 
-fn is_application_bundle_path(path: &Path) -> bool {
+/// Recognizes an absolute application bundle path without reading the filesystem.
+/// Launch Services validates the bundle when it is opened.
+pub fn is_application_bundle_path(path: &Path) -> bool {
     path.is_absolute()
         && path
             .extension()

@@ -645,6 +645,13 @@ impl Explorer {
         let new_in = single && *is_dir && arke_core::net::bare_server(path).is_none();
         let mut entries = vec![item(lab("open", t!("menu.open")), Some("Enter"), C::Open)];
         if single && *is_dir {
+            if self.services.shell.is_package(path) {
+                entries.push(item(
+                    t!("menu.show_package_contents"),
+                    None,
+                    C::ShowPackageContents,
+                ));
+            }
             entries.push(item(
                 lab("open_tab", t!("menu.open_in_new_tab")),
                 Some("Ctrl+Enter"),

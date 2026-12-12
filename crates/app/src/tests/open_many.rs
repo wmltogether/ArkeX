@@ -4,6 +4,202 @@
 use super::*;
 use crate::shell::{open_groups, runs_itself};
 
+fn application_packages() -> (Arc<FakeFs>, Arc<FakeShell>, String) {
+    let root = if cfg!(windows) {
+        r"C:\packages"
+    } else {
+        "/packages"
+    };
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        root,
+        vec![
+            dir("Editor.app"),
+            dir("Other.APP"),
+            dir("ordinary"),
+            file("readme.txt", 1),
+        ],
+    );
+    fs.insert_dir(Path::new(root).join("Editor.app"), vec![dir("Contents")]);
+    fs.insert_dir(Path::new(root).join("ordinary"), vec![]);
+    let shell = Arc::new(FakeShell {
+        packages: vec![
+            Path::new(root).join("Editor.app"),
+            Path::new(root).join("Other.APP"),
+        ],
+        ..FakeShell::default()
+    });
+    (fs, shell, root.to_owned())
+}
+
+#[gpui::test]
+fn application_packages_open_from_enter_menu_and_double_click(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, px};
+
+    let (fs, shell, root) = application_packages();
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), &root);
+    wait_until(cx, &view, "packages listed", loaded(&root));
+    cx.simulate_keystrokes("down enter");
+    wait_shell_in(cx, "application opened from keyboard", || {
+        shell.opened.lock().len() == 1
+    });
+
+    right_click(&view, cx, Some(0));
+    run_command(&view, cx, MenuCommand::Open);
+    wait_shell_in(cx, "application opened from menu", || {
+        shell.opened.lock().len() == 2
+    });
+
+    let (bounds, height) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let position = point(bounds.left() + px(60.), bounds.top() + height * 0.5);
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+    });
+    wait_shell_in(cx, "application opened from double-click", || {
+        shell.opened.lock().len() == 3
+    });
+    assert_eq!(
+        *shell.opened.lock(),
+        vec![Path::new(&root).join("Editor.app"); 3]
+    );
+    assert!(view.update(cx, |v, _| loaded(&root)(v)));
+}
+
+#[gpui::test]
+fn show_package_contents_enters_the_directory_without_launching(cx: &mut TestAppContext) {
+    let (fs, shell, root) = application_packages();
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), &root);
+    wait_until(cx, &view, "packages listed", loaded(&root));
+    right_click(&view, cx, Some(0));
+    assert!(
+        menu_labels(&view, cx)
+            .unwrap()
+            .iter()
+            .any(|label| label == "Show package contents")
+    );
+    run_command(&view, cx, MenuCommand::ShowPackageContents);
+    let package = Path::new(&root).join("Editor.app");
+    wait_until(
+        cx,
+        &view,
+        "package contents listed",
+        loaded(package.to_str().unwrap()),
+    );
+    assert_eq!(view.update(cx, |v, _| names(v)), ["Contents"]);
+    assert!(shell.opened.lock().is_empty());
+}
+
+#[gpui::test]
+fn multiple_packages_open_with_files_and_skip_ordinary_directories(cx: &mut TestAppContext) {
+    let (fs, shell, root) = application_packages();
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), &root);
+    wait_until(cx, &view, "packages listed", loaded(&root));
+    cx.dispatch_action(crate::explorer::SelectAll);
+    cx.dispatch_action(crate::explorer::OpenSelected);
+    wait_shell_in(cx, "selected applications opened", || {
+        shell.opened_batches.lock().len() == 1
+    });
+    right_click(&view, cx, Some(0));
+    assert!(
+        !menu_labels(&view, cx)
+            .unwrap()
+            .iter()
+            .any(|label| label == "Show package contents")
+    );
+    run_command(&view, cx, MenuCommand::Open);
+    wait_shell_in(cx, "selected applications opened from menu", || {
+        shell.opened_batches.lock().len() == 2
+    });
+    let expected: Vec<_> = ["Editor.app", "Other.APP", "readme.txt"]
+        .into_iter()
+        .map(|name| Path::new(&root).join(name))
+        .collect();
+    assert_eq!(*shell.opened_batches.lock(), vec![expected; 2]);
+    assert!(view.update(cx, |v, _| loaded(&root)(v)));
+}
+
+#[gpui::test]
+fn ordinary_directories_have_no_package_command_and_still_open_in_place(cx: &mut TestAppContext) {
+    let (fs, shell, root) = application_packages();
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), &root);
+    wait_until(cx, &view, "packages listed", loaded(&root));
+    let ordinary_row = view.update(cx, |v, _| {
+        names(v).iter().position(|name| name == "ordinary").unwrap()
+    });
+    right_click(&view, cx, Some(ordinary_row));
+    assert!(
+        !menu_labels(&view, cx)
+            .unwrap()
+            .iter()
+            .any(|label| label == "Show package contents")
+    );
+    run_command(&view, cx, MenuCommand::Open);
+    let ordinary = Path::new(&root).join("ordinary");
+    wait_until(
+        cx,
+        &view,
+        "ordinary folder entered",
+        loaded(ordinary.to_str().unwrap()),
+    );
+    assert!(shell.opened.lock().is_empty());
+}
+
+#[gpui::test]
+fn applications_in_search_results_launch_without_entering_the_bundle(cx: &mut TestAppContext) {
+    let (fs, shell, root) = application_packages();
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), &root);
+    wait_until(cx, &view, "packages listed", loaded(&root));
+    cx.dispatch_action(FocusSearch);
+    cx.simulate_input("Editor.app");
+    wait_until(cx, &view, "application search result", |v| {
+        v.search
+            .results
+            .as_ref()
+            .is_some_and(|results| !results.searching && results.hits.len() == 1)
+    });
+    cx.simulate_keystrokes("down enter");
+    wait_shell_in(cx, "application search result opened", || {
+        !shell.opened.lock().is_empty()
+    });
+    assert_eq!(*shell.opened.lock(), [Path::new(&root).join("Editor.app")]);
+    assert!(view.update(cx, |v, _| v.search.mode));
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_vanished_application_reports_the_launch_failure_without_navigation(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let fs = FakeFs::new();
+    fs.insert_dir(temp.path(), vec![dir("Gone.app")]);
+    let services = Services {
+        fs,
+        shell: Arc::new(crate::platform::SystemShell),
+        remotes: crate::remote_shell::test_remotes(),
+    };
+    let (ws, cx) = setup_workspace_services(cx, services, temp.path().to_owned());
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(
+        cx,
+        &view,
+        "application listed before removal",
+        loaded(temp.path().to_str().unwrap()),
+    );
+    cx.simulate_keystrokes("down enter");
+    wait_until(cx, &view, "launch failure reported", |v| v.error.is_some());
+    assert!(view.update(cx, |v, _| loaded(temp.path().to_str().unwrap())(v)));
+    assert!(view.update(cx, |v, _| v.error.as_ref().unwrap().contains("Gone.app")));
+}
+
 fn paths(names: &[&str]) -> Vec<PathBuf> {
     names.iter().map(PathBuf::from).collect()
 }

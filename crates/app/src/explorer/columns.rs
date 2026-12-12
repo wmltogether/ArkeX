@@ -380,7 +380,7 @@ impl Explorer {
                 .map(|ix| {
                     entries
                         .get(ix)
-                        .and_then(|e| MediaKey::for_entry(&dir, e, false))
+                        .and_then(|e| MediaKey::listed(&dir, e, None, self.services.shell.as_ref()))
                         .map(|k| k.with_icon_px(icon_px))
                 })
                 .collect();

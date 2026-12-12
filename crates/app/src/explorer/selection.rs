@@ -580,12 +580,12 @@ impl Explorer {
             return;
         }
         // Enter on several selected items opens them all, as in File Explorer (#747).
-        // Folders alone keep the old way: Enter enters the one under the cursor.
+        // Ordinary folders alone keep the old way: Enter enters the one under the cursor.
         if self.search.mode || self.selection.len() > 1 {
             let targets = self.menu_targets();
             let files: Vec<PathBuf> = targets
                 .into_iter()
-                .filter(|(_, is_dir)| !is_dir)
+                .filter(|(path, is_dir)| !is_dir || self.services.shell.is_package(path))
                 .map(|(path, _)| path)
                 .collect();
             if files.len() > 1 {
@@ -686,7 +686,7 @@ impl Explorer {
         if self.hold_open_for_rename(&path, is_dir) {
             return;
         }
-        if is_dir {
+        if is_dir && !self.services.shell.is_package(&path) {
             self.navigate(path, NavKind::New, cx);
         } else {
             self.open_file(path, cx);

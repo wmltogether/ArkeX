@@ -969,10 +969,16 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// `sort` is the order of the folder view it is opened from: viewers that step through the folder (Photos'
     /// previous and next) follow it, as when opened from File Explorer. `None` outside a folder view.
     fn open(&self, path: &Path, sort: Option<arke_core::SortSpec>) -> Result<(), ShellError>;
+    /// Whether a listed directory opens as a package through the shell. Pure, with no I/O.
+    /// Its contents remain browsable through an explicit package-content command.
+    fn is_package(&self, path: &Path) -> bool {
+        let _ = path;
+        false
+    }
     /// Opens several files with their default programs, handing the files that share a program to
     /// it in one call, as File Explorer does for Enter on a selection (#747): a player gets them
     /// as one playlist in one window instead of one window each. Returns the files that failed,
-    /// each with why. `paths` are files (not folders). Background thread, like [`Self::open`].
+    /// each with why. `paths` are files or packages. Background thread, like [`Self::open`].
     fn open_many(
         &self,
         paths: &[PathBuf],
@@ -1275,6 +1281,10 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn supports_file_list_media(&self) -> bool {
         true
     }
+    /// Whether folder tiles may inspect their children to compose picture previews.
+    fn supports_folder_pictures(&self) -> bool {
+        true
+    }
     /// Whether browsing may enumerate selected folders and compute recursive totals outside Properties.
     fn supports_explorer_folder_sizes(&self) -> bool {
         true
@@ -1302,7 +1312,7 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = path;
         true
     }
-    /// System icon (only requested for `.exe`, `.lnk`, `.ico`). Background thread (COM, may read the file).
+    /// System file or package icon. Background thread; may read the file.
     fn file_icon(&self, path: &Path, size: u32) -> Option<arke_core::thumbs::Thumbnail>;
 
     /// The icon Windows has for files of type `ext` (lowercase, no dot) from the program

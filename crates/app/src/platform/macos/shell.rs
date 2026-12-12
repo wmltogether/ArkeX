@@ -177,6 +177,10 @@ impl Shell for MacShell {
         Ok(arke_platform::macos::open_file(path)?)
     }
 
+    fn is_package(&self, path: &Path) -> bool {
+        arke_platform::macos::is_application_bundle_path(path)
+    }
+
     fn default_app(&self, path: &Path) -> Option<String> {
         arke_platform::macos::default_application_name(path)
     }
@@ -218,8 +222,12 @@ impl Shell for MacShell {
         arke_platform::macos::volumes::eject_drive(root).map_err(ShellError::Eject)
     }
 
-    fn type_apps(&self, path: &Path, _icon_px: u32) -> Vec<TypeApp> {
-        arke_platform::macos::associated_apps(path)
+    fn type_apps(&self, path: &Path, icon_px: u32) -> Vec<TypeApp> {
+        let mut apps = arke_platform::macos::associated_apps(path);
+        for app in &mut apps {
+            app.icon = self.file_icon(Path::new(&app.id), icon_px);
+        }
+        apps
     }
 
     fn open_with_type_app(&self, path: &Path, id: &str) -> Result<bool, ShellError> {
@@ -313,6 +321,10 @@ impl Shell for MacShell {
     }
 
     fn supports_file_list_media(&self) -> bool {
+        true
+    }
+
+    fn supports_folder_pictures(&self) -> bool {
         false
     }
 
@@ -337,8 +349,12 @@ impl Shell for MacShell {
         false
     }
 
-    fn file_icon(&self, _path: &Path, _size: u32) -> Option<arke_core::thumbs::Thumbnail> {
-        None
+    fn file_icon(&self, path: &Path, size: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        arke_platform::macos::icons::file_icon(path, size)
+    }
+
+    fn type_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        arke_platform::macos::icons::type_icon(ext, if px == 0 { 256 } else { px })
     }
 
     fn shell_menu(
@@ -387,6 +403,29 @@ mod tests {
     use super::*;
     use crate::shell::PosixPermissionsUnsupported;
 
+    #[test]
+    fn application_packages_are_local_paths_and_remain_directories_elsewhere() {
+        let native = MacShell;
+        let wrapped = crate::remote_shell::RemoteShell::new(
+            Arc::new(MacShell),
+            crate::remote_shell::test_remotes(),
+        );
+        for path in ["/Applications/Editor.app", "/Applications/工具 Box.APP"] {
+            assert!(native.is_package(Path::new(path)));
+            assert!(wrapped.is_package(Path::new(path)));
+            assert!(!crate::tests::FakeShell::default().is_package(Path::new(path)));
+        }
+        for path in [
+            "/Applications",
+            "/Applications/Editor.app.backup",
+            "Editor.app",
+            "sftp://host/Editor.app",
+            "davs://host/Editor.app",
+            "mtp://device/Editor.app",
+        ] {
+            assert!(!wrapped.is_package(Path::new(path)), "{path}");
+        }
+    }
     #[test]
     fn system_shell_is_mac_shell_and_executes_native_file_ops_through_trait() {
         assert_eq!(
@@ -551,7 +590,7 @@ mod tests {
             shell.invoke_shell_menu(0, 0, (0, 0), None),
             Err(ShellError::Unsupported)
         ));
-        assert!(shell.file_icon(Path::new("/"), 16).is_none());
+        assert!(shell.file_icon(Path::new("/"), 16).is_some());
     }
 
     #[test]
@@ -560,7 +599,8 @@ mod tests {
         let fixture = tempfile::tempdir().unwrap();
         let volume = arke_platform::macos::volumes::volume_info(fixture.path()).unwrap();
         assert!(volume.local);
-        assert!(!shell.supports_file_list_media());
+        assert!(shell.supports_file_list_media());
+        assert!(!shell.supports_folder_pictures());
         assert!(!shell.supports_explorer_folder_sizes());
         assert!(shell.is_local_disk(fixture.path()));
         assert!(!shell.is_fixed_disk(fixture.path()));
@@ -628,7 +668,8 @@ mod tests {
             crate::remote_shell::test_remotes(),
         );
         assert_eq!(remote_shell.properties_capabilities(), caps);
-        assert!(!remote_shell.supports_file_list_media());
+        assert!(remote_shell.supports_file_list_media());
+        assert!(!remote_shell.supports_folder_pictures());
         assert!(!remote_shell.supports_explorer_folder_sizes());
         assert!(matches!(
             remote_shell.read_posix_permissions(Path::new("sftp://example.com/file.txt")),

@@ -97,6 +97,160 @@ fn image_size(v: &Explorer, cx: &App) -> Option<(u32, u32)> {
     }
 }
 
+#[gpui::test]
+fn cached_thumbnail_shows_while_the_full_image_read_is_blocked(cx: &mut TestAppContext) {
+    let root = if cfg!(windows) {
+        r"C:\progressive-preview"
+    } else {
+        "/progressive-preview"
+    };
+    let path = Path::new(root).join("large.png");
+    let bytes = png_bytes(2000, 1000);
+    let entry = file("large.png", bytes.len() as u64);
+    let fs = FakeFs::new();
+    fs.insert_dir(root, vec![entry.clone()]);
+    fs.set_content(&path, bytes);
+    let shell = Arc::new(FakeShell {
+        local_roots: vec![PathBuf::from("/")],
+        ..FakeShell::default()
+    });
+    let (view, cx) = setup(cx, Arc::clone(&fs), shell, root);
+    wait_until(cx, &view, "image listed", loaded(root));
+    cx.dispatch_action(crate::explorer::ViewIcons);
+    settle(cx, "thumbnail cached", |cx| {
+        loaded_media(&view, cx).contains(&(path.clone(), MediaKind::Thumbnail))
+    });
+    let source = Arc::clone(&fs);
+    let image_path = path.clone();
+    std::thread::spawn(move || {
+        let meta = arke_core::photo_meta::load(
+            crate::media::thumb_cache(),
+            source.as_ref(),
+            &image_path,
+            entry.modified,
+            entry.size,
+        );
+        assert_eq!((meta.width, meta.height), (2000, 1000));
+    })
+    .join()
+    .unwrap();
+    fs.hang(&path);
+    open_pane(&view, cx, (1100., 800.));
+    cx.simulate_keystrokes("home");
+    settle(cx, "cached image appears before the full read", |cx| {
+        view.update(cx, |v, cx| image_size(v, cx) == Some((2000, 1000)))
+    });
+    let raster_width = |cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            match v.preview.read(cx).shown().map(|p| &p.body) {
+                Some(PreviewBody::Image { image, .. }) => Some(image.size(0).width.0),
+                _ => None,
+            }
+        })
+    };
+    assert!(raster_width(cx).unwrap() < 1600);
+    fs.release(&path);
+    settle(cx, "full resolution replaces the thumbnail", |cx| {
+        raster_width(cx) == Some(1600)
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_native_images_and_application_icons_load_in_the_list_and_preview(cx: &mut TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let bundle = root.join("工具 App.app/Contents");
+    std::fs::create_dir_all(bundle.join("Resources")).unwrap();
+    std::fs::write(bundle.join("Info.plist"), br#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.arkex.fixture.icons</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleIconFile</key><string>fixture.icns</string></dict></plist>"#).unwrap();
+    std::fs::write(
+        bundle.join("Resources/fixture.icns"),
+        include_bytes!("../../assets/brand/ArkeX.icns"),
+    )
+    .unwrap();
+    std::fs::write(root.join("photo.png"), png_bytes(600, 300)).unwrap();
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(600, 300)
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    std::fs::write(root.join("photo.jpg"), jpeg.into_inner()).unwrap();
+    std::fs::write(root.join("broken.png"), b"invalid image").unwrap();
+    std::fs::write(root.join("notes.txt"), b"Document icon fixture").unwrap();
+    std::fs::create_dir(root.join("ordinary")).unwrap();
+    let opened_with = std::thread::spawn({
+        let document = root.join("notes.txt");
+        move || crate::platform::SystemShell.type_apps(&document, 32)
+    })
+    .join()
+    .unwrap();
+    assert!(opened_with.iter().any(|app| {
+        app.icon
+            .as_ref()
+            .is_some_and(|icon| icon.width > 0 && icon.width <= 32)
+    }));
+    let services = Services {
+        fs: Arc::new(arke_core::RealFs),
+        shell: Arc::new(crate::platform::SystemShell),
+        remotes: crate::remote_shell::test_remotes(),
+    };
+    let (ws, cx) = setup_workspace_services(cx, services, root.to_owned());
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(
+        cx,
+        &view,
+        "native pictures listed",
+        loaded(root.to_str().unwrap()),
+    );
+    cx.dispatch_action(crate::explorer::ViewIcons);
+    open_pane(&view, cx, (1100., 800.));
+    settle(cx, "native thumbnails and application icon", |cx| {
+        let media = loaded_media(&view, cx);
+        ["photo.png", "photo.jpg"]
+            .iter()
+            .all(|name| media.contains(&(root.join(name), MediaKind::Thumbnail)))
+            && media.contains(&(root.join("工具 App.app"), MediaKind::FolderIcon))
+    });
+    let media = loaded_media(&view, cx);
+    assert!(
+        !media
+            .iter()
+            .any(|(path, _)| path == &root.join("ordinary") || path == &root.join("notes.txt")),
+        "ordinary folders and themed document types keep their ArkeX icons"
+    );
+    for (name, expected) in [
+        ("photo.png", Some((600, 300))),
+        ("photo.jpg", Some((600, 300))),
+        ("工具 App.app", None),
+    ] {
+        view.update(cx, |v, cx| {
+            let ix = names(v)
+                .iter()
+                .position(|candidate| candidate == name)
+                .unwrap();
+            v.cursor = Some(ix);
+            v.selection.select_names([name.into()]);
+            cx.notify();
+        });
+        settle(cx, "native selected item preview", |cx| {
+            view.update(cx, |v, cx| {
+                v.preview.read(cx).shown().is_some_and(|preview| {
+                    preview.path == root.join(name)
+                        && matches!(preview.body, PreviewBody::Image { .. })
+                })
+            })
+        });
+        if let Some(size) = expected {
+            assert_eq!(view.update(cx, |v, cx| image_size(v, cx)), Some(size));
+        } else {
+            assert!(
+                super::preview_info::info_rows(cx)
+                    .iter()
+                    .all(|(label, _)| *label != t!("preview.dimensions"))
+            );
+        }
+    }
+}
+
 /// An SVG is drawn like an image, 1600 px on its long side whatever its own size, in its
 /// proportions, and lists no pixel size (a drawing has none).
 #[gpui::test]
