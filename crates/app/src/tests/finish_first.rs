@@ -63,7 +63,20 @@ fn until(cx: &mut TestAppContext, what: &str, mut done: impl FnMut(&mut TestAppC
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    panic!("never: {what}");
+    let state = cx.update(|cx| {
+        let jobs: Vec<_> = crate::op_center::OpCenter::jobs(cx)
+            .iter()
+            .map(|job| {
+                (
+                    job.id,
+                    format!("{:?}", job.state),
+                    Arc::strong_count(&job.progress),
+                )
+            })
+            .collect();
+        (cx.windows().len(), finish_first::waiting(cx), jobs)
+    });
+    panic!("never: {what}; windows/waiting/jobs: {state:?}");
 }
 
 fn waits(cx: &mut TestAppContext) {

@@ -722,7 +722,7 @@ impl Shell for FakeShell {
             "file_op_settled called on the UI thread"
         );
         self.settled.lock().push(op.clone());
-        let gate = self.op_gate.lock().clone();
+        let gate = self.op_gate.lock().take();
         if let Some(gate) = gate {
             let _ = gate.recv();
         }
