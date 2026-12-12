@@ -1026,6 +1026,18 @@ impl Sidebar {
                 .into_any_element(),
             );
         }
+        #[cfg(target_os = "macos")]
+        if let Some(apps) = self.applications_place(cx) {
+            let here = current.as_deref() == Some(apps.path.as_path());
+            out.push(self.rail_folder(
+                "rail-applications",
+                icon(super::sidebar::place_icon(apps.kind), here),
+                &apps.label,
+                apps.path,
+                here,
+                cx,
+            ));
+        }
         if !hidden_shelf {
             out.push(self.rail_shelf(cx));
         }

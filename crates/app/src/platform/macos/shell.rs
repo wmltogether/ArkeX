@@ -5,6 +5,9 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use arke_platform::macos::clipboard;
+use objc2_foundation::{
+    NSFileManager, NSSearchPathDirectory as Directory, NSSearchPathDomainMask as Domain,
+};
 
 use crate::shell::{
     ClipboardFiles, FileOp, KnownFolder, OpOutcome, OpProgress, Place, PlaceKind, PosixPermissions,
@@ -22,6 +25,65 @@ impl MacShell {
                     .components()
                     .any(|part| part == std::path::Component::ParentDir)
         })
+    }
+
+    fn sidebar_folders(resolve: impl Fn(Directory, Domain) -> Option<PathBuf>) -> Vec<Place> {
+        let user = Domain::UserDomainMask;
+        let local = Domain::LocalDomainMask;
+        [
+            (
+                PlaceKind::Applications,
+                "place.applications",
+                Directory::ApplicationDirectory,
+                local,
+            ),
+            (
+                PlaceKind::Folder(KnownFolder::Desktop),
+                "place.desktop",
+                Directory::DesktopDirectory,
+                user,
+            ),
+            (
+                PlaceKind::Folder(KnownFolder::Documents),
+                "place.macos_documents",
+                Directory::DocumentDirectory,
+                user,
+            ),
+            (
+                PlaceKind::Folder(KnownFolder::Downloads),
+                "place.downloads",
+                Directory::DownloadsDirectory,
+                user,
+            ),
+            (
+                PlaceKind::Folder(KnownFolder::Pictures),
+                "place.pictures",
+                Directory::PicturesDirectory,
+                user,
+            ),
+            (
+                PlaceKind::Folder(KnownFolder::Music),
+                "place.music",
+                Directory::MusicDirectory,
+                user,
+            ),
+            (
+                PlaceKind::Folder(KnownFolder::Videos),
+                "place.movies",
+                Directory::MoviesDirectory,
+                user,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(kind, key, directory, domain)| {
+            let path = resolve(directory, domain).filter(|p| p.is_dir())?;
+            Some(Place {
+                label: rust_i18n::t!(key).into_owned(),
+                path,
+                kind,
+            })
+        })
+        .collect()
     }
 
     fn perform_file_op(
@@ -99,6 +161,15 @@ impl Shell for MacShell {
                 kind: PlaceKind::Folder(KnownFolder::Profile),
             });
         }
+        objc2::rc::autoreleasepool(|_| {
+            let manager = NSFileManager::defaultManager();
+            places.extend(Self::sidebar_folders(|directory, domain| {
+                manager
+                    .URLsForDirectory_inDomains(directory, domain)
+                    .firstObject()
+                    .and_then(|url| url.to_file_path())
+            }));
+        });
         places
     }
 
@@ -365,6 +436,82 @@ mod tests {
             shell.file_op(&perm_delete, None),
             Err(ShellError::Unsupported)
         ));
+    }
+
+    #[test]
+    fn sidebar_folders_skip_missing_paths_and_files_without_creating_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let expected = [
+            (Directory::ApplicationDirectory, PlaceKind::Applications),
+            (
+                Directory::DesktopDirectory,
+                PlaceKind::Folder(KnownFolder::Desktop),
+            ),
+            (
+                Directory::DocumentDirectory,
+                PlaceKind::Folder(KnownFolder::Documents),
+            ),
+            (
+                Directory::DownloadsDirectory,
+                PlaceKind::Folder(KnownFolder::Downloads),
+            ),
+            (
+                Directory::PicturesDirectory,
+                PlaceKind::Folder(KnownFolder::Pictures),
+            ),
+            (
+                Directory::MusicDirectory,
+                PlaceKind::Folder(KnownFolder::Music),
+            ),
+            (
+                Directory::MoviesDirectory,
+                PlaceKind::Folder(KnownFolder::Videos),
+            ),
+        ];
+        let path = |dir: Directory| temp.path().join(dir.0.to_string());
+        for (dir, _) in expected {
+            std::fs::create_dir(path(dir)).unwrap();
+        }
+        let resolve = |dir, domain| {
+            let expected_domain = if dir == Directory::ApplicationDirectory {
+                Domain::LocalDomainMask
+            } else {
+                Domain::UserDomainMask
+            };
+            assert_eq!(domain, expected_domain);
+            Some(path(dir))
+        };
+        let places = MacShell::sidebar_folders(resolve);
+        let settings = crate::settings::Settings::default();
+        assert_eq!(
+            settings.tiles(&places),
+            &expected.map(|(dir, _)| path(dir))[1..]
+        );
+        for (place, (_, kind)) in places.iter().zip(expected) {
+            assert_eq!(place.kind, kind);
+            assert!(!place.label.starts_with("place."));
+        }
+        let desktop = path(Directory::DesktopDirectory);
+        let docs = path(Directory::DocumentDirectory);
+        std::fs::remove_dir(&desktop).unwrap();
+        std::fs::remove_dir(&docs).unwrap();
+        std::fs::write(&docs, b"").unwrap();
+        let remaining = MacShell::sidebar_folders(|dir, domain| {
+            if dir == Directory::MusicDirectory {
+                None
+            } else {
+                resolve(dir, domain)
+            }
+        });
+        assert_eq!(
+            settings.tiles(&remaining),
+            [
+                path(Directory::DownloadsDirectory),
+                path(Directory::PicturesDirectory),
+                path(Directory::MoviesDirectory),
+            ]
+        );
+        assert!(!desktop.exists());
     }
 
     #[test]

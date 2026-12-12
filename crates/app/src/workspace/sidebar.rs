@@ -780,6 +780,8 @@ pub(super) fn location_name(loc: &arke_core::Location) -> String {
 pub(crate) const fn place_icon(kind: PlaceKind) -> Icon {
     match kind {
         PlaceKind::Folder(kf) => known_icon(kf),
+        #[cfg(target_os = "macos")]
+        PlaceKind::Applications => Icon::ViewGrid,
         PlaceKind::Drive { remote: true, .. } => Icon::NetDrive,
         PlaceKind::Drive { .. } => Icon::Drive,
         PlaceKind::Wsl => Icon::Terminal,

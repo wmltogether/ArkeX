@@ -735,6 +735,8 @@ impl Explorer {
         self.reload(cx);
         // Once the listing lands, the list shows it was refreshed (#612).
         self.await_refresh_flash();
+        #[cfg(target_os = "macos")]
+        self.reload_places();
         self.parent_relist();
         if self.search.mode {
             // Refresh also rewalks subfolders.

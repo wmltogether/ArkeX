@@ -664,6 +664,8 @@ pub(crate) struct Place {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PlaceKind {
     Folder(KnownFolder),
+    #[cfg(target_os = "macos")]
+    Applications,
     /// `space` is (free, total) bytes, queried only for fixed local disks.
     Drive {
         remote: bool,

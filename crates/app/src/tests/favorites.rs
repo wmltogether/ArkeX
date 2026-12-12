@@ -99,6 +99,81 @@ fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
         .unwrap_or_else(|| panic!("{selector} is drawn"))
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_favorites_show_six_tiles_and_applications_above_the_shelf(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/start", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    for (name, kind) in [
+        ("Applications", PlaceKind::Applications),
+        ("Documents", PlaceKind::Folder(KnownFolder::Documents)),
+        ("Downloads", PlaceKind::Folder(KnownFolder::Downloads)),
+        ("Pictures", PlaceKind::Folder(KnownFolder::Pictures)),
+        ("Music", PlaceKind::Folder(KnownFolder::Music)),
+        ("Movies", PlaceKind::Folder(KnownFolder::Videos)),
+    ] {
+        let path = PathBuf::from("/").join(name);
+        fs.insert_dir(&path, Vec::new());
+        shell.extra_places.lock().push(Place {
+            label: name.into(),
+            path,
+            kind,
+        });
+    }
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), "/start");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "known folders", |v| v.places.len() == 7);
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    refresh(cx);
+    assert!(current(cx).favorites.is_none());
+    assert!(bounds(cx, "open-home").bottom() <= bounds(cx, "pin-list-label").top());
+    let apps = bounds(cx, "sidebar Applications");
+    let shelf_row = bounds(cx, "shelf-row");
+    assert!(bounds(cx, "pin-tiles").bottom() <= apps.top());
+    assert!(apps.bottom() <= shelf_row.top());
+    assert_eq!(apps.left(), shelf_row.left());
+    assert_eq!(apps.size, shelf_row.size);
+    assert!(!drawn(cx, "tile Applications"));
+    for name in [
+        "Desktop",
+        "Documents",
+        "Downloads",
+        "Pictures",
+        "Music",
+        "Movies",
+    ] {
+        assert!(drawn(cx, &format!("tile {name}")));
+        assert!(!drawn(cx, &format!("sidebar {name}")));
+    }
+    let downloads = bounds(cx, "tile Downloads");
+    click(cx, downloads.center());
+    wait_until(cx, &view, "open Downloads", loaded("/Downloads"));
+    shell.extra_places.lock().remove(1);
+    cx.simulate_keystrokes(super::explorer_shortcut("refresh"));
+    wait_until(cx, &view, "Documents removed", |v| v.places.len() == 6);
+    refresh(cx);
+    assert!(!drawn(cx, "tile Documents"));
+    change(cx, |s| s.favorites = Some(vec![PathBuf::from("/Pictures")]));
+    refresh(cx);
+    assert!(drawn(cx, "tile Pictures"));
+    assert!(drawn(cx, "sidebar Applications"));
+    assert!(!drawn(cx, "tile Downloads"));
+    cx.dispatch_action(crate::workspace::ToggleSidebar);
+    refresh(cx);
+    assert!(!drawn(cx, "rail Desktop"));
+    let apps = bounds(cx, "rail Applications");
+    click(cx, apps.center());
+    wait_until(cx, &view, "open Applications", loaded("/Applications"));
+    cx.dispatch_action(crate::workspace::ToggleSidebar);
+    shell.extra_places.lock().remove(0);
+    cx.simulate_keystrokes(super::explorer_shortcut("refresh"));
+    wait_until(cx, &view, "Applications removed", |v| v.places.len() == 5);
+    refresh(cx);
+    assert!(!drawn(cx, "sidebar Applications"));
+    assert!(drawn(cx, "shelf-row"));
+}
+
 /// The tiles show a favorite dragged from the list can go up there: the "Move to the tiles" slot
 /// where it fits beside the last tiles, else their wash.
 fn invited(cx: &mut VisualTestContext) -> bool {

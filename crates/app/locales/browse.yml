@@ -17,6 +17,28 @@ place.profile:
   ru: "Папка пользователя"
   fr: "Dossier utilisateur"
   ko: "사용자 폴더"
+place.applications:
+  en: Applications
+  zh-TW: 應用程式
+  zh-CN: 应用程序
+  de: Programme
+  es: Aplicaciones
+  pt-BR: Aplicativos
+  ja: アプリケーション
+  ru: Программы
+  fr: Applications
+  ko: 응용 프로그램
+place.macos_documents:
+  en: Documents
+  zh-TW: 文件
+  zh-CN: 文稿
+  de: Dokumente
+  es: Documentos
+  pt-BR: Documentos
+  ja: 書類
+  ru: Документы
+  fr: Documents
+  ko: 문서
 place.desktop:
   en: Desktop
   zh-TW: 桌面
@@ -72,6 +94,17 @@ place.music:
   ru: "Музыка"
   fr: "Musique"
   ko: "음악"
+place.movies:
+  en: Movies
+  zh-TW: 影片
+  zh-CN: 影片
+  de: Filme
+  es: Películas
+  pt-BR: Filmes
+  ja: ムービー
+  ru: Фильмы
+  fr: Vidéos
+  ko: 동영상
 place.videos:
   en: Videos
   zh-TW: 影片

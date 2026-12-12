@@ -16,7 +16,7 @@ use gpui::{
 use rust_i18n::t;
 
 use super::sections::{section_id, section_rule};
-use super::{FileDropTarget as _, Sidebar, SidebarAction, SidebarEvent, display_name, known_icon};
+use super::{FileDropTarget as _, Sidebar, SidebarAction, SidebarEvent, display_name, place_icon};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::components::{IconButton, IconButtonSize};
@@ -28,6 +28,14 @@ use crate::shell::{KnownFolder, Place, PlaceKind};
 use crate::theme;
 use crate::workspace::sidebar_keys::{Expand, NavRow};
 use crate::workspace::{Tooltip, TooltipBelowExt as _, Workspace};
+
+#[derive(Clone, Copy)]
+pub(super) enum TreeSource {
+    Place,
+    Favorite,
+    #[cfg(target_os = "macos")]
+    Shortcut,
+}
 
 /// One tree indent level.
 fn tree_indent() -> gpui::Pixels {
@@ -304,8 +312,7 @@ impl Sidebar {
         Some(to_list)
     }
 
-    /// An expandable folder; renders subfolders recursively when open. `favorite`: the row is a
-    /// favorite's (in the list under the tiles), so its menu and "Rename" are the favorite's.
+    /// A shortcut stays flat even when its folder is expanded elsewhere in the tree.
     #[expect(
         clippy::too_many_arguments,
         clippy::too_many_lines,
@@ -320,11 +327,17 @@ impl Sidebar {
         depth: usize,
         parent: Option<&SharedString>,
         current: Option<&Path>,
-        favorite: bool,
+        source: TreeSource,
         out: &mut Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) {
-        let expanded = self.tree.is_open(path, favorite);
+        let (favorite, shortcut) = match source {
+            TreeSource::Place => (false, false),
+            TreeSource::Favorite => (true, false),
+            #[cfg(target_os = "macos")]
+            TreeSource::Shortcut => (false, true),
+        };
+        let expanded = !shortcut && self.tree.is_open(path, favorite);
         // Just toggled: animate the chevron and the rows that appear.
         let cue = self
             .tree
@@ -332,7 +345,7 @@ impl Sidebar {
             .filter(|cue| cue.live_at(std::time::Instant::now()))
             .map(crate::motion::Cue::serial);
         // A favorite that is the current folder is the selected row, not its twin under This PC.
-        let here = current == Some(path) && (favorite || !self.fav_here.get());
+        let here = current == Some(path) && (favorite || shortcut || !self.fav_here.get());
         if here {
             // Where the current folder's row is, for scrolling it into view (#241).
             self.here_row.set(Some(out.len()));
@@ -341,8 +354,9 @@ impl Sidebar {
         let children = self.tree.children(path).cloned();
         // No chevron when the node was listed with no children, or a background check found no subfolders,
         // so users do not expand a folder only to find it empty.
-        let leaf =
-            matches!(&children, Some(Some(list)) if list.is_empty()) || self.tree.is_leaf(path);
+        let leaf = shortcut
+            || matches!(&children, Some(Some(list)) if list.is_empty())
+            || self.tree.is_leaf(path);
         // An expanded folder can draw hundreds of rows on every frame: the row's handlers share
         // one copy of its path, and copy it again only when they fire.
         let shared: Rc<Path> = Rc::from(path);
@@ -534,7 +548,7 @@ impl Sidebar {
                         depth + 1,
                         Some(&key),
                         current,
-                        favorite,
+                        source,
                         out,
                         cx,
                     );
@@ -713,7 +727,7 @@ impl Sidebar {
                 0,
                 None,
                 current,
-                false,
+                TreeSource::Place,
                 out,
                 cx,
             );
@@ -727,7 +741,7 @@ impl Sidebar {
                 0,
                 None,
                 current,
-                false,
+                TreeSource::Place,
                 out,
                 cx,
             );
@@ -742,14 +756,9 @@ impl Sidebar {
         out: &mut Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) {
-        let (icon, space) = match place.kind {
-            PlaceKind::Drive { remote, space } => {
-                (if remote { Icon::NetDrive } else { Icon::Drive }, space)
-            }
-            PlaceKind::Folder(kf) => (known_icon(kf), None),
-            PlaceKind::Wsl => (Icon::Terminal, None),
-            PlaceKind::Phone => (Icon::Phone, None),
-            PlaceKind::Cloud => (Icon::Cloud, None),
+        let space = match place.kind {
+            PlaceKind::Drive { space, .. } => space,
+            _ => None,
         };
         // Drives get free space on the right and a thin usage bar under the label.
         let space = space.filter(|&(_, total)| total > 0).map(|(free, total)| {
@@ -768,11 +777,11 @@ impl Sidebar {
             &place.path,
             label,
             space,
-            Some(icon),
+            Some(place_icon(place.kind)),
             0,
             None,
             current,
-            false,
+            TreeSource::Place,
             out,
             cx,
         );

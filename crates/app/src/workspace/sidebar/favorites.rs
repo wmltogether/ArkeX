@@ -160,6 +160,17 @@ impl Sidebar {
             .map_or(&[][..], |view| &*view.read(cx).places)
     }
 
+    #[cfg(target_os = "macos")]
+    pub(in crate::workspace) fn applications_place(&self, cx: &App) -> Option<Place> {
+        if super::section_hidden(SidebarSection::Favorites, cx) {
+            return None;
+        }
+        self.places(cx)
+            .iter()
+            .find(|p| p.kind == crate::shell::PlaceKind::Applications)
+            .cloned()
+    }
+
     /// The favorites shown as tiles: the user's list, or six common folders by default.
     pub(in crate::workspace) fn favorites(&self, cx: &App) -> Vec<(PathBuf, String, Icon)> {
         // Read only: the settings exist by the time the sidebar draws (memory-only in tests).
@@ -272,7 +283,7 @@ impl Sidebar {
                 0,
                 None,
                 current,
-                true,
+                super::tree::TreeSource::Favorite,
                 &mut pinned_rows,
                 cx,
             );
@@ -407,6 +418,24 @@ impl Sidebar {
                     )
                 }),
         );
+        #[cfg(target_os = "macos")]
+        if let Some(apps) = self.applications_place(cx) {
+            if current == Some(apps.path.as_path()) {
+                self.fav_here.set(true);
+            }
+            self.render_tree(
+                &apps.path,
+                apps.label,
+                None,
+                Some(place_icon(apps.kind)),
+                0,
+                None,
+                current,
+                super::tree::TreeSource::Shortcut,
+                &mut out,
+                cx,
+            );
+        }
         (out, Some(start))
     }
 
