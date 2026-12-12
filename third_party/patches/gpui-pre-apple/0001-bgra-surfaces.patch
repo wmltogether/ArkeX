@@ -1,5 +1,77 @@
-Composite premultiplied BGRA IOSurfaces with clipping, opacity and grayscale alongside NV12 video.
+Build the Metal renderer from generated sources and composite premultiplied BGRA IOSurfaces alongside NV12 video.
 
+diff --git a/build.rs b/build.rs
+index 6230e2a55a98ba6dc3a6cef49b093de38233cecc..b0217ef448239819f7302d2bee0d14e29e207e6b 100644
+--- a/build.rs
++++ b/build.rs
+@@ -29,7 +29,7 @@ mod apple_build {
+     fn generate_shader_bindings() -> PathBuf {
+         let output_path = PathBuf::from(env::var("OUT_DIR").unwrap()).join("scene.h");
+
+-        let gpui_dir = find_gpui_crate_dir();
++        let gpui_dir = source_dir().join("vendor/gpui");
+
+         let mut config = Config {
+             include_guard: Some("SCENE_H".into()),
+@@ -71,8 +71,6 @@ mod apple_build {
+
+         let mut builder = cbindgen::Builder::new();
+
+-        let crate_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+-
+         // Source files from gpui that define types used in shaders
+         let gpui_src_paths = [
+             gpui_dir.join("src/scene.rs"),
+@@ -83,7 +81,7 @@ mod apple_build {
+         ];
+
+         // Source files from this crate
+-        let local_src_paths = [crate_dir.join("src/metal_renderer.rs")];
++        let local_src_paths = [source_dir().join("src/metal_renderer.rs")];
+
+         for src_path in gpui_src_paths.iter().chain(local_src_paths.iter()) {
+             println!("cargo:rerun-if-changed={}", src_path.display());
+@@ -99,11 +97,8 @@ mod apple_build {
+         output_path
+     }
+
+-    /// Locate the gpui crate directory relative to this crate. Resolved at
+-    /// build-script runtime against this crate's manifest dir, so no checkout
+-    /// path is baked into a compiled artifact (which corgi rejects).
+-    fn find_gpui_crate_dir() -> PathBuf {
+-        PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("vendor/gpui")
++    fn source_dir() -> PathBuf {
++        PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("../../../target/gpui-pre-apple")
+     }
+
+     /// To enable runtime compilation, we need to "stitch" the shaders file with the generated header
+@@ -119,10 +114,9 @@ mod apple_build {
+             std::fs::write(&out_path, stitched_contents)?;
+             Ok(out_path)
+         }
+-        let shader_source_path = "./src/shaders.metal";
+-        let shader_path = PathBuf::from(shader_source_path);
++        let shader_path = source_dir().join("src/shaders.metal");
+         stitch_header(header_path, &shader_path).unwrap();
+-        println!("cargo:rerun-if-changed={shader_source_path}");
++        println!("cargo:rerun-if-changed={}", shader_path.display());
+     }
+
+     #[cfg(not(feature = "runtime_shaders"))]
+@@ -157,11 +151,11 @@ mod apple_build {
+             OsString::from(sdk)
+         };
+
+-        let shader_path = "./src/shaders.metal";
++        let shader_path = source_dir().join("src/shaders.metal");
+         let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+         let air_output_path = out_dir.join("shaders.air");
+         let metallib_output_path = out_dir.join("shaders.metallib");
+-        println!("cargo:rerun-if-changed={}", shader_path);
++        println!("cargo:rerun-if-changed={}", shader_path.display());
+
+         // The metal compiler records the resolved absolute path of its input
+         // unconditionally. Compile a copy staged in OUT_DIR so the recorded
 diff --git a/src/metal_renderer.rs b/src/metal_renderer.rs
 index 33c529972e19319203272d5ea54d665cf01bde2b..72bcb800446c7b9c75907881003571043d190824 100644
 --- a/src/metal_renderer.rs

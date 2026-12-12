@@ -4,7 +4,7 @@ Copies of crates.io packages with Arke's fixes on top. `[patch.crates-io]` in th
 `Cargo.toml` uses them instead of the published version. They keep their own license
 (`LICENSE-APACHE`) and are listed in `THIRD_PARTY_LICENSES.md` like any other dependency.
 
-The Apple renderer is patch-only. Its generated source stays in `target/`. See
+The Apple renderer keeps a generated Cargo manifest and patches in Git. Its source stays in `target/`. See
 [gpui-pre-apple](#gpui-pre-apple-0314) for the macOS build and upgrade steps.
 
 The lists below describe each change. The changes themselves are also kept as patches against
@@ -68,26 +68,26 @@ When gpui-pre is upgraded:
 The macOS build script runs `cargo xtask gpui-patches prepare-apple` before compiling.
 It verifies the patch version against `gpui-pre-macos`, replays the series on the original
 package and installs the result in `target/gpui-pre-apple/` only after a clean replay.
-Cargo keeps the registry version and checksum in `Cargo.lock`. The path override requires
-the package dependency graph to stay unchanged. After `cargo clean`, run the script or
-prepare again before using Cargo directly. Other platforms do not need this step.
+The workspace `[patch.crates-io]` entry points at `third_party/patches/gpui-pre-apple/Cargo.toml`.
+This manifest lets Cargo resolve the workspace before the renderer exists. Both the build
+script and the library live under `target/gpui-pre-apple/`. After `cargo clean`, run the
+script or prepare again before using Cargo directly. Other platforms do not need this step.
 
 `check` replays the series even on a clean checkout. It also compares the generated crate
 when present. To change the renderer, edit the generated crate and run
 `cargo xtask gpui-patches export --crate gpui-pre-apple` **before** building again.
-Only commit the patch series. Use the same `apply` and `export` steps as above on upgrades.
+On upgrades, `apply` and `export` refresh the checked-in manifest from the published package.
+Commit the manifest and patch series together. Both `prepare-apple` and `check` reject drift.
 
 - `0001-bgra-surfaces` draws immutable premultiplied BGRA8 Core Video buffers alongside NV12.
-  The renderer retains texture wrappers through GPU completion. Run
-  `cargo test --locked -p gpui-pre-apple --lib surface` on a Mac with Metal.
-- `0002-lilex-fixture` defers loading Zed's unpublished Lilex test font until its ligature test runs.
-  That test still requires the upstream fixture.
-- `0003-cargo-path` supplies the optional Cargo configuration inside the generated crate.
-  Removing the generated crate removes its override.
+  The renderer retains texture wrappers through GPU completion. The upstream font tests
+  require a Lilex fixture missing from the published package. Run the surface tests in
+  isolation with `--features runtime_shaders,test-support,objc2-core-video/CVBase`
+  and the patched GPUI core. Keep `font-kit` and `runtime_shaders` enabled for the app.
 - Upgrade together with `gpui-pre` patch `0028-native-bgra-images`. Check
   [Zed #67679](https://github.com/zed-industries/zed/pull/67679) before rebasing.
   Once upstream covers BGRA, verify premultiplied transparency, clipping, grayscale, opacity
-  and GPU completion before dropping the corresponding hunks. Remove the optional Cargo include, build guard,
+  and GPU completion before dropping the corresponding hunks. Remove the workspace override,
   preparation step and xtask entry when all renderer changes are redundant.
 
 ## gpui-pre-macos 0.3.14

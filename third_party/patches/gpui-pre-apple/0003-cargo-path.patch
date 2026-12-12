@@ -1,9 +1,0 @@
-Activate the generated renderer through a Cargo path override only while the crate exists.
-
-diff --git a/arkex.toml b/arkex.toml
-new file mode 100644
-index 0000000000000000000000000000000000000000..eac5792e9fd37dd567460044b893e75125778eb9
---- /dev/null
-+++ b/arkex.toml
-@@ -0,0 +1 @@
-+paths = ["gpui-pre-apple"]
