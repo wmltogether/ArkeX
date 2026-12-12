@@ -70,6 +70,8 @@ When gpui-pre is upgraded:
   graphical session with access to the pasteboard server.
 - The patched destination uses the app's decision for each external drag hover. It returns no
   operation over invalid targets, and cleans up on the native destination end callback.
+- `src/events.rs` maps GPUI's `enter` and `tab` keys to the single Return and Tab characters
+  that AppKit expects for native menu shortcuts.
 
 ## gpui-pre-linux 0.3.14
 

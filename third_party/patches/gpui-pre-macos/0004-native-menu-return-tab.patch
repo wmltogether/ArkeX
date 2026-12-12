@@ -1,0 +1,15 @@
+Use native Return and Tab key equivalents in AppKit menus.
+
+diff --git a/src/events.rs b/src/events.rs
+index 89ae1117b3a627fbfcc685d584210f5bbb15056b..dc2c5fd63814094eb554a2cf648cbcc5c17345ae 100644
+--- a/src/events.rs
++++ b/src/events.rs
+@@ -45,6 +45,8 @@ const DELETE_KEY_EQUIVALENT: u32 = 0x7f;
+ 
+ pub(crate) fn key_to_menu_equivalent(key: &str) -> Cow<'_, str> {
+     let code = match key {
++        "enter" => ENTER_KEY,
++        "tab" => TAB_KEY,
+         "space" => SPACE_KEY,
+         "backspace" => BACKSPACE_KEY_EQUIVALENT,
+         "escape" => u32::from(ESCAPE_KEY),

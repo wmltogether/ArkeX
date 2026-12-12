@@ -45,6 +45,8 @@ const DELETE_KEY_EQUIVALENT: u32 = 0x7f;
 
 pub(crate) fn key_to_menu_equivalent(key: &str) -> Cow<'_, str> {
     let code = match key {
+        "enter" => ENTER_KEY,
+        "tab" => TAB_KEY,
         "space" => SPACE_KEY,
         "backspace" => BACKSPACE_KEY_EQUIVALENT,
         "escape" => u32::from(ESCAPE_KEY),
