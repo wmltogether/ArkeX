@@ -602,6 +602,12 @@ fn respond(
                     format!("\"{id}\" changes files, which the API doesn't do"),
                 ));
             }
+            if !command.available() {
+                return Err(ApiError::new(
+                    ErrorCode::NotAllowed,
+                    format!("\"{id}\" is unavailable on this platform"),
+                ));
+            }
             Ok((
                 ok_json(),
                 Some(Action::Run {

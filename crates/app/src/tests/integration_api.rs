@@ -334,10 +334,16 @@ fn commands_lists_what_run_takes(cx: &mut TestAppContext) {
     for command in crate::commands::COMMANDS {
         assert_eq!(
             ids.contains(&command.id),
-            !command.changes_files,
+            command.available() && !command.changes_files,
             "{}",
             command.id
         );
+        if !command.available() {
+            let (reply, action) =
+                answer(&format!(r#"{{"v":1,"cmd":"run","id":"{}"}}"#, command.id));
+            assert_eq!(reply["error"]["code"], "not_allowed");
+            assert!(action.is_none());
+        }
     }
     let refresh = commands.iter().find(|c| c["id"] == "refresh").unwrap();
     assert_eq!(refresh["name"], &*t!("cmd.refresh"));
