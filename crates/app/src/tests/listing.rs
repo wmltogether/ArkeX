@@ -610,7 +610,7 @@ fn multi_select_survives_sort_and_watcher(cx: &mut TestAppContext) {
     wait_until(cx, &view, "update after delete", |v| names(v).len() == 3);
     assert_eq!(view.update(cx, |v, _| v.selection.len()), 1);
 
-    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("select_all"));
     assert_eq!(view.update(cx, |v, _| v.selection.len()), 3);
     cx.simulate_keystrokes("escape");
     assert!(view.update(cx, |v, _| v.selection.is_empty()));

@@ -168,7 +168,7 @@ fn pinned_tabs_stay_first_and_survive_bulk_closes(cx: &mut TestAppContext) {
         ws.close_tab(1, window, cx);
     });
     cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("reopen_closed_tab"));
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(pinned_tabs(ws, cx), [true, true]);
@@ -475,7 +475,7 @@ fn saved_workspaces_save_open_and_show_in_ctrl_t(cx: &mut TestAppContext) {
         assert_eq!(ws.active, 1, "the tab that was active when saved");
     });
     // The replaced tab comes back with Ctrl+Shift+T.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("reopen_closed_tab"));
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert!(all_pane_paths(ws, cx).contains(&vec![p(r"C:\x")]));
@@ -949,7 +949,7 @@ fn unsplitting_from_the_right_keeps_the_left_side_first(cx: &mut TestAppContext)
             "the clicked side stays"
         );
     });
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("reopen_closed_tab"));
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(
@@ -1087,7 +1087,7 @@ fn ctrl_w_closes_the_active_side_then_the_tab(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.active_pane()), 0);
 
-    cx.simulate_keystrokes("ctrl-w");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("close_tab"));
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(
@@ -1104,16 +1104,16 @@ fn ctrl_w_closes_the_active_side_then_the_tab(cx: &mut TestAppContext) {
     );
 
     // Not split any more: Ctrl+W closes the tab.
-    cx.simulate_keystrokes("ctrl-w");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("close_tab"));
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(tab_paths(ws, cx), [Some(p(r"C:\c"))]);
     });
 
     // Reopening brings back the tab, then the closed side as a tab of its own.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("reopen_closed_tab"));
     cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("reopen_closed_tab"));
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(
@@ -1191,7 +1191,7 @@ fn closing_the_last_tab_closes_the_window(cx: &mut TestAppContext) {
     wait_until(cx, &first, "load", loaded(r"C:\a"));
 
     // Like File Explorer and browsers, not via Home first (#98).
-    cx.simulate_keystrokes("ctrl-w");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("close_tab"));
     cx.run_until_parked();
     assert_eq!(cx.read(|cx| cx.windows().len()), 0);
 }
@@ -3764,7 +3764,7 @@ fn restored_pinned_tabs_are_locked(cx: &mut TestAppContext) {
     ws.update_in(cx, |ws, window, cx| ws.close_tab(0, window, cx));
     cx.run_until_parked();
     assert_eq!(locks(cx), [false]);
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("reopen_closed_tab"));
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, cx| pinned_tabs(ws, cx)), [true, false]);
     assert_eq!(locks(cx), [true, false]);
@@ -4508,7 +4508,7 @@ fn reopening_a_closed_tab_brings_its_page_back(cx: &mut TestAppContext) {
         ws.update_in(cx, |ws, window, cx| ws.close_tab(ix, window, cx));
         cx.run_until_parked();
         assert_eq!(tab_names(cx).len(), expected.len() - 1);
-        cx.simulate_keystrokes("ctrl-shift-t");
+        cx.simulate_keystrokes(crate::tests::explorer_shortcut("reopen_closed_tab"));
         cx.run_until_parked();
         assert_eq!(tab_names(cx), expected, "tab {ix} came back as its page");
         assert_eq!(active(&ws, cx), ix);
@@ -4517,7 +4517,7 @@ fn reopening_a_closed_tab_brings_its_page_back(cx: &mut TestAppContext) {
     // A folder tab is still a folder.
     ws.update_in(cx, |ws, window, cx| ws.close_tab(0, window, cx));
     cx.run_until_parked();
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("reopen_closed_tab"));
     cx.run_until_parked();
     assert_eq!(tab_names(cx), expected);
     assert_eq!(shown_page(cx), None);

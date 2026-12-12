@@ -626,7 +626,7 @@ fn the_selection_actions_share_the_pane_row(cx: &mut TestAppContext) {
     // Narrow enough for the selection to give way.
     cx.simulate_resize(size(px(1000.), px(650.)));
     settle(cx);
-    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("select_all"));
     settle(cx);
     assert_eq!(view.update(cx, |v, _| v.selection.len()), 3);
     let row = bounds(cx, "pane-row");
@@ -1238,7 +1238,7 @@ fn a_narrow_pane_folds_the_selection_actions_into_a_menu(cx: &mut TestAppContext
     // Wide enough for the deep path to show every level with the buttons and the view tools
     // out.
     let (ws, left, cx) = open_deep(cx, 2000.);
-    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("select_all"));
     settle(cx);
     assert!(
         cx.debug_bounds("sel-more").is_none(),
@@ -1248,7 +1248,7 @@ fn a_narrow_pane_folds_the_selection_actions_into_a_menu(cx: &mut TestAppContext
     cx.simulate_resize(size(px(1000.), px(650.)));
     settle(cx);
     let right = split(&ws, &left, cx);
-    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("select_all"));
     settle(cx);
     assert!(
         [&left, &right]

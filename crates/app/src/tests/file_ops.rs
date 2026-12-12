@@ -1113,7 +1113,7 @@ fn ctrl_y_redoes_the_last_undo_until_something_new_happens(cx: &mut TestAppConte
     wait_shell("third undo", || shell.undone.lock().len() == 3);
     wait_until(cx, &view, "third undo done", |v| v.running.count() == 0);
     assert!(cx.update(|_, cx| crate::explorer::RedoStack::last(cx).is_some()));
-    cx.simulate_keystrokes("ctrl-shift-n");
+    cx.simulate_keystrokes(super::explorer_shortcut("new_folder"));
     wait_shell("new file", || shell.ops().len() == 4);
     wait_until(cx, &view, "new file done", |v| v.running.count() == 0);
     assert!(cx.update(|_, cx| crate::explorer::RedoStack::last(cx).is_none()));

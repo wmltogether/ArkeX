@@ -1255,10 +1255,25 @@ fn the_tab_menu_shows_its_keys_on_the_right(cx: &mut TestAppContext) {
     assert_eq!(ws.update(cx, |ws, _| ws.active), 1);
     let close = t!("sidebar.close_tab").into_owned();
     let active = side_menus::tab_menu_drawn(cx, 1);
-    assert!(active.contains(&format!("{close} [Ctrl+W]")), "{active:?}");
+    assert!(
+        active.contains(&format!(
+            "{close} [{}]",
+            if cfg!(target_os = "macos") {
+                "⌘W"
+            } else {
+                "Ctrl+W"
+            }
+        )),
+        "{active:?}"
+    );
     let other = side_menus::tab_menu_drawn(cx, 0);
     assert!(other.contains(&close), "{other:?}");
-    assert!(!other.iter().any(|row| row.contains("(Ctrl")), "{other:?}");
+    assert!(
+        !other
+            .iter()
+            .any(|row| row.starts_with(&format!("{close} ["))),
+        "{other:?}"
+    );
 }
 
 /// The dragged height is an upper limit (#453): when the places get shorter than it (Favorites

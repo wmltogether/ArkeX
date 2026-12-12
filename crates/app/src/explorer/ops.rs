@@ -70,12 +70,16 @@ pub(crate) fn bind_keys(cx: &mut App) {
             .iter()
             .map(|key| KeyBinding::new(key, UndoFileOp, root)),
     );
+    cx.bind_keys(
+        crate::commands::NEW_FOLDER_KEYS
+            .iter()
+            .map(|key| KeyBinding::new(key, NewFolder, root)),
+    );
     cx.bind_keys([
         KeyBinding::new("delete", DeleteFiles, root),
         KeyBinding::new("ctrl-d", DeleteFiles, root),
         KeyBinding::new("shift-delete", DeletePermanently, root),
         KeyBinding::new("f2", RenameFile, root),
-        KeyBinding::new("ctrl-shift-n", NewFolder, root),
         KeyBinding::new("ctrl-y", RedoFileOp, root),
         KeyBinding::new("ctrl-shift-z", RedoFileOp, root),
         // Ctrl+Z inside a text input undoes the typing (`text_input.rs`), not a file operation; Ctrl+Y

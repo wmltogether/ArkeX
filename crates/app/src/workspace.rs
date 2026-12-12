@@ -139,13 +139,28 @@ pub(crate) fn bind_keys(cx: &mut App) {
     crate::home::bind_keys(cx);
     crate::page_filter::bind_keys(cx);
     let ctx = Some("Workspace");
+    cx.bind_keys(
+        crate::commands::COMMAND_PALETTE_KEYS
+            .iter()
+            .map(|key| KeyBinding::new(key, OpenCommandPalette, ctx)),
+    );
+    cx.bind_keys(
+        crate::commands::CLOSE_TAB_KEYS
+            .iter()
+            .map(|key| KeyBinding::new(key, CloseTab, ctx)),
+    );
+    cx.bind_keys(
+        crate::commands::REOPEN_TAB_KEYS
+            .iter()
+            .map(|key| KeyBinding::new(key, ReopenClosedTab, ctx)),
+    );
+    cx.bind_keys(
+        crate::commands::NEW_WINDOW_KEYS
+            .iter()
+            .map(|key| KeyBinding::new(key, NewWindow, ctx)),
+    );
     cx.bind_keys([
         KeyBinding::new("ctrl-t", OpenPalette, ctx),
-        KeyBinding::new("ctrl-n", NewWindow, ctx),
-        KeyBinding::new("ctrl-shift-p", OpenCommandPalette, ctx),
-        KeyBinding::new("ctrl-w", CloseTab, ctx),
-        KeyBinding::new("ctrl-shift-t", ReopenClosedTab, ctx),
-        KeyBinding::new("ctrl-f4", CloseTab, ctx),
         KeyBinding::new("ctrl-tab", NextTab, ctx),
         KeyBinding::new("ctrl-pagedown", NextTab, ctx),
         KeyBinding::new("ctrl-shift-tab", PrevTab, ctx),

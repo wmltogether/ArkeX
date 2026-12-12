@@ -454,7 +454,7 @@ const SURFACES: &[Surface] = &[
         kind: Kind::Dialog,
         open: |ws, cx| {
             on_a_file(ws, cx);
-            cx.simulate_keystrokes("ctrl-shift-p");
+            cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
         },
         sources: &["dialog-role:palette.rs", "list:palette.rs"],
     },

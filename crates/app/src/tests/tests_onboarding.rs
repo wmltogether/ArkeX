@@ -487,7 +487,7 @@ fn opens_again_from_the_palette(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     change(cx, |s| s.onboarding_done = true);
     assert!(!shown(cx));
-    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
     cx.run_until_parked();
     cx.simulate_input("welcome");
     cx.run_until_parked();

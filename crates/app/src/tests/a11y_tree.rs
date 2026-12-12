@@ -162,7 +162,7 @@ fn every_control_is_named(cx: &mut TestAppContext) {
     assert_eq!(unnamed(&look), Vec::<String>::new(), "quick look");
     cx.simulate_keystrokes("escape");
 
-    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
     let palette = tree(cx);
     assert!(nodes(&palette).any(|n| role(n) == "ListBox" && label(n) == "Results"));
     assert_eq!(unnamed(&palette), Vec::<String>::new(), "command palette");

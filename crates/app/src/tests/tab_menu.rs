@@ -131,7 +131,7 @@ fn closing_to_the_right_spares_pinned_tabs(cx: &mut TestAppContext) {
     );
     assert_eq!(ws.update(cx, |ws, cx| pinned_tabs(ws, cx)), [true, true]);
 
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("reopen_closed_tab"));
     cx.run_until_parked();
     assert_eq!(shown(&ws, cx).len(), 3, "a closed tab comes back");
 }
@@ -241,7 +241,7 @@ fn a_name_goes_with_the_pin(cx: &mut TestAppContext) {
     ws.update_in(cx, |ws, window, cx| ws.close_tab(0, window, cx));
     cx.run_until_parked();
     assert_eq!(tab_names(cx), ["a"]);
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("reopen_closed_tab"));
     cx.run_until_parked();
     assert_eq!(
         tab_names(cx),

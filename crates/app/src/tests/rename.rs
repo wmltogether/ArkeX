@@ -209,7 +209,7 @@ fn new_folder_gets_unique_name_and_starts_rename(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\n"));
     wait_watcher(&fs, dir_path);
 
-    cx.simulate_keystrokes("ctrl-shift-n");
+    cx.simulate_keystrokes(super::explorer_shortcut("new_folder"));
     wait_until(cx, &view, "new folder appears in rename mode", |v| {
         v.renaming
             .as_ref()
@@ -245,7 +245,7 @@ fn a_new_folder_shows_without_a_change_notice(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\quiet");
     wait_until(cx, &view, "load", loaded(r"C:\quiet"));
     wait_watcher(&fs, dir_path);
-    cx.simulate_keystrokes("ctrl-shift-n");
+    cx.simulate_keystrokes(super::explorer_shortcut("new_folder"));
     let name = t!("ops.new_folder_name").into_owned();
     // The operation ends on a thread of its own, and the wait for a change notice starts only
     // then: the test clock moves on until it has, however late that is on a busy machine.

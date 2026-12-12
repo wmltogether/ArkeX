@@ -241,7 +241,7 @@ fn split_panes_copy_to_the_other_side_and_switch_with_tab(cx: &mut TestAppContex
         assert_eq!(tab_paths(ws, cx), [Some(PathBuf::from(r"C:\t\one"))]);
     });
     // ... and Ctrl+Shift+T brings it back as a tab of its own, after the one it was in.
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("reopen_closed_tab"));
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         assert_eq!(
@@ -277,7 +277,7 @@ fn reopen_duplicate_and_close_other_tabs(cx: &mut TestAppContext) {
     ws.update_in(cx, |ws, window, cx| ws.close_tab(1, window, cx));
     cx.run_until_parked();
     assert_eq!(paths(cx), [Some(p(r"C:\t")), Some(p(r"C:\t\two"))]);
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("reopen_closed_tab"));
     cx.run_until_parked();
     assert_eq!(
         paths(cx),
@@ -294,7 +294,7 @@ fn reopen_duplicate_and_close_other_tabs(cx: &mut TestAppContext) {
     ws.update_in(cx, |ws, window, cx| ws.close_other_tabs(1, window, cx));
     cx.run_until_parked();
     assert_eq!(paths(cx), [Some(p(r"C:\t\one"))]);
-    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("reopen_closed_tab"));
     cx.run_until_parked();
     assert_eq!(paths(cx).len(), 2);
 }

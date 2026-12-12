@@ -68,6 +68,36 @@ pub(crate) const FILE_UNDO_KEYS: &[&str] = if cfg!(target_os = "macos") {
 } else {
     &["ctrl-z"]
 };
+pub(crate) const COMMAND_PALETTE_KEYS: &[&str] = if cfg!(target_os = "macos") {
+    &["win-shift-p"]
+} else {
+    &["ctrl-shift-p"]
+};
+pub(crate) const CLOSE_TAB_KEYS: &[&str] = if cfg!(target_os = "macos") {
+    &["win-w"]
+} else {
+    &["ctrl-w", "ctrl-f4"]
+};
+pub(crate) const REOPEN_TAB_KEYS: &[&str] = if cfg!(target_os = "macos") {
+    &["win-shift-t"]
+} else {
+    &["ctrl-shift-t"]
+};
+pub(crate) const NEW_WINDOW_KEYS: &[&str] = if cfg!(target_os = "macos") {
+    &["win-n"]
+} else {
+    &["ctrl-n"]
+};
+pub(crate) const OPEN_SETTINGS_KEYS: &[&str] = if cfg!(target_os = "macos") {
+    &["win-,"]
+} else {
+    &["ctrl-,"]
+};
+pub(crate) const NEW_FOLDER_KEYS: &[&str] = if cfg!(target_os = "macos") {
+    &["win-shift-n"]
+} else {
+    &["ctrl-shift-n"]
+};
 pub(crate) struct Command {
     /// Stable name, stored in settings.
     pub(crate) id: &'static str,
@@ -136,11 +166,17 @@ macro_rules! command {
     (files $id:literal, $contexts:expr, [$($key:literal),*], $action:expr) => {
         command!(@make true, $id, $contexts, &[$($key),*], also [], $action)
     };
+    (files $id:literal, $contexts:expr, $keys:expr, $action:expr) => {
+        command!(@make true, $id, $contexts, $keys, also [], $action)
+    };
     ($id:literal, $contexts:expr, [$($key:literal),*], also [$($also:literal),*], $action:expr) => {
         command!(@make false, $id, $contexts, &[$($key),*], also [$($also),*], $action)
     };
     ($id:literal, $contexts:expr, [$($key:literal),*], $action:expr) => {
         command!(@make false, $id, $contexts, &[$($key),*], also [], $action)
+    };
+    ($id:literal, $contexts:expr, $keys:expr, $action:expr) => {
+        command!(@make false, $id, $contexts, $keys, also [], $action)
     };
 }
 
@@ -157,7 +193,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "command_palette",
         WORKSPACE,
-        ["ctrl-shift-p"],
+        COMMAND_PALETTE_KEYS,
         crate::workspace::OpenCommandPalette
     ),
     command!(
@@ -182,19 +218,19 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "new_window",
         WORKSPACE,
-        ["ctrl-n"],
+        NEW_WINDOW_KEYS,
         crate::workspace::NewWindow
     ),
     command!(
         "close_tab",
         WORKSPACE,
-        ["ctrl-w", "ctrl-f4"],
+        CLOSE_TAB_KEYS,
         crate::workspace::CloseTab
     ),
     command!(
         "reopen_closed_tab",
         WORKSPACE,
-        ["ctrl-shift-t"],
+        REOPEN_TAB_KEYS,
         crate::workspace::ReopenClosedTab
     ),
     command!(
@@ -248,7 +284,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "open_settings",
         WORKSPACE,
-        ["ctrl-,"],
+        OPEN_SETTINGS_KEYS,
         crate::workspace::OpenSettings
     ),
     command!(
@@ -409,7 +445,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         files "new_folder",
         EXPLORER,
-        ["ctrl-shift-n"],
+        NEW_FOLDER_KEYS,
         crate::explorer::ops::NewFolder
     ),
     command!(@make true,
@@ -462,7 +498,16 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::explorer::ViewPhotos
     ),
     command!("toggle_tree", EXPLORER, [], crate::explorer::ToggleTree),
-    command!("select_all", LIST, ["ctrl-a"], crate::explorer::SelectAll),
+    command!(
+        "select_all",
+        LIST,
+        if cfg!(target_os = "macos") {
+            &["win-a"]
+        } else {
+            &["ctrl-a"]
+        },
+        crate::explorer::SelectAll
+    ),
     command!(
         "quick_look",
         LIST,

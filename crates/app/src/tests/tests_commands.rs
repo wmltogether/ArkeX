@@ -150,7 +150,7 @@ fn every_command_is_named_in_every_language() {
 #[gpui::test]
 fn ctrl_shift_p_searches_commands_and_enter_runs_one(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
-    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
     cx.run_until_parked();
     let palette_entity = palette(&ws, cx);
     assert!(palette_entity.update(cx, |p, _| p.is_commands()));
@@ -164,13 +164,23 @@ fn ctrl_shift_p_searches_commands_and_enter_runs_one(cx: &mut TestAppContext) {
         Some(&t!("cmd.close_tab").into_owned())
     );
     let shown = palette_entity.update(cx, |p, _| p.row_shortcuts());
-    assert_eq!(shown.first(), Some(&Some("Ctrl+W".to_owned())));
+    assert_eq!(
+        shown.first(),
+        Some(&Some(
+            if cfg!(target_os = "macos") {
+                "⌘W"
+            } else {
+                "Ctrl+W"
+            }
+            .to_owned()
+        ))
+    );
 
     // Enter runs it in the window: "New tab" opens a tab beside this one.
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(ws.update(cx, |ws, _| ws.palette.open.is_none()));
-    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
     cx.run_until_parked();
     cx.simulate_input("new tab");
     cx.run_until_parked();
@@ -184,12 +194,97 @@ fn ctrl_shift_p_searches_commands_and_enter_runs_one(cx: &mut TestAppContext) {
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_workspace_palette_and_tab_shortcuts_use_command(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    cx.simulate_keystrokes("cmd-shift-p");
+    cx.run_until_parked();
+    assert!(
+        ws.update(cx, |ws, _| ws.palette.open.is_some()),
+        "Command-Shift-P opens commands"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.dispatch_action(crate::workspace::NewTab);
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
+    cx.simulate_keystrokes("cmd-w");
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 1);
+    cx.simulate_keystrokes("cmd-shift-t");
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_window_and_settings_shortcuts_respect_overrides(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/fixture", Vec::new());
+    let (ws, cx) = setup_workspace(cx, fs, "/fixture");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded("/fixture"));
+    crate::instance::take_new_windows();
+    cx.simulate_keystrokes("cmd-n");
+    cx.run_until_parked();
+    assert_eq!(
+        crate::instance::take_new_windows(),
+        [Some(PathBuf::from("/fixture"))]
+    );
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 1);
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
+    cx.simulate_keystrokes("cmd-,");
+    cx.run_until_parked();
+    assert_eq!(shown_page(cx), Some(t!("settings.title").into_owned()));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    set_shortcuts(cx, |keys| {
+        keys.insert("open_settings".to_owned(), vec!["alt-win-,".to_owned()]);
+        keys.insert("new_window".to_owned(), Vec::new());
+    });
+    cx.simulate_keystrokes("cmd-n cmd-,");
+    cx.run_until_parked();
+    assert!(crate::instance::take_new_windows().is_empty());
+    assert_eq!(shown_page(cx), None);
+    cx.simulate_keystrokes("alt-cmd-,");
+    cx.run_until_parked();
+    assert_eq!(shown_page(cx), Some(t!("settings.title").into_owned()));
+}
+
+#[gpui::test]
+fn new_folder_shortcut_uses_the_platform_default(cx: &mut TestAppContext) {
+    let folder = if cfg!(windows) {
+        r"C:\fixture"
+    } else {
+        "/fixture"
+    };
+    let fs = FakeFs::new();
+    fs.insert_dir(folder, Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    apply_to_fake_fs(&fs, &shell);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), folder);
+    wait_until(cx, &view, "load", loaded(folder));
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-shift-n"
+    } else {
+        "ctrl-shift-n"
+    });
+    wait_until(cx, &view, "new folder starts renaming", |view| {
+        view.renaming.is_some()
+    });
+    assert!(
+        matches!(shell.ops().as_slice(), [FileOp::NewFolder { parent, .. }] if parent == Path::new(folder))
+    );
+    cx.simulate_keystrokes("escape");
+}
+
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn commands_run_in_the_active_pane(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     assert!(!cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.show_hidden));
-    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
     cx.run_until_parked();
     cx.simulate_input("hidden files");
     cx.run_until_parked();
@@ -198,7 +293,7 @@ fn commands_run_in_the_active_pane(cx: &mut TestAppContext) {
     assert!(cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.show_hidden));
 
     // Up one level goes up in the pane that was active.
-    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
     cx.run_until_parked();
     cx.simulate_input("up one level");
     cx.run_until_parked();
@@ -211,7 +306,7 @@ fn commands_run_in_the_active_pane(cx: &mut TestAppContext) {
 #[gpui::test]
 fn recent_commands_come_first_and_a_typed_greater_than_switches(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
-    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
     cx.run_until_parked();
     cx.simulate_input("refresh");
     cx.run_until_parked();
@@ -226,7 +321,7 @@ fn recent_commands_come_first_and_a_typed_greater_than_switches(cx: &mut TestApp
     });
     assert_eq!(recent, ["refresh"]);
 
-    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
     cx.run_until_parked();
     assert_eq!(
         labels(&ws, cx).first(),
@@ -252,7 +347,7 @@ fn recent_commands_come_first_and_a_typed_greater_than_switches(cx: &mut TestApp
     assert!(!palette(&ws, cx).update(cx, |p, _| p.is_commands()));
 
     // Ctrl+Shift+P in the open folder box switches it too.
-    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
     cx.run_until_parked();
     assert!(palette(&ws, cx).update(cx, |p, _| p.is_commands()));
 }
@@ -312,7 +407,7 @@ fn a_recorded_key_is_stored_and_works_at_once(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\a"));
 
     // The palette shows the new key.
-    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
     cx.run_until_parked();
     cx.simulate_input("up one level");
     cx.run_until_parked();
@@ -367,7 +462,7 @@ fn a_recorded_shifted_letter_is_unchanged(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
     open_shortcuts(cx, "up one");
     click(cx, "shortcut-key-go_up");
-    // A free letter (Ctrl+Shift+N is New folder's, which would ask about the clash instead).
+    // Use a free chord so recording does not open the collision prompt.
     cx.simulate_keystrokes("ctrl-shift-u");
     cx.run_until_parked();
     assert_eq!(
@@ -734,9 +829,11 @@ fn only_changes_are_stored_and_a_default_is_not_a_change() {
     crate::commands::assign(&mut overrides, "go_up", "alt-up", true);
     assert!(overrides.is_empty(), "{overrides:?}");
 
-    // A command with two keys loses only the one that was taken.
-    crate::commands::assign(&mut overrides, "go_up", "ctrl-w", true);
-    assert_eq!(overrides["close_tab"], ["ctrl-f4", "alt-up"]);
+    // Taking a default key preserves the other aliases and swaps in the displaced key.
+    let close_keys = crate::commands::CLOSE_TAB_KEYS;
+    crate::commands::assign(&mut overrides, "go_up", close_keys[0], true);
+    let expected: Vec<_> = close_keys[1..].iter().copied().chain(["alt-up"]).collect();
+    assert_eq!(overrides["close_tab"], expected);
 }
 
 #[test]
@@ -759,7 +856,7 @@ fn ctrl_n_opens_a_new_window_on_the_folder_and_without_one_on_a_page(cx: &mut Te
     // Nothing left over from other tests on this thread.
     crate::instance::take_new_windows();
 
-    cx.simulate_keystrokes("ctrl-n");
+    cx.simulate_keystrokes(super::explorer_shortcut("new_window"));
     cx.run_until_parked();
     assert_eq!(
         crate::instance::take_new_windows(),
@@ -769,7 +866,7 @@ fn ctrl_n_opens_a_new_window_on_the_folder_and_without_one_on_a_page(cx: &mut Te
     assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 1);
 
     // The command palette runs it too.
-    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
     cx.run_until_parked();
     cx.simulate_input("new window");
     cx.run_until_parked();
@@ -831,7 +928,7 @@ fn open_in_terminal_and_duplicate_tab_are_commands_without_a_key(cx: &mut TestAp
         ("terminal", "open_terminal"),
         ("duplicate", "duplicate_tab"),
     ] {
-        cx.simulate_keystrokes("ctrl-shift-p");
+        cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
         cx.run_until_parked();
         cx.simulate_input(query);
         cx.run_until_parked();
@@ -865,7 +962,7 @@ fn the_extensions_command_toggles_the_setting_and_is_listed(cx: &mut TestAppCont
     };
     let before = shown(cx);
 
-    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
     cx.run_until_parked();
     cx.simulate_input("name extensions");
     cx.run_until_parked();
@@ -893,7 +990,7 @@ fn the_extensions_command_toggles_the_setting_and_is_listed(cx: &mut TestAppCont
 #[gpui::test]
 fn go_to_home_is_a_command(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
-    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
     cx.run_until_parked();
     cx.simulate_input("go to home");
     cx.run_until_parked();
@@ -943,7 +1040,7 @@ fn the_terminal_command_opens_a_terminal_in_the_current_folder(cx: &mut TestAppC
 #[gpui::test]
 fn the_duplicate_tab_command_opens_this_folder_beside_the_tab(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
-    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
     cx.run_until_parked();
     cx.simulate_input("duplicate tab");
     cx.run_until_parked();

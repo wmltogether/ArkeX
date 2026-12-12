@@ -549,7 +549,7 @@ fn tree_rows_rename_and_setting_off(cx: &mut TestAppContext) {
         Some("b1.txt"),
         "only the file name is edited"
     );
-    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("select_all"));
     cx.simulate_input("renamed.txt");
     cx.simulate_keystrokes("enter");
     // The rename is handed to the shell asynchronously; slow CI runners need a moment.
@@ -573,7 +573,7 @@ fn tree_rows_rename_and_setting_off(cx: &mut TestAppContext) {
         selected_name(v) == Some(sep(&["beta", "renamed.txt"]))
     });
     // Ctrl+A covers nested rows; the selection summary counts them.
-    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("select_all"));
     assert_eq!(view.update(cx, |v, _| v.selection.len()), 4);
 
     // Setting off: flat list, no nested selection left behind.
@@ -1189,7 +1189,7 @@ fn collapsed_groups_hide_their_items(cx: &mut TestAppContext) {
         ["docs", "banana.txt"]
     );
     // Ctrl+A leaves them out too.
-    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("select_all"));
     assert_eq!(
         view.update(cx, |v, _| selected_names(v)),
         ["docs", "banana.txt", "cherry.txt"]
