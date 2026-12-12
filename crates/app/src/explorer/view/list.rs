@@ -36,6 +36,18 @@ use crate::shell::KnownFolder;
 use crate::text_input::TextInput;
 use crate::theme;
 
+fn empty_folder_hint(cx: &App) -> String {
+    match crate::commands::hint("new_folder", cx) {
+        Some(shortcut) => t!("list.empty_hint", shortcut = shortcut).into_owned(),
+        None => t!(
+            "list.empty_hint_unbound",
+            new = t!("menu.new"),
+            folder = t!("menu.new_sub_folder")
+        )
+        .into_owned(),
+    }
+}
+
 /// Empty space after the last row (about three rows) so a long, fully scrolled list still has room
 /// to right-click for the folder menu, click to deselect, or drop files into the folder.
 ///
@@ -1411,7 +1423,7 @@ impl Explorer {
                 Some(model) if view_len == Some(0) && model.complete => Self::empty_state(
                     kind_icon(FileKind::Folder, theme::icon_empty()),
                     t!("list.empty").into_owned(),
-                    Some(t!("list.empty_hint").into_owned()),
+                    Some(empty_folder_hint(cx)),
                 ),
                 Some(_) if view_len == Some(0) => message(t!("info.loading").to_string().into()),
                 Some(_) if self.view_mode == ViewMode::Photos => self.photos_list(focused, cx),
@@ -1602,4 +1614,54 @@ pub(super) fn sideways_is_not_down(mut list: gpui::UniformList) -> gpui::Uniform
 pub(super) fn flash_at(flash: Option<&(u64, Vec<bool>)>, k: usize) -> Option<u64> {
     let (serial, flags) = flash?;
     flags.get(k).copied().unwrap_or(false).then_some(*serial)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::SettingsStore;
+
+    #[gpui::test]
+    fn empty_folder_hint_follows_shortcut_changes(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let store = SettingsStore::init(None, cx);
+            let shortcut = if cfg!(target_os = "macos") {
+                "⇧⌘N"
+            } else {
+                "Ctrl+Shift+N"
+            };
+            assert_eq!(
+                empty_folder_hint(cx),
+                format!("Drag files here, or press {shortcut} for a new folder")
+            );
+            store.update(cx, |store, cx| {
+                store.update(
+                    |settings| {
+                        settings
+                            .shortcuts
+                            .insert("new_folder".to_owned(), vec!["f4".to_owned()]);
+                    },
+                    cx,
+                );
+            });
+            assert_eq!(
+                empty_folder_hint(cx),
+                "Drag files here, or press F4 for a new folder"
+            );
+            store.update(cx, |store, cx| {
+                store.update(
+                    |settings| {
+                        settings
+                            .shortcuts
+                            .insert("new_folder".to_owned(), Vec::new());
+                    },
+                    cx,
+                );
+            });
+            assert_eq!(
+                empty_folder_hint(cx),
+                "Drag files here, or choose New → Folder"
+            );
+        });
+    }
 }

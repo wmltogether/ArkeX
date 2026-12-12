@@ -570,7 +570,7 @@ impl Explorer {
         if targets.is_empty() {
             // Folder, Shortcut and the file types programs register, as in File Explorer (#735).
             let none = NewList::default();
-            let new = new_rows(new_list.unwrap_or(&none));
+            let new = new_rows(new_list.unwrap_or(&none), cx);
             let has_undo = undo.is_some();
             let mut entries = vec![
                 Self::new_submenu(new),

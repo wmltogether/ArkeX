@@ -2029,16 +2029,27 @@ list.no_shares:
   fr: "Aucun dossier partagé"
   ko: "공유 폴더가 없습니다"
 list.empty_hint:
-  en: Drag files here, or press Ctrl+Shift+N for a new folder
-  zh-TW: 把檔案拖進來，或按 Ctrl+Shift+N 新增資料夾
-  zh-CN: 将文件拖到这里，或按 Ctrl+Shift+N 新建文件夹
-  de: Dateien hierher ziehen oder Strg+Umschalt+N für einen neuen Ordner drücken
-  es: Arrastre archivos aquí o presione Ctrl+Shift+N para crear una carpeta
-  pt-BR: Arraste arquivos para cá ou pressione Ctrl+Shift+N para uma nova pasta
-  ja: ここにファイルをドラッグするか、Ctrl+Shift+N で新しいフォルダーを作成
-  ru: "Перетащите сюда файлы или нажмите Ctrl+Shift+N, чтобы создать папку"
-  fr: "Faites glisser des fichiers ici ou appuyez sur Ctrl+Shift+N pour créer un dossier"
-  ko: "여기로 파일을 끌어 놓거나 Ctrl+Shift+N을 눌러 새 폴더를 만드세요"
+  en: Drag files here, or press %{shortcut} for a new folder
+  zh-TW: 把檔案拖進來，或按 %{shortcut} 新增資料夾
+  zh-CN: 将文件拖到这里，或按 %{shortcut} 新建文件夹
+  de: Dateien hierher ziehen oder %{shortcut} für einen neuen Ordner drücken
+  es: Arrastre archivos aquí o presione %{shortcut} para crear una carpeta
+  pt-BR: Arraste arquivos para cá ou pressione %{shortcut} para uma nova pasta
+  ja: ここにファイルをドラッグするか、%{shortcut} で新しいフォルダーを作成
+  ru: "Перетащите сюда файлы или нажмите %{shortcut}, чтобы создать папку"
+  fr: "Faites glisser des fichiers ici ou appuyez sur %{shortcut} pour créer un dossier"
+  ko: "여기로 파일을 끌어 놓거나 %{shortcut}을 눌러 새 폴더를 만드세요"
+list.empty_hint_unbound:
+  en: Drag files here, or choose %{new} → %{folder}
+  zh-TW: 把檔案拖進來，或選擇「%{new} → %{folder}」
+  zh-CN: 将文件拖到这里，或选择“%{new} → %{folder}”
+  de: Dateien hierher ziehen oder %{new} → %{folder} wählen
+  es: Arrastre archivos aquí o elija %{new} → %{folder}
+  pt-BR: Arraste arquivos para cá ou escolha %{new} → %{folder}
+  ja: ここにファイルをドラッグするか、%{new} → %{folder} を選択
+  ru: "Перетащите сюда файлы или выберите %{new} → %{folder}"
+  fr: "Faites glisser des fichiers ici ou choisissez %{new} → %{folder}"
+  ko: "여기로 파일을 끌어 놓거나 %{new} → %{folder}를 선택하세요"
 list.failed_title:
   en: "Couldn't open “%{name}”"
   zh-TW: 無法開啟「%{name}」

@@ -20,7 +20,9 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Global};
 use rust_i18n::t;
 
-use super::{ContextMenu, MenuCommand, MenuEntry, ShellMenuEvent, decorate, item, lab};
+use super::{
+    ContextMenu, MenuCommand, MenuEntry, ShellMenuEvent, decorate, item, item_with_shortcut, lab,
+};
 use crate::explorer::{AppEvent, Explorer, spawn_thread};
 use crate::media::MenuIcon;
 use crate::shell::{NewType, NewTypes};
@@ -73,11 +75,11 @@ impl Global for Known {}
 /// The rows of a folder's "New": Folder (F), Shortcut (S), then the types by name. The text
 /// document is Arke's own command (its name, its key T); without a registration for it (or before
 /// the first read) it is Arke's own row.
-pub(super) fn new_rows(list: &NewList) -> Vec<MenuEntry> {
+pub(super) fn new_rows(list: &NewList, cx: &gpui::App) -> Vec<MenuEntry> {
     use MenuCommand as C;
-    let mut rows = vec![item(
+    let mut rows = vec![item_with_shortcut(
         lab("new_sub_folder", t!("menu.new_sub_folder")),
-        Some("Ctrl+Shift+N"),
+        crate::commands::hint("new_folder", cx).map(Into::into),
         C::NewFolder,
     )];
     if list.shortcut.is_some() {
@@ -123,7 +125,7 @@ pub(super) fn new_rows(list: &NewList) -> Vec<MenuEntry> {
 impl ContextMenu {
     /// A folder menu's "New" takes the list just read (one made before it was in shows Folder
     /// and the text document only). The highlight in it stays where it was.
-    fn show_new_list(&mut self, list: &NewList) {
+    fn show_new_list(&mut self, list: &NewList, cx: &gpui::App) {
         if self.new_list.is_none() {
             return;
         }
@@ -139,7 +141,7 @@ impl ContextMenu {
         }) else {
             return;
         };
-        let rows = new_rows(list);
+        let rows = new_rows(list, cx);
         let count = rows.len();
         if let Some(MenuEntry::Submenu { children, .. }) = self.entries.get_mut(at) {
             *children = rows;
@@ -211,10 +213,10 @@ impl Explorer {
         known.read_at = Some(Instant::now());
         known.reading = false;
         if let Some(early) = self.context_menu.early.as_mut() {
-            early.menu.show_new_list(&list);
+            early.menu.show_new_list(&list, cx);
         }
         if let Some(menu) = self.context_menu.open.as_mut() {
-            menu.show_new_list(&list);
+            menu.show_new_list(&list, cx);
             cx.notify();
         }
     }

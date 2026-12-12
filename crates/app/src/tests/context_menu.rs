@@ -1,6 +1,66 @@
 //! GPUI tests: the context menu: its items, Open with and shell commands.
 
 use super::*;
+use crate::settings::SettingsStore;
+
+#[gpui::test]
+fn new_folder_menu_hints_follow_overrides_and_unbinds(cx: &mut TestAppContext) {
+    let folder = if cfg!(windows) {
+        r"C:\fixture"
+    } else {
+        "/fixture"
+    };
+    let fs = FakeFs::new();
+    fs.insert_dir(folder, Vec::new());
+    let (view, cx) = setup(cx, fs, Arc::default(), folder);
+    wait_until(cx, &view, "load", loaded(folder));
+    for (binding, expected) in [
+        (
+            None,
+            Some(
+                if cfg!(target_os = "macos") {
+                    "⇧⌘N"
+                } else {
+                    "Ctrl+Shift+N"
+                }
+                .to_owned(),
+            ),
+        ),
+        (
+            Some(vec!["ctrl-alt-n".to_owned()]),
+            Some(cx.update(|_, cx| crate::commands::display("ctrl-alt-n", cx))),
+        ),
+        (Some(Vec::new()), None),
+    ] {
+        if let Some(binding) = binding {
+            cx.update(|_, cx| {
+                SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(
+                        |settings| {
+                            settings.shortcuts.insert("new_folder".to_owned(), binding);
+                        },
+                        cx,
+                    );
+                });
+            });
+            cx.run_until_parked();
+        }
+        right_click(&view, cx, None);
+        super::popup_menus::highlight_row(cx, &t!("menu.new"));
+        cx.simulate_keystrokes("right");
+        assert_eq!(
+            view.update(cx, |view, _| view
+                .context_menu
+                .open
+                .as_ref()
+                .and_then(|menu| menu.shortcut_at(1, 0)))
+                .map(|hint| hint.to_string()),
+            expected
+        );
+        cx.simulate_keystrokes("escape escape");
+        cx.run_until_parked();
+    }
+}
 
 /// Background menu: "New text document" picks a unique name (number before the extension) and
 /// starts renaming. "Show more options" reads this folder's background menu.
@@ -43,7 +103,11 @@ fn background_menu_new_text_file_and_more_options(cx: &mut TestAppContext) {
             .as_ref()
             .and_then(|m| m.shortcut_at(1, 0)))
             .as_deref(),
-        Some("Ctrl+Shift+N"),
+        Some(if cfg!(target_os = "macos") {
+            "⇧⌘N"
+        } else {
+            "Ctrl+Shift+N"
+        }),
         "the shortcut stays on New folder"
     );
     cx.simulate_keystrokes("left");
