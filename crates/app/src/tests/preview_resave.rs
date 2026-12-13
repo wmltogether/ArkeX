@@ -154,6 +154,10 @@ fn saved_since_tells_content_from_details() {
     let mut hidden = note(10, 1);
     hidden.attributes = 2;
     assert_eq!(saved_since(&base, &hidden), Saved::Details);
+    assert_eq!(
+        saved_since(&base, &note(10, 1).with_mode(0o100_640)),
+        Saved::Details
+    );
     let mut no_time = note(10, 1);
     no_time.modified = None;
     assert_eq!(saved_since(&base, &no_time), Saved::Content);

@@ -365,7 +365,10 @@ pub(crate) enum Saved {
 pub(crate) fn saved_since(shown: &Entry, now: &Entry) -> Saved {
     if shown.size != now.size || shown.modified != now.modified || shown.kind != now.kind {
         Saved::Content
-    } else if shown.attributes != now.attributes {
+    } else if shown.attributes != now.attributes
+        || shown.mode != now.mode
+        || shown.allocated_size() != now.allocated_size()
+    {
         Saved::Details
     } else {
         Saved::Same

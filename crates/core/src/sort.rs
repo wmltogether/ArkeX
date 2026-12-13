@@ -1340,11 +1340,26 @@ mod tests {
             .toggled(SortColumn::Extension)
             .sort(&mut v);
         assert_eq!(names(&v), ["c", "a.TXT", "d.txt", "b.zip"]);
-        // Letters: "" < "A" < "H" < "RA".
         SortSpec::default()
             .toggled(SortColumn::Attributes)
             .sort(&mut v);
-        assert_eq!(names(&v), ["d.txt", "b.zip", "c", "a.TXT"]);
+        if cfg!(unix) {
+            assert_eq!(names(&v), ["a.TXT", "b.zip", "c", "d.txt"]);
+        } else {
+            assert_eq!(names(&v), ["d.txt", "b.zip", "c", "a.TXT"]);
+        }
+    }
+
+    #[test]
+    fn permissions_sort_by_mode_including_zero_permissions() {
+        let file = |name, mode| Entry::new(name, EntryKind::File, 0, None, 0).with_mode(mode);
+        let mut entries = vec![
+            file("executable", 0o100_755),
+            file("private", 0o100_600),
+            file("no-access", 0o100_000),
+        ];
+        SortSpec::by(SortColumn::Attributes, true, false).sort(&mut entries);
+        assert_eq!(names(&entries), ["no-access", "private", "executable"]);
     }
 
     /// The Type column sorts by the type text shown, like File Explorer, not by extension: `.log`

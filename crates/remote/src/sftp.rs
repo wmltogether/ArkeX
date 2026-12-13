@@ -353,7 +353,7 @@ fn entry_of(
 ) -> Entry {
     let modified = meta.modified().ok();
     let ft = meta.file_type();
-    if ft.is_symlink() {
+    let entry = if ft.is_symlink() {
         Entry::new(
             name,
             EntryKind::Link {
@@ -367,7 +367,8 @@ fn entry_of(
         Entry::new(name, EntryKind::Dir, 0, modified, 0)
     } else {
         Entry::new(name, EntryKind::File, meta.len(), modified, 0)
-    }
+    };
+    entry.with_mode(meta.permissions.unwrap_or(0))
 }
 
 impl SftpConn {
@@ -474,4 +475,24 @@ pub(crate) async fn read_chunk(
     buf: &mut [u8],
 ) -> RemoteResult<usize> {
     file.read(buf).await.map_err(lost)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::entry_of;
+    use russh_sftp::client::fs::Metadata;
+
+    #[test]
+    fn remote_permissions_are_kept_without_inventing_dos_attributes() {
+        let metadata = Metadata {
+            permissions: Some(0o100_640),
+            ..Metadata::default()
+        };
+        let entry = entry_of("remote.txt", &metadata, None);
+        assert_eq!(entry.mode, 0o100_640);
+        assert_eq!(entry.attributes_shown(), "rw-r-----");
+        assert_eq!(entry.attributes, 0);
+        assert_eq!(entry.allocated_size(), None);
+        assert_eq!(entry_of("unknown", &Metadata::default(), None).mode, 0);
+    }
 }

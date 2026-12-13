@@ -774,6 +774,9 @@ fn from_index(
             stopped = true;
             return ControlFlow::Break(());
         }
+        if entry.concealed(spec.show_hidden) {
+            return ControlFlow::Continue(());
+        }
         if !filtered || entry_accepted(&spec.query, &entry) {
             found(SearchHit {
                 rel: Arc::from(rel),
@@ -847,7 +850,7 @@ fn walk_items(
                 progress.errors.fetch_add(1, Ordering::Relaxed);
                 continue;
             };
-            if !spec.show_hidden && entry.is_hidden() {
+            if entry.concealed(spec.show_hidden) {
                 continue;
             }
             let rel_path = rel_dir.join(&*entry.name);
@@ -1734,6 +1737,24 @@ mod tests {
         let mut found = rels(&settle(&rx, g));
         found.sort();
         assert_eq!(found, ["keep.txt", r"secret\keep_hidden.txt"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recursive_search_applies_dotfile_rules_to_files_and_directories() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join(".private")).unwrap();
+        for name in ["keep.txt", ".keep.txt", ".private/keep-secret.txt"] {
+            std::fs::write(root.path().join(name), b"fixture").unwrap();
+        }
+        let (sink, rx) = collect();
+        let svc = SearchService::new(Arc::new(crate::RealFs), sink);
+        let generation = svc.start(root.path().to_path_buf(), false, "keep", Clock::default());
+        assert_eq!(rels(&settle(&rx, generation)), ["keep.txt"]);
+        let generation = svc.start(root.path().to_path_buf(), true, "keep", Clock::default());
+        let mut paths = rels(&settle(&rx, generation));
+        paths.sort();
+        assert_eq!(paths, [".keep.txt", ".private/keep-secret.txt", "keep.txt"]);
     }
 
     /// Content search over a few hundred generated documents on disk, timed. Run with

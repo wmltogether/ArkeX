@@ -1,10 +1,7 @@
-//! What a Properties window shows that a folder listing doesn't have: the last access time and
-//! the space a file takes on disk, from `statx`; and the read-only attribute, which is the file's
-//! write permission here.
+//! POSIX file details from Linux statx, without following symlinks.
 
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -89,36 +86,10 @@ fn to_time(secs: i64, nanos: u32) -> SystemTime {
     }
 }
 
-/// The Windows attribute bits ArkeX's Properties window sets: only read-only has a meaning here.
-const READONLY: u32 = 0x1;
-
-/// Applies the attribute bits `set` and `clear` to each of `paths`. Read-only is the write
-/// permission: setting it takes every write bit away, clearing it gives the owner write back.
-/// Hidden, system and archive have no place in a Unix file's mode (a hidden file starts with a
-/// dot, its name), so they are left as they are and the call still succeeds. Stops at the first
-/// item that fails.
-pub fn set_attributes(paths: &[std::path::PathBuf], set: u32, clear: u32) -> std::io::Result<()> {
-    for path in paths {
-        let mode = std::fs::metadata(path)?.permissions().mode();
-        let new = if set & READONLY != 0 {
-            mode & !0o222
-        } else if clear & READONLY != 0 {
-            mode | 0o200
-        } else {
-            mode
-        };
-        if new != mode {
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(new))?;
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
 
-    use super::{READONLY, details, set_attributes};
+    use super::details;
 
     #[test]
     fn a_file_has_its_blocks_and_access_time() {
@@ -130,21 +101,5 @@ mod tests {
         assert!(found.size_on_disk.is_some_and(|n| n > 0 && n % 512 == 0));
         assert_eq!(details(dir.path()).size_on_disk, None);
         assert_eq!(details(&dir.path().join("missing")).accessed, None);
-    }
-
-    #[test]
-    fn read_only_takes_the_write_bits_and_gives_the_owner_its_back() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("a.txt");
-        std::fs::write(&file, "x").unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o664)).unwrap();
-        let mode = || std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
-        set_attributes(std::slice::from_ref(&file), READONLY, 0).unwrap();
-        assert_eq!(mode(), 0o444);
-        // Hidden is no mode bit: nothing changes.
-        set_attributes(std::slice::from_ref(&file), 0x2, 0).unwrap();
-        assert_eq!(mode(), 0o444);
-        set_attributes(std::slice::from_ref(&file), 0, READONLY).unwrap();
-        assert_eq!(mode(), 0o644);
     }
 }

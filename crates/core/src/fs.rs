@@ -330,17 +330,34 @@ pub fn posix_link_kind(path: &Path) -> EntryKind {
 }
 
 #[cfg(unix)]
-fn posix_entry(name: &str, metadata: &std::fs::Metadata, path: impl FnOnce() -> PathBuf) -> Entry {
+fn posix_entry(
+    name: &str,
+    metadata: &std::fs::Metadata,
+    path: impl FnOnce() -> PathBuf,
+    #[cfg(target_os = "macos")] system_paths: &mut crate::entry::macos::SystemPaths,
+) -> io::Result<Entry> {
     let mut entry = Entry::from_metadata(name, metadata);
+    #[cfg(target_os = "macos")]
+    let path = {
+        let path = path();
+        entry = entry.with_macos_metadata(&path, system_paths)?;
+        move || path
+    };
     if entry.is_link() {
         entry.kind = posix_link_kind(&path());
     }
-    entry
+    Ok(entry)
 }
 
 impl Fs for RealFs {
     fn read_dir(&self, path: &Path) -> io::Result<DirIter> {
         debug_assert_not_ui_thread("read_dir", path);
+        #[cfg(target_os = "macos")]
+        let mut system_paths = crate::entry::macos::SystemPaths::default();
+        #[cfg(target_os = "macos")]
+        if system_paths.contains(path) {
+            return Ok(Box::new(std::iter::empty()));
+        }
         // Large fetches: far fewer round trips to a file server (see `winfs::read_dir`).
         #[cfg(windows)]
         if let Some(listed) = crate::winfs::read_dir(path) {
@@ -352,11 +369,17 @@ impl Fs for RealFs {
         #[cfg(unix)]
         {
             let rd = inode_ordered(rd);
-            Ok(Box::new(rd.map(|item| {
+            Ok(Box::new(rd.map(move |item| {
                 let entry = item?;
                 let name = entry.file_name();
                 let name = name.to_str().ok_or(io::ErrorKind::InvalidData)?;
-                Ok(posix_entry(name, &entry.metadata()?, || entry.path()))
+                posix_entry(
+                    name,
+                    &entry.metadata()?,
+                    || entry.path(),
+                    #[cfg(target_os = "macos")]
+                    &mut system_paths,
+                )
             })))
         }
 
@@ -381,7 +404,13 @@ impl Fs for RealFs {
             .file_name()
             .map_or_default(|n| n.to_string_lossy().into_owned());
         #[cfg(unix)]
-        return Ok(posix_entry(&name, &meta, || path.to_path_buf()));
+        return posix_entry(
+            &name,
+            &meta,
+            || path.to_path_buf(),
+            #[cfg(target_os = "macos")]
+            &mut crate::entry::macos::SystemPaths::default(),
+        );
         #[cfg(not(unix))]
         Ok(Entry::from_metadata(&name, &meta))
     }

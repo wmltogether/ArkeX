@@ -123,8 +123,8 @@ pub fn dir_size_tree(
 pub struct Usage {
     /// Total size of all files in bytes.
     pub bytes: u64,
-    /// Space the files take on disk, estimated from the cluster size. Cloud placeholders that are
-    /// not on this device take none.
+    /// Allocated bytes where metadata provides them; otherwise estimated from the cluster size.
+    /// Cloud placeholders that are not on this device take none.
     pub on_disk: u64,
     /// Files, recursively.
     pub files: u64,
@@ -162,6 +162,8 @@ pub const fn round_to_clusters(size: u64, cluster: u64) -> u64 {
 pub const fn file_on_disk(entry: &Entry, cluster: u64) -> u64 {
     if entry.is_cloud_placeholder() {
         0
+    } else if let Some(allocated) = entry.allocated_size() {
+        allocated
     } else {
         round_to_clusters(entry.size, cluster)
     }
@@ -295,7 +297,10 @@ pub fn count_file(total: &mut Usage, entry: &Entry, cluster: u64) {
 /// call each, and only those few files); every other file keeps the cluster estimate.
 pub fn count_file_in(total: &mut Usage, entry: &Entry, dir: &Path, cluster: u64) {
     let mut on_disk = file_on_disk(entry, cluster);
-    if entry.attributes & ATTR_SPARSE_OR_COMPRESSED != 0 && !entry.is_cloud_placeholder() {
+    if entry.allocated_size().is_none()
+        && entry.attributes & ATTR_SPARSE_OR_COMPRESSED != 0
+        && !entry.is_cloud_placeholder()
+    {
         on_disk = real_on_disk(&dir.join(&*entry.name)).unwrap_or(on_disk);
     }
     count_with(total, entry, on_disk);

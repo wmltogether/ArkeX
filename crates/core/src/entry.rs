@@ -1,7 +1,28 @@
 //! Directory entries ([`Entry`]) and the process-wide rules for which ones count as hidden.
 
+#[cfg(target_os = "macos")]
+pub(crate) mod macos;
+#[cfg(unix)]
+mod posix;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(target_os = "macos")]
+use macos as platform;
+#[cfg(all(unix, not(target_os = "macos")))]
+use posix as platform;
+#[cfg(windows)]
+use windows as platform;
+
 use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
+
+#[cfg(not(any(unix, windows)))]
+mod platform {
+    pub(super) fn is_hidden(entry: &super::Entry) -> bool {
+        entry.has_hidden_attribute()
+    }
+}
 
 /// One directory entry. Names are `Arc<str>` so cloning the whole list only bumps refcounts.
 #[derive(Clone, Debug)]
@@ -18,10 +39,16 @@ pub struct Entry {
     pub modified: Option<SystemTime>,
     /// Creation time. Comes with the listing; other sources (search results) may not have it.
     pub created: Option<SystemTime>,
-    /// Windows `FILE_ATTRIBUTE_*` bits; 0 on other platforms.
+    /// Windows-compatible attribute encoding used by the index and journal. Native adapters
+    /// project supported flags into this encoding; POSIX permissions stay in `mode`.
     pub attributes: u32,
+    #[cfg(target_os = "macos")]
+    pub(crate) system_path_hidden: bool,
+    /// Allocated bytes reported by POSIX metadata; unknown for virtual or indexed entries.
+    #[cfg(unix)]
+    pub(crate) allocated_size: Option<u64>,
     /// Unix `st_mode`, file type bits included, so a file whose permissions are all off still has
-    /// one; 0 where there is none (Windows, search results, archives).
+    /// one; 0 when the source has none (native Windows listings, indexes, most archives).
     pub mode: u32,
     /// Windows' sort key for the name, made when first needed ([`Self::collation`]). Whatever
     /// builds an entry under another name starts this afresh.
@@ -49,7 +76,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Process-wide hiding rules from settings: whether dot-prefixed names count as hidden,
 /// and whether protected system files are shown.
-static DOT_HIDDEN: AtomicBool = AtomicBool::new(false);
+static DOT_HIDDEN: AtomicBool = AtomicBool::new(cfg!(unix));
 static SHOW_PROTECTED: AtomicBool = AtomicBool::new(false);
 /// Bumped whenever the rules change; cached listings filtered under old rules are stale.
 static HIDDEN_RULES: AtomicU32 = AtomicU32::new(0);
@@ -69,12 +96,20 @@ pub fn hidden_rules_version() -> u32 {
     HIDDEN_RULES.load(Ordering::Relaxed)
 }
 
+pub(crate) fn dotfiles_hidden() -> bool {
+    DOT_HIDDEN.load(Ordering::Relaxed)
+}
+
+pub(crate) fn is_macos_metadata(name: &str) -> bool {
+    cfg!(target_os = "macos") && matches!(name, ".DS_Store" | ".localized")
+}
+
 /// Hidden attribute bit.
-const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+pub(crate) const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
 /// System attribute bit (with Hidden: a protected system file).
 const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
 /// Data is not local (legacy offline files).
-const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
+pub(crate) const FILE_ATTRIBUTE_OFFLINE: u32 = 0x1000;
 /// Opening the file recalls it from the cloud.
 const FILE_ATTRIBUTE_RECALL_ON_OPEN: u32 = 0x4_0000;
 /// Reading the data recalls it from the cloud (OneDrive "online-only").
@@ -150,6 +185,10 @@ impl Entry {
             modified,
             created: None,
             attributes,
+            #[cfg(target_os = "macos")]
+            system_path_hidden: false,
+            #[cfg(unix)]
+            allocated_size: None,
             mode: 0,
             collation: OnceLock::new(),
             shown: None,
@@ -192,6 +231,8 @@ impl Entry {
         Self {
             created: self.created,
             mode: self.mode,
+            #[cfg(unix)]
+            allocated_size: self.allocated_size,
             ..Self::new(name, self.kind, self.size, self.modified, self.attributes)
         }
     }
@@ -210,13 +251,48 @@ impl Entry {
         self
     }
 
+    /// Known native allocation, without opening content or estimating from the file length.
+    pub const fn allocated_size(&self) -> Option<u64> {
+        #[cfg(unix)]
+        return self.allocated_size;
+        #[cfg(not(unix))]
+        {
+            let _ = self;
+            None
+        }
+    }
+
     /// Builds from a `std::fs::DirEntry`. On Windows `DirEntry::metadata()` reuses the
     /// FindNextFileW data, so there is no extra syscall.
     pub fn from_dir_entry(entry: &std::fs::DirEntry) -> Option<Self> {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let meta = entry.metadata().ok()?;
-        Some(Self::from_metadata(&name, &meta))
+        let item = Self::from_metadata(&name, &meta);
+        #[cfg(target_os = "macos")]
+        let item = item
+            .with_macos_metadata(&entry.path(), &mut macos::SystemPaths::default())
+            .ok()?;
+        Some(item)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn with_macos_metadata(
+        mut self,
+        path: &std::path::Path,
+        system_paths: &mut macos::SystemPaths,
+    ) -> std::io::Result<Self> {
+        self = system_paths.project(self, path);
+        if !self.system_path_hidden && !self.has_hidden_attribute() {
+            match macos::finder_hidden(path) {
+                Ok(true) => self.attributes |= FILE_ATTRIBUTE_HIDDEN,
+                Ok(false) => {}
+                // Denied optional metadata must not remove an otherwise listable file.
+                Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(self)
     }
 
     /// Builds from metadata read without following links (`symlink_metadata`).
@@ -237,9 +313,15 @@ impl Entry {
         } else {
             0
         };
-        Self::new(name, kind, size, meta.modified().ok(), attributes)
+        let entry = Self::new(name, kind, size, meta.modified().ok(), attributes)
             .with_created(meta.created().ok())
-            .with_mode(mode_of(meta))
+            .with_mode(mode_of(meta));
+        #[cfg(unix)]
+        let entry = Self {
+            allocated_size: Some(std::os::unix::fs::MetadataExt::blocks(meta).saturating_mul(512)),
+            ..entry
+        };
+        entry
     }
 
     /// Folder, or a link to a folder: something to navigate into.
@@ -248,8 +330,13 @@ impl Entry {
     }
 
     /// Has the Hidden attribute (ignores the dot-prefix rule; see [`Self::concealed`]).
-    pub const fn is_hidden(&self) -> bool {
+    pub const fn has_hidden_attribute(&self) -> bool {
         self.attributes & FILE_ATTRIBUTE_HIDDEN != 0
+    }
+
+    /// Hidden according to the native platform, independently of display preferences.
+    pub fn is_hidden(&self) -> bool {
+        platform::is_hidden(self)
     }
 
     /// Whether this entry is hidden under the current rules (see [`set_hidden_rules`]).
@@ -270,10 +357,21 @@ impl Entry {
         dot_hidden: bool,
         show_protected: bool,
     ) -> bool {
-        if self.is_hidden() && self.is_system() && !show_protected {
+        if self.always_concealed() {
             return true;
         }
-        !show_hidden && (self.is_hidden() || (dot_hidden && self.name.starts_with('.')))
+        if self.has_hidden_attribute() && self.is_system() && !show_protected {
+            return true;
+        }
+        !show_hidden && (self.has_hidden_attribute() || (dot_hidden && self.name.starts_with('.')))
+    }
+
+    /// Metadata excluded from listings even when hidden items are shown.
+    pub fn always_concealed(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return self.system_path_hidden || is_macos_metadata(&self.name);
+        #[cfg(not(target_os = "macos"))]
+        is_macos_metadata(&self.name)
     }
 
     /// Has the System attribute.
@@ -335,12 +433,14 @@ impl Entry {
     }
 
     /// What the Attributes column shows: the permissions as `ls -l` writes them (`rwxr-xr-x`)
-    /// where the entry has a Unix mode, else [`Self::attribute_letters`].
+    /// where the entry has a Unix mode. Unknown permissions stay empty on POSIX hosts.
     pub fn attributes_shown(&self) -> &'static str {
-        if self.mode == 0 {
-            self.attribute_letters()
-        } else {
+        if self.mode != 0 {
             permissions(self.mode)
+        } else if cfg!(unix) {
+            ""
+        } else {
+            self.attribute_letters()
         }
     }
 
@@ -441,8 +541,7 @@ pub fn permissions(mode: u32) -> &'static str {
 
 #[cfg(unix)]
 fn mode_of(meta: &std::fs::Metadata) -> u32 {
-    use std::os::unix::fs::MetadataExt;
-    meta.mode()
+    posix::mode(meta)
 }
 
 #[cfg(not(unix))]
@@ -452,19 +551,22 @@ fn mode_of(_meta: &std::fs::Metadata) -> u32 {
 
 #[cfg(windows)]
 fn attributes_of(meta: &std::fs::Metadata) -> u32 {
-    use std::os::windows::fs::MetadataExt;
-    meta.file_attributes()
+    windows::attributes(meta)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn attributes_of(meta: &std::fs::Metadata) -> u32 {
+    macos::attributes(meta)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn attributes_of(_meta: &std::fs::Metadata) -> u32 {
     0
 }
 
 #[cfg(windows)]
 fn is_dir_link(meta: &std::fs::Metadata) -> bool {
-    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
-    attributes_of(meta) & FILE_ATTRIBUTE_DIRECTORY != 0
+    windows::is_dir_link(meta)
 }
 
 #[cfg(not(windows))]
@@ -512,12 +614,10 @@ mod tests {
         assert_eq!(permissions(0o041_776), "rwxrwxrwT");
     }
 
-    /// The column shows permissions where there is a mode, even all off, and attribute letters
-    /// where there isn't.
     #[test]
     fn the_attributes_column_shows_permissions_where_there_is_a_mode() {
         let file = Entry::new("a", EntryKind::File, 1, None, 0x1);
-        assert_eq!(file.attributes_shown(), "R");
+        assert_eq!(file.attributes_shown(), if cfg!(unix) { "" } else { "R" });
         assert_eq!(
             file.clone().with_mode(0o100_000).attributes_shown(),
             "---------"
@@ -549,6 +649,41 @@ mod tests {
             .find_map(|e| Entry::from_dir_entry(&e.unwrap()))
             .unwrap();
         assert_eq!(entry.attributes_shown(), "rw-r-----");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sparse_allocation_and_zero_permissions_survive_listing_and_rename() {
+        use crate::{Fs, RealFs};
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sparse");
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(8 << 20)
+            .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o0)).unwrap();
+        let metadata = std::fs::symlink_metadata(&path).unwrap();
+        let entry = RealFs.stat(&path).unwrap();
+        let listed = RealFs
+            .read_dir(dir.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        assert_eq!(entry.attributes_shown(), "---------");
+        assert_eq!(entry.attributes & FILE_ATTRIBUTE_READONLY, 0);
+        assert_eq!(entry.allocated_size, Some(metadata.blocks() * 512));
+        assert_eq!(listed.allocated_size, entry.allocated_size);
+        assert_eq!(
+            entry.renamed("renamed").allocated_size,
+            entry.allocated_size
+        );
+        assert_eq!(
+            crate::dirsize::file_on_disk(&entry, 4096),
+            metadata.blocks() * 512
+        );
     }
 
     #[test]
@@ -593,6 +728,46 @@ mod tests {
         assert!(dot.concealed_with(false, true, false));
         assert!(!dot.concealed_with(true, true, false));
         assert!(!plain.concealed_with(false, true, false));
+    }
+
+    #[test]
+    fn macos_metadata_is_concealed_independently_of_hidden_settings() {
+        for name in [".DS_Store", ".localized"] {
+            let entry = Entry::new(name, EntryKind::File, 0, None, 0);
+            for show_hidden in [false, true] {
+                assert_eq!(
+                    entry.concealed_with(show_hidden, false, true),
+                    cfg!(target_os = "macos")
+                );
+            }
+        }
+        for name in [
+            "DS_Store",
+            ".localized.txt",
+            "localized",
+            "custom.localized",
+        ] {
+            assert!(
+                !Entry::new(name, EntryKind::File, 0, None, 0).concealed_with(true, true, true)
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_system_lookalikes_remain_visible_with_hidden_items_shown() {
+        use crate::{Fs, RealFs};
+
+        let dir = tempfile::tempdir().unwrap();
+        for name in [".file", ".vol", ".Spotlight-V100", ".fseventsd"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"ordinary file").unwrap();
+            let entry = RealFs.stat(&path).unwrap();
+            assert!(!entry.always_concealed());
+            assert_eq!(entry.is_hidden(), cfg!(unix));
+            assert!(!entry.concealed_with(false, false, true));
+            assert!(!entry.concealed_with(true, false, true));
+        }
+        assert_eq!(RealFs.read_dir(dir.path()).unwrap().count(), 4);
     }
 
     #[test]

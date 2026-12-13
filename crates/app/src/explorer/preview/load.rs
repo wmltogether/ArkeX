@@ -167,7 +167,7 @@ pub(super) fn load_folder(
     };
     let mut entries: Vec<Entry> = iter
         .filter_map(Result::ok)
-        .filter(|e| show_hidden || !e.is_hidden())
+        .filter(|e| !e.concealed(show_hidden))
         .collect();
     sort.sort(&mut entries);
     let total = entries.len();

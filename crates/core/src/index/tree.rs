@@ -121,6 +121,10 @@ fn indexed_entry(
 
 /// What [`Index::items_under`] keeps while it goes over the nodes below a folder.
 struct Below {
+    #[cfg(target_os = "macos")]
+    directory: PathBuf,
+    #[cfg(target_os = "macos")]
+    system_paths: crate::entry::macos::SystemPaths,
     /// Changes since the build below the folder, by relative path (lowercase).
     added: HashMap<String, (String, Seen)>,
     removed: HashSet<String>,
@@ -160,6 +164,10 @@ impl Below {
         }
         let track_hidden = !show_hidden && !added.is_empty();
         Self {
+            #[cfg(target_os = "macos")]
+            directory: dir.to_path_buf(),
+            #[cfg(target_os = "macos")]
+            system_paths: crate::entry::macos::SystemPaths::default(),
             added,
             removed,
             hidden_folders: HashSet::new(),
@@ -167,6 +175,17 @@ impl Below {
             track_hidden,
             tree: IndexedTree::default(),
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn at_location(&mut self, entry: Entry, relative: &str) -> Entry {
+        if !crate::entry::macos::has_system_component(&self.directory)
+            && !crate::entry::macos::has_system_component(Path::new(relative))
+        {
+            return entry;
+        }
+        self.system_paths
+            .project(entry, &self.directory.join(relative))
     }
 
     /// Hands node `i` of `index`, inside the folder at `parent_rel`, to `found` with the changes
@@ -255,6 +274,8 @@ impl Below {
             }
         }
         let entry = indexed_entry(name, kind, size, mtime, hidden, cloud, attrs);
+        #[cfg(target_os = "macos")]
+        let entry = self.at_location(entry, rel);
         if found(rel.as_str(), entry).is_break() {
             Visited::Stop
         } else if folder {
@@ -304,6 +325,8 @@ impl Below {
                 seen.cloud,
                 seen.attrs,
             );
+            #[cfg(target_os = "macos")]
+            let entry = self.at_location(entry, &rel);
             if found(&rel, entry).is_break() {
                 return None;
             }

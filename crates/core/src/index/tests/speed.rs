@@ -598,7 +598,7 @@ fn typing_burst_speed() {
 )]
 fn rank_speed() {
     use crate::frecency::Frecency;
-    use crate::rank::{RankSignals, Stat, frecent_hits, merge};
+    use crate::rank::{RankSignals, frecent_hits, merge};
     let mut index = Index {
         roots: vec![PathBuf::from(r"C:\")],
         ..Index::default()
@@ -655,14 +655,7 @@ fn rank_speed() {
         &[PathBuf::from(r"C:\Windows")],
     );
     let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
-    let stat = |_: &Path| {
-        Some(Stat {
-            is_dir: false,
-            size: 1,
-            modified: None,
-            hidden: false,
-        })
-    };
+    let stat = |_: &Path| Some(Entry::new("file", EntryKind::File, 1, None, 0));
     for text in [
         "readme",
         "rprt",

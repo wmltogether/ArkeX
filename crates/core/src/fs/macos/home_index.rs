@@ -1,6 +1,5 @@
 //! The filtered filesystem view shared by macOS home indexing consumers.
 
-use std::ffi::CString;
 use std::io;
 use std::os::macos::fs::MetadataExt as _;
 use std::os::unix::ffi::OsStrExt as _;
@@ -10,8 +9,6 @@ use std::sync::{Arc, OnceLock};
 use crate::Entry;
 use crate::fs::boundary::Boundary;
 use crate::fs::{DirIter, Fs, ReadSeek, WatchCallback, WatchEvent};
-
-const FINDER_INVISIBLE: u16 = 0x4000;
 
 /// The filesystem view for This Mac. Other searches keep using the original filesystem.
 /// Construction performs no I/O; its walk boundary is initialized by the first filesystem call.
@@ -90,7 +87,7 @@ impl Fs for HomeIndexFs {
                 Ok(entry) => entry,
                 Err(err) => return Some(Err(err)),
             };
-            if entry.name.starts_with('.') || entry.is_hidden() {
+            if entry.name.starts_with('.') || entry.has_hidden_attribute() {
                 return None;
             }
             match visible(&dir.join(&*entry.name), true) {
@@ -171,27 +168,7 @@ fn visible(path: &Path, allow_symlink: bool) -> io::Result<bool> {
     {
         return Ok(false);
     }
-    let name = CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other)?;
-    let mut finder_info = [0; 32];
-    // SAFETY: The name is NUL-terminated and the buffer is writable for the supplied length.
-    let len = unsafe {
-        libc::getxattr(
-            name.as_ptr(),
-            c"com.apple.FinderInfo".as_ptr(),
-            finder_info.as_mut_ptr().cast(),
-            finder_info.len(),
-            0,
-            libc::XATTR_NOFOLLOW,
-        )
-    };
-    if len < 0 {
-        let error = io::Error::last_os_error();
-        return match error.raw_os_error() {
-            Some(libc::ENOATTR | libc::ENOTSUP) => Ok(true),
-            _ => Err(error),
-        };
-    }
-    Ok(len < 10 || u16::from_be_bytes([finder_info[8], finder_info[9]]) & FINDER_INVISIBLE == 0)
+    crate::entry::macos::finder_hidden(path).map(|hidden| !hidden)
 }
 
 #[cfg(test)]

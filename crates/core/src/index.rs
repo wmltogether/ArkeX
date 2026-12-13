@@ -381,21 +381,19 @@ impl IndexHit {
     /// A hit for an item found outside the index (see [`crate::rank::frecent_hits`]).
     pub(crate) const fn new(
         path: PathBuf,
-        is_dir: bool,
-        size: u64,
-        modified: Option<SystemTime>,
+        entry: &Entry,
         highlights: Vec<std::ops::Range<usize>>,
         score: u32,
     ) -> Self {
         Self {
             path,
-            is_dir,
-            size,
-            modified,
+            is_dir: entry.is_dir_like(),
+            size: entry.size,
+            modified: entry.modified,
             highlights,
             score,
-            cloud: false,
-            attrs: 0,
+            cloud: cloud_file(entry),
+            attrs: attr_byte(entry.attributes),
         }
     }
 }
@@ -799,7 +797,7 @@ impl Seen {
         let is_dir = entry.is_dir_like();
         Self {
             is_dir,
-            hidden: entry.is_hidden(),
+            hidden: entry.has_hidden_attribute(),
             cloud: cloud_file(entry),
             attrs: attr_byte(entry.attributes),
             size: if is_dir { 0 } else { entry.size },
@@ -891,7 +889,7 @@ pub fn descends_into(entry: &Entry) -> bool {
 pub fn lists_into(entry: &Entry) -> bool {
     entry.kind == EntryKind::Dir
         && !is_skipped_dir(&entry.sort_key)
-        && (!entry.is_hidden() || !entry.is_system())
+        && (!entry.has_hidden_attribute() || !entry.is_system())
 }
 
 /// Whether a watched path is recorded: inside the indexed roots and not in a skipped system

@@ -635,11 +635,21 @@ pub fn compress(
     crate::fs::debug_assert_not_ui_thread("compress", dest);
     let mut summary = CompressSummary::default();
     let mut entries = Vec::new();
+    #[cfg(target_os = "macos")]
+    let mut system_paths = crate::entry::macos::SystemPaths::default();
     for source in sources {
         let Some(name) = source.file_name().map(|n| n.to_string_lossy().into_owned()) else {
             continue;
         };
-        collect(source, &name, &mut entries, &mut summary, opts.cancel);
+        collect(
+            source,
+            &name,
+            &mut entries,
+            &mut summary,
+            opts.cancel,
+            #[cfg(target_os = "macos")]
+            &mut system_paths,
+        );
     }
     if opts.cancel.load(Ordering::Relaxed) {
         summary.cancelled = true;
@@ -696,8 +706,18 @@ fn collect(
     out: &mut Vec<Entry>,
     summary: &mut CompressSummary,
     cancel: &AtomicBool,
+    #[cfg(target_os = "macos")] system_paths: &mut crate::entry::macos::SystemPaths,
 ) {
-    if cancel.load(Ordering::Relaxed) {
+    if cancel.load(Ordering::Relaxed)
+        || path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(crate::entry::is_macos_metadata)
+    {
+        return;
+    }
+    #[cfg(target_os = "macos")]
+    if system_paths.contains(path) {
         return;
     }
     // symlink_metadata: don't follow links (junctions and symlinks both count as links).
@@ -722,7 +742,15 @@ fn collect(
         children.sort_by_key(fs::DirEntry::file_name);
         for child in children {
             let child_name = format!("{name}/{}", child.file_name().to_string_lossy());
-            collect(&child.path(), &child_name, out, summary, cancel);
+            collect(
+                &child.path(),
+                &child_name,
+                out,
+                summary,
+                cancel,
+                #[cfg(target_os = "macos")]
+                system_paths,
+            );
         }
     } else {
         out.push(Entry::File {
@@ -941,7 +969,7 @@ impl ArchiveListing {
             self.files += 1;
             self.size = self.size.saturating_add(item.size);
         }
-        if self.items.len() < max {
+        if self.items.len() < max && !item.path.split('/').any(crate::entry::is_macos_metadata) {
             self.items.push(item);
         }
     }
@@ -1802,6 +1830,155 @@ mod tests {
     )]
     fn fixed_local_time(_: std::time::SystemTime) -> Option<[u16; 6]> {
         Some([2026, 11, 10, 9, 30, 0])
+    }
+
+    #[test]
+    fn compression_scopes_system_metadata_without_excluding_ordinary_lookalikes() {
+        let root = tempfile::tempdir().unwrap();
+        #[cfg(target_os = "macos")]
+        let root = std::env::var_os("ARKEX_VOLUME_TEST_MOUNT")
+            .map_or_else(|| Ok(root), tempfile::tempdir_in)
+            .unwrap();
+        let ordinary = root.path().join("ordinary");
+        fs::create_dir(&ordinary).unwrap();
+        fs::write(ordinary.join(".file"), b"ordinary file").unwrap();
+        for name in [".vol", ".Spotlight-V100", ".fseventsd"] {
+            fs::create_dir(ordinary.join(name)).unwrap();
+            fs::write(ordinary.join(name).join("payload.txt"), b"ordinary data").unwrap();
+        }
+        let sources = vec![ordinary];
+        #[cfg(target_os = "macos")]
+        let sources = {
+            let mut sources = sources;
+            let volume = std::env::var_os("ARKEX_VOLUME_TEST_MOUNT")
+                .map_or_else(|| PathBuf::from("/"), PathBuf::from);
+            sources.extend([
+                PathBuf::from("/.file"),
+                PathBuf::from("/.vol"),
+                volume.join(".Spotlight-V100"),
+                volume.join(".fseventsd"),
+            ]);
+            sources
+        };
+        let dest = root.path().join("metadata.zip");
+        let summary = compress(
+            &sources,
+            &dest,
+            &CompressOptions {
+                cancel: &AtomicBool::new(false),
+                progress: &|_| {},
+                local_time: &fixed_local_time,
+            },
+        )
+        .unwrap();
+        assert_eq!(summary.files, 4);
+        assert_eq!(summary.skipped, 0);
+        let archive = zip::ZipArchive::new(File::open(dest).unwrap()).unwrap();
+        let mut names: Vec<_> = archive
+            .file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "ordinary/",
+                "ordinary/.Spotlight-V100/",
+                "ordinary/.Spotlight-V100/payload.txt",
+                "ordinary/.file",
+                "ordinary/.fseventsd/",
+                "ordinary/.fseventsd/payload.txt",
+                "ordinary/.vol/",
+                "ordinary/.vol/payload.txt"
+            ]
+        );
+    }
+
+    #[test]
+    fn macos_compression_excludes_metadata_but_keeps_ordinary_dotfiles() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("project");
+        fs::create_dir_all(source.join("sub")).unwrap();
+        for name in [
+            ".DS_Store",
+            ".localized",
+            "sub/.DS_Store",
+            "sub/.localized",
+            "sub/keep.txt",
+            ".keep",
+            ".localized.txt",
+        ] {
+            fs::write(source.join(name), b"fixture").unwrap();
+        }
+        for name in [".DS_Store", ".localized"] {
+            fs::write(root.path().join(name), b"fixture").unwrap();
+        }
+        let dest = root.path().join("archive.zip");
+        let summary = compress(
+            &[
+                source,
+                root.path().join(".DS_Store"),
+                root.path().join(".localized"),
+            ],
+            &dest,
+            &CompressOptions {
+                cancel: &AtomicBool::new(false),
+                progress: &|_| {},
+                local_time: &fixed_local_time,
+            },
+        )
+        .unwrap();
+        assert_eq!(summary.files, if cfg!(target_os = "macos") { 3 } else { 9 });
+        assert_eq!(summary.skipped, 0);
+        let archive = zip::ZipArchive::new(File::open(dest).unwrap()).unwrap();
+        let names: Vec<_> = archive
+            .file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect();
+        for name in [
+            "project/sub/keep.txt",
+            "project/.keep",
+            "project/.localized.txt",
+        ] {
+            assert!(names.iter().any(|found| found == name));
+        }
+        for name in [
+            "project/.DS_Store",
+            "project/sub/.localized",
+            ".DS_Store",
+            ".localized",
+        ] {
+            assert_eq!(
+                names.iter().any(|found| found == name),
+                !cfg!(target_os = "macos")
+            );
+        }
+    }
+
+    #[test]
+    fn archive_preview_conceals_existing_macos_metadata_without_changing_totals() {
+        let mut writer = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+        for name in ["folder/.DS_Store", "folder/.localized", "folder/keep.txt"] {
+            writer
+                .start_file(name, SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(b"fixture").unwrap();
+        }
+        let listing = list(ArchiveKind::Zip, writer.finish().unwrap(), 100, &|bytes| {
+            String::from_utf8_lossy(bytes).into_owned()
+        })
+        .unwrap();
+        assert_eq!(listing.files, 3);
+        assert_eq!(
+            listing.items.len(),
+            if cfg!(target_os = "macos") { 1 } else { 3 }
+        );
+        assert!(
+            listing
+                .items
+                .iter()
+                .any(|item| item.path == "folder/keep.txt")
+        );
     }
 
     #[test]

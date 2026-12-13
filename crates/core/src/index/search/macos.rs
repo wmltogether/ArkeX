@@ -1,4 +1,4 @@
-//! Candidate names for selective exact queries. Posting offsets belong to one immutable pool.
+//! Native search visibility and selective exact-query candidates.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -8,6 +8,38 @@ use nucleo::chars;
 use super::{
     Index, Matching, NameHit, NameMatches, WORK, Work, entry_score, pool_entry, scan_pool,
 };
+
+#[derive(Default)]
+pub(super) struct SystemMetadata {
+    paths: crate::entry::macos::SystemPaths,
+    nodes: HashMap<u32, bool>,
+}
+
+impl SystemMetadata {
+    pub(super) fn clear(&mut self) {
+        self.paths.clear();
+        self.nodes.clear();
+    }
+
+    pub(super) fn hidden(&mut self, index: &Index, mut id: u32) -> bool {
+        while let Some(node) = index.nodes.get(id as usize) {
+            let root = node.parent() == crate::index::NO_PARENT;
+            if (root || crate::entry::macos::is_system_component(index.name(node)))
+                && *self
+                    .nodes
+                    .entry(id)
+                    .or_insert_with(|| self.paths.contains(&index.path_of(id)))
+            {
+                return true;
+            }
+            if root {
+                break;
+            }
+            id = node.parent();
+        }
+        false
+    }
+}
 
 const RADIX: usize = 36;
 const GRAMS: usize = RADIX * RADIX * RADIX;

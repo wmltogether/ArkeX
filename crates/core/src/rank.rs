@@ -210,19 +210,6 @@ pub fn merge(
     out
 }
 
-/// What [`frecent_hits`] needs to know about a visited item, from the file system.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Stat {
-    /// A folder (or link to one).
-    pub is_dir: bool,
-    /// Size in bytes (0 for folders).
-    pub size: u64,
-    /// Last write time.
-    pub modified: Option<SystemTime>,
-    /// Hidden (or a dot-file with dot-files hidden).
-    pub hidden: bool,
-}
-
 /// Visited items that match `query`, as hits: the index returns only its top matches by fuzzy
 /// score, so the one copy of `README.md` the user opens may not be among the thousands it found.
 /// `covers` says which paths this index is responsible for (roots, exclusions); `stat` reads the
@@ -233,7 +220,7 @@ pub fn frecent_hits(
     show_hidden: bool,
     max: usize,
     covers: impl Fn(&Path) -> bool,
-    stat: impl Fn(&Path) -> Option<Stat>,
+    stat: impl Fn(&Path) -> Option<crate::Entry>,
 ) -> Vec<IndexHit> {
     let mut out = Vec::new();
     let Some(mut matcher) = PathMatcher::new(query) else {
@@ -252,7 +239,7 @@ pub fn frecent_hits(
         let Some(st) = stat(&item.path) else {
             continue;
         };
-        if st.hidden && !show_hidden {
+        if st.concealed(show_hidden) {
             continue;
         }
         let name = item
@@ -263,17 +250,10 @@ pub fn frecent_hits(
             .modified
             .and_then(|m| m.duration_since(SystemTime::UNIX_EPOCH).ok())
             .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
-        if query.has_filters() && !query.accepts(&name, st.is_dir, st.size, modified) {
+        if query.has_filters() && !query.accepts(&name, st.is_dir_like(), st.size, modified) {
             continue;
         }
-        out.push(IndexHit::new(
-            item.path.clone(),
-            st.is_dir,
-            st.size,
-            st.modified,
-            highlights,
-            score,
-        ));
+        out.push(IndexHit::new(item.path.clone(), &st, highlights, score));
     }
     out
 }
@@ -291,7 +271,42 @@ mod tests {
     }
 
     fn hit(path: &str, score: u32) -> IndexHit {
-        IndexHit::new(PathBuf::from(path), false, 1, None, Vec::new(), score)
+        IndexHit::new(
+            PathBuf::from(path),
+            &crate::Entry::new("file", crate::EntryKind::File, 1, None, 0),
+            Vec::new(),
+            score,
+        )
+    }
+
+    #[test]
+    fn visited_hits_preserve_hidden_and_cloud_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("readme.txt");
+        let mut history = Frecency::default();
+        history.record(&path, false, NOW);
+        let snapshot = history.snapshot(NOW);
+        let stat = |_: &Path| {
+            Some(crate::Entry::new(
+                "readme.txt",
+                crate::EntryKind::File,
+                42,
+                None,
+                0x1002,
+            ))
+        };
+        assert!(frecent_hits(&snapshot, &q("readme"), false, 10, |_| true, stat).is_empty());
+        let hits = frecent_hits(&snapshot, &q("readme"), true, 10, |_| true, stat);
+        assert_eq!(hits.len(), 1);
+        let entry = crate::Entry::new(
+            "readme.txt",
+            crate::EntryKind::File,
+            hits[0].size,
+            None,
+            hits[0].attributes(),
+        );
+        assert!(entry.has_hidden_attribute());
+        assert!(entry.is_cloud_placeholder());
     }
 
     fn paths(hits: &[IndexHit]) -> Vec<String> {
@@ -508,11 +523,14 @@ mod tests {
         let snap = f.snapshot(NOW);
         let stat = |p: &Path| {
             let s = p.to_string_lossy();
-            (!s.contains("gone")).then_some(Stat {
-                is_dir: false,
-                size: 10,
-                modified: None,
-                hidden: s.contains(".hidden"),
+            (!s.contains("gone")).then(|| {
+                crate::Entry::new(
+                    "README.md",
+                    crate::EntryKind::File,
+                    10,
+                    None,
+                    if s.contains(".hidden") { 0x2 } else { 0 },
+                )
             })
         };
         let covers = |p: &Path| p.starts_with(r"C:\");

@@ -694,7 +694,7 @@ impl Index {
             if entry.is_dir_like() {
                 flags |= FLAG_DIR;
             }
-            if entry.is_hidden() {
+            if entry.has_hidden_attribute() {
                 flags |= FLAG_HIDDEN;
             }
             if matches!(entry.kind, EntryKind::Link { .. }) {

@@ -320,7 +320,7 @@ fn list(service: &Service, root: &Path, stream: &mut UnixStream) -> io::Result<(
                 .checked_add(1)
                 .filter(|count| *count != LISTED_ROOT)
                 .ok_or(io::ErrorKind::InvalidData)?;
-            if entry.kind == arke_core::EntryKind::Dir {
+            if arke_core::index::descends_into(&entry) {
                 queue.push_back((directory.join(&*entry.name), id));
             }
             let modified = entry
@@ -396,15 +396,20 @@ fn follow(
 mod tests {
     use super::*;
     use arke_core::fs::{DirIter, WatchCallback};
+    use std::path::PathBuf;
 
     #[derive(Default)]
     struct ControlledFs {
         callbacks: Mutex<Vec<Weak<WatchCallback>>>,
         partial: bool,
+        dataless: Option<PathBuf>,
     }
 
     impl Fs for ControlledFs {
         fn read_dir(&self, path: &Path) -> io::Result<DirIter> {
+            if self.dataless.as_deref() == Some(path) {
+                return Err(io::Error::other("dataless directory was traversed"));
+            }
             if self.partial {
                 return Ok(Box::new(
                     vec![
@@ -423,7 +428,21 @@ mod tests {
                     .into_iter(),
                 ));
             }
-            arke_core::RealFs.read_dir(path)
+            let path = path.to_path_buf();
+            let dataless = self.dataless.clone();
+            Ok(Box::new(arke_core::RealFs.read_dir(&path)?.map(
+                move |item| {
+                    item.map(|mut entry| {
+                        if dataless
+                            .as_ref()
+                            .is_some_and(|cloud| path.join(&*entry.name) == *cloud)
+                        {
+                            entry.attributes |= 0x1000;
+                        }
+                        entry
+                    })
+                },
+            )))
         }
         fn stat(&self, path: &Path) -> io::Result<arke_core::Entry> {
             arke_core::RealFs.stat(path)
@@ -464,6 +483,42 @@ mod tests {
             assert_ne!(old.journal, rebuilt.journal);
         }
         assert_eq!(fs.callbacks.lock().len(), 3);
+    }
+
+    #[test]
+    fn listing_preserves_dataless_directories_without_reading_their_contents() {
+        use arke_core::journal::Journal as _;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let cloud = fixture.path().join("cloud");
+        std::fs::create_dir(&cloud).unwrap();
+        std::fs::write(cloud.join("remote.txt"), b"fixture").unwrap();
+        let config = Config::at(
+            fixture.path().to_path_buf(),
+            fixture.path().join(".runtime/socket"),
+        )
+        .unwrap();
+        let client = super::super::client::ServiceJournal::at(config.socket());
+        let fs = Arc::new(ControlledFs {
+            dataless: Some(cloud),
+            ..ControlledFs::default()
+        });
+        let fs = arke_core::fs::macos::home_index_fs(fs, fixture.path().to_path_buf());
+        let server = Server::bind_with_fs(config, fs).unwrap();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let signal = Arc::clone(&stopped);
+        let worker = std::thread::spawn(move || server.serve_until(&signal));
+        let mut entries = Vec::new();
+        let result = client.list(fixture.path(), &mut |batch| {
+            entries.extend(batch);
+            true
+        });
+        stopped.store(true, Ordering::Release);
+        worker.join().unwrap().unwrap();
+        result.unwrap();
+        let cloud = entries.iter().find(|entry| entry.name == "cloud").unwrap();
+        assert_eq!(cloud.attributes & 0x1010, 0x1010);
+        assert!(!entries.iter().any(|entry| entry.name == "remote.txt"));
     }
 
     #[test]

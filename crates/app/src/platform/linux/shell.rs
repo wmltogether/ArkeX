@@ -1030,14 +1030,6 @@ impl Shell for SystemShell {
         arke_platform::linux::bookmarks::pinned(&config, &arke_platform::paths::home())
     }
 
-    /// Read-only is the write permission; hidden, system and archive have no place in a Unix
-    /// file's mode, so they succeed without changing anything.
-    fn set_attributes(&self, paths: &[PathBuf], set: u32, clear: u32) -> Result<(), ShellError> {
-        Ok(arke_platform::linux::file_details::set_attributes(
-            paths, set, clear,
-        )?)
-    }
-
     /// The files in the user's Templates folder, one type each.
     fn new_file_types(&self) -> crate::shell::NewTypes {
         let home = arke_platform::paths::home();
@@ -1164,6 +1156,18 @@ impl Shell for SystemShell {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dos_attribute_changes_are_unsupported() {
+        use crate::shell::Shell as _;
+
+        let shell = super::SystemShell;
+        assert!(!shell.properties_capabilities().dos_attributes);
+        assert!(matches!(
+            shell.set_attributes(&[], 0x2, 0),
+            Err(crate::shell::ShellError::Unsupported)
+        ));
+    }
+
     use std::path::Path;
 
     use super::records_as_recent;

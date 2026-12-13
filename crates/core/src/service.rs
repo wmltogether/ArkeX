@@ -744,7 +744,14 @@ impl Job {
         show_hidden: bool,
         wake: &flume::Receiver<()>,
     ) {
-        type Fingerprint = (EntryKindKey, u64, Option<std::time::SystemTime>, u32);
+        type Fingerprint = (
+            EntryKindKey,
+            u64,
+            Option<std::time::SystemTime>,
+            u32,
+            u32,
+            Option<u64>,
+        );
         type EntryKindKey = u8;
         let fingerprint = |e: &Entry| -> Fingerprint {
             let kind = match e.kind {
@@ -752,7 +759,14 @@ impl Job {
                 crate::entry::EntryKind::File => 1,
                 crate::entry::EntryKind::Link { .. } => 2,
             };
-            (kind, e.size, e.modified, e.attributes)
+            (
+                kind,
+                e.size,
+                e.modified,
+                e.attributes,
+                e.mode,
+                e.allocated_size(),
+            )
         };
         let mut last: HashMap<Arc<str>, Fingerprint> = first
             .iter()
@@ -1246,6 +1260,15 @@ mod tests {
                     && delta.upserts.iter().any(|u| &*u.name == "new.txt")
                     && delta.removed.iter().any(|r| &**r == "old.txt")
                     && !delta.upserts.iter().any(|u| &*u.name == "keep.txt")
+        )));
+        let keep = Entry::new("keep.txt", EntryKind::File, 1, None, 0).with_mode(0o100_640);
+        fs.insert_dir(&share, vec![keep]);
+        svc.recheck();
+        assert!(wait_for(&events, Duration::from_secs(2), |e| matches!(
+            e,
+            IoEvent::Delta { generation: g, delta }
+                if *g == generation
+                    && delta.upserts.iter().any(|entry| &*entry.name == "keep.txt" && entry.mode == 0o100_640)
         )));
         // After switching to a local folder the recheck no longer touches the network folder.
         svc.navigate(PathBuf::from(r"C:\elsewhere"), opts(false));

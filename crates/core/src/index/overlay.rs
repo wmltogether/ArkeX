@@ -12,6 +12,7 @@ use nucleo::{Matcher, Utf32Str};
 use super::persist::bad_format;
 use super::search::{ExactMatch, Needle, char_mask, dir_pattern, name_pattern, split_query};
 use super::{IndexHit, Overlay, Seen, rel_components};
+use crate::entry::{dotfiles_hidden, is_macos_metadata};
 use crate::index_query::{NameMatch, Query};
 
 impl Overlay {
@@ -260,6 +261,10 @@ impl Overlay {
 
     /// Merges index results with added paths, dropping removed and duplicate ones. Modified
     /// items get the new size and time.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "visibility, replacement and ranking share one merge pass"
+    )]
     pub fn apply(
         &self,
         hits: Vec<IndexHit>,
@@ -291,14 +296,22 @@ impl Overlay {
         let mut buf = Vec::new();
         let mut indices = Vec::new();
         let mut fresh = Vec::new();
+        #[cfg(target_os = "macos")]
+        let mut system_paths = crate::entry::macos::SystemPaths::default();
         // This runs under the overlay lock on every keystroke, over up to 100,000 records: the
         // cheap checks reject first, and match positions are found only for names that pass.
         for (path, (info, _)) in &self.added {
-            if (!show_hidden && info.hidden) || seen.contains(path) {
-                continue;
-            }
             // Borrowed unless the name isn't valid Unicode.
             let name = path.file_name().map_or_default(|n| n.to_string_lossy());
+            let permanent_hidden = is_macos_metadata(&name);
+            #[cfg(target_os = "macos")]
+            let permanent_hidden = permanent_hidden || system_paths.contains(path);
+            if permanent_hidden
+                || seen.contains(path)
+                || (!show_hidden && (info.hidden || (dotfiles_hidden() && name.starts_with('.'))))
+            {
+                continue;
+            }
             // Char mask, as in the index's scan: a name missing a letter the query needs can't
             // match.
             if needle.is_some_and(|needle| !needle.may_match(char_mask(&name))) {
@@ -339,11 +352,6 @@ impl Overlay {
                     &mut buf,
                 )
             {
-                continue;
-            }
-            // Inside a folder removed since (a folder made after the build, removed with what
-            // it held).
-            if self.is_removed(path) {
                 continue;
             }
             indices.clear();

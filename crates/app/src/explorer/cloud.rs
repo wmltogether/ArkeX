@@ -113,7 +113,7 @@ impl ProviderReads {
             .iter()
             .filter(|e| {
                 matches!(e.kind, EntryKind::Dir | EntryKind::File)
-                    && !e.is_hidden()
+                    && !e.concealed(false)
                     && !e.is_system()
                     && !e.is_cloud_placeholder()
                     && !self.asked.contains(&e.name)

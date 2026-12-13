@@ -7,13 +7,13 @@ use super::IndexService;
 use crate::frecency::FrecencySnapshot;
 use crate::index::{Index, IndexHit, Search, is_indexable};
 use crate::index_query::{Clock, NameMatch, Query};
-use crate::rank::Stat;
 
 struct Narrow {
     /// Which index these belong to (invalid once the index is replaced).
     index: Weak<Index>,
     input: String,
     show_hidden: bool,
+    hidden_rules: u32,
     ids: Arc<Vec<u32>>,
 }
 
@@ -27,6 +27,7 @@ impl Narrow {
     ) -> Option<&Arc<Vec<u32>>> {
         (Weak::ptr_eq(&self.index, &Arc::downgrade(index))
             && self.show_hidden == show_hidden
+            && self.hidden_rules == crate::entry::hidden_rules_version()
             && refines(&self.input, input))
         .then_some(&self.ids)
     }
@@ -107,6 +108,7 @@ impl IndexService {
         let Some(index) = index.or_else(|| self.shared.progress.partial.lock().clone()) else {
             return Some(Vec::new());
         };
+        let hidden_rules = crate::entry::hidden_rules_version();
         let query = Query {
             names,
             ..Query::parse(input, clock)
@@ -152,6 +154,7 @@ impl IndexService {
                 index: Arc::downgrade(&index),
                 input: input.trim().to_string(),
                 show_hidden,
+                hidden_rules,
                 ids: Arc::new(ids),
             });
             let mut narrows = self.shared.narrow.lock();
@@ -193,14 +196,7 @@ impl IndexService {
             show_hidden,
             max,
             |path| is_indexable(&shared.opts.roots, path) && !rules.is_inside_excluded(path),
-            |path| {
-                shared.fs.stat(path).ok().map(|e| Stat {
-                    is_dir: e.is_dir_like(),
-                    size: e.size,
-                    modified: e.modified,
-                    hidden: e.is_hidden(),
-                })
-            },
+            |path| shared.fs.stat(path).ok(),
         )
     }
 }

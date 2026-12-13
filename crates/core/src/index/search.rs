@@ -218,6 +218,8 @@ impl Index {
             WORK.with_borrow_mut(|slot| {
                 let work = slot.get_or_insert_with(Work::new);
                 work.top.clear();
+                #[cfg(target_os = "macos")]
+                work.system_metadata.clear();
                 let mut out = Chunk::default();
                 loop {
                     let start = next.fetch_add(CHUNK, Ordering::Relaxed);
@@ -260,6 +262,7 @@ impl Index {
         // Each column (owned or mapped) resolved to a plain slice once per chunk, not per item.
         let (nodes, mtimes, sizes) = (&*self.nodes, &*self.mtimes, self.sizes());
         let names: &str = &self.names;
+        let hide_dotfiles = !s.show_hidden && crate::entry::dotfiles_hidden();
         for k in range {
             let id = match s.within {
                 Some(within) => within[k],
@@ -272,6 +275,14 @@ impl Index {
                 continue;
             };
             if !s.show_hidden && node.flags() & FLAG_HIDDEN != 0 {
+                continue;
+            }
+            if (hide_dotfiles || cfg!(target_os = "macos"))
+                && name_entry(names, node.name).is_some_and(|name| {
+                    crate::entry::is_macos_metadata(name)
+                        || (hide_dotfiles && name.starts_with('.'))
+                })
+            {
                 continue;
             }
             let mtime = mtimes[id as usize];
@@ -316,6 +327,10 @@ impl Index {
                 // Names are at most NAME_MAX bytes, so this fits.
                 (score, entry.name.len() as u16, excluded)
             };
+            #[cfg(target_os = "macos")]
+            if work.system_metadata.hidden(self, id) {
+                continue;
+            }
             // Before leaving exact names out: narrowing needs every fuzzy match.
             if s.collect_matched {
                 out.ids.push(id);
@@ -693,6 +708,8 @@ struct Work {
     matcher: Matcher,
     buf: Vec<char>,
     top: BinaryHeap<Reverse<Rank>>,
+    #[cfg(target_os = "macos")]
+    system_metadata: macos::SystemMetadata,
 }
 
 /// Scratch spaces created so far (tests check they are reused across queries).
@@ -707,6 +724,8 @@ impl Work {
             matcher: Matcher::new(nucleo::Config::DEFAULT.match_paths()),
             buf: Vec::new(),
             top: BinaryHeap::new(),
+            #[cfg(target_os = "macos")]
+            system_metadata: macos::SystemMetadata::default(),
         }
     }
 }

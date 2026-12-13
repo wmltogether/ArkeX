@@ -49,7 +49,7 @@ pub fn pick(listing: impl IntoIterator<Item = io::Result<Entry>>) -> Vec<Entry> 
         .filter_map(Result::ok)
         .filter(can_thumbnail)
         .map(|entry| (is_cover(&entry), entry))
-        .filter(|(cover, entry)| *cover || !entry.is_hidden())
+        .filter(|(cover, entry)| *cover || !entry.concealed(false))
         .collect();
     images.sort_by(|(a_cover, a), (b_cover, b)| {
         b_cover

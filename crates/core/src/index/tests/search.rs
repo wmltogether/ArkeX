@@ -11,6 +11,158 @@ use crate::index_query::{NameMatch, Query};
 use nucleo::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo::{Matcher, Utf32Str};
 
+#[cfg(unix)]
+#[test]
+fn indexed_and_overlay_dotfiles_follow_the_visibility_switch() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join(".secret.txt"), b"fixture").unwrap();
+    let index = Index::build(
+        &crate::RealFs,
+        &[root.path().to_path_buf()],
+        2,
+        &AtomicBool::new(false),
+        &BuildProgress::default(),
+        &|| {},
+        false,
+    );
+    assert!(find(&index, "secret", 10, false).is_empty());
+    let visible = find(&index, "secret", 10, true);
+    assert_eq!(visible.len(), 1);
+    assert_eq!(
+        visible[0].attributes() & 0x2,
+        0,
+        "dot names are policy, not native flags"
+    );
+    let mut overlay = Overlay::default();
+    overlay.record(
+        root.path().join(".new-secret.txt"),
+        Some(Seen::of(&Entry::new(
+            ".new-secret.txt",
+            EntryKind::File,
+            0,
+            None,
+            0,
+        ))),
+    );
+    assert!(
+        overlay
+            .apply(Vec::new(), &q("secret"), 10, false)
+            .is_empty()
+    );
+    assert_eq!(overlay.apply(Vec::new(), &q("secret"), 10, true).len(), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn metadata_names_never_appear_in_index_or_overlay_results() {
+    let root = tempfile::tempdir().unwrap();
+    for name in [".DS_Store", ".localized"] {
+        std::fs::write(root.path().join(name), b"fixture").unwrap();
+    }
+    let index = Index::build(
+        &crate::RealFs,
+        &[root.path().to_path_buf()],
+        2,
+        &AtomicBool::new(false),
+        &BuildProgress::default(),
+        &|| {},
+        false,
+    );
+    let mut overlay = Overlay::default();
+    for (name, query) in [(".DS_Store", "store"), (".localized", "localized")] {
+        overlay.record(root.path().join(name), Some(Seen::of(&file(name))));
+        for show_hidden in [false, true] {
+            assert!(find(&index, query, 10, show_hidden).is_empty());
+            assert!(
+                overlay
+                    .apply(Vec::new(), &q(query), 10, show_hidden)
+                    .is_empty()
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn cached_and_incremental_system_paths_preserve_ordinary_lookalikes() {
+    let ordinary = tempfile::tempdir().unwrap();
+    let fs = FakeFs::new();
+    let entries = || {
+        vec![
+            file(".file"),
+            dir(".vol"),
+            dir(".Spotlight-V100"),
+            dir(".fseventsd"),
+        ]
+    };
+    fs.insert_dir("/", entries());
+    fs.insert_dir(ordinary.path(), entries());
+    for parent in [Path::new("/"), ordinary.path()] {
+        for name in [".vol", ".Spotlight-V100", ".fseventsd"] {
+            fs.insert_dir(parent.join(name), vec![file("descendant.txt")]);
+        }
+    }
+    let legacy = Index::build(
+        fs.as_ref(),
+        &[PathBuf::from("/")],
+        2,
+        &AtomicBool::new(false),
+        &BuildProgress::default(),
+        &|| {},
+        false,
+    );
+    let mut bytes = Vec::new();
+    legacy.write_to(&mut bytes).unwrap();
+    let index = Index::read_from(&mut bytes.as_slice()).unwrap();
+    let mut overlay = Overlay::default();
+    for name in [".file", ".vol", ".Spotlight-V100", ".fseventsd"] {
+        overlay.record(Path::new("/").join(name), Some(Seen::of(&file(name))));
+        overlay.record(ordinary.path().join(name), Some(Seen::of(&file(name))));
+        let query = q(name);
+        let expected = ordinary.path().join(name);
+        assert_eq!(
+            find(&index, name, 10, true)
+                .iter()
+                .map(|hit| &hit.path)
+                .collect::<Vec<_>>(),
+            [&expected]
+        );
+        assert_eq!(
+            overlay
+                .apply(Vec::new(), &query, 10, true)
+                .iter()
+                .map(|hit| &hit.path)
+                .collect::<Vec<_>>(),
+            [&expected]
+        );
+    }
+    let descendants = find(&index, "descendant", 10, true);
+    assert_eq!(descendants.len(), 3);
+    assert!(
+        descendants
+            .iter()
+            .all(|hit| hit.path.starts_with(ordinary.path()))
+    );
+    let mut visible = Vec::new();
+    index
+        .items_under(
+            Path::new("/"),
+            &Overlay::default(),
+            true,
+            &AtomicBool::new(false),
+            &mut |relative, entry| {
+                if !entry.concealed(true) {
+                    visible.push(Path::new("/").join(relative));
+                }
+                std::ops::ControlFlow::Continue(())
+            },
+        )
+        .unwrap();
+    assert!(visible.contains(&ordinary.path().join(".file")));
+    assert!(!visible.contains(&PathBuf::from("/.file")));
+    assert!(!visible.contains(&PathBuf::from("/.vol/descendant.txt")));
+}
+
 fn fixture_path(drive_path: &str) -> String {
     if cfg!(windows) {
         drive_path.to_owned()

@@ -328,7 +328,7 @@ impl Explorer {
         let new: Vec<Arc<str>> = delta
             .upserts
             .iter()
-            .filter(|e| e.is_dir_like() && !e.is_hidden())
+            .filter(|e| e.is_dir_like() && !e.concealed(false))
             .map(|e| Arc::clone(&e.name))
             .collect();
         if delta.removed.is_empty() && new.is_empty() {

@@ -809,7 +809,7 @@ fn parse_tree_key(key: &str) -> Option<(bool, usize, PathBuf)> {
 fn has_subfolder(fs: &dyn arke_core::Fs, dir: &Path) -> bool {
     fs.read_dir(dir).is_ok_and(|iter| {
         iter.filter_map(Result::ok)
-            .any(|e| e.is_dir_like() && !e.is_hidden())
+            .any(|e| e.is_dir_like() && !e.concealed(false))
     })
 }
 
@@ -843,7 +843,7 @@ fn list_subfolders(
         };
     let mut dirs: Vec<PathBuf> = entries
         .into_iter()
-        .filter(|e| e.is_dir_like() && !e.is_hidden())
+        .filter(|e| e.is_dir_like() && !e.concealed(false))
         .map(|e| arke_core::remote::canonical(dir.join(&*e.name)))
         .take(TREE_MAX_CHILDREN)
         .collect();
