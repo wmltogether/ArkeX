@@ -17,9 +17,9 @@ pub use index_service::{
     set_search_service_enabled,
 };
 pub use launch::{
-    associated_apps, default_application_name, is_application_bundle_path, local_file_url_path,
-    open_file, open_terminal, open_web_url, open_with_application, set_default_application,
-    show_in_finder,
+    associated_apps, default_application_name, is_application_bundle_path,
+    is_directory_package_path, local_file_url_path, open_file, open_terminal, open_web_url,
+    open_with_application, set_default_application, show_in_finder,
 };
 pub use volumes::{VolumeInfo, mount_points, volume_info, watch_drives};
 

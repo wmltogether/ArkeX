@@ -178,7 +178,7 @@ impl Shell for MacShell {
     }
 
     fn is_package(&self, path: &Path) -> bool {
-        arke_platform::macos::is_application_bundle_path(path)
+        arke_platform::macos::is_directory_package_path(path)
     }
 
     fn default_app(&self, path: &Path) -> Option<String> {
@@ -499,7 +499,14 @@ mod tests {
             Arc::new(MacShell),
             crate::remote_shell::test_remotes(),
         );
-        for path in ["/Applications/Editor.app", "/Applications/工具 Box.APP"] {
+        for path in [
+            "/Applications/Editor.app",
+            "/Applications/工具 Box.APP",
+            "/tmp/Project.xcodeproj",
+            "/tmp/Workspace.xcworkspace",
+            "/tmp/Photos.photoslibrary",
+            "/tmp/Music.musiclibrary",
+        ] {
             assert!(native.is_package(Path::new(path)));
             assert!(wrapped.is_package(Path::new(path)));
         }
@@ -510,6 +517,10 @@ mod tests {
             "sftp://host/Editor.app",
             "davs://host/Editor.app",
             "mtp://device/Editor.app",
+            "/Users/test/Music",
+            "sftp://host/Project.xcodeproj",
+            "davs://host/Photos.photoslibrary",
+            "/System/Library/Frameworks/AppKit.framework",
         ] {
             assert!(!wrapped.is_package(Path::new(path)), "{path}");
         }

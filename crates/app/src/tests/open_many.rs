@@ -4,29 +4,34 @@
 use super::*;
 use crate::shell::{open_groups, runs_itself};
 
-fn application_packages() -> (Arc<FakeFs>, Arc<FakeShell>, String) {
+fn directory_packages() -> (Arc<FakeFs>, Arc<FakeShell>, String) {
     let root = if cfg!(windows) {
         r"C:\packages"
     } else {
         "/packages"
     };
     let fs = FakeFs::new();
-    fs.insert_dir(
-        root,
-        vec![
-            dir("Editor.app"),
-            dir("Other.APP"),
-            dir("ordinary"),
-            file("readme.txt", 1),
-        ],
-    );
-    fs.insert_dir(Path::new(root).join("Editor.app"), vec![dir("Contents")]);
+    let packages = [
+        "Editor.app",
+        "Other.APP",
+        "Project.xcodeproj",
+        "Workspace.xcworkspace",
+        "Photos.photoslibrary",
+        "Music.musiclibrary",
+    ];
+    let mut entries: Vec<_> = packages.iter().map(|name| dir(name)).collect();
+    entries.extend([dir("ordinary"), dir("Music"), file("readme.txt", 1)]);
+    fs.insert_dir(root, entries);
+    for name in packages {
+        fs.insert_dir(Path::new(root).join(name), vec![dir("Contents")]);
+    }
     fs.insert_dir(Path::new(root).join("ordinary"), vec![]);
+    fs.insert_dir(Path::new(root).join("Music"), vec![file("track.mp3", 1)]);
     let shell = Arc::new(FakeShell {
-        packages: vec![
-            Path::new(root).join("Editor.app"),
-            Path::new(root).join("Other.APP"),
-        ],
+        packages: packages
+            .iter()
+            .map(|name| Path::new(root).join(name))
+            .collect(),
         ..FakeShell::default()
     });
     (fs, shell, root.to_owned())
@@ -36,7 +41,7 @@ fn application_packages() -> (Arc<FakeFs>, Arc<FakeShell>, String) {
 fn application_packages_open_from_enter_menu_and_double_click(cx: &mut TestAppContext) {
     use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, px};
 
-    let (fs, shell, root) = application_packages();
+    let (fs, shell, root) = directory_packages();
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), &root);
     wait_until(cx, &view, "packages listed", loaded(&root));
     cx.simulate_keystrokes("down enter");
@@ -77,7 +82,7 @@ fn application_packages_open_from_enter_menu_and_double_click(cx: &mut TestAppCo
 
 #[gpui::test]
 fn show_package_contents_enters_the_directory_without_launching(cx: &mut TestAppContext) {
-    let (fs, shell, root) = application_packages();
+    let (fs, shell, root) = directory_packages();
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), &root);
     wait_until(cx, &view, "packages listed", loaded(&root));
     right_click(&view, cx, Some(0));
@@ -100,8 +105,80 @@ fn show_package_contents_enters_the_directory_without_launching(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn document_packages_open_as_documents_and_expose_contents_explicitly(cx: &mut TestAppContext) {
+    let (fs, shell, root) = directory_packages();
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), &root);
+    wait_until(cx, &view, "packages listed", loaded(&root));
+    for (opened, name) in [
+        "Project.xcodeproj",
+        "Workspace.xcworkspace",
+        "Photos.photoslibrary",
+        "Music.musiclibrary",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let row = view.update(cx, |v, _| {
+            names(v).iter().position(|value| value == name).unwrap()
+        });
+        right_click(&view, cx, Some(row));
+        assert!(
+            menu_labels(&view, cx)
+                .unwrap()
+                .iter()
+                .any(|label| label == "Show package contents"),
+            "{name}"
+        );
+        run_command(&view, cx, MenuCommand::Open);
+        wait_shell_in(cx, "document package handed to default application", || {
+            shell.opened.lock().len() == opened + 1
+        });
+        assert_eq!(
+            shell.opened.lock().last(),
+            Some(&Path::new(&root).join(name))
+        );
+        assert!(view.update(cx, |v, _| loaded(&root)(v)));
+
+        right_click(&view, cx, Some(row));
+        run_command(&view, cx, MenuCommand::ShowPackageContents);
+        let package = Path::new(&root).join(name);
+        wait_until(
+            cx,
+            &view,
+            "document package contents listed",
+            loaded(package.to_str().unwrap()),
+        );
+        assert_eq!(view.update(cx, |v, _| names(v)), ["Contents"]);
+        view.update(cx, |v, cx| {
+            v.navigate(PathBuf::from(&root), arke_core::NavKind::New, cx);
+        });
+        wait_until(cx, &view, "returned to package parent", loaded(&root));
+    }
+
+    let row = view.update(cx, |v, _| {
+        names(v).iter().position(|name| name == "Music").unwrap()
+    });
+    right_click(&view, cx, Some(row));
+    assert!(
+        !menu_labels(&view, cx)
+            .unwrap()
+            .iter()
+            .any(|label| label == "Show package contents")
+    );
+    run_command(&view, cx, MenuCommand::Open);
+    let music = Path::new(&root).join("Music");
+    wait_until(
+        cx,
+        &view,
+        "ordinary Music folder listed",
+        loaded(music.to_str().unwrap()),
+    );
+    assert_eq!(view.update(cx, |v, _| names(v)), ["track.mp3"]);
+}
+
+#[gpui::test]
 fn multiple_packages_open_with_files_and_skip_ordinary_directories(cx: &mut TestAppContext) {
-    let (fs, shell, root) = application_packages();
+    let (fs, shell, root) = directory_packages();
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), &root);
     wait_until(cx, &view, "packages listed", loaded(&root));
     cx.dispatch_action(crate::explorer::SelectAll);
@@ -120,17 +197,25 @@ fn multiple_packages_open_with_files_and_skip_ordinary_directories(cx: &mut Test
     wait_shell_in(cx, "selected applications opened from menu", || {
         shell.opened_batches.lock().len() == 2
     });
-    let expected: Vec<_> = ["Editor.app", "Other.APP", "readme.txt"]
-        .into_iter()
-        .map(|name| Path::new(&root).join(name))
-        .collect();
+    let expected: Vec<_> = [
+        "Editor.app",
+        "Music.musiclibrary",
+        "Other.APP",
+        "Photos.photoslibrary",
+        "Project.xcodeproj",
+        "Workspace.xcworkspace",
+        "readme.txt",
+    ]
+    .into_iter()
+    .map(|name| Path::new(&root).join(name))
+    .collect();
     assert_eq!(*shell.opened_batches.lock(), vec![expected; 2]);
     assert!(view.update(cx, |v, _| loaded(&root)(v)));
 }
 
 #[gpui::test]
 fn ordinary_directories_have_no_package_command_and_still_open_in_place(cx: &mut TestAppContext) {
-    let (fs, shell, root) = application_packages();
+    let (fs, shell, root) = directory_packages();
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), &root);
     wait_until(cx, &view, "packages listed", loaded(&root));
     let ordinary_row = view.update(cx, |v, _| {
@@ -156,7 +241,7 @@ fn ordinary_directories_have_no_package_command_and_still_open_in_place(cx: &mut
 
 #[gpui::test]
 fn applications_in_search_results_launch_without_entering_the_bundle(cx: &mut TestAppContext) {
-    let (fs, shell, root) = application_packages();
+    let (fs, shell, root) = directory_packages();
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), &root);
     wait_until(cx, &view, "packages listed", loaded(&root));
     cx.dispatch_action(FocusSearch);
