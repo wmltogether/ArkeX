@@ -1,5 +1,5 @@
 //! [`Remotes`]: every remote server Arke talks to, and the phones on this PC (`mtp.rs`), behind
-//! one blocking API for background threads. Keeps one SFTP connection per server (reconnecting once if it dropped), the
+//! one blocking API for background threads. Keeps app-owned SMB and SFTP sessions, the
 //! passwords typed this session, and a download cache for previews and opened files.
 
 use std::collections::{HashMap, HashSet};
@@ -18,8 +18,9 @@ use crate::error::{HostKey, RemoteError, RemoteResult};
 use crate::known_hosts::KnownHosts;
 use crate::mtp::{Device, Portable};
 use crate::sftp::{self, SftpConn, SshAuth};
+use crate::smb::{self, SmbConn};
 
-/// One SFTP request (listing a folder may take a while on slow links).
+/// One metadata operation (listing a folder may take a while on slow links).
 const OP_TIMEOUT: Duration = Duration::from_secs(60);
 /// One chunk of a transfer.
 const CHUNK_TIMEOUT: Duration = Duration::from_secs(30);
@@ -60,11 +61,13 @@ pub struct RemotesConfig {
     pub portable: Arc<dyn Portable>,
 }
 
+type SmbSlot = Arc<tokio::sync::Mutex<Option<Arc<SmbConn>>>>;
+
 type Slot = Arc<tokio::sync::Mutex<Option<Arc<SftpConn>>>>;
 
 /// All remote servers (see the module docs).
 pub struct Remotes {
-    /// Runs SSH; `None` only if the OS refused the worker threads (SFTP then reports an error).
+    /// Runs SMB and SSH; `None` if the OS refused the worker threads.
     rt: Option<tokio::runtime::Runtime>,
     known: Arc<KnownHosts>,
     secrets: Arc<dyn SecretStore>,
@@ -78,6 +81,7 @@ pub struct Remotes {
     /// Origins the user allowed to sign in over plain http (Basic auth, password unencrypted).
     insecure: Mutex<HashSet<String>>,
     conns: Mutex<HashMap<String, Slot>>,
+    smb_conns: Mutex<HashMap<String, SmbSlot>>,
 }
 
 async fn timed<T>(limit: Duration, fut: impl Future<Output = RemoteResult<T>>) -> RemoteResult<T> {
@@ -108,14 +112,14 @@ pub fn local_name(name: &str) -> String {
 }
 
 impl Remotes {
-    /// Starts the runtime for SSH (two worker threads, idle until used). Touches no network.
+    /// Starts the runtime for remote networking (two worker threads, idle until used). Touches no network.
     pub fn new(config: RemotesConfig) -> Arc<Self> {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("remote-io")
             .enable_all()
             .build()
-            .inspect_err(|e| log::error!("cannot start the SSH runtime: {e}"))
+            .inspect_err(|e| log::error!("cannot start the remote runtime: {e}"))
             .ok();
         Arc::new(Self {
             rt,
@@ -128,10 +132,11 @@ impl Remotes {
             key_files: Mutex::default(),
             insecure: Mutex::default(),
             conns: Mutex::default(),
+            smb_conns: Mutex::default(),
         })
     }
 
-    /// Runs a future on the SSH runtime from a background thread.
+    /// Runs a future on the remote runtime from a background thread.
     fn block_on<T>(&self, fut: impl Future<Output = RemoteResult<T>>) -> RemoteResult<T> {
         debug_assert!(
             !arke_core::fs::is_ui_thread(),
@@ -139,7 +144,9 @@ impl Remotes {
         );
         match &self.rt {
             Some(rt) => rt.block_on(fut),
-            None => Err(RemoteError::Server("SSH is unavailable".into())),
+            None => Err(RemoteError::Server(
+                "remote networking is unavailable".into(),
+            )),
         }
     }
 
@@ -223,9 +230,10 @@ impl Remotes {
         self.disconnect(url);
     }
 
-    /// Closes the SFTP connection to the server, if any.
+    /// Closes the app-owned connection to the server, if any.
     pub fn disconnect(&self, url: &RemoteUrl) {
         self.conns.lock().remove(&url.origin());
+        self.smb_conns.lock().remove(&url.origin());
     }
 
     fn slot(&self, url: &RemoteUrl) -> Slot {
@@ -270,6 +278,54 @@ impl Remotes {
         })
     }
 
+    async fn smb_conn(&self, url: &RemoteUrl) -> RemoteResult<Arc<SmbConn>> {
+        let slot = Arc::clone(self.smb_conns.lock().entry(url.origin()).or_default());
+        let mut held = slot.lock().await;
+        if let Some(conn) = held.as_ref()
+            && !conn.is_closed().await
+        {
+            return Ok(Arc::clone(conn));
+        }
+        let conn = Arc::new(timed(OP_TIMEOUT, SmbConn::connect(url, self.auth(url).secret)).await?);
+        *held = Some(Arc::clone(&conn));
+        drop(held);
+        Ok(conn)
+    }
+
+    async fn smb_result<T>(
+        &self,
+        url: &RemoteUrl,
+        conn: &Arc<SmbConn>,
+        result: RemoteResult<T>,
+    ) -> RemoteResult<T> {
+        if result.as_ref().is_err_and(RemoteError::is_connection) {
+            let slot = self.smb_conns.lock().get(&url.origin()).cloned();
+            if let Some(slot) = slot {
+                let mut held = slot.lock().await;
+                // A late failure from an old session must not evict its replacement.
+                if held
+                    .as_ref()
+                    .is_some_and(|cached| Arc::ptr_eq(cached, conn))
+                {
+                    held.take();
+                }
+            }
+        }
+        result
+    }
+
+    fn with_smb<T, F, Fut>(&self, url: &RemoteUrl, op: F) -> RemoteResult<T>
+    where
+        F: FnOnce(Arc<SmbConn>) -> Fut,
+        Fut: Future<Output = RemoteResult<T>>,
+    {
+        self.block_on(async {
+            let conn = self.smb_conn(url).await?;
+            let result = timed(OP_TIMEOUT, op(Arc::clone(&conn))).await;
+            self.smb_result(url, &conn, result).await
+        })
+    }
+
     fn dav(&self, url: &RemoteUrl) -> DavClient {
         DavClient::new(
             url,
@@ -294,10 +350,17 @@ impl Remotes {
         }
     }
 
-    /// Lists a folder: the items whose names are [`plain_name`]s, the others skipped (and
-    /// logged).
+    /// Lists a folder. Invalid SMB names fail the listing; older protocols skip non-plain names.
     pub fn list(&self, url: &RemoteUrl) -> RemoteResult<Vec<Entry>> {
         let mut entries = self.list_as_given(url)?;
+        if url.scheme == Scheme::Smb {
+            if entries.iter().any(|entry| url.child(&entry.name).is_none()) {
+                return Err(RemoteError::Server(
+                    "SMB listing contains an invalid child name".into(),
+                ));
+            }
+            return Ok(entries);
+        }
         entries.retain(|entry| {
             let plain = plain_name(&entry.name);
             if !plain {
@@ -310,6 +373,10 @@ impl Remotes {
 
     /// The folder's items as the server or device gives them.
     fn list_as_given(&self, url: &RemoteUrl) -> RemoteResult<Vec<Entry>> {
+        if url.scheme == Scheme::Smb {
+            let target = url.clone();
+            return self.with_smb(url, |conn| async move { conn.list(&target).await });
+        }
         if url.scheme.is_mtp() {
             let objects = self.portable.list(&url.host, &url.path)?;
             return Ok(objects.iter().map(crate::mtp::Object::entry).collect());
@@ -326,6 +393,10 @@ impl Remotes {
 
     /// One item.
     pub fn stat(&self, url: &RemoteUrl) -> RemoteResult<Entry> {
+        if url.scheme == Scheme::Smb {
+            let target = url.clone();
+            return self.with_smb(url, |conn| async move { conn.stat(&target).await });
+        }
         if url.scheme.is_mtp() {
             return Ok(self.portable.stat(&url.host, &url.path)?.entry());
         }
@@ -341,6 +412,18 @@ impl Remotes {
 
     /// Up to `len` bytes from the start of a file (text previews).
     pub fn read_head(&self, url: &RemoteUrl, len: u64) -> RemoteResult<Vec<u8>> {
+        if url.scheme == Scheme::Smb {
+            if len > PREVIEW_MAX {
+                return Err(RemoteError::TooLarge);
+            }
+            return self.block_on(async {
+                let conn = self.smb_conn(url).await?;
+                let mut out = Vec::new();
+                let result = conn.download(url, &mut out, len, &NoProgress).await;
+                self.smb_result(url, &conn, result).await?;
+                Ok(out)
+            });
+        }
         if url.scheme.is_mtp() {
             let mut out = Vec::new();
             self.portable
@@ -359,6 +442,10 @@ impl Remotes {
 
     /// Creates a folder.
     pub fn mkdir(&self, url: &RemoteUrl) -> RemoteResult<()> {
+        if url.scheme == Scheme::Smb {
+            let target = url.clone();
+            return self.with_smb(url, |conn| async move { conn.mkdir(&target).await });
+        }
         if url.scheme.is_mtp() {
             return Err(RemoteError::ReadOnly);
         }
@@ -374,6 +461,9 @@ impl Remotes {
 
     /// Creates an empty file; fails if the name is taken.
     pub fn create_empty(&self, url: &RemoteUrl) -> RemoteResult<()> {
+        if url.scheme == Scheme::Smb {
+            return self.upload_file(Path::new(""), url, &mut std::io::empty(), 0, &NoProgress);
+        }
         if url.scheme.is_mtp() {
             return Err(RemoteError::ReadOnly);
         }
@@ -385,6 +475,13 @@ impl Remotes {
 
     /// Renames or moves on the same server; never replaces an existing item.
     pub fn rename(&self, from: &RemoteUrl, to: &RemoteUrl) -> RemoteResult<()> {
+        if from.scheme == Scheme::Smb {
+            let (source, target) = (from.clone(), to.clone());
+            return self.with_smb(
+                from,
+                |conn| async move { conn.rename(&source, &target).await },
+            );
+        }
         if from.scheme.is_mtp() {
             return Err(RemoteError::ReadOnly);
         }
@@ -402,6 +499,9 @@ impl Remotes {
     /// Deletes permanently (folders with everything in them). There is no recycle bin on a
     /// server: the caller must have confirmed.
     pub fn delete(&self, url: &RemoteUrl, sink: &dyn TransferSink) -> RemoteResult<()> {
+        if url.scheme == Scheme::Smb {
+            smb::item_path(url)?;
+        }
         if url.scheme.is_mtp() {
             return Err(RemoteError::ReadOnly);
         }
@@ -411,10 +511,10 @@ impl Remotes {
                 .dav(url)
                 .delete(&url.path, entry.kind == EntryKind::Dir);
         }
-        self.delete_sftp(url, &entry, sink)
+        self.delete_tree(url, &entry, sink)
     }
 
-    fn delete_sftp(
+    fn delete_tree(
         &self,
         url: &RemoteUrl,
         entry: &Entry,
@@ -427,18 +527,33 @@ impl Remotes {
         // A link is removed itself, never followed into.
         if entry.kind == EntryKind::Dir {
             for child in self.list(url)? {
-                let Some(inside) = child_url(url, &child.name) else {
+                let Some(inside) = url.child(&child.name) else {
                     return Err(RemoteError::Server(format!(
                         "unexpected item name {:?}",
                         &*child.name
                     )));
                 };
-                self.delete_sftp(&inside, &child, sink)?;
+                let entry = if url.scheme == Scheme::Smb && child.kind == EntryKind::Dir {
+                    self.stat(&inside)?
+                } else {
+                    child
+                };
+                self.delete_tree(&inside, &entry, sink)?;
+            }
+            if url.scheme == Scheme::Smb {
+                let target = url.clone();
+                return self.with_smb(url, |conn| async move {
+                    conn.remove(&target, EntryKind::Dir).await
+                });
             }
             return self.with_sftp(url, |c| {
                 let path = path.clone();
                 async move { c.remove_dir(&path).await }
             });
+        }
+        if url.scheme == Scheme::Smb {
+            let (target, kind) = (url.clone(), entry.kind);
+            return self.with_smb(url, |conn| async move { conn.remove(&target, kind).await });
         }
         self.with_sftp(url, |c| {
             let path = path.clone();
@@ -492,6 +607,13 @@ impl Remotes {
         out: &mut dyn std::io::Write,
         sink: &dyn TransferSink,
     ) -> RemoteResult<()> {
+        if url.scheme == Scheme::Smb {
+            return self.block_on(async {
+                let conn = self.smb_conn(url).await?;
+                let result = conn.download(url, out, u64::MAX, sink).await;
+                self.smb_result(url, &conn, result).await
+            });
+        }
         if url.scheme.is_mtp() {
             return self
                 .portable
@@ -525,7 +647,7 @@ impl Remotes {
         }
     }
 
-    /// Uploads `len` bytes from `reader` to `url`, replacing a file of that name (callers pick
+    /// Uploads `len` bytes from `reader` to `url` (SMB creates exclusively; callers pick
     /// free names first). `source` is only for messages.
     pub fn upload_file(
         &self,
@@ -536,6 +658,13 @@ impl Remotes {
         sink: &dyn TransferSink,
     ) -> RemoteResult<()> {
         let _ = source;
+        if url.scheme == Scheme::Smb {
+            return self.block_on(async {
+                let conn = self.smb_conn(url).await?;
+                let result = conn.upload(url, reader, len, sink).await;
+                self.smb_result(url, &conn, result).await
+            });
+        }
         if url.scheme.is_mtp() {
             return Err(RemoteError::ReadOnly);
         }
@@ -590,8 +719,12 @@ impl Remotes {
         if entry.size > max {
             return Err(RemoteError::TooLarge);
         }
-        let parent = url.parent().unwrap_or_else(|| url.clone());
-        let digest = sha2::Sha256::digest(parent.to_string().as_bytes());
+        let cache_key = if url.scheme == Scheme::Smb {
+            url.clone()
+        } else {
+            url.parent().unwrap_or_else(|| url.clone())
+        };
+        let digest = sha2::Sha256::digest(cache_key.to_string().as_bytes());
         let folder = arke_core::format::hex(&digest[..8]);
         let dir = self.cache_dir.join(folder);
         std::fs::create_dir_all(&dir)?;
@@ -647,16 +780,6 @@ pub fn plain_name(name: &str) -> bool {
     !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
 }
 
-/// The item `name` directly inside the folder `parent`; `None` when it would be anywhere else.
-fn child_url(parent: &RemoteUrl, name: &str) -> Option<RemoteUrl> {
-    let child = parent.join(name);
-    let inside = plain_name(name)
-        && child
-            .parent()
-            .is_some_and(|p| p.path == parent.path && child.path != parent.path);
-    inside.then_some(child)
-}
-
 /// File times match (servers and FAT keep whole seconds).
 fn same_time(a: Option<SystemTime>, b: Option<SystemTime>) -> bool {
     match (a, b) {
@@ -692,7 +815,7 @@ mod tests {
     #[test]
     fn a_folders_items_are_inside_it() {
         let dir = RemoteUrl::from_path(Path::new("sftp://u@h/home/u/docs")).unwrap();
-        let child = |name: &str| child_url(&dir, name).map(|u| u.path);
+        let child = |name: &str| dir.child(name).map(|u| u.path);
         assert_eq!(child("a.txt").as_deref(), Some("/home/u/docs/a.txt"));
         assert_eq!(child("..").as_deref(), None);
         assert_eq!(child(".").as_deref(), None);
@@ -701,7 +824,7 @@ mod tests {
         assert_eq!(child("sub/x").as_deref(), None);
         assert_eq!(child(r"sub\x").as_deref(), None);
         let root = RemoteUrl::from_path(Path::new("sftp://u@h/")).unwrap();
-        assert_eq!(child_url(&root, "a").map(|u| u.path).as_deref(), Some("/a"));
+        assert_eq!(root.child("a").map(|u| u.path).as_deref(), Some("/a"));
     }
 
     #[test]
@@ -711,6 +834,29 @@ mod tests {
         assert_eq!(local_name("trailing. "), "trailing");
         assert_eq!(local_name("CON"), "_CON");
         assert_eq!(local_name(""), "_");
+    }
+
+    #[test]
+    fn existing_mtp_cache_layout_is_preserved() {
+        use crate::testing_mtp::{FakeDevices, Node};
+        let cache = tempfile::tempdir().unwrap();
+        let devices = Arc::new(FakeDevices::default());
+        devices.plug(
+            "fixture",
+            "Fixture",
+            Node::folder([("report.txt", Node::file(b"contents"))]),
+        );
+        let hub = Remotes::new(RemotesConfig {
+            known_hosts: None,
+            cache_dir: cache.path().to_path_buf(),
+            secrets: Arc::new(crate::creds::NoSecrets),
+            transport: Arc::new(NoHttp),
+            portable: devices,
+        });
+        let url = RemoteUrl::parse_input("mtp://fixture/report.txt").unwrap();
+        let path = hub.fetch(&url, 32).unwrap();
+        assert_eq!(path, cache.path().join("13d5b99b0534930c/report.txt"));
+        assert_eq!(std::fs::read(path).unwrap(), b"contents");
     }
 
     #[test]

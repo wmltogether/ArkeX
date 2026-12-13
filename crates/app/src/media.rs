@@ -331,7 +331,7 @@ impl MediaKey {
         shell: &dyn crate::shell::Shell,
     ) -> Option<Self> {
         if entry.is_dir_like() && !entry.is_cloud_placeholder() {
-            let path = dir.join(&*entry.name);
+            let path = arke_core::path::join(dir, &entry.name);
             if entry.is_package() {
                 return Some(Self {
                     path,
@@ -346,7 +346,7 @@ impl MediaKey {
             && shell.supports_native_thumbnail(entry)
         {
             return Some(Self {
-                path: dir.join(&*entry.name),
+                path: arke_core::path::join(dir, &entry.name),
                 modified: entry.modified,
                 size: entry.size,
                 kind: MediaKind::Thumbnail,
@@ -359,7 +359,7 @@ impl MediaKey {
     /// Media with thumbnails decoded at `thumbnail_px` (`None`: only icons).
     /// `entry.name` may be a nested tree row's relative path.
     pub(crate) fn sized(dir: &Path, entry: &Entry, thumbnail_px: Option<u32>) -> Option<Self> {
-        Self::at(dir.join(&*entry.name), entry, thumbnail_px)
+        Self::at(arke_core::path::join(dir, &entry.name), entry, thumbnail_px)
     }
 
     /// Key for the file at `path` (whose listing entry is `entry`).
@@ -514,7 +514,7 @@ impl MediaKey {
         if !Self::shows_pictures(entry) {
             return None;
         }
-        let path = dir.join(&*entry.name);
+        let path = arke_core::path::join(dir, &entry.name);
         let pictures = !has_no_preview(&path, entry);
         pictures.then_some(Self {
             path,
@@ -822,7 +822,7 @@ fn folder_pictures(
         if photos.len() == arke_core::folder_pictures::MAX_PICTURES {
             break;
         }
-        let path = dir.join(&*entry.name);
+        let path = arke_core::path::join(dir, &entry.name);
         let key = ThumbKey {
             path: path.clone(),
             modified: entry.modified,

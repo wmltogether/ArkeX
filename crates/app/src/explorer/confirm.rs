@@ -580,7 +580,7 @@ impl Explorer {
         use arke_core::filetype::{FileKind, file_kind, kind_for_extension};
         let (path, name) = match op {
             FileOp::NewFolder { .. } => return FileKind::Folder,
-            FileOp::NewFile { parent, name } => (parent.join(name), name.clone()),
+            FileOp::NewFile { parent, name } => (arke_core::path::join(parent, name), name.clone()),
             FileOp::Rename { path, .. } => (path.clone(), item_name(path)),
             FileOp::RenameMany { items } => match items.first() {
                 Some((path, _)) => (path.clone(), item_name(path)),
@@ -929,10 +929,7 @@ pub(crate) fn extension_changed(old: &str, new: &str) -> bool {
 
 /// An item's name for a message: its file name, else the whole path.
 pub(super) fn item_name(path: &std::path::Path) -> String {
-    path.file_name().map_or_else(
-        || path.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    )
+    arke_core::path::file_name(path).unwrap_or_else(|| path.display().to_string())
 }
 
 /// The first few of `names` for a message, then "and N more".

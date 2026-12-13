@@ -327,7 +327,7 @@ impl FileOp {
             Self::Delete { paths, .. } => paths,
             _ => return None,
         };
-        let first = paths.first()?.file_name()?.to_string_lossy().into_owned();
+        let first = arke_core::path::file_name(paths.first()?)?;
         Some((first, paths.len()))
     }
 
@@ -471,8 +471,19 @@ impl Placed {
     /// Where it lands; `None` for a duplicate, whose name the system picks.
     pub fn target(&self) -> Option<PathBuf> {
         match &self.landing {
-            Landing::Renamed(name) => Some(self.folder.join(name)),
-            Landing::Free | Landing::Replaces => Some(self.folder.join(self.source.file_name()?)),
+            Landing::Renamed(name) => Some(arke_core::path::join(&self.folder, name)),
+            Landing::Free | Landing::Replaces => {
+                if let Some(url) = arke_core::remote::RemoteUrl::from_path(&self.source)
+                    && url.scheme == arke_core::remote::Scheme::Smb
+                {
+                    return Some(arke_core::path::join(&self.folder, url.name()?));
+                }
+                let name = self.source.file_name()?;
+                Some(name.to_str().map_or_else(
+                    || self.folder.join(name),
+                    |name| arke_core::path::join(&self.folder, name),
+                ))
+            }
             Landing::Duplicate => None,
         }
     }

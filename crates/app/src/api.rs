@@ -1033,7 +1033,7 @@ fn selection_of(pane: &PaneInput<'_>) -> Vec<String> {
     }
     names
         .into_iter()
-        .map(|name| path_text(&model.path.join(&**name)))
+        .map(|name| path_text(&arke_core::path::join(&model.path, name)))
         .collect()
 }
 

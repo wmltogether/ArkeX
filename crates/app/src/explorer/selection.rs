@@ -668,28 +668,35 @@ impl Explorer {
         if self.search.mode {
             let results = self.search.results.as_ref()?;
             let hit = results.hits.get(ix)?;
-            Some((results.root.join(&*hit.rel), hit.entry.is_dir_like()))
+            Some((
+                arke_core::path::join(&results.root, &hit.rel),
+                hit.entry.is_dir_like(),
+            ))
         } else {
             let model = self.model.as_ref()?;
             let view = self.view()?;
             let entry = view.get(ix)?;
-            Some((model.path.join(&*entry.name), entry.is_dir_like()))
+            Some((
+                arke_core::path::join(&model.path, &entry.name),
+                entry.is_dir_like(),
+            ))
         }
     }
 
     pub(super) fn is_package_path(&self, path: &Path) -> bool {
         if self.search.mode {
             self.search.results.as_ref().is_some_and(|results| {
-                results
-                    .hits
-                    .iter()
-                    .any(|hit| hit.entry.is_package() && results.root.join(&*hit.rel) == path)
+                results.hits.iter().any(|hit| {
+                    hit.entry.is_package() && arke_core::path::join(&results.root, &hit.rel) == path
+                })
             })
         } else {
             self.model.as_ref().is_some_and(|model| {
                 self.view().is_some_and(|view| {
-                    view.iter()
-                        .any(|entry| entry.is_package() && model.path.join(&*entry.name) == path)
+                    view.iter().any(|entry| {
+                        entry.is_package()
+                            && arke_core::path::join(&model.path, &entry.name) == path
+                    })
                 })
             })
         }

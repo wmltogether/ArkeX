@@ -917,7 +917,7 @@ fn spawn_listers(
                     let listed = if stop.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed) {
                         Some(Vec::new())
                     } else {
-                        fs.read_dir(&root.join(&rel_dir))
+                        fs.read_dir(&crate::path::join(&root, &rel_dir.to_string_lossy()))
                             .ok()
                             .map(Iterator::collect)
                     };
@@ -1654,6 +1654,36 @@ mod tests {
         let g = svc.set_query("cat ext:txt", Clock::default());
         assert_eq!(rels(&settle(&rx, g)), [r"pics\cat.txt"]);
         assert!(fs.read_dir_calls() > walks, "new filters walk again");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn smb_search_and_size_walk_preserve_literal_components() {
+        let fs = FakeFs::new();
+        let root = crate::remote::RemoteUrl::parse_input("smb://u@nas/Share").unwrap();
+        let folder = root.child("100% # folder").unwrap();
+        let child = folder.child(r"report\part%.txt").unwrap();
+        let entry = file(child.name().unwrap());
+        let bytes = entry.size;
+        fs.insert_dir(root.to_path(), vec![dir(folder.name().unwrap())]);
+        fs.insert_dir(folder.to_path(), vec![entry]);
+        fs.remove(
+            &root.to_path(),
+            folder.to_path().file_name().unwrap().to_str().unwrap(),
+        );
+        let size =
+            crate::dirsize::dir_size(&*fs, &root.to_path(), &AtomicBool::new(false)).unwrap();
+        assert!(!size.partial);
+        assert_eq!(size.files, 1);
+        assert_eq!(size.bytes, bytes);
+        let (sink, rx) = collect();
+        let svc = SearchService::new(fs, sink);
+        let g = svc.start(root.to_path(), false, "report", Clock::default());
+        let result = settle(&rx, g);
+        assert_eq!(result.errors, 0);
+        assert_eq!(result.hits.len(), 1);
+        let hit = &result.hits[0];
+        assert_eq!(crate::path::join(&result.root, &hit.rel), child.to_path());
     }
 
     #[test]

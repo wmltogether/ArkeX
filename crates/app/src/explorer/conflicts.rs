@@ -297,7 +297,7 @@ impl Scanner<'_> {
             if self.cancelled() {
                 return None;
             }
-            let child = source.join(&*entry.name);
+            let child = arke_core::path::join(source, &entry.name);
             let child_rel = Path::new(rel).join(&*entry.name);
             let child_rel = child_rel.to_string_lossy();
             match there.get(&entry.name) {

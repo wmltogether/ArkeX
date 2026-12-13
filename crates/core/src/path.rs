@@ -107,11 +107,30 @@ pub fn parent(path: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Joins literal SMB names with component encoding; other paths keep native join semantics.
+pub fn join(parent: &Path, name: &str) -> PathBuf {
+    match crate::remote::RemoteUrl::from_path(parent) {
+        Some(url) if url.scheme == crate::remote::Scheme::Smb => url.join(name).to_path(),
+        _ => parent.join(name),
+    }
+}
+
+/// Literal filename of a local path or SMB locator. Native roots retain `Path::file_name` semantics.
+pub fn file_name(path: &Path) -> Option<String> {
+    if let Some(url) = crate::remote::RemoteUrl::from_path(path)
+        && url.scheme == crate::remote::Scheme::Smb
+    {
+        return url.name().map(str::to_owned);
+    }
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+}
+
 /// Name of the item in its parent folder: the last component, or the share name of a UNC share
 /// root (`\\server\docs` -> `docs`, which is what its server lists). `None` for drive roots.
 pub fn leaf_name(path: &Path) -> Option<String> {
-    if let Some(name) = path.file_name() {
-        return Some(name.to_string_lossy().into_owned());
+    if let Some(name) = file_name(path) {
+        return Some(name);
     }
     match path.components().next() {
         Some(Component::Prefix(prefix)) => match prefix.kind() {

@@ -100,6 +100,10 @@ impl MacShell {
 }
 
 impl Shell for MacShell {
+    fn supports_smb_client(&self) -> bool {
+        true
+    }
+
     fn network_capabilities(&self) -> crate::shell::NetworkCapabilities {
         crate::shell::NetworkCapabilities {
             webdav: true,

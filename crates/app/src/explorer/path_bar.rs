@@ -639,7 +639,7 @@ impl Explorer {
                 .filter(|e| !e.concealed(show_hidden))
                 .map(|e| {
                     let name = e.name.to_string();
-                    let path = dir.join(&name);
+                    let path = arke_core::path::join(dir, &name);
                     PopupItem::folder(name, path)
                 })
                 .collect();
@@ -736,7 +736,7 @@ impl Explorer {
                 self.path_bar.suggest.items = matching(names, &prefix)
                     .into_iter()
                     .map(|n| {
-                        let path = dir.join(&n);
+                        let path = arke_core::path::join(&dir, &n);
                         (n, path)
                     })
                     .collect();

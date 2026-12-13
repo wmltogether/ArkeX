@@ -53,7 +53,12 @@ fn scan(fs: &dyn Fs, dir: &Path, total: &mut DirSize) -> Option<Vec<SubDir>> {
             total.bytes += bytes;
             total.files += 1;
         }
-        SizeItem::Dir { name, modified } => dirs.push((dir.join(name), modified)),
+        SizeItem::Dir { name, modified } => {
+            let child = name
+                .to_str()
+                .map_or_else(|| dir.join(&name), |name| crate::path::join(dir, name));
+            dirs.push((child, modified));
+        }
         SizeItem::Unreadable => total.partial = true,
         // Links are skipped; the target is counted wherever it lives.
         SizeItem::Link | SizeItem::Skip => {}
@@ -356,7 +361,7 @@ pub fn usage(
                         EntryKind::File => count_file_in(&mut space.usage, &e, root, cluster),
                         EntryKind::Dir => {
                             space.usage.folders += 1;
-                            let path = root.join(&*e.name);
+                            let path = crate::path::join(root, &e.name);
                             space.children.push((path.clone(), 0));
                             todo.push((path, space.children.len() - 1));
                         }
@@ -585,7 +590,7 @@ fn walker(fs: &dyn Fs, cluster: u64, cancel: &AtomicBool, walk: &Walk) {
                             }
                             EntryKind::Dir => {
                                 usage.folders += 1;
-                                found.push((dir.join(&*e.name), child));
+                                found.push((crate::path::join(&dir, &e.name), child));
                             }
                             EntryKind::Link { .. } => {}
                         },

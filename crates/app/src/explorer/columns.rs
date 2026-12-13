@@ -400,7 +400,7 @@ impl Explorer {
         range
             .filter_map(|ix| entries.get(ix).map(|e| (ix, e)))
             .map(|(ix, entry)| {
-                let path = dir.join(&*entry.name);
+                let path = arke_core::path::join(&dir, &entry.name);
                 let current = here.as_deref() == Some(path.as_path());
                 let is_cut = faded.get(ix - start).copied().unwrap_or(false);
                 let is_dir = entry.is_dir_like();
@@ -939,7 +939,10 @@ impl Explorer {
     pub(super) fn parent_column_item(&self, ix: usize) -> Option<(PathBuf, bool)> {
         let listing = self.column_view.parent.as_ref()?.listing.as_ref()?;
         let entry = listing.model.entries.get(ix)?;
-        Some((listing.model.path.join(&*entry.name), entry.is_dir_like()))
+        Some((
+            arke_core::path::join(&listing.model.path, &entry.name),
+            entry.is_dir_like(),
+        ))
     }
 
     /// The kind of the parent column's row `ix`, for the drag card's icon.

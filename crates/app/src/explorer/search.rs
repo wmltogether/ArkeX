@@ -222,7 +222,7 @@ impl Explorer {
 
     /// Whether the hit (below `root`) was deleted or moved away.
     fn hit_gone(&self, root: &Path, hit: &arke_core::SearchHit) -> bool {
-        let path = root.join(&*hit.rel);
+        let path = arke_core::path::join(root, &hit.rel);
         self.search
             .gone
             .iter()

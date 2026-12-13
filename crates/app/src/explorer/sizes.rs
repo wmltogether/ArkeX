@@ -581,7 +581,7 @@ impl Explorer {
         let mut sizes = HashMap::new();
         let mut waiting = HashMap::new();
         for (name, modified) in &dirs {
-            let known = shared.get(&path.join(&**name));
+            let known = shared.get(&arke_core::path::join(&path, name));
             if let Some(known) = known {
                 sizes.insert(Arc::clone(name), known.bytes);
             }
@@ -775,7 +775,7 @@ impl Explorer {
             self.folder_sizes
                 .seen
                 .insert(Arc::clone(&name), entry.modified);
-            let known = shared.get(&dir.join(&*name));
+            let known = shared.get(&arke_core::path::join(&dir, &name));
             if let Some(known) = known {
                 Arc::make_mut(&mut self.folder_sizes.sizes).insert(Arc::clone(&name), known.bytes);
                 changed = true;
@@ -843,7 +843,7 @@ impl Explorer {
                     return;
                 }
                 worker.current = Some(Arc::clone(&name));
-                let full = path.join(&*name);
+                let full = arke_core::path::join(path, &name);
                 if let Some(&bytes) = indexed.get(&name.to_lowercase()) {
                     shared.put(full, bytes, modified, cancel);
                     worker.current = None;

@@ -885,9 +885,10 @@ impl Explorer {
         let model = self.model.as_ref()?;
         let entry = self.view()?.get(ix)?.clone();
         if entry.is_dir_like() {
-            return Some((model.path.join(&*entry.name), true));
+            return Some((arke_core::path::join(&model.path, &entry.name), true));
         }
-        arke_core::tree::parent(&entry.name).map(|parent| (model.path.join(parent), false))
+        arke_core::tree::parent(&entry.name)
+            .map(|parent| (arke_core::path::join(&model.path, parent), false))
     }
 
     /// The program, batch script or shortcut item `ix` is, which opens files dropped on it
@@ -900,7 +901,7 @@ impl Explorer {
         let view = self.view()?;
         let entry = view.get(ix)?;
         (!entry.is_dir_like() && super::super::dnd::runs_dropped_files(&entry.name))
-            .then(|| model.path.join(&*entry.name))
+            .then(|| arke_core::path::join(&model.path, &entry.name))
     }
 
     /// Total size of the selection: its files, and its folders whose size is known. Skipped

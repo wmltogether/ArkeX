@@ -447,7 +447,7 @@ impl Explorer {
                 return None;
             }
             let root = &self.search.results.as_ref()?.root;
-            return Some((root.join(&*hit.rel), hit.entry.clone()));
+            return Some((arke_core::path::join(root, &hit.rel), hit.entry.clone()));
         }
         let model = self.model.as_ref()?;
         let view = self.view()?;
@@ -460,7 +460,10 @@ impl Explorer {
                 view.iter().find(|e| e.name == *name)?
             }
         };
-        Some((model.path.join(&*entry.name), entry.clone()))
+        Some((
+            arke_core::path::join(&model.path, &entry.name),
+            entry.clone(),
+        ))
     }
 
     /// What the preview draws from this pane's state.
