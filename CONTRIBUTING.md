@@ -24,7 +24,7 @@ once per checkout, after `cargo clean` and when the GPUI patches change.
 
 Use the same script for the Codex Run action and local GUI debugging. It builds first, then requests a normal quit of the development app at the exact bundle path and waits for it to exit before launching. If it is still quitting, the script stops and reports it. Concurrent runs sharing a Cargo target directory are serialized. Use `--build-only` for compile checks while keeping the current window open. When comparing appearance settings or launch arguments, rerun the script so each check replaces the previous instance.
 
-The build targets macOS 13.0. `script/macos/Info.plist` sets the deployment version and declares the permissions described in [system changes](docs/system-changes.md#macos). The development script signs the complete bundle ad hoc by default. Set `ARKEX_MACOS_SIGN_IDENTITY` to an Apple-issued signing identity from your keychain when testing permissions across rebuilds. For distribution outside the Mac App Store, sign with Developer ID and notarize the bundle.
+The build targets macOS 13.0. `script/macos/Info.plist` sets the deployment version and declares the permissions described in [system changes](docs/system-changes.md#macos). The development script signs the complete bundle ad hoc by default. Set `ARKEX_MACOS_SIGN_IDENTITY` to an Apple-issued signing identity from your keychain when testing permissions across rebuilds. For distribution outside the Mac App Store, Developer ID signing and notarization enable normal Gatekeeper verification. Free ad hoc builds can also be distributed; users may need to allow the app in Privacy & Security on first launch.
 
 To include the Finder **ArkeX → Add to Shelf** submenu, set `ARKEX_MACOS_FINDER_TEAM_ID` to the team ID matching `ARKEX_MACOS_SIGN_IDENTITY`. The build signs the host and the sandboxed Finder Sync extension with an App Group shared by that team. Enable the extension in macOS System Settings and choose monitored directories in ArkeX Settings. The initial scope is empty. Clearing the scope removes the submenu from those directories.
 
@@ -174,10 +174,24 @@ Change `repo` in `release.toml` to point an ArkeX build at another GitHub reposi
 `github_web` and `github_api` settings control the app's web and API base URLs. On macOS,
 Settings › About checks that repository and opens the version's release page in the default
 browser, where users download the DMG themselves. If GitHub limits the REST API, ArkeX reads the public release feed and confirms the image
-on the release's asset list. Attach signed and notarized images to the GitHub Release as
+on the release's asset list. Attach macOS images to the GitHub Release as
 `arkex-<version>-macos-arm64.dmg` for Apple Silicon,
 `arkex-<version>-macos-x64.dmg` for Intel, or `arkex-<version>-macos-universal.dmg` for both.
 Use the release tag's version without the leading `v`. Users install the downloaded bundle manually.
+
+The **macOS release** workflow builds the `release` profile on native Apple Silicon and Intel runners. Pushes to `dev-macos` or `main` upload verified nightly DMGs and SHA-256 checksums as one-day Actions artifacts. To publish, use Actions > macOS release > Run workflow, select the branch, choose `rc` and an unused RC number, and enable `publish`. Stable requires consuming changesets with the existing versioning tool first. Both architectures must pass source checks, the native suite and mounted-image verification before publication.
+
+The workflow uses GitHub's repository token and ad hoc signing; no Apple certificate, private key or notarization credential is required. It creates a draft Release, uploads the verified assets, then publishes it. A retry may replace files only in a matching workflow-owned draft at the same commit. Published Releases and Windows publishing/signing are unchanged. RC and nightly releases are prereleases and do not replace the latest stable release.
+
+For a local candidate after generating license texts with `cargo xtask licenses`:
+
+```sh
+version=$(cargo xtask release-version rc --number 1)
+./script/macos/package.sh "$version" rc
+```
+
+The package script builds without opening the GUI. It shares bundle assembly with the development script, includes the Dock icon and opt-in indexd LaunchAgent, and verifies the executable version, architecture, macOS 13.0 minimum, ad hoc signature and runtime dependencies from a read-only mounted DMG. Image creation and mounting prefer `diskutil image` when available and retain `hdiutil` on older build hosts. Images are ejected with `diskutil eject`. Bundle version fields contain the numeric base version; the executable and filename retain the full RC/nightly version. Finder Services remain available. The optional Finder Sync extension requires an Apple-issued signing identity and is excluded from these ad hoc packages.
+
 Windows uses the same repository for its signed EXE and installer updates. Windows development
 builds check on request, while release-channel builds can also update automatically.
 

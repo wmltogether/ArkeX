@@ -1,0 +1,181 @@
+name: macOS release
+
+on:
+  push:
+    branches: [dev-macos, main]
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Release channel
+        type: choice
+        options: [rc, nightly, stable]
+        default: rc
+      number:
+        description: RC number (ignored for other channels)
+        type: string
+        default: "1"
+      publish:
+        description: Publish a new macOS GitHub Release after verification
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-release-${{ github.ref }}-${{ inputs.publish || false }}
+  cancel-in-progress: ${{ !inputs.publish }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      channel: ${{ steps.version.outputs.channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the pinned Rust compiler
+        run: |
+          channel=$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+      - name: Resolve the release version
+        id: version
+        env:
+          CHANNEL: ${{ inputs.channel || 'nightly' }}
+          NUMBER: ${{ inputs.number }}
+        run: |
+          args=("$CHANNEL")
+          if [[ "$CHANNEL" == rc && -n "$NUMBER" ]]; then
+            [[ "$NUMBER" =~ ^[0-9]+$ ]]
+            args+=(--number "$NUMBER")
+          fi
+          version=$(cargo xtask release-version "${args[@]}")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-26
+          - arch: x64
+            runner: macos-26-intel
+    runs-on: ${{ matrix.runner }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the pinned Rust compiler
+        run: |
+          channel=$(sed -n 's/^channel = "\([^"]*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component clippy --component rustfmt
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: macos-release-${{ matrix.arch }}
+          save-if: ${{ github.ref_name == github.event.repository.default_branch }}
+      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-nextest,cargo-about
+      - name: Prepare the native build
+        run: |
+          cmake --version
+          minimum=$(plutil -extract LSMinimumSystemVersion raw script/macos/Info.plist)
+          echo "MACOSX_DEPLOYMENT_TARGET=$minimum" >> "$GITHUB_ENV"
+          cargo xtask gpui-patches prepare-apple
+      - name: Verify source and native regressions
+        run: |
+          node tools/check-architecture.mjs
+          node --test tools/check-architecture.test.mjs
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo nextest run --locked --workspace --profile ci
+      - name: Generate license texts and build the release DMG
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          CHANNEL: ${{ needs.version.outputs.channel }}
+        run: |
+          cargo xtask licenses
+          ./script/macos/package.sh "$VERSION" "$CHANNEL"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-dmg-${{ matrix.arch }}
+          path: |
+            dist/*.dmg
+            dist/*.dmg.sha256
+            dist/THIRD_PARTY_LICENSES.md
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+      CHANNEL: ${{ needs.version.outputs.channel }}
+      COMMIT: ${{ github.sha }}
+      SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: macos-dmg-*
+          path: dist
+          merge-multiple: true
+      - name: Verify release assets
+        working-directory: dist
+        run: |
+          for arch in arm64 x64; do
+            name="arkex-$VERSION-macos-$arch.dmg"
+            test -s "$name"
+            sha256sum --check "$name.sha256"
+          done
+          test -s THIRD_PARTY_LICENSES.md
+      - name: Publish the verified macOS release
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          cat > notes.md <<EOF
+          <!-- arkex-macos-release -->
+          macOS release built from [this commit]($SOURCE_URL). Requires macOS 13.0 or later.
+
+          - Apple Silicon: download the macos-arm64 DMG.
+          - Intel: download the macos-x64 DMG.
+          - Open the DMG and drag ArkeX.app into Applications.
+          - The app is ad hoc signed and has not been notarized by Apple. If macOS blocks it, verify the source and checksum, then use System Settings > Privacy & Security > Open Anyway.
+          - Finder Services and optional indexing are included. The Finder Sync extension requires an Apple-issued identity and is not included in this build.
+
+          SHA-256 checksums and third-party license texts are attached.
+          EOF
+          if gh release view "$tag" --json isDraft,body > existing.json 2>/dev/null; then
+            python3 -c 'import json; r=json.load(open("existing.json")); assert r["isDraft"] and "<!-- arkex-macos-release -->" in r["body"], "An existing published or independently managed release will not be replaced."'
+          fi
+          if tagged=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha 2>/dev/null); then
+            test "$tagged" = "$COMMIT"
+          else
+            gh api --method POST "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$COMMIT" >/dev/null
+          fi
+          if [[ ! -s existing.json ]]; then
+            gh release create "$tag" --verify-tag --target "$COMMIT" --title "ArkeX $VERSION (macOS)" --notes-file notes.md --draft
+          fi
+          gh release upload "$tag" dist/*.dmg dist/*.dmg.sha256 dist/THIRD_PARTY_LICENSES.md --clobber
+          args=(--draft=false --notes-file notes.md)
+          if [[ "$CHANNEL" != stable ]]; then args+=(--prerelease --latest=false); fi
+          gh release edit "$tag" "${args[@]}"
+          gh release view "$tag" --json url --jq .url >> "$GITHUB_STEP_SUMMARY"
