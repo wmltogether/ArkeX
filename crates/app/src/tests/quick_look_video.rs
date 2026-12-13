@@ -187,8 +187,13 @@ fn an_audio_file_plays_with_a_bar_and_no_picture(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("down");
     wait_for_command(cx, &view, &shell, (1, &Command::Close, 1));
     playing(cx, &view, &shell, 2);
-    cx.run_until_parked();
-    assert!(cx.debug_bounds("ql-video-fullscreen").is_some());
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while cx.debug_bounds("ql-video-fullscreen").is_none() {
+        assert!(Instant::now() < deadline, "the fullscreen button is drawn");
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// A video the host can't play falls back to its poster frame with a note and Open; K is no

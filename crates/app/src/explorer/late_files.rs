@@ -17,10 +17,8 @@ const PATIENCE: Duration = Duration::from_secs(15);
 #[cfg(test)]
 const PATIENCE: Duration = Duration::from_secs(2);
 /// How long nothing may change before they count as complete.
-#[cfg(not(test))]
+// Shorter test windows confuse scheduler stalls with completion on POSIX.
 const SETTLED: Duration = Duration::from_millis(1500);
-#[cfg(test)]
-const SETTLED: Duration = Duration::from_millis(100);
 
 /// For a paste of `paths`: when they aren't there yet, asks the program that put them on the
 /// clipboard for them, as File Explorer asks, and waits for them. What it returns is dropped once
