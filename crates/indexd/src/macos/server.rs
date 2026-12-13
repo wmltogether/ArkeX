@@ -493,6 +493,7 @@ mod tests {
         let cloud = fixture.path().join("cloud");
         std::fs::create_dir(&cloud).unwrap();
         std::fs::write(cloud.join("remote.txt"), b"fixture").unwrap();
+        std::fs::write(cloud.join(".noindex"), []).unwrap();
         let config = Config::at(
             fixture.path().to_path_buf(),
             fixture.path().join(".runtime/socket"),
@@ -519,6 +520,42 @@ mod tests {
         let cloud = entries.iter().find(|entry| entry.name == "cloud").unwrap();
         assert_eq!(cloud.attributes & 0x1010, 0x1010);
         assert!(!entries.iter().any(|entry| entry.name == "remote.txt"));
+    }
+
+    #[test]
+    fn listing_honors_noindex_suffixes_and_markers() {
+        use arke_core::journal::Journal as _;
+
+        let fixture = tempfile::tempdir().unwrap();
+        for name in ["Cache.noindex", "marked", "visible"] {
+            std::fs::create_dir(fixture.path().join(name)).unwrap();
+            std::fs::write(fixture.path().join(name).join("note.txt"), "fixture").unwrap();
+        }
+        std::fs::write(fixture.path().join("marked/.noindex"), []).unwrap();
+        let config = Config::at(
+            fixture.path().to_path_buf(),
+            fixture.path().join(".runtime/socket"),
+        )
+        .unwrap();
+        let client = super::super::client::ServiceJournal::at(config.socket());
+        let server = Server::bind(config).unwrap();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let signal = Arc::clone(&stopped);
+        let worker = std::thread::spawn(move || server.serve_until(&signal));
+        let mut entries = Vec::new();
+        let result = client.list(fixture.path(), &mut |batch| {
+            entries.extend(batch);
+            true
+        });
+        stopped.store(true, Ordering::Release);
+        worker.join().unwrap().unwrap();
+        result.unwrap();
+        assert!(entries.iter().any(|entry| entry.name == "visible"));
+        assert!(
+            !entries
+                .iter()
+                .any(|entry| matches!(&*entry.name, "Cache.noindex" | "marked"))
+        );
     }
 
     #[test]

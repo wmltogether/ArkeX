@@ -79,6 +79,10 @@ fn home_scope_excludes_dot_components_parent_traversal_and_other_roots() {
         ("/Users/test", true),
         ("/Users/test/Documents/note.txt", true),
         ("/Users/test/.config/note.txt", false),
+        ("/Users/test/.git/objects/object", false),
+        ("/Users/test/Cache.noindex/note.txt", false),
+        ("/Users/test/Cache.NOINDEX/note.txt", false),
+        ("/Users/test/file.noindex", true),
         ("/Users/test/Documents/../Other", false),
         ("/Users/test-other/note.txt", false),
         ("relative/note.txt", false),
@@ -88,6 +92,115 @@ fn home_scope_excludes_dot_components_parent_traversal_and_other_roots() {
             included
         );
     }
+}
+
+#[test]
+fn noindex_directories_are_excluded_without_changing_ordinary_filesystem_access() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    for directory in [
+        "Build.noindex",
+        "Upper.NOINDEX",
+        "marked",
+        "visible",
+        "marker-directory/.noindex",
+        "marker-link",
+        "lookalike.noindex.backup",
+    ] {
+        std::fs::create_dir_all(home.join(directory)).unwrap();
+        std::fs::write(home.join(directory).join("note.txt"), "fixture").unwrap();
+    }
+    std::fs::write(home.join("marked/.noindex"), "presence only").unwrap();
+    std::fs::write(home.join("file.noindex"), "ordinary file").unwrap();
+    let target = temp.path().join("outside-marker");
+    std::fs::write(&target, "not followed").unwrap();
+    std::os::unix::fs::symlink(target, home.join("marker-link/.noindex")).unwrap();
+    let view = home_index_fs(Arc::new(RealFs), home.clone());
+    let mut names: Vec<_> = view
+        .read_dir(&home)
+        .unwrap()
+        .map(|entry| entry.unwrap().name.to_string())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "file.noindex",
+            "lookalike.noindex.backup",
+            "marker-directory",
+            "marker-link",
+            "visible"
+        ]
+    );
+    for directory in ["Build.noindex", "Upper.NOINDEX", "marked"] {
+        let path = home.join(directory);
+        for rejected in [&path, &path.join("note.txt")] {
+            assert_eq!(
+                view.stat(rejected).unwrap_err().kind(),
+                io::ErrorKind::NotFound
+            );
+        }
+        assert!(!RealFs.stat(&path).unwrap().always_concealed());
+        assert!(RealFs.read_dir(&path).unwrap().next().is_some());
+    }
+}
+
+#[test]
+fn marker_changes_reconcile_parents_and_keep_an_excluded_home_observable() {
+    let home = tempfile::tempdir().unwrap();
+    let marker = home.path().join(".noindex");
+    std::fs::write(&marker, []).unwrap();
+    let backend = Arc::new(ProbeFs::default());
+    let view = home_index_fs(
+        Arc::clone(&backend) as Arc<dyn Fs>,
+        home.path().to_path_buf(),
+    );
+    assert_eq!(
+        view.stat(home.path()).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _watch = view
+        .watch_tree(home.path(), Box::new(move |event| tx.send(event).unwrap()))
+        .unwrap();
+    backend.tree_callback.lock().as_ref().unwrap()(WatchEvent::Changed(vec![
+        marker.clone(),
+        home.path().join("Cache.noindex"),
+        home.path().join("Cache.noindex/noisy-child"),
+        home.path().join(".git/.noindex"),
+    ]));
+    let WatchEvent::Changed(paths) = rx.recv().unwrap() else {
+        panic!("parent changes expected")
+    };
+    assert_eq!(paths, [home.path()]);
+    std::fs::remove_file(&marker).unwrap();
+    backend.tree_callback.lock().as_ref().unwrap()(WatchEvent::Changed(vec![marker]));
+    assert!(matches!(rx.recv().unwrap(), WatchEvent::Changed(_)));
+    assert!(view.stat(home.path()).is_ok());
+}
+
+#[test]
+fn unreadable_marker_checks_remain_partial_and_preserve_visible_siblings() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let home = tempfile::tempdir().unwrap();
+    let locked = home.path().join("locked");
+    std::fs::create_dir(&locked).unwrap();
+    std::fs::write(home.path().join("visible.txt"), "fixture").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let view = home_index_fs(Arc::new(RealFs), home.path().to_path_buf());
+    let entries = view.read_dir(home.path()).unwrap().collect::<Vec<_>>();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(entries.iter().any(|entry| {
+        entry
+            .as_ref()
+            .is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied)
+    }));
+    assert!(entries.iter().any(|entry| {
+        entry
+            .as_ref()
+            .is_ok_and(|entry| entry.name.as_ref() == "visible.txt")
+    }));
 }
 
 #[test]

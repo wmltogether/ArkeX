@@ -314,6 +314,97 @@ fn home_index_reconciles_unhide_dot_rename_hide_and_visible_move() {
 }
 
 #[test]
+fn home_index_reconciles_noindex_markers_and_suffix_renames() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let project = home.join("Project");
+    let ignored = home.join("Project.noindex");
+    let restored = home.join("Restored");
+    let sibling = home.join("Sibling");
+    for file in [
+        project.join("nested/private-note.txt"),
+        sibling.join("sibling-note.txt"),
+        home.join("Cache.noindex/never-note.txt"),
+    ] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "fixture").unwrap();
+    }
+    let controlled = Arc::new(ControlledWatchFs::default());
+    let fs = home_index_fs(Arc::clone(&controlled) as Arc<dyn Fs>, home.clone());
+    let service = IndexService::start(
+        fs,
+        IndexOptions {
+            roots: vec![home.clone()],
+            cache: None,
+            threads: 2,
+            thread_init: Arc::new(|| {}),
+            refresh_after: Duration::from_hours(24),
+            journal: None,
+            can_build: Arc::new(|| true),
+            skip_build_dirs: true,
+            passive: false,
+            excluded: Vec::new(),
+            max_items: None,
+            incremental: false,
+        },
+        || {},
+    );
+    wait_for("initial noindex scope ready", || {
+        let status = service.status();
+        status.count.is_some() && status.scanning.is_none()
+    });
+    assert_eq!(
+        found_paths(&service, "private-note"),
+        [project.join("nested/private-note.txt")]
+    );
+    assert!(found_paths(&service, "never-note").is_empty());
+
+    let marker = project.join(".noindex");
+    std::fs::write(&marker, []).unwrap();
+    controlled.emit(vec![marker.clone()]);
+    wait_for("marker removes existing indexed descendants", || {
+        found_paths(&service, "private-note").is_empty()
+    });
+    assert_eq!(
+        found_paths(&service, "sibling-note"),
+        [sibling.join("sibling-note.txt")]
+    );
+    std::fs::remove_file(&marker).unwrap();
+    controlled.emit(vec![marker]);
+    wait_for("marker removal restores descendants", || {
+        found_paths(&service, "private-note") == [project.join("nested/private-note.txt")]
+    });
+
+    std::fs::rename(&project, &ignored).unwrap();
+    controlled.emit(vec![ignored.clone()]);
+    wait_for("suffix rename removes the old indexed subtree", || {
+        found_paths(&service, "private-note").is_empty()
+    });
+    std::fs::rename(&ignored, &restored).unwrap();
+    controlled.emit(vec![restored.clone()]);
+    wait_for("visible rename restores the current subtree", || {
+        found_paths(&service, "private-note") == [restored.join("nested/private-note.txt")]
+    });
+
+    let marker = home.join(".noindex");
+    std::fs::write(&marker, []).unwrap();
+    controlled.emit(vec![marker.clone()]);
+    wait_for("home marker suppresses the existing index", || {
+        found_paths(&service, "private-note").is_empty()
+            && found_paths(&service, "sibling-note").is_empty()
+    });
+    std::fs::remove_file(&marker).unwrap();
+    controlled.emit(vec![marker]);
+    wait_for(
+        "home marker removal restores indexing without restarting",
+        || {
+            found_paths(&service, "private-note") == [restored.join("nested/private-note.txt")]
+                && found_paths(&service, "sibling-note") == [sibling.join("sibling-note.txt")]
+        },
+    );
+}
+
+#[test]
 fn home_index_skips_unreadable_subdir_while_reconciling_readable_siblings() {
     use std::os::unix::fs::PermissionsExt as _;
 

@@ -1915,6 +1915,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("project");
         fs::create_dir_all(source.join("sub")).unwrap();
+        fs::create_dir(source.join("kept.noindex")).unwrap();
         for name in [
             ".DS_Store",
             ".localized",
@@ -1923,6 +1924,8 @@ mod tests {
             "sub/keep.txt",
             ".keep",
             ".localized.txt",
+            ".noindex",
+            "kept.noindex/keep.txt",
         ] {
             fs::write(source.join(name), b"fixture").unwrap();
         }
@@ -1944,7 +1947,10 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(summary.files, if cfg!(target_os = "macos") { 3 } else { 9 });
+        assert_eq!(
+            summary.files,
+            if cfg!(target_os = "macos") { 5 } else { 11 }
+        );
         assert_eq!(summary.skipped, 0);
         let archive = zip::ZipArchive::new(File::open(dest).unwrap()).unwrap();
         let names: Vec<_> = archive
@@ -1955,6 +1961,8 @@ mod tests {
             "project/sub/keep.txt",
             "project/.keep",
             "project/.localized.txt",
+            "project/.noindex",
+            "project/kept.noindex/keep.txt",
         ] {
             assert!(names.iter().any(|found| found == name));
         }

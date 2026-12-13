@@ -73,6 +73,10 @@ macOS keeps its native window controls and the AppKit integration in its own pla
 
 The macOS search daemon and app share `arke_core::fs::macos::home_index_fs`. This filesystem view
 owns visible-home filtering, so the service does not depend on the higher-level platform crate.
+It excludes directories with a `.noindex` suffix or a regular `.noindex` marker file. Marker
+and suffix changes reconcile the affected parent through the existing watch events. Marker
+checks do not read contents, follow marker symlinks, or probe cloud placeholders and mount
+boundaries. Ordinary browsing and compression use the original filesystem view.
 `RealFs` uses the macOS filesystem backend's public `getattrlistbulk` reader on APFS, including
 native flags, Finder visibility, POSIX mode and allocation. Other filesystems retain ordinary
 traversal. Batches are read lazily; iterator errors preserve incomplete-listing semantics and
