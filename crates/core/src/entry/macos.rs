@@ -1,9 +1,10 @@
 //! Native metadata projected into the entry and index attribute encoding.
 
 use std::collections::HashMap;
-use std::ffi::{CStr, CString, OsStr};
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::os::unix::ffi::OsStrExt as _;
-use std::path::{Component, Path, PathBuf};
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Component, Path};
 
 pub(super) fn is_hidden(entry: &super::Entry) -> bool {
     entry.always_concealed() || super::posix::is_hidden(entry)
@@ -36,7 +37,10 @@ pub(super) fn is_package(path: &Path) -> Option<bool> {
 
 pub(crate) fn is_system_component(name: &str) -> bool {
     super::is_macos_metadata(name)
-        || matches!(name, ".file" | ".vol" | ".Spotlight-V100" | ".fseventsd")
+        || matches!(
+            name,
+            ".file" | ".vol" | ".nofollow" | ".resolve" | ".Spotlight-V100" | ".fseventsd"
+        )
 }
 
 pub(crate) fn has_system_component(path: &Path) -> bool {
@@ -47,7 +51,8 @@ pub(crate) fn has_system_component(path: &Path) -> bool {
 /// Per-operation classifications: only positively identified system locations are excluded.
 #[derive(Default)]
 pub(crate) struct SystemPaths {
-    locations: HashMap<PathBuf, bool>,
+    // Native path bytes distinguish /.nofollow from the root alias /.nofollow/.
+    locations: HashMap<OsString, bool>,
 }
 
 impl SystemPaths {
@@ -91,9 +96,12 @@ impl SystemPaths {
             if !is_system_component(name) {
                 return false;
             }
+            if matches!(name, ".nofollow" | ".resolve") && entry != path {
+                return false;
+            }
             *self
                 .locations
-                .entry(entry.to_path_buf())
+                .entry(entry.as_os_str().to_owned())
                 .or_insert_with(|| {
                     let parent = entry
                         .parent()
@@ -103,6 +111,17 @@ impl SystemPaths {
                         ".file" | ".vol" => {
                             parent == Path::new("/") || same_directory(parent, Path::new("/"))
                         }
+                        ".nofollow" | ".resolve" => match (
+                            std::fs::symlink_metadata(path),
+                            std::fs::symlink_metadata(Path::new("/").join(name)),
+                        ) {
+                            (Ok(found), Ok(system)) => {
+                                found.is_dir()
+                                    && found.dev() == system.dev()
+                                    && found.ino() == system.ino()
+                            }
+                            _ => false,
+                        },
                         ".Spotlight-V100" | ".fseventsd" => volume_root(parent),
                         _ => false,
                     }
@@ -253,7 +272,14 @@ mod tests {
                 assert!(RealFs.read_dir(&path).unwrap().next().is_none());
             }
         }
-        for name in [".file", ".vol", ".Spotlight-V100", ".fseventsd"] {
+        for name in [
+            ".file",
+            ".vol",
+            ".nofollow",
+            ".resolve",
+            ".Spotlight-V100",
+            ".fseventsd",
+        ] {
             let path = ordinary.path().join(name);
             std::fs::create_dir(&path).unwrap();
             std::fs::write(path.join("child"), b"fixture").unwrap();
@@ -270,6 +296,35 @@ mod tests {
         let marker = RealFs.stat(Path::new("/.file")).unwrap();
         assert!(marker.is_hidden());
         assert!(marker.concealed_with(true, false, true));
+    }
+
+    #[test]
+    fn root_stubs_do_not_conceal_security_prefixed_paths() {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let mut paths = super::SystemPaths::default();
+        let root = std::fs::metadata("/").unwrap();
+        for (stub, prefix) in [("/.nofollow", "/.nofollow/"), ("/.resolve", "/.resolve/1/")] {
+            if !Path::new(stub).is_dir() {
+                continue;
+            }
+            assert!(paths.contains(Path::new(stub)));
+            let entry = RealFs.stat(Path::new(stub)).unwrap();
+            assert!(entry.concealed_with(true, false, true));
+            assert!(RealFs.read_dir(Path::new(stub)).unwrap().next().is_none());
+            let Ok(alias) = std::fs::metadata(prefix) else {
+                continue;
+            };
+            if alias.dev() == root.dev() && alias.ino() == root.ino() {
+                assert!(!paths.contains(Path::new(prefix)));
+                assert!(!paths.contains(&Path::new(prefix).join("Applications")));
+                assert!(!RealFs.stat(Path::new(prefix)).unwrap().always_concealed());
+                assert!(RealFs.read_dir(Path::new(prefix)).unwrap().any(|entry| {
+                    entry.is_ok_and(|entry| entry.name.as_ref() == "Applications")
+                }));
+            }
+            assert!(paths.contains(Path::new(stub)));
+        }
     }
 
     #[test]

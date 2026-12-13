@@ -1842,7 +1842,13 @@ mod tests {
         let ordinary = root.path().join("ordinary");
         fs::create_dir(&ordinary).unwrap();
         fs::write(ordinary.join(".file"), b"ordinary file").unwrap();
-        for name in [".vol", ".Spotlight-V100", ".fseventsd"] {
+        for name in [
+            ".vol",
+            ".nofollow",
+            ".resolve",
+            ".Spotlight-V100",
+            ".fseventsd",
+        ] {
             fs::create_dir(ordinary.join(name)).unwrap();
             fs::write(ordinary.join(name).join("payload.txt"), b"ordinary data").unwrap();
         }
@@ -1858,6 +1864,12 @@ mod tests {
                 volume.join(".Spotlight-V100"),
                 volume.join(".fseventsd"),
             ]);
+            sources.extend(
+                ["/.nofollow", "/.resolve"]
+                    .into_iter()
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_dir()),
+            );
             sources
         };
         let dest = root.path().join("metadata.zip");
@@ -1871,7 +1883,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(summary.files, 4);
+        assert_eq!(summary.files, 6);
         assert_eq!(summary.skipped, 0);
         let archive = zip::ZipArchive::new(File::open(dest).unwrap()).unwrap();
         let mut names: Vec<_> = archive
@@ -1888,6 +1900,10 @@ mod tests {
                 "ordinary/.file",
                 "ordinary/.fseventsd/",
                 "ordinary/.fseventsd/payload.txt",
+                "ordinary/.nofollow/",
+                "ordinary/.nofollow/payload.txt",
+                "ordinary/.resolve/",
+                "ordinary/.resolve/payload.txt",
                 "ordinary/.vol/",
                 "ordinary/.vol/payload.txt"
             ]

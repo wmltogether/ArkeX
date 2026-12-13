@@ -84,21 +84,59 @@ fn metadata_names_never_appear_in_index_or_overlay_results() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn recursive_index_build_does_not_enter_system_root_stubs() {
+    use crate::{Fs, RealFs};
+
+    let fs = FakeFs::new();
+    let entries: Vec<_> = ["/.nofollow", "/.resolve"]
+        .into_iter()
+        .filter_map(|path| RealFs.stat(Path::new(path)).ok())
+        .collect();
+    for entry in &entries {
+        assert!(entry.always_concealed());
+        fs.crash(Path::new("/").join(&*entry.name));
+    }
+    fs.insert_dir("/", entries);
+    let index = Index::build(
+        fs.as_ref(),
+        &[PathBuf::from("/")],
+        2,
+        &AtomicBool::new(false),
+        &BuildProgress::default(),
+        &|| {},
+        false,
+    );
+    assert_eq!(fs.read_dir_calls(), 1);
+    assert_eq!(index.len(), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn cached_and_incremental_system_paths_preserve_ordinary_lookalikes() {
     let ordinary = tempfile::tempdir().unwrap();
     let fs = FakeFs::new();
+    let mut names = vec![".file", ".vol", ".Spotlight-V100", ".fseventsd"];
+    names.extend(
+        [".nofollow", ".resolve"]
+            .into_iter()
+            .filter(|name| Path::new("/").join(name).is_dir()),
+    );
     let entries = || {
-        vec![
-            file(".file"),
-            dir(".vol"),
-            dir(".Spotlight-V100"),
-            dir(".fseventsd"),
-        ]
+        names
+            .iter()
+            .map(|&name| {
+                if name == ".file" {
+                    file(name)
+                } else {
+                    dir(name)
+                }
+            })
+            .collect::<Vec<_>>()
     };
     fs.insert_dir("/", entries());
     fs.insert_dir(ordinary.path(), entries());
     for parent in [Path::new("/"), ordinary.path()] {
-        for name in [".vol", ".Spotlight-V100", ".fseventsd"] {
+        for &name in names.iter().filter(|&&name| name != ".file") {
             fs.insert_dir(parent.join(name), vec![file("descendant.txt")]);
         }
     }
@@ -115,7 +153,7 @@ fn cached_and_incremental_system_paths_preserve_ordinary_lookalikes() {
     legacy.write_to(&mut bytes).unwrap();
     let index = Index::read_from(&mut bytes.as_slice()).unwrap();
     let mut overlay = Overlay::default();
-    for name in [".file", ".vol", ".Spotlight-V100", ".fseventsd"] {
+    for &name in &names {
         overlay.record(Path::new("/").join(name), Some(Seen::of(&file(name))));
         overlay.record(ordinary.path().join(name), Some(Seen::of(&file(name))));
         let query = q(name);
@@ -137,7 +175,7 @@ fn cached_and_incremental_system_paths_preserve_ordinary_lookalikes() {
         );
     }
     let descendants = find(&index, "descendant", 10, true);
-    assert_eq!(descendants.len(), 3);
+    assert_eq!(descendants.len(), names.len() - 1);
     assert!(
         descendants
             .iter()
@@ -161,6 +199,10 @@ fn cached_and_incremental_system_paths_preserve_ordinary_lookalikes() {
     assert!(visible.contains(&ordinary.path().join(".file")));
     assert!(!visible.contains(&PathBuf::from("/.file")));
     assert!(!visible.contains(&PathBuf::from("/.vol/descendant.txt")));
+    for name in [".nofollow", ".resolve"] {
+        assert!(!visible.contains(&Path::new("/").join(name)));
+        assert!(!visible.contains(&Path::new("/").join(name).join("descendant.txt")));
+    }
 }
 
 fn fixture_path(drive_path: &str) -> String {

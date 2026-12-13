@@ -686,6 +686,10 @@ impl Index {
         };
         let mut out = Vec::with_capacity(entries.len());
         for entry in entries {
+            if entry.always_concealed() {
+                out.push(NO_PARENT);
+                continue;
+            }
             let build_dir = entry.kind == EntryKind::Dir
                 && ((skip_build_dirs
                     && is_build_dir(&entry.sort_key, &mut siblings.iter().copied()))

@@ -825,7 +825,14 @@ mod tests {
         use crate::{Fs, RealFs};
 
         let dir = tempfile::tempdir().unwrap();
-        for name in [".file", ".vol", ".Spotlight-V100", ".fseventsd"] {
+        for name in [
+            ".file",
+            ".vol",
+            ".nofollow",
+            ".resolve",
+            ".Spotlight-V100",
+            ".fseventsd",
+        ] {
             let path = dir.path().join(name);
             std::fs::write(&path, b"ordinary file").unwrap();
             let entry = RealFs.stat(&path).unwrap();
@@ -834,7 +841,7 @@ mod tests {
             assert!(!entry.concealed_with(false, false, true));
             assert!(!entry.concealed_with(true, false, true));
         }
-        assert_eq!(RealFs.read_dir(dir.path()).unwrap().count(), 4);
+        assert_eq!(RealFs.read_dir(dir.path()).unwrap().count(), 6);
     }
 
     #[test]

@@ -263,6 +263,12 @@ impl Below {
             }
             return Visited::Item;
         }
+        let entry = indexed_entry(name, kind, size, mtime, hidden, cloud, attrs);
+        #[cfg(target_os = "macos")]
+        let entry = self.at_location(entry, rel);
+        if entry.always_concealed() {
+            return Visited::Item;
+        }
         let mut folder = false;
         if kind == EntryKind::Dir {
             if node.flags() & (FLAG_DIR | FLAG_LINK | FLAG_PRUNED) == FLAG_DIR {
@@ -273,9 +279,6 @@ impl Below {
                 self.tree.unindexed.push(rel.clone());
             }
         }
-        let entry = indexed_entry(name, kind, size, mtime, hidden, cloud, attrs);
-        #[cfg(target_os = "macos")]
-        let entry = self.at_location(entry, rel);
         if found(rel.as_str(), entry).is_break() {
             Visited::Stop
         } else if folder {
@@ -327,6 +330,13 @@ impl Below {
             );
             #[cfg(target_os = "macos")]
             let entry = self.at_location(entry, &rel);
+            if entry.always_concealed() {
+                if seen.is_dir {
+                    self.hidden_folders
+                        .insert(index_name_key(&rel).into_owned());
+                }
+                continue;
+            }
             if found(&rel, entry).is_break() {
                 return None;
             }
