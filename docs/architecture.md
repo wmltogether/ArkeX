@@ -73,6 +73,11 @@ macOS keeps its native window controls and the AppKit integration in its own pla
 
 The macOS search daemon and app share `arke_core::fs::macos::home_index_fs`. This filesystem view
 owns visible-home filtering, so the service does not depend on the higher-level platform crate.
+`RealFs` uses the macOS filesystem backend's public `getattrlistbulk` reader on APFS, including
+native flags, Finder visibility, POSIX mode and allocation. Other filesystems retain ordinary
+traversal. Batches are read lazily; iterator errors preserve incomplete-listing semantics and
+dropping the iterator closes its directory descriptor. Scalar Finder metadata uses `getattrlist`,
+without opening child directories or requiring extended-attribute reads during passive browsing.
 `arke-indexd::macos` owns same-user IPC and change replay. SMAppService registration lives in
 `arke_platform::macos::index_service`, and app glue coordinates the opt-in controls. A daemon
 restart or lost watcher coverage invalidates the process-scoped cursor and requires rebuilding;

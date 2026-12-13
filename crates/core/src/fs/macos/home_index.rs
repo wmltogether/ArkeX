@@ -90,6 +90,9 @@ impl Fs for HomeIndexFs {
             if entry.name.starts_with('.') || entry.has_hidden_attribute() {
                 return None;
             }
+            if entry.finder_visibility_known {
+                return Some(Ok(entry));
+            }
             match visible(&dir.join(&*entry.name), true) {
                 Ok(true) => Some(Ok(entry)),
                 Ok(false) => None,

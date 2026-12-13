@@ -122,7 +122,9 @@ fn macos_bad_frames_and_cancelled_listing_leave_the_service_available() {
     use std::os::unix::net::UnixStream;
 
     let home = tempfile::tempdir().unwrap();
-    std::fs::write(home.path().join("file.txt"), b"fixture").unwrap();
+    for i in 0..2200 {
+        std::fs::write(home.path().join(format!("file-{i}.txt")), b"fixture").unwrap();
+    }
     let (_running, client) = Running::start(home.path());
     let mut broken = UnixStream::connect(home.path().join(".runtime/socket")).unwrap();
     broken.write_all(&u32::MAX.to_le_bytes()).unwrap();
@@ -133,6 +135,14 @@ fn macos_bad_frames_and_cancelled_listing_leave_the_service_available() {
     assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
     assert!(client.cursor(home.path()).is_some());
     assert!(client.available());
+    let mut count = 0;
+    client
+        .list(home.path(), &mut |batch| {
+            count += batch.len();
+            true
+        })
+        .unwrap();
+    assert_eq!(count, 2200);
 }
 
 #[test]

@@ -115,9 +115,12 @@ fn volume_root(path: &Path) -> bool {
 pub(crate) fn attributes(metadata: &std::fs::Metadata) -> u32 {
     use std::os::macos::fs::MetadataExt as _;
 
+    attributes_from_flags(metadata.st_flags())
+}
+
+pub(crate) fn attributes_from_flags(flags: u32) -> u32 {
     // SF_DATALESS is public in Darwin's sys/stat.h but is not exposed by libc.
     const SF_DATALESS: u32 = 0x4000_0000;
-    let flags = metadata.st_flags();
     let mut attributes = 0;
     if flags & libc::UF_HIDDEN != 0 {
         attributes |= crate::entry::FILE_ATTRIBUTE_HIDDEN;

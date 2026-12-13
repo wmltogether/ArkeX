@@ -358,6 +358,10 @@ impl Fs for RealFs {
         if system_paths.contains(path) {
             return Ok(Box::new(std::iter::empty()));
         }
+        #[cfg(target_os = "macos")]
+        if let Some(listed) = macos::bulk::read_dir(path) {
+            return listed;
+        }
         // Large fetches: far fewer round trips to a file server (see `winfs::read_dir`).
         #[cfg(windows)]
         if let Some(listed) = crate::winfs::read_dir(path) {

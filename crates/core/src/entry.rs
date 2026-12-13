@@ -44,6 +44,9 @@ pub struct Entry {
     pub attributes: u32,
     #[cfg(target_os = "macos")]
     pub(crate) system_path_hidden: bool,
+    /// Whether optional Finder metadata was read; indexing must retry an unknown result.
+    #[cfg(target_os = "macos")]
+    pub(crate) finder_visibility_known: bool,
     /// Allocated bytes reported by POSIX metadata; unknown for virtual or indexed entries.
     #[cfg(unix)]
     pub(crate) allocated_size: Option<u64>,
@@ -187,6 +190,8 @@ impl Entry {
             attributes,
             #[cfg(target_os = "macos")]
             system_path_hidden: false,
+            #[cfg(target_os = "macos")]
+            finder_visibility_known: false,
             #[cfg(unix)]
             allocated_size: None,
             mode: 0,
@@ -285,8 +290,12 @@ impl Entry {
         self = system_paths.project(self, path);
         if !self.system_path_hidden && !self.has_hidden_attribute() {
             match macos::finder_hidden(path) {
-                Ok(true) => self.attributes |= FILE_ATTRIBUTE_HIDDEN,
-                Ok(false) => {}
+                Ok(hidden) => {
+                    self.finder_visibility_known = true;
+                    if hidden {
+                        self.attributes |= FILE_ATTRIBUTE_HIDDEN;
+                    }
+                }
                 // Denied optional metadata must not remove an otherwise listable file.
                 Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {}
                 Err(error) => return Err(error),

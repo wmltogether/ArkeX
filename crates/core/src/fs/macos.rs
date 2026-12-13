@@ -1,5 +1,6 @@
 //! Native macOS filesystem names and home-index visibility policies.
 
+pub(super) mod bulk;
 mod home_index;
 
 pub use home_index::{home_index_contains_lexically, home_index_fs};
