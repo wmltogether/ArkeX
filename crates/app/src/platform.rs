@@ -30,6 +30,8 @@ pub(crate) mod application;
 pub(crate) mod context_menu;
 pub(crate) mod hotkey;
 pub(crate) mod http;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod posix;
 pub(crate) mod search_service;
 pub(crate) mod sys;
 pub(crate) mod takeover;
@@ -39,9 +41,9 @@ pub(crate) use arke_platform::{disc, error, menu_handler, paths, shell_new, type
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub(crate) use arke_platform::macos::open_file as open_local_file;
+pub(crate) use arke_core::fs::macos::{home_index_contains_lexically, home_index_fs};
 #[cfg(target_os = "macos")]
-pub(crate) use arke_platform::macos::{home_index_fs, home_index_includes_path};
+pub(crate) use arke_platform::macos::open_file as open_local_file;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::app_menu::{
     action_for_keystroke as app_menu_action_for_keystroke, bind_keys as bind_app_menu_keys,
@@ -140,7 +142,7 @@ pub(crate) enum DropEffect {
 }
 
 /// `time` as `YYYY-MM-DD HH:MM` in UTC; empty before 1970.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(in crate::platform) fn format_utc_time(time: std::time::SystemTime) -> String {
     let Some(secs) = time
         .duration_since(std::time::UNIX_EPOCH)

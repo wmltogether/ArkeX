@@ -55,18 +55,7 @@ fn request(
         if cancelled() {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        let resolved = std::fs::canonicalize(path)?;
-        if !super::volumes::volume_info(&resolved)?.local {
-            return Err(io::ErrorKind::Unsupported.into());
-        }
-        let text = resolved.to_str().ok_or(io::ErrorKind::InvalidInput)?;
-        let url = NSURL::fileURLWithPath(&NSString::from_str(text));
-        let url = NSURL::URLByResolvingAliasFileAtURL_options_error(
-            &url,
-            NSURLBookmarkResolutionOptions::WithoutUI
-                | NSURLBookmarkResolutionOptions::WithoutMounting,
-        )
-        .map_err(|error| io::Error::other(format!("Alias resolution failed ({})", error.code())))?;
+        let url = resolve_image_url(path)?;
         let side = side.clamp(1, 4096);
         // SAFETY: The file URL, dimensions and representation flags are valid; scale 1 means pixels.
         let request = unsafe {
@@ -143,7 +132,27 @@ fn request(
     })
 }
 
-/// Metadata only: this does not create a decoded bitmap.
+fn resolve_image_url(path: &Path) -> io::Result<Retained<NSURL>> {
+    let resolved = std::fs::canonicalize(path)?;
+    if !super::volumes::volume_info(&resolved)?.local {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    let text = resolved.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    let url = NSURL::fileURLWithPath(&NSString::from_str(text));
+    let url = NSURL::URLByResolvingAliasFileAtURL_options_error(
+        &url,
+        NSURLBookmarkResolutionOptions::WithoutUI | NSURLBookmarkResolutionOptions::WithoutMounting,
+    )
+    .map_err(|error| io::Error::other(format!("Alias resolution failed ({})", error.code())))?;
+    let target = super::local_file_url_path(&url, 4 * libc::PATH_MAX as usize)
+        .ok_or(io::ErrorKind::Unsupported)?;
+    if !super::volumes::volume_info(&target)?.local {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok(url)
+}
+
+/// Reads primary-image dimensions without decoding pixels.
 pub fn original_size(path: &Path) -> Option<(u32, u32)> {
     let bytes = path.as_os_str().as_encoded_bytes();
     // SAFETY: The borrowed filesystem bytes remain live and their exact length is supplied.
@@ -296,6 +305,35 @@ mod tests {
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::Unsupported
+        );
+    }
+
+    #[test]
+    fn aliases_resolve_to_a_validated_local_file_url() {
+        use objc2_foundation::NSURLBookmarkCreationOptions;
+        let temp = tempfile::tempdir().unwrap();
+        let target = temp.path().join("source.png");
+        image::RgbaImage::new(8, 4).save(&target).unwrap();
+        let alias = temp.path().join("picture.alias");
+        let url = NSURL::fileURLWithPath(&NSString::from_str(target.to_str().unwrap()));
+        let bookmark = url
+            .bookmarkDataWithOptions_includingResourceValuesForKeys_relativeToURL_error(
+                NSURLBookmarkCreationOptions::SuitableForBookmarkFile,
+                None,
+                None,
+            )
+            .unwrap();
+        let alias_url = NSURL::fileURLWithPath(&NSString::from_str(alias.to_str().unwrap()));
+        NSURL::writeBookmarkData_toURL_options_error(&bookmark, &alias_url, 0).unwrap();
+        let resolved = resolve_image_url(&alias).unwrap();
+        assert_eq!(
+            resolved.to_file_path().unwrap().canonicalize().unwrap(),
+            target.canonicalize().unwrap()
+        );
+        assert!(
+            super::super::volumes::volume_info(&resolved.to_file_path().unwrap())
+                .unwrap()
+                .local
         );
     }
 

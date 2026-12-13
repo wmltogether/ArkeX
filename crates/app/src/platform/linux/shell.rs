@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
 use arke_platform::linux::apps::{self, DesktopEntry};
 use arke_platform::linux::desktop_entry;
@@ -16,36 +16,18 @@ use arke_platform::linux::file_manager;
 use arke_platform::linux::mime::{self, MimeDb};
 use arke_platform::linux::mounts::{self, Mount};
 use arke_platform::linux::terminal::Terminal;
-use arke_platform::linux::time::{LocalTime, local_time};
 use arke_platform::linux::user_dirs::{UserDir, user_dir};
 use parking_lot::Mutex;
 use rust_i18n::t;
 
 use crate::shell::{
     Access, ClipboardFiles, FileOp, KnownFolder, OpOutcome, OpProgress, Place, PlaceKind,
-    SettledOp, Shell, ShellError, ShellMenu, ShellMenuEntry, TypeApp, Undo, WallClock, WindowRef,
-    open_groups, short_time_text,
+    SettledOp, Shell, ShellError, ShellMenu, ShellMenuEntry, TypeApp, Undo, WindowRef, open_groups,
 };
 
 /// The operating system's shell on Linux.
 #[derive(Default)]
 pub(crate) struct SystemShell;
-
-/// `time` on the local clock; `None` before 1970 or out of the C library's range.
-fn local(time: SystemTime) -> Option<LocalTime> {
-    let secs = time.duration_since(UNIX_EPOCH).ok()?.as_secs();
-    local_time(i64::try_from(secs).ok()?)
-}
-
-const fn wall(t: LocalTime) -> WallClock {
-    WallClock {
-        year: t.year as i64,
-        month: t.month,
-        day: t.day,
-        hour: t.hour,
-        minute: t.minute,
-    }
-}
 
 /// The words of Arke's desktop entries in each of its languages, English first as the keys
 /// without a locale suffix.
@@ -453,31 +435,15 @@ impl Shell for SystemShell {
     }
 
     fn format_time(&self, time: SystemTime) -> String {
-        local(time).map_or_default(|t| {
-            format!(
-                "{:04}-{:02}-{:02} {:02}:{:02}",
-                t.year, t.month, t.day, t.hour, t.minute
-            )
-        })
+        super::super::posix::format_time(time)
     }
 
     fn format_time_short(&self, time: SystemTime) -> String {
-        let (Some(then), Some(now)) = (local(time), local(SystemTime::now())) else {
-            return String::new();
-        };
-        short_time_text(wall(then), wall(now))
+        super::super::posix::format_time_short(time)
     }
 
     fn local_parts(&self, time: SystemTime) -> Option<[u16; 6]> {
-        let t = local(time)?;
-        Some([
-            u16::try_from(t.year).ok()?,
-            u16::try_from(t.month).ok()?,
-            u16::try_from(t.day).ok()?,
-            u16::try_from(t.hour).ok()?,
-            u16::try_from(t.minute).ok()?,
-            u16::try_from(t.second).ok()?,
-        ])
+        super::super::posix::local_parts(time)
     }
 
     fn load_places(&self) -> Vec<Place> {

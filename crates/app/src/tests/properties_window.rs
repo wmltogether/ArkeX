@@ -993,7 +993,7 @@ fn closing_the_window_stops_the_count(cx: &mut TestAppContext) {
 /// nothing selected it targets the folder itself.
 #[cfg(windows)]
 #[gpui::test]
-fn alt_enter_opens_the_window(cx: &mut TestAppContext) {
+fn alt_enter_dispatches_to_native_properties(cx: &mut TestAppContext) {
     let fs = file_fs();
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\p");
@@ -1656,42 +1656,6 @@ mod macos_native {
         }
     }
 
-    /// Windows capabilities on a POSIX-hosted test still render the Windows footer, association
-    /// and DOS attribute controls while keeping the POSIX editor hidden.
-    #[gpui::test]
-    fn windows_capabilities_preserve_windows_controls(cx: &mut TestAppContext) {
-        let fs = FakeFs::new();
-        fs.insert_dir(
-            "/p",
-            vec![Entry::new(
-                "a.txt",
-                EntryKind::File,
-                128,
-                Some(at(1_600_000_000)),
-                0,
-            )],
-        );
-        let shell = Arc::new(FakeShell::default());
-        let (view, cx) = props(cx, &fs, &shell, &[("/p/a.txt", false)]);
-        ready(cx, &view);
-
-        for shown in [
-            "props-native",
-            "props-act-with",
-            "props-change-app",
-            "props-readonly",
-            "props-hidden",
-            "props-hash",
-        ] {
-            assert!(
-                cx.debug_bounds(shown).is_some(),
-                "{shown} should remain visible with Windows capabilities"
-            );
-        }
-        assert!(cx.debug_bounds("props-perm-mode").is_none());
-        assert!(cx.debug_bounds("props-perm-unavailable").is_none());
-    }
-
     /// Multi-selection on macOS omits the single-item POSIX editor and Windows controls while
     /// keeping the shared summary and location rows.
     #[gpui::test]
@@ -1915,25 +1879,72 @@ mod macos_native {
             (PathBuf::from("/p/b.txt"), 0o740)
         );
     }
+}
 
-    /// Windows native Properties spy: local menus, multi-selection, Alt+double-click, preview,
-    /// sidebar, empty selection, remote targets, and native errors all route through
-    /// `Explorer::open_properties` safely.
+#[cfg(any(windows, target_os = "macos"))]
+mod native_properties_dispatch {
+    use super::*;
+
+    #[cfg(windows)]
+    const ROOT: &str = r"C:\p";
+    #[cfg(not(windows))]
+    const ROOT: &str = "/p";
+    #[cfg(windows)]
+    const FILE_A: &str = r"C:\p\a.txt";
+    #[cfg(not(windows))]
+    const FILE_A: &str = "/p/a.txt";
+    #[cfg(windows)]
+    const FILE_B: &str = r"C:\p\b.txt";
+    #[cfg(not(windows))]
+    const FILE_B: &str = "/p/b.txt";
+
     #[gpui::test]
-    fn windows_native_properties_dispatch_spy_covers_entry_points_remote_and_errors(
-        cx: &mut TestAppContext,
-    ) {
+    fn capabilities_select_native_controls_without_posix_editor(cx: &mut TestAppContext) {
         let fs = FakeFs::new();
         fs.insert_dir(
-            "/p",
+            ROOT,
+            vec![Entry::new(
+                "a.txt",
+                EntryKind::File,
+                128,
+                Some(at(1_600_000_000)),
+                0,
+            )],
+        );
+        let shell = Arc::new(FakeShell::default());
+        let (view, cx) = props(cx, &fs, &shell, &[(FILE_A, false)]);
+        ready(cx, &view);
+
+        for shown in [
+            "props-native",
+            "props-act-with",
+            "props-change-app",
+            "props-readonly",
+            "props-hidden",
+            "props-hash",
+        ] {
+            assert!(
+                cx.debug_bounds(shown).is_some(),
+                "{shown} should remain visible with Windows capabilities"
+            );
+        }
+        assert!(cx.debug_bounds("props-perm-mode").is_none());
+        assert!(cx.debug_bounds("props-perm-unavailable").is_none());
+    }
+
+    #[gpui::test]
+    fn native_dispatch_handles_entry_points_remote_targets_and_errors(cx: &mut TestAppContext) {
+        let fs = FakeFs::new();
+        fs.insert_dir(
+            ROOT,
             vec![
                 Entry::new("a.txt", EntryKind::File, 10, Some(at(1_600_000_000)), 0),
                 Entry::new("b.txt", EntryKind::File, 20, Some(at(1_600_000_000)), 0),
             ],
         );
         let shell = Arc::new(FakeShell::default());
-        let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), "/p");
-        wait_until(cx, &view, "the folder", loaded("/p"));
+        let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), ROOT);
+        wait_until(cx, &view, "the folder", loaded(ROOT));
 
         // Item context menu -> single file.
         right_click(&view, cx, Some(0));
@@ -1943,7 +1954,7 @@ mod macos_native {
         });
         assert_eq!(
             shell.native_properties.lock()[0],
-            vec![PathBuf::from("/p/a.txt")]
+            vec![PathBuf::from(FILE_A)]
         );
         assert!(properties_windows(cx).is_empty());
 
@@ -1953,14 +1964,14 @@ mod macos_native {
         wait_shell_in(cx, "folder native call", || {
             shell.native_properties.lock().len() == 2
         });
-        assert_eq!(shell.native_properties.lock()[1], vec![PathBuf::from("/p")]);
+        assert_eq!(shell.native_properties.lock()[1], vec![PathBuf::from(ROOT)]);
 
         // Multi-selection & sidebar/preview boundary -> direct open_properties dispatch.
         view.update_in(cx, |v, window, cx| {
             v.open_properties(
                 vec![
-                    (PathBuf::from("/p/a.txt"), false),
-                    (PathBuf::from("/p/b.txt"), false),
+                    (PathBuf::from(FILE_A), false),
+                    (PathBuf::from(FILE_B), false),
                 ],
                 window,
                 cx,
@@ -1971,7 +1982,7 @@ mod macos_native {
         });
         assert_eq!(
             shell.native_properties.lock()[2],
-            vec![PathBuf::from("/p/a.txt"), PathBuf::from("/p/b.txt")]
+            vec![PathBuf::from(FILE_A), PathBuf::from(FILE_B)]
         );
 
         // Empty selection with no target -> no native call and no GPUI window.
@@ -1999,7 +2010,7 @@ mod macos_native {
         // Native shell error -> reported through existing Explorer notice.
         shell.fail_native_properties.store(true, Ordering::Relaxed);
         view.update_in(cx, |v, window, cx| {
-            v.open_properties(vec![(PathBuf::from("/p/a.txt"), false)], window, cx);
+            v.open_properties(vec![(PathBuf::from(FILE_A), false)], window, cx);
         });
         wait_until(cx, &view, "native failure notice", |v| {
             v.error

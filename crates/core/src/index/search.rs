@@ -13,8 +13,8 @@ use super::storage::{NAME_CHUNK, PoolEntry, name_entry, node_entry, pool_entry};
 use super::{FLAG_DIR, FLAG_HIDDEN, Index, IndexHit, NO_PARENT, is_cloud_file, to_system_time};
 use crate::index_query::{NameMatch, Query, exact_text, fuzzy_text};
 
-#[cfg(all(test, target_os = "macos"))]
-mod trigram;
+#[cfg(target_os = "macos")]
+pub(super) mod macos;
 
 /// Items taken per chunk when querying.
 const CHUNK: usize = 16 * 1024;
@@ -112,20 +112,6 @@ impl Index {
     /// name, the last segment matches the name and the rest the containing folder. Filters only,
     /// no name: newest first.
     pub fn search(&self, s: &Search) -> SearchResult {
-        self.search_with(s, |matching, threads, cancelled| {
-            self.match_names(matching, threads, cancelled)
-        })
-    }
-
-    fn search_with(
-        &self,
-        s: &Search,
-        match_names: impl FnOnce(
-            &Matching<'_>,
-            usize,
-            &(dyn Fn() -> bool + Sync),
-        ) -> Option<NameMatches>,
-    ) -> SearchResult {
         let empty = SearchResult {
             hits: Vec::new(),
             matched: None,
@@ -151,6 +137,8 @@ impl Index {
         let threads = s.threads.max(1).min(total.div_ceil(CHUNK).max(1));
         let matching = Matching {
             pattern: pattern.as_ref(),
+            #[cfg(target_os = "macos")]
+            exact_literal: (query.names == NameMatch::Exact).then_some(name_part),
             // Exact names are left out while scanning, so they don't take the places of similar
             // ones; with a folder part that waits for the folder's path (`finish`).
             exclude: exact.as_ref().filter(|e| e.dir.is_none()).map(|e| &e.name),
@@ -163,7 +151,7 @@ impl Index {
         // for a query so broad that it doesn't pay.
         let first = match (matching.pattern, s.within) {
             (Some(_), None) if self.first_pass_pays(name_part, matching.needle) => {
-                match match_names(&matching, s.threads.max(1), &cancelled) {
+                match self.match_names(&matching, s.threads.max(1), &cancelled) {
                     Some(first) => Some(first),
                     None => {
                         return SearchResult {
@@ -410,6 +398,10 @@ impl Index {
         threads: usize,
         cancelled: &(dyn Fn() -> bool + Sync),
     ) -> Option<NameMatches> {
+        #[cfg(target_os = "macos")]
+        if let Some(names) = macos::match_names(self, m, threads, cancelled) {
+            return Some(names);
+        }
         let pattern = m.pattern?;
         let pool: &str = &self.names;
         let pool_len = pool.len();
@@ -534,6 +526,8 @@ impl Index {
 #[derive(Clone, Copy)]
 struct Matching<'a> {
     pattern: Option<&'a Pattern>,
+    #[cfg(target_os = "macos")]
+    exact_literal: Option<&'a str>,
     /// Names that match this are left out ([`NameMatch::Similar`] without a folder part).
     exclude: Option<&'a Pattern>,
     needle: Option<Needle>,

@@ -156,8 +156,10 @@ struct Listings {
     listed: parking_lot::Mutex<Vec<String>>,
     /// Folders that can't be listed.
     failing: Vec<String>,
+    failing_kind: io::ErrorKind,
     /// Folders whose listing breaks off with an error after what it has.
     broken: Vec<String>,
+    omitted: Option<String>,
 }
 
 impl Listings {
@@ -166,7 +168,9 @@ impl Listings {
             fs,
             listed: parking_lot::Mutex::new(Vec::new()),
             failing: Vec::new(),
+            failing_kind: io::ErrorKind::NotConnected,
             broken: Vec::new(),
+            omitted: None,
         }
     }
 }
@@ -176,17 +180,26 @@ impl Fs for Listings {
         let shown = path.display().to_string();
         self.listed.lock().push(shown.clone());
         if self.failing.contains(&shown) {
-            return Err(io::ErrorKind::NotConnected.into());
+            return Err(self.failing_kind.into());
         }
-        let iter = self.fs.read_dir(path)?;
+        let omitted = self.omitted.clone();
+        let iter = self.fs.read_dir(path)?.map(move |item| match item {
+            Ok(entry) if omitted.as_deref() == Some(&*entry.name) => {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+            other => other,
+        });
         if self.broken.contains(&shown) {
             let cut = std::iter::once(Err(io::Error::from(io::ErrorKind::ConnectionReset)));
             return Ok(Box::new(iter.chain(cut)));
         }
-        Ok(iter)
+        Ok(Box::new(iter))
     }
     fn stat(&self, path: &Path) -> io::Result<Entry> {
         self.fs.stat(path)
+    }
+    fn listed_name(&self, path: &Path) -> Option<String> {
+        self.fs.listed_name(path)
     }
     fn watch(&self, path: &Path, on_event: crate::fs::WatchCallback) -> io::Result<Box<dyn Send>> {
         self.fs.watch(path, on_event)
@@ -214,11 +227,10 @@ fn dir_at(name: &str, secs: u64) -> Entry {
 /// `parent\deep` (their times move; `parent`'s own time doesn't), and a file in `same` grown
 /// in place, which no folder time shows.
 fn refresh_share(later: bool) -> Arc<FakeFs> {
-    let share = REFRESH_SHARE;
     let fs = FakeFs::new();
     let moved = if later { 2_000 } else { 1_000 };
     fs.insert_dir(
-        share,
+        REFRESH_SHARE,
         vec![
             dir_at("same", 1_000),
             dir_at("changed", moved),
@@ -226,30 +238,33 @@ fn refresh_share(later: bool) -> Arc<FakeFs> {
             dir_at("empty", 1_000),
         ],
     );
-    fs.insert_dir(format!(r"{share}\parent"), vec![dir_at("deep", moved)]);
+    fs.insert_dir(at(r"\parent"), vec![dir_at("deep", moved)]);
     let mut a = file("a.txt");
     a.size = if later { 99 } else { 1 };
-    fs.insert_dir(format!(r"{share}\same"), vec![a]);
+    fs.insert_dir(at(r"\same"), vec![a]);
     let added = |name: &str| later.then(|| file(name));
     fs.insert_dir(
-        format!(r"{share}\changed"),
+        at(r"\changed"),
         [Some(file("b.txt")), added("b2.txt")]
             .into_iter()
             .flatten()
             .collect(),
     );
     fs.insert_dir(
-        format!(r"{share}\parent\deep"),
+        at(r"\parent\deep"),
         [Some(file("d.txt")), added("d2.txt")]
             .into_iter()
             .flatten()
             .collect(),
     );
-    fs.insert_dir(format!(r"{share}\empty"), vec![]);
+    fs.insert_dir(at(r"\empty"), vec![]);
     fs
 }
 
+#[cfg(windows)]
 const REFRESH_SHARE: &str = r"\\nas\s";
+#[cfg(not(windows))]
+const REFRESH_SHARE: &str = "/index-fixture";
 
 /// Builds (or with `old`, refreshes) through `fs`: the index, the folders listed (sorted)
 /// and the progress.
@@ -280,14 +295,18 @@ fn walk_recorded(
 }
 
 fn at(rel: &str) -> String {
-    format!(r"{REFRESH_SHARE}{rel}")
+    let rel = if cfg!(windows) {
+        rel.to_owned()
+    } else {
+        rel.replace('\\', "/")
+    };
+    format!("{REFRESH_SHARE}{rel}")
 }
 
 /// A rewalk lists again only what may have changed: every folder with subfolders, folders
 /// whose time changed, and empty ones (a folder that couldn't be listed looks empty). A
 /// bottom-level folder with the same time keeps what the last walk found.
 #[test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn refresh_lists_only_folders_that_may_have_changed() {
     let (old, listed, _) = walk_recorded(&Listings::new(refresh_share(false)), None);
     assert_eq!(listed.len(), 6);
@@ -317,7 +336,6 @@ fn refresh_lists_only_folders_that_may_have_changed() {
 /// never change their time) or folders changed close to the last walk (the server's clock
 /// may be off).
 #[test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn refresh_lists_again_what_it_cannot_trust() {
     let mut first = Listings::new(refresh_share(false));
     first.broken = vec![at(r"\same")];
@@ -369,19 +387,59 @@ fn refresh_lists_again_what_it_cannot_trust() {
 /// a root that can't be listed (the share is offline) is reported, so the caller keeps the
 /// index it has.
 #[test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn refresh_keeps_what_it_cannot_list() {
     let (old, _, _) = walk_recorded(&Listings::new(refresh_share(false)), None);
-    let mut offline = Listings::new(refresh_share(true));
-    offline.failing = vec![at(r"\parent")];
-    let (new, _, progress) = walk_recorded(&offline, Some((&old, &[])));
-    assert!(!Index::roots_failed(&progress));
-    assert!(all_paths(&new).contains(&at(r"\parent\deep\d.txt")));
+    for kind in [
+        io::ErrorKind::NotConnected,
+        io::ErrorKind::ConnectionReset,
+        io::ErrorKind::TimedOut,
+    ] {
+        for (folder, file) in [
+            (r"\parent", r"\parent\deep\d.txt"),
+            (r"\same", r"\same\a.txt"),
+        ] {
+            let mut offline = Listings::new(refresh_share(true));
+            offline.failing = vec![at(folder)];
+            offline.failing_kind = kind;
+            let (new, _, progress) =
+                walk_recorded(&offline, Some((&old, &[PathBuf::from(at(folder))])));
+            assert!(!Index::roots_failed(&progress));
+            assert!(all_paths(&new).contains(&at(file)), "{kind:?}, {folder}");
+            let (_, listed, _) =
+                walk_recorded(&Listings::new(refresh_share(true)), Some((&new, &[])));
+            assert!(listed.contains(&at(folder)), "retry {kind:?}, {folder}");
+        }
+        let mut down = Listings::new(refresh_share(true));
+        down.failing = vec![at("")];
+        down.failing_kind = kind;
+        let (_, _, progress) = walk_recorded(&down, Some((&old, &[])));
+        assert!(Index::roots_failed(&progress));
+    }
+}
 
-    let mut down = Listings::new(refresh_share(true));
-    down.failing = vec![at("")];
-    let (_, _, progress) = walk_recorded(&down, Some((&old, &[])));
-    assert!(Index::roots_failed(&progress));
+#[cfg(unix)]
+#[test]
+fn refresh_prunes_inaccessible_or_removed_subtrees_and_recovers_after_access_returns() {
+    let (old, _, _) = walk_recorded(&Listings::new(refresh_share(false)), None);
+    for kind in [
+        io::ErrorKind::PermissionDenied,
+        io::ErrorKind::NotFound,
+        io::ErrorKind::NotADirectory,
+    ] {
+        let mut inaccessible = Listings::new(refresh_share(true));
+        inaccessible.failing = vec![at(r"\parent")];
+        inaccessible.failing_kind = kind;
+        let (pruned, _, progress) = walk_recorded(&inaccessible, Some((&old, &[])));
+        assert!(!Index::roots_failed(&progress));
+        assert!(
+            !all_paths(&pruned).contains(&at(r"\parent\deep\d.txt")),
+            "{kind:?}"
+        );
+        let (readable, _, _) =
+            walk_recorded(&Listings::new(refresh_share(true)), Some((&pruned, &[])));
+        assert!(all_paths(&readable).contains(&at(r"\parent\deep\d.txt")));
+        assert!(all_paths(&readable).contains(&at(r"\parent\deep\d2.txt")));
+    }
 }
 
 /// While a first build runs, a copy of it is published only once it has grown by a quarter,
@@ -689,21 +747,21 @@ fn previous_versions_are_told_by_their_gmt_folder() {
 /// With a limit, the walk stops entering folders once the index is that big, so a huge share
 /// can't keep growing the index for hours.
 #[test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn stops_walking_at_the_item_limit() {
     let fs = FakeFs::new();
+    let root = PathBuf::from(REFRESH_SHARE);
     let folders: Vec<Entry> = (0..20).map(|i| dir(&format!("d{i:02}"))).collect();
-    fs.insert_dir(r"\\nas\big", folders);
+    fs.insert_dir(&root, folders);
     for i in 0..20 {
         fs.insert_dir(
-            format!(r"\\nas\big\d{i:02}"),
+            root.join(format!("d{i:02}")),
             (0..10).map(|j| file(&format!("f{j}.txt"))).collect(),
         );
     }
     let build = |max_items| {
         Index::build_listed(
             fs.as_ref(),
-            &[PathBuf::from(r"\\nas\big")],
+            std::slice::from_ref(&root),
             1,
             &AtomicBool::new(false),
             &BuildProgress::default(),
@@ -805,4 +863,51 @@ fn skips_watch_events_outside_or_in_system_folders() {
         Path::new(r"C:\$Recycle.Bin\S-1\$R1.txt")
     ));
     assert!(!is_indexable(&roots, Path::new(r"D:\a.txt")));
+}
+
+#[test]
+fn partial_builds_and_refreshes_keep_readable_entries_and_retry() {
+    for folder in [at(""), at(r"\same")] {
+        let mut partial = Listings::new(refresh_share(false));
+        partial.broken.push(folder.clone());
+        let (initial, _, progress) = walk_recorded(&partial, None);
+        assert!(!Index::roots_failed(&progress));
+        assert!(all_paths(&initial).contains(&at(r"\same\a.txt")));
+        let (old, _, _) = walk_recorded(&Listings::new(refresh_share(false)), None);
+        let (updated, _, progress) =
+            walk_recorded(&partial, Some((&old, &[PathBuf::from(&folder)])));
+        assert!(!Index::roots_failed(&progress));
+        assert_eq!(all_paths(&updated), all_paths(&old));
+        let (_, listed, _) =
+            walk_recorded(&Listings::new(refresh_share(false)), Some((&updated, &[])));
+        assert!(listed.contains(&folder));
+    }
+}
+
+#[test]
+fn partial_refresh_revalidates_unseen_entries_then_accepts_confirmed_removal() {
+    let (old, _, _) = walk_recorded(&Listings::new(refresh_share(false)), None);
+    let mut partial = Listings::new(refresh_share(true));
+    partial.omitted = Some("b.txt".into());
+    let (updated, _, _) = walk_recorded(&partial, Some((&old, &[])));
+    assert!(all_paths(&updated).contains(&at(r"\changed\b.txt")));
+    assert!(all_paths(&updated).contains(&at(r"\changed\b2.txt")));
+    partial.omitted = None;
+    partial.fs.remove(Path::new(&at(r"\changed")), "b.txt");
+    let (complete, _, _) = walk_recorded(&partial, Some((&updated, &[])));
+    assert!(!all_paths(&complete).contains(&at(r"\changed\b.txt")));
+    assert!(all_paths(&complete).contains(&at(r"\changed\b2.txt")));
+}
+
+#[test]
+fn partial_refresh_does_not_restore_the_old_case_of_a_renamed_entry() {
+    let (old, _, _) = walk_recorded(&Listings::new(refresh_share(false)), None);
+    let mut partial = Listings::new(refresh_share(true));
+    let parent = PathBuf::from(at(r"\changed"));
+    partial.fs.remove(&parent, "b.txt");
+    partial.fs.add_file(&parent, "B.txt", 1);
+    partial.broken.push(parent.display().to_string());
+    let (updated, _, _) = walk_recorded(&partial, Some((&old, &[])));
+    assert!(all_paths(&updated).contains(&at(r"\changed\B.txt")));
+    assert!(!all_paths(&updated).contains(&at(r"\changed\b.txt")));
 }

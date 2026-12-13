@@ -223,12 +223,12 @@ fn pick_for(json: &str, channel: Channel, current: &Version, suffix: &str) -> Op
         if item["draft"].as_bool() == Some(true) {
             continue;
         }
-        let Some(version) = item["tag_name"].as_str().and_then(Version::parse) else {
+        let Some(version) = item["tag_name"]
+            .as_str()
+            .and_then(|tag| release_version(tag, channel, current))
+        else {
             continue;
         };
-        if version.channel() > channel || version <= *current {
-            continue;
-        }
         if best.as_ref().is_some_and(|(v, _)| *v >= version) {
             continue;
         }
@@ -272,6 +272,34 @@ fn pick_for(json: &str, channel: Channel, current: &Version, suffix: &str) -> Op
     best.map(|(_, r)| r)
 }
 
+pub(crate) enum ReleaseSource {
+    Api(String),
+    Feed(String),
+}
+
+pub(crate) fn release_source(
+    repo: &str,
+    mut get: impl FnMut(&str, &[&str]) -> Result<String, crate::platform::http::HttpError>,
+) -> Result<ReleaseSource, crate::platform::http::HttpError> {
+    use crate::platform::http::HttpError;
+    match get(
+        &build_info::releases_api_url(repo),
+        &["Accept: application/vnd.github+json"],
+    ) {
+        Ok(body) => Ok(ReleaseSource::Api(body)),
+        Err(HttpError::Status(403 | 429)) => {
+            log::info!("update check: GitHub API limited access, reading the releases feed");
+            get(&format!("{}.atom", build_info::releases_url(repo)), &[]).map(ReleaseSource::Feed)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn release_version(tag: &str, channel: Channel, current: &Version) -> Option<Version> {
+    let version = Version::parse(tag)?;
+    (version.channel() <= channel && &version > current).then_some(version)
+}
+
 /// Check once (background thread): `Ok(None)` means up to date.
 pub(crate) fn check(channel: Channel) -> Result<Option<Release>, UpdateError> {
     let repo = build_info::RELEASES_REPO;
@@ -279,19 +307,9 @@ pub(crate) fn check(channel: Channel) -> Result<Option<Release>, UpdateError> {
         return Err(UpdateError::NoSource);
     }
     let current = Version::parse(build_info::VERSION).ok_or(UpdateError::BadVersion)?;
-    let found = match routed_text(
-        &build_info::releases_api_url(repo),
-        &["Accept: application/vnd.github+json"],
-    ) {
-        Ok(json) => pick(&json, channel, &current),
-        // The API allows 60 requests an hour per address without signing in, soon used up
-        // where many people share one (a school, an office, a café) (#183).
-        Err(crate::platform::http::HttpError::Status(403 | 429)) => {
-            log::info!("update check: GitHub API limit reached, reading the releases feed");
-            let feed = routed_text(&format!("{}.atom", build_info::releases_url(repo)), &[])?;
-            pick_from_feed(&feed, repo, channel, &current)
-        }
-        Err(err) => return Err(err.into()),
+    let found = match release_source(repo, routed_text)? {
+        ReleaseSource::Api(json) => pick(&json, channel, &current),
+        ReleaseSource::Feed(feed) => pick_from_feed(&feed, repo, channel, &current),
     };
     Ok(found.map(|release| with_signed_notes(release, repo)))
 }
@@ -330,7 +348,10 @@ pub(crate) fn signed_text(url: &str, asset: &str, version: &str) -> Result<Strin
 
 /// GETs `url` (a GitHub address) through the update route (`update_route.rs`), or from GitHub
 /// directly when that fails.
-fn routed_text(url: &str, headers: &[&str]) -> Result<String, crate::platform::http::HttpError> {
+pub(crate) fn routed_text(
+    url: &str,
+    headers: &[&str],
+) -> Result<String, crate::platform::http::HttpError> {
     crate::update_route::fetch(url, |url, proxy| {
         crate::platform::http::get_text_via(url, headers, proxy)
     })
@@ -388,13 +409,10 @@ fn pick_from_feed_for(
     let tag_page = format!("{}/tag/", build_info::releases_url(repo));
     let mut best: Option<(Version, Release)> = None;
     for (tag, entry) in release_feed_entries(feed, repo) {
-        let Some(version) = Version::parse(tag) else {
+        let Some(version) = release_version(tag, channel, current) else {
             continue;
         };
-        if version.channel() > channel
-            || version <= *current
-            || best.as_ref().is_some_and(|(v, _)| *v >= version)
-        {
+        if best.as_ref().is_some_and(|(v, _)| *v >= version) {
             continue;
         }
         let number = tag.strip_prefix('v').unwrap_or(tag);
@@ -1536,6 +1554,37 @@ fn unix_now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_discovery_propagates_failures_outside_the_api_limit_fallback() {
+        use crate::platform::http::HttpError;
+
+        let mut requests = Vec::new();
+        let result = release_source("owner/repo", |url, _| {
+            requests.push(url.to_owned());
+            Err(HttpError::Status(503))
+        });
+        assert!(matches!(result, Err(HttpError::Status(503))));
+        assert_eq!(requests, [build_info::releases_api_url("owner/repo")]);
+
+        requests.clear();
+        let result = release_source("owner/repo", |url, _| {
+            requests.push(url.to_owned());
+            Err(HttpError::Status(if requests.len() == 1 {
+                429
+            } else {
+                503
+            }))
+        });
+        assert!(matches!(result, Err(HttpError::Status(503))));
+        assert_eq!(
+            requests,
+            [
+                build_info::releases_api_url("owner/repo"),
+                format!("{}.atom", build_info::releases_url("owner/repo")),
+            ]
+        );
+    }
 
     /// The hourly timer checks on every tick, even one a little early, and never twice in a row
     /// right after a check (a restart soon after starting doesn't ask GitHub again).

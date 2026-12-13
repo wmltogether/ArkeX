@@ -23,11 +23,14 @@ thiserror.workspace = true
 # The temp folders of `test-support`
 tempfile = { workspace = true, optional = true }
 
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+ureq.workspace = true
+
 # Remote networking is implemented on Windows and Linux.
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 arke-remote.workspace = true
 
-# The C library: local time and disk space (`linux/time.rs`, `linux/mounts.rs`)
+# The C library: local time and disk space (`posix.rs`, `linux/mounts.rs`)
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
 # Names and archive entries in the locale's legacy character set (`linux/system.rs`)
@@ -42,8 +45,6 @@ zbus.workspace = true
 ksni.workspace = true
 # Arke's windows under X11: moving and restoring them, their stacking order (`linux/x11_windows.rs`)
 x11rb.workspace = true
-# HTTP for update checks and WebDAV places (`linux/http.rs`, `linux/dav.rs`)
-ureq.workspace = true
 # The shared thumbnail cache (`linux/thumbnailer.rs`): its files' names, and the CRC of the text
 # chunks written into its PNGs
 md5.workspace = true

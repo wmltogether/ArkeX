@@ -70,4 +70,53 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn local_time_observes_timezone_midnight_and_daylight_saving() {
+        if let Ok(zone) = std::env::var("ARKEX_TEST_TIME_ZONE") {
+            let cases = match zone.as_str() {
+                "UTC" => vec![(0, (1970, 1, 1, 0, 0, 0, 0))],
+                "Asia/Tokyo" => vec![(0, (1970, 1, 1, 9, 0, 0, 32_400))],
+                "America/New_York" => vec![
+                    (0, (1969, 12, 31, 19, 0, 0, -18_000)),
+                    (1_710_053_999, (2024, 3, 10, 1, 59, 59, -18_000)),
+                    (1_710_054_000, (2024, 3, 10, 3, 0, 0, -14_400)),
+                ],
+                _ => panic!("unexpected test zone"),
+            };
+            for (seconds, expected) in cases {
+                let local = local_time(seconds).unwrap();
+                assert_eq!(
+                    (
+                        local.year,
+                        local.month,
+                        local.day,
+                        local.hour,
+                        local.minute,
+                        local.second,
+                        local.utc_offset
+                    ),
+                    expected
+                );
+            }
+            return;
+        }
+        for zone in ["UTC", "Asia/Tokyo", "America/New_York"] {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "posix::tests::local_time_observes_timezone_midnight_and_daylight_saving",
+                ])
+                .env("TZ", zone)
+                .env("ARKEX_TEST_TIME_ZONE", zone)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{zone}: {}{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+    }
 }

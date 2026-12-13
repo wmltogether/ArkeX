@@ -10,6 +10,37 @@ use objc2_foundation::{NSError, NSFileManager, NSString, NSURL};
 use crate::error::PlatformError;
 use crate::types::TypeApp;
 
+/// Decodes a local file URL without resolving aliases or authorizing its destination.
+/// Callers retain their own serialized input limit and filesystem policy.
+pub fn local_file_url_path(url: &NSURL, max_serialized: usize) -> Option<PathBuf> {
+    if !url.isFileURL() {
+        return None;
+    }
+    let serialized = url.absoluteString()?;
+    if serialized.len() > max_serialized {
+        return None;
+    }
+    let text = serialized.to_string();
+    if text.contains('\0')
+        || text.contains("%00")
+        || url.host().is_some_and(|host| {
+            let host = host.to_string();
+            !host.is_empty() && !host.eq_ignore_ascii_case("localhost")
+        })
+    {
+        return None;
+    }
+    let path = url.filePathURL()?.to_file_path()?;
+    if !path.is_absolute()
+        || path
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+    {
+        return None;
+    }
+    Some(path.components().collect())
+}
+
 enum Destination<'a> {
     DefaultApp,
     Finder,
@@ -488,5 +519,52 @@ mod tests {
         let completion = association_completion(send);
         drop(receive);
         completion.call((std::ptr::null_mut(),));
+    }
+    #[test]
+    fn decodes_local_file_urls_and_rejects_unsafe_or_remote_urls() {
+        const MAX_URL_BYTES: usize = 4 * 4096;
+        let decode_local_file_url = |url: &NSURL| local_file_url_path(url, MAX_URL_BYTES);
+        autoreleasepool(|_| {
+            let unicode = NSURL::URLWithString(&NSString::from_str(
+                "file:///tmp/%E8%B3%87%E6%96%99%20%231/",
+            ))
+            .unwrap();
+            assert_eq!(
+                decode_local_file_url(&unicode),
+                Some(PathBuf::from("/tmp/資料 #1"))
+            );
+
+            let localhost =
+                NSURL::URLWithString(&NSString::from_str("file://localhost/tmp/folder")).unwrap();
+            assert_eq!(
+                decode_local_file_url(&localhost),
+                Some(PathBuf::from("/tmp/folder"))
+            );
+
+            let backslash =
+                NSURL::URLWithString(&NSString::from_str("file:///tmp/literal%5Cfolder")).unwrap();
+            assert_eq!(
+                decode_local_file_url(&backslash),
+                Some(PathBuf::from(r"/tmp/literal\folder"))
+            );
+
+            for rejected in [
+                "https://example.test/folder",
+                "file://fileserver.local/share/folder",
+                "file:///tmp/bad%00name",
+                "file:///tmp/a/../b",
+            ] {
+                let url = NSURL::URLWithString(&NSString::from_str(rejected)).unwrap();
+                assert_eq!(
+                    decode_local_file_url(&url),
+                    None,
+                    "expected rejection for {rejected}"
+                );
+            }
+
+            let oversized = format!("file:///tmp/{}", "a".repeat(MAX_URL_BYTES + 16));
+            let url = NSURL::URLWithString(&NSString::from_str(&oversized)).unwrap();
+            assert_eq!(decode_local_file_url(&url), None);
+        });
     }
 }

@@ -1,6 +1,6 @@
 //! Text and local file URLs on the macOS general pasteboard.
 
-use std::ffi::{CStr, CString, OsStr};
+use std::ffi::CString;
 use std::io;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
@@ -316,38 +316,13 @@ fn file_path(serialized: &NSString) -> Result<PathBuf, PlatformError> {
     if serialized.len() > 4 * libc::PATH_MAX as usize {
         return Err(invalid_url());
     }
-    let text = serialized.to_string();
-    if text.contains('\0') || text.contains("%00") {
-        return Err(invalid_url());
-    }
     let url = NSURL::URLWithString(serialized).ok_or_else(invalid_url)?;
-    if !url.isFileURL()
-        || url.host().is_some_and(|host| {
-            let host = host.to_string();
-            !host.is_empty() && !host.eq_ignore_ascii_case("localhost")
-        })
-    {
+    let path =
+        super::local_file_url_path(&url, 4 * libc::PATH_MAX as usize).ok_or_else(invalid_url)?;
+    if path.as_os_str().as_bytes().len() >= libc::PATH_MAX as usize {
         return Err(invalid_url());
     }
-    let url = url.filePathURL().ok_or_else(invalid_url)?;
-    let mut bytes = [0_u8; libc::PATH_MAX as usize];
-    // SAFETY: The byte buffer is writable for the length supplied to Foundation.
-    let decoded = unsafe {
-        url.getFileSystemRepresentation_maxLength(
-            NonNull::from(bytes.as_mut_slice()).cast(),
-            bytes.len(),
-        )
-    };
-    if !decoded {
-        return Err(invalid_url());
-    }
-    let decoded = CStr::from_bytes_until_nul(&bytes)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-    let path = Path::new(OsStr::from_bytes(decoded.to_bytes()));
-    if !local_path(path) {
-        return Err(invalid_url());
-    }
-    Ok(path.components().collect())
+    Ok(path)
 }
 
 fn local_path(path: &Path) -> bool {

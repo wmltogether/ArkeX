@@ -17,9 +17,7 @@ use crate::http::HttpError;
 /// Returns the transport error or HTTP status when the request cannot be completed.
 pub fn get_text(user_agent: &str, url: &str, headers: &[&str]) -> Result<String, HttpError> {
     autoreleasepool(|_| {
-        if !url.starts_with("https://") {
-            return Err(HttpError::NotHttps { url: url.into() });
-        }
+        crate::http::check_https(url)?;
         let url = NSURL::URLWithString(&NSString::from_str(url))
             .ok_or_else(|| HttpError::BadUrl { url: url.into() })?;
         let request = NSMutableURLRequest::requestWithURL_cachePolicy_timeoutInterval(
@@ -31,9 +29,12 @@ pub fn get_text(user_agent: &str, url: &str, headers: &[&str]) -> Result<String,
             Some(&NSString::from_str(user_agent)),
             &NSString::from_str("User-Agent"),
         );
-        for (name, value) in headers.iter().filter_map(|header| header.split_once(':')) {
+        for (name, value) in headers
+            .iter()
+            .filter_map(|header| crate::http::split_header(header))
+        {
             request.setValue_forHTTPHeaderField(
-                Some(&NSString::from_str(value.trim())),
+                Some(&NSString::from_str(value)),
                 &NSString::from_str(name),
             );
         }

@@ -54,16 +54,9 @@ pub(crate) fn query() -> io::Result<Info> {
 }
 
 pub(crate) fn set_enabled(enabled: bool) -> io::Result<Info> {
-    set_enabled_with(enabled, |enabled| {
-        index_service::set_search_service_enabled(enabled).map_err(io::Error::other)
-    })
-}
-
-fn set_enabled_with(
-    enabled: bool,
-    set: impl FnOnce(bool) -> io::Result<SearchServiceStatus>,
-) -> io::Result<Info> {
-    set(enabled).map(info)
+    index_service::set_search_service_enabled(enabled)
+        .map(info)
+        .map_err(io::Error::other)
 }
 
 pub(crate) fn restart() -> io::Result<Info> {
@@ -94,23 +87,6 @@ pub(crate) fn open_settings() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_stale_enable_keeps_an_already_enabled_or_pending_service_registered() {
-        for before in [
-            SearchServiceStatus::Enabled,
-            SearchServiceStatus::RequiresApproval,
-        ] {
-            let mut calls = Vec::new();
-            let result = set_enabled_with(true, |enabled| {
-                calls.push(enabled);
-                Ok(before)
-            })
-            .unwrap();
-            assert_eq!(calls, [true], "Enable must not unregister {before:?}");
-            assert_eq!(result.state, info(before).state);
-        }
-    }
 
     #[test]
     fn explicit_restart_unregisters_before_registering_but_keeps_pending_approval() {

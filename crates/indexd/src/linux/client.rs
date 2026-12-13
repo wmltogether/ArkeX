@@ -17,6 +17,7 @@ use arke_core::journal::{Cursor, Journal, JournalCallback, JournalEvent};
 
 use super::privacy;
 use crate::proto::{self, Reply, Request, SOCKET_PATH, VERSION};
+use crate::proto::{receive_reply as receive, send_request as send};
 
 /// The longest wait for the service to take a request or answer one, a disk's position included
 /// (following a disk the first time mounts and marks it).
@@ -70,12 +71,6 @@ impl ServiceJournal {
         }
     }
 
-    /// For Windows' sake: Linux's service lists nothing, so there's no listing to slow down.
-    #[must_use]
-    pub const fn background(self, _on: bool) -> Self {
-        self
-    }
-
     /// The service listening on `socket` (tests).
     pub fn at(socket: impl Into<PathBuf>) -> Self {
         Self {
@@ -107,29 +102,9 @@ impl ServiceJournal {
     }
 }
 
-fn send(stream: &mut UnixStream, req: &Request) -> io::Result<()> {
-    proto::write_frame(stream, &req.encode())
-}
-
-fn receive(stream: &mut UnixStream) -> io::Result<Reply> {
-    let frame = proto::read_frame(stream)?;
-    Reply::decode(&frame).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad reply"))
-}
-
 impl Journal for ServiceJournal {
     fn cursor(&self, root: &Path) -> Option<Cursor> {
-        let mut stream = self.session().ok()?;
-        send(
-            &mut stream,
-            &Request::Cursor {
-                root: root.to_path_buf(),
-            },
-        )
-        .ok()?;
-        match receive(&mut stream).ok()? {
-            Reply::Cursor(cursor) => cursor,
-            _ => None,
-        }
+        proto::query_cursor(&mut self.session().ok()?, root)
     }
 
     fn follow(

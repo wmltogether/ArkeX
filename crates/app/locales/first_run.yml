@@ -159,17 +159,17 @@ update.install:
   ru: "Скачать и обновить"
   fr: "Télécharger et mettre à jour"
   ko: "다운로드 및 업데이트"
-update.download_dmg:
-  en: Download DMG
-  zh-TW: 下載 DMG
-  zh-CN: 下载 DMG
-  de: DMG herunterladen
-  es: Descargar DMG
-  pt-BR: Baixar DMG
-  ja: DMG をダウンロード
-  ru: Скачать DMG
-  fr: Télécharger le DMG
-  ko: DMG 다운로드
+update.open_release_page:
+  en: Open release page
+  zh-TW: 開啟版本發布頁
+  zh-CN: 打开版本发布页
+  de: Versionsseite öffnen
+  es: Abrir página de la versión
+  pt-BR: Abrir página da versão
+  ja: リリースページを開く
+  ru: Открыть страницу выпуска
+  fr: Ouvrir la page de la version
+  ko: 릴리스 페이지 열기
 update.github_releases:
   en: GitHub Releases
   zh-TW: GitHub 發布頁

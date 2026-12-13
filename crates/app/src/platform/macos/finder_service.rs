@@ -199,29 +199,7 @@ fn read_service_payload(pasteboard: &NSPasteboard) -> ServicePayload {
 }
 
 fn decode_local_file_url(url: &NSURL) -> Option<PathBuf> {
-    if !url.isFileURL() {
-        return None;
-    }
-    let serialized = url.absoluteString()?;
-    if serialized.len() > MAX_URL_BYTES {
-        return None;
-    }
-    let text = serialized.to_string();
-    if text.contains('\0') || text.contains("%00") {
-        return None;
-    }
-    if url.host().is_some_and(|host| {
-        let host = host.to_string();
-        !host.is_empty() && !host.eq_ignore_ascii_case("localhost")
-    }) {
-        return None;
-    }
-    let file_url = url.filePathURL()?;
-    let path = file_url.to_file_path()?;
-    if !super::is_local_path(&path) {
-        return None;
-    }
-    Some(path.components().collect())
+    arke_platform::macos::local_file_url_path(url, MAX_URL_BYTES)
 }
 
 fn validate_payload(payload: ServicePayload) -> ValidatedBatch {
@@ -286,6 +264,14 @@ mod tests {
     use super::*;
     use crate::workspace::Workspace;
 
+    struct RestoreDirMode<'a>(&'a Path);
+
+    impl Drop for RestoreDirMode<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(self.0, Permissions::from_mode(0o700));
+        }
+    }
+
     fn test_services(fs: Arc<FakeFs>) -> Services {
         Services {
             fs,
@@ -328,60 +314,6 @@ mod tests {
                     .collect()
             })
             .collect()
-    }
-
-    #[test]
-    fn decodes_local_file_urls_and_rejects_unsafe_or_remote_urls() {
-        autoreleasepool(|_| {
-            let unicode = NSURL::URLWithString(&NSString::from_str(
-                "file:///tmp/%E8%B3%87%E6%96%99%20%231/",
-            ))
-            .unwrap();
-            assert_eq!(
-                decode_local_file_url(&unicode),
-                Some(PathBuf::from("/tmp/資料 #1"))
-            );
-
-            let localhost =
-                NSURL::URLWithString(&NSString::from_str("file://localhost/tmp/folder")).unwrap();
-            assert_eq!(
-                decode_local_file_url(&localhost),
-                Some(PathBuf::from("/tmp/folder"))
-            );
-
-            let backslash =
-                NSURL::URLWithString(&NSString::from_str("file:///tmp/literal%5Cfolder")).unwrap();
-            assert_eq!(
-                decode_local_file_url(&backslash),
-                Some(PathBuf::from(r"/tmp/literal\folder"))
-            );
-
-            for rejected in [
-                "https://example.test/folder",
-                "file://fileserver.local/share/folder",
-                "file:///tmp/bad%00name",
-                "file:///tmp/a/../b",
-            ] {
-                let url = NSURL::URLWithString(&NSString::from_str(rejected)).unwrap();
-                assert_eq!(
-                    decode_local_file_url(&url),
-                    None,
-                    "expected rejection for {rejected}"
-                );
-            }
-
-            let oversized = format!("file:///tmp/{}", "a".repeat(MAX_URL_BYTES + 16));
-            let url = NSURL::URLWithString(&NSString::from_str(&oversized)).unwrap();
-            assert_eq!(decode_local_file_url(&url), None);
-        });
-    }
-
-    struct RestoreDirMode<'a>(&'a Path);
-
-    impl Drop for RestoreDirMode<'_> {
-        fn drop(&mut self) {
-            let _ = std::fs::set_permissions(self.0, Permissions::from_mode(0o700));
-        }
     }
 
     #[test]

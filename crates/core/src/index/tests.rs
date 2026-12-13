@@ -8,6 +8,8 @@ use crate::index_query::{Clock, Query};
 use crate::journal::Listed;
 
 mod build;
+#[cfg(target_os = "macos")]
+mod macos;
 mod overlay;
 mod persist;
 mod search;

@@ -78,13 +78,13 @@ pub(super) fn macos_update(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Any
     let releases = macos_update::releases_page();
     let action = match state {
         MacUpdate::Available(release) => {
-            let download = release.url.clone();
+            let page = release.page.clone();
             Some(button(
-                "macos-update-download",
-                t!("update.download_dmg"),
+                "macos-update-release-page",
+                t!("update.open_release_page"),
                 true,
                 move |_, _, cx| {
-                    open_url(&download, cx);
+                    open_url(&page, cx);
                 },
             ))
         }

@@ -250,7 +250,15 @@ impl Shell for MacShell {
     }
 
     fn format_time(&self, time: SystemTime) -> String {
-        crate::platform::format_utc_time(time)
+        super::super::posix::format_time(time)
+    }
+
+    fn format_time_short(&self, time: SystemTime) -> String {
+        super::super::posix::format_time_short(time)
+    }
+
+    fn local_parts(&self, time: SystemTime) -> Option<[u16; 6]> {
+        super::super::posix::local_parts(time)
     }
 
     fn file_op(&self, op: &FileOp, owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
@@ -438,7 +446,6 @@ impl Shell for MacShell {
 
 #[cfg(test)]
 mod tests {
-    use std::any::TypeId;
     use std::sync::Arc;
     use std::time::{Duration, UNIX_EPOCH};
 
@@ -495,7 +502,6 @@ mod tests {
         for path in ["/Applications/Editor.app", "/Applications/工具 Box.APP"] {
             assert!(native.is_package(Path::new(path)));
             assert!(wrapped.is_package(Path::new(path)));
-            assert!(!crate::tests::FakeShell::default().is_package(Path::new(path)));
         }
         for path in [
             "/Applications",
@@ -509,12 +515,7 @@ mod tests {
         }
     }
     #[test]
-    fn system_shell_is_mac_shell_and_executes_native_file_ops_through_trait() {
-        assert_eq!(
-            TypeId::of::<crate::platform::SystemShell>(),
-            TypeId::of::<MacShell>()
-        );
-
+    fn system_shell_executes_native_file_ops_through_trait() {
         let shell: &dyn Shell = &crate::platform::SystemShell;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().to_path_buf();
@@ -655,11 +656,6 @@ mod tests {
         }
         assert_eq!(shell.expand_env("/tmp/plain.txt"), "/tmp/plain.txt");
 
-        assert_eq!(shell.format_time(UNIX_EPOCH), "1970-01-01 00:00");
-        assert_eq!(
-            shell.format_time(UNIX_EPOCH + Duration::from_mins(1501)),
-            "1970-01-02 01:01"
-        );
         assert_eq!(shell.format_time(UNIX_EPOCH - Duration::from_secs(1)), "");
 
         assert!(!shell.supports_shell_menu());

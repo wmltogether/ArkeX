@@ -6,12 +6,15 @@ use objc2_app_kit::{NSModalResponse, NSModalResponseCancel, NSModalResponseOK};
 use objc2_foundation::NSString;
 use objc2_uniform_type_identifiers::{UTType, UTTypeApplicationBundle, UTTypeJSON};
 
-use crate::shell::PickRequest;
+use crate::shell::{PickRequest, ShellError};
+use gpui::{AnyWindowHandle, AsyncApp};
+#[cfg(test)]
+use {crate::shell::Shell, std::sync::Arc};
 
 #[cfg(not(test))]
 use {
     block2::RcBlock,
-    gpui::{AnyWindowHandle, AsyncApp, Window},
+    gpui::Window,
     objc2::{MainThreadMarker, class, msg_send},
     objc2_app_kit::{NSOpenPanel, NSSavePanel, NSView, NSWindow},
     objc2_foundation::{NSArray, NSURL},
@@ -242,6 +245,40 @@ fn completed_panel_path(
             "The macOS {kind} panel closed without a selection response"
         )))
     }
+}
+
+#[cfg(not(test))]
+pub(crate) async fn pick_application(
+    title: String,
+    owner: AnyWindowHandle,
+    cx: &mut AsyncApp,
+) -> Result<Option<std::path::PathBuf>, ShellError> {
+    let request = application_request(title);
+    pick_file(&request, owner, cx)
+        .await
+        .map_err(ShellError::from)
+}
+
+#[cfg(test)]
+pub(crate) async fn pick_application(
+    shell: Arc<dyn Shell>,
+    title: String,
+    owner: AnyWindowHandle,
+    cx: &mut AsyncApp,
+) -> Result<Option<std::path::PathBuf>, ShellError> {
+    let request = application_request(title);
+    let native_owner = owner
+        .update(cx, |_, window, _| crate::shell::window_ref(window))
+        .map_err(|error| {
+            ShellError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, error))
+        })?;
+    let (sender, receiver) = flume::bounded(1);
+    crate::platform::spawn_thread("application-picker", move || {
+        let _ = sender.send(shell.pick_file(&request, native_owner));
+    });
+    receiver.recv_async().await.map_err(|error| {
+        ShellError::Io(std::io::Error::new(std::io::ErrorKind::BrokenPipe, error))
+    })?
 }
 
 #[cfg(test)]

@@ -780,3 +780,41 @@ fn a_menu_taller_than_the_screen_scrolls(cx: &mut TestAppContext) {
     let (_, offset) = panel(cx);
     assert!(offset < px(0.), "scrolled down to the last row: {offset:?}");
 }
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_open_with_routes_configured_and_picked_apps_through_shell(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/fixture", vec![file("note.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), "/fixture");
+    wait_until(cx, &view, "folder loaded", loaded("/fixture"));
+    let app = PathBuf::from("/Applications/Reader.app");
+    let configured = app.clone();
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |store, _| {
+            store.settings.open_with_extra = vec![configured];
+        });
+    });
+    right_click(&view, cx, Some(0));
+    run_command(&view, cx, MenuCommand::OpenWith(0));
+    wait_shell_in(cx, "configured app launched", || {
+        shell.programs_run.lock().len() == 1
+    });
+    assert_eq!(
+        shell.programs_run.lock()[0],
+        (app.clone(), vec![PathBuf::from("/fixture/note.txt")])
+    );
+    shell.picks.lock().push(Some(app.clone()));
+    right_click(&view, cx, Some(0));
+    run_command(&view, cx, MenuCommand::ChooseApp);
+    wait_shell_in(cx, "picked app launched", || {
+        shell.programs_run.lock().len() == 2
+    });
+    assert_eq!(
+        shell.programs_run.lock()[1],
+        (app, vec![PathBuf::from("/fixture/note.txt")])
+    );
+    assert_eq!(shell.pick_requests.lock().len(), 1);
+    assert!(shell.chose_app.lock().is_empty());
+}

@@ -43,6 +43,9 @@ Stop a foreground fixture with SIGTERM or Ctrl+C. The service tracks metadata an
 a restart or event gap invalidates old cursors and requires a new listing. It does not replay
 durable FSEvents history across daemon restarts.
 
+Desktop single-instance forwarding is separate from the index service. The macOS adapter
+reports desktop `--quit` as unsupported and cannot provide desktop `--background` residency.
+
 On macOS, GPUI needs both `font-kit` for text and `runtime_shaders` for runtime Metal shader compilation. The sidebar and toolbar use AppKit Liquid Glass on macOS 26 and later. Earlier systems use GPUI's blur. The Solid setting and the system's Reduce Transparency preference select an opaque frame. Inspect a real window for legible text, one set of native window controls and a sidebar that responds to the backdrop.
 
 Regenerate the bundled Dock icon on macOS after changing the brand SVGs.
@@ -169,8 +172,8 @@ Keep fork identity, macOS adapters and shared behavior changes in reviewable com
 
 Change `repo` in `release.toml` to point an ArkeX build at another GitHub repository. The
 `github_web` and `github_api` settings control the app's web and API base URLs. On macOS,
-Settings › About checks that repository and opens the matching disk image download in the default
-browser. If GitHub limits the REST API, ArkeX reads the public release feed and confirms the image
+Settings › About checks that repository and opens the version's release page in the default
+browser, where users download the DMG themselves. If GitHub limits the REST API, ArkeX reads the public release feed and confirms the image
 on the release's asset list. Attach signed and notarized images to the GitHub Release as
 `arkex-<version>-macos-arm64.dmg` for Apple Silicon,
 `arkex-<version>-macos-x64.dmg` for Intel, or `arkex-<version>-macos-universal.dmg` for both.

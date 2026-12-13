@@ -364,6 +364,11 @@ fn app_main(mut args: Args) {
             return;
         };
         match instance::quit_resident_of(&exe, Duration::from_secs(10)) {
+            #[cfg(target_os = "macos")]
+            instance::Quit::Unsupported => {
+                log::warn!("--quit: desktop instance forwarding is unavailable on macOS");
+            }
+            #[cfg(not(target_os = "macos"))]
             instance::Quit::Gone => log::info!("--quit: resident ArkeX gone"),
             instance::Quit::StillRunning => log::info!("--quit: resident ArkeX still running"),
             instance::Quit::OtherCopy(other) => log::info!(
@@ -416,7 +421,11 @@ fn app_main(mut args: Args) {
                 platform::takeover::forward_until_idle();
                 return;
             }
-            None => return,
+            None => {
+                #[cfg(target_os = "macos")]
+                log::warn!("--background: desktop residency is unavailable");
+                return;
+            }
         }
     } else if args.resident || args.quit {
         let request = if args.quit {
@@ -557,9 +566,7 @@ fn app_main(mut args: Args) {
         follow_language_setting(&store, cx);
         #[cfg(target_os = "macos")]
         platform::init_app_menu(cx);
-        if !cfg!(target_os = "macos") {
-            follow_update_route(&store, cx);
-        }
+        follow_update_route(&store, cx);
         let remotes = remote_shell::start(&store, cx);
         #[cfg(target_os = "macos")]
         if bench.is_none() {

@@ -22,7 +22,7 @@ use arke_remote::mtp::{Device, NoDevices, Object, Portable};
 
 use super::VirtualDrop;
 #[cfg(not(target_os = "linux"))]
-use crate::instance::{Asked, Quit, Reply, Request, SendOutcome};
+use crate::instance::{Asked, Reply, Request, SendOutcome};
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use crate::platform::DriveEvent;
 #[cfg(not(target_os = "macos"))]
@@ -597,9 +597,9 @@ pub(crate) fn listen() -> Option<Listener> {
 }
 
 /// Asks the resident Arke running `exe` to quit: there is none.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/instance.rs`.
-pub(crate) fn quit_resident_of(_exe: &Path, _timeout: Duration) -> Quit {
-    Quit::Gone
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn quit_resident_of(_exe: &Path, _timeout: Duration) -> crate::instance::Quit {
+    crate::instance::Quit::Gone
 }
 
 /// Whether a resident Arke runs: never here.

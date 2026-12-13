@@ -7,7 +7,11 @@ pub(crate) use arke_platform::macos::volumes::watch_drives;
 pub(crate) use arke_indexd::macos::client::ServiceJournal as SearchServiceJournal;
 
 pub(crate) fn search_service_installed() -> bool {
-    arke_indexd::macos::client::running()
+    use arke_platform::macos::{SearchServiceStatus, search_service_status};
+    matches!(
+        search_service_status(),
+        Ok(SearchServiceStatus::Enabled | SearchServiceStatus::RequiresApproval)
+    )
 }
 
 /// Takes a nonblocking snapshot of the kernel's mount table on a background worker.
@@ -19,6 +23,13 @@ pub(crate) fn mount_points() -> Vec<std::path::PathBuf> {
             Vec::new()
         }
     }
+}
+
+pub(crate) fn quit_resident_of(
+    _exe: &std::path::Path,
+    _timeout: std::time::Duration,
+) -> crate::instance::Quit {
+    crate::instance::Quit::Unsupported
 }
 
 #[cfg(test)]

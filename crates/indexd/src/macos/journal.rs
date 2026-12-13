@@ -8,11 +8,12 @@ pub(super) const KEPT: usize = 50_000;
 pub(super) struct Log {
     epoch: u64,
     next: i64,
-    records: VecDeque<(i64, Change)>,
+    records: VecDeque<Change>,
     pub available: bool,
     pub invalidations: u64,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub(super) enum Since {
     Lost,
     Changes(Vec<Change>, Cursor),
@@ -56,32 +57,31 @@ impl Log {
             self.invalidate();
             return;
         }
-        self.records.push_back((self.next, change));
+        self.records.push_back(change);
         self.next += 1;
         while self.records.len() > KEPT {
             self.records.pop_front();
         }
     }
 
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "the replay queue and each batch are bounded by KEPT"
+    )]
     pub(super) fn since(&self, from: Cursor, root: &std::path::Path, limit: usize) -> Since {
-        let first = self
-            .records
-            .front()
-            .map_or(self.next, |(sequence, _)| *sequence);
+        let first = self.next - self.records.len() as i64;
         if !self.available || from.journal != self.epoch || from.usn < first || from.usn > self.next
         {
             return Since::Lost;
         }
-        let mut next = from.usn;
+        let start = (from.usn - first) as usize;
+        let taken = (self.records.len() - start).min(limit);
+        let next = from.usn + taken as i64;
         let changes = self
             .records
-            .iter()
-            .filter(|(sequence, _)| *sequence >= from.usn)
-            .take(limit)
-            .filter_map(|(sequence, change)| {
-                next = sequence + 1;
-                change.path.starts_with(root).then(|| change.clone())
-            })
+            .range(start..start + taken)
+            .filter(|change| change.path.starts_with(root))
+            .cloned()
             .collect();
         Since::Changes(
             changes,
@@ -112,6 +112,14 @@ mod tests {
             log.since(cursor, std::path::Path::new("/home"), 10),
             Since::Lost
         ));
+        let oldest = Cursor {
+            usn: cursor.usn + 1,
+            ..cursor
+        };
+        assert!(matches!(
+            log.since(oldest, std::path::Path::new("/home"), 1),
+            Since::Changes(changes, next) if changes.len() == 1 && next.usn == oldest.usn + 1
+        ));
         let current = log.cursor();
         log.invalidate();
         assert!(matches!(
@@ -120,5 +128,80 @@ mod tests {
         ));
         log.available = true;
         assert_ne!(log.cursor().journal, current.journal);
+    }
+
+    #[test]
+    #[expect(clippy::panic, reason = "invalid test cursors must stop the test")]
+    fn queries_keep_cursor_windows_independent_of_root_filtering() {
+        let mut log = Log::new();
+        log.available = true;
+        let start = log.cursor();
+        let root = std::path::Path::new("/home");
+        assert_eq!(log.since(start, root, 1), Since::Changes(Vec::new(), start));
+        for path in ["/other/file", "/home/a", "/home/b"] {
+            log.push(Change {
+                path: path.into(),
+                moved_in: false,
+            });
+        }
+        let Since::Changes(changes, next) = log.since(start, root, 1) else {
+            panic!("valid cursor")
+        };
+        assert!(changes.is_empty());
+        assert_eq!(next.usn, start.usn + 1);
+        let Since::Changes(changes, end) = log.since(next, root, 10) else {
+            panic!("valid cursor")
+        };
+        assert_eq!(
+            changes.iter().map(|c| c.path.as_path()).collect::<Vec<_>>(),
+            [root.join("a"), root.join("b")]
+        );
+        assert_eq!(end, log.cursor());
+        assert_eq!(log.since(end, root, 1), Since::Changes(Vec::new(), end));
+        assert_eq!(log.since(start, root, 0), Since::Changes(Vec::new(), start));
+        assert_eq!(
+            log.since(
+                Cursor {
+                    usn: end.usn + 1,
+                    ..end
+                },
+                root,
+                1
+            ),
+            Since::Lost
+        );
+        assert_eq!(
+            log.since(
+                Cursor {
+                    journal: end.journal.wrapping_add(1),
+                    ..end
+                },
+                root,
+                1
+            ),
+            Since::Lost
+        );
+    }
+
+    #[test]
+    fn unavailable_and_exhausted_logs_do_not_accept_changes() {
+        let mut log = Log::new();
+        let initial = log.cursor();
+        log.push(Change {
+            path: "/home/file".into(),
+            moved_in: false,
+        });
+        assert_eq!(log.cursor(), initial);
+        log.available = true;
+        log.next = i64::MAX;
+        let last = log.cursor();
+        log.push(Change {
+            path: "/home/file".into(),
+            moved_in: false,
+        });
+        assert!(!log.available);
+        assert!(log.records.is_empty());
+        assert_ne!(log.cursor().journal, last.journal);
+        assert_eq!(log.cursor().usn, 1);
     }
 }

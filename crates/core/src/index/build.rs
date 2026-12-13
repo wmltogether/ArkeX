@@ -76,13 +76,14 @@ enum Listing {
     /// The listing ended with an error partway (the connection dropped): what came before.
     Incomplete(Vec<Entry>),
     /// The folder couldn't be listed at all.
-    Failed,
+    Failed(io::ErrorKind),
 }
 
 impl Listing {
     fn of(listed: io::Result<crate::fs::DirIter>) -> Self {
-        let Ok(iter) = listed else {
-            return Self::Failed;
+        let iter = match listed {
+            Ok(iter) => iter,
+            Err(error) => return Self::Failed(error.kind()),
         };
         let mut entries = Vec::new();
         let mut complete = true;
@@ -456,7 +457,15 @@ impl Index {
                 pending -= 1;
                 let entries = match listed {
                     Listing::Complete(entries) => entries,
-                    Listing::Incomplete(_) | Listing::Failed if cfg!(unix) => {
+                    Listing::Failed(kind)
+                        if cfg!(unix)
+                            && matches!(
+                                kind,
+                                io::ErrorKind::PermissionDenied
+                                    | io::ErrorKind::NotFound
+                                    | io::ErrorKind::NotADirectory
+                            ) =>
+                    {
                         let node = &mut index.nodes.owned()[parent as usize];
                         if node.parent() == NO_PARENT {
                             progress.failed_roots.fetch_add(1, Ordering::Relaxed);
@@ -464,12 +473,36 @@ impl Index {
                         node.add_flags(FLAG_PRUNED);
                         continue;
                     }
-                    Listing::Incomplete(entries) => {
+                    Listing::Incomplete(mut entries) => {
+                        if let Some(reuse) = reuse.as_ref() {
+                            let path = index.path_of(parent);
+                            let mut seen: HashSet<_> = entries
+                                .iter()
+                                .map(|entry| Arc::clone(&entry.name))
+                                .collect();
+                            for name in reuse.children_by_name(parent).keys() {
+                                if cancel.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                                let path = path.join(name);
+                                if !seen.contains(*name)
+                                    && let Ok(mut entry) = fs.stat(&path)
+                                {
+                                    if let Some(name) = fs.listed_name(&path) {
+                                        entry = entry.renamed(&name);
+                                    }
+                                    if seen.insert(Arc::clone(&entry.name)) {
+                                        entries.push(entry);
+                                    }
+                                }
+                            }
+                        }
                         // Not all of it: never trust this folder's time to skip it next time.
                         index.mtimes.owned()[parent as usize] = 0;
                         entries
                     }
-                    Listing::Failed => {
+                    Listing::Failed(_) => {
+                        index.mtimes.owned()[parent as usize] = 0;
                         if index.nodes[parent as usize].parent() == NO_PARENT {
                             progress.failed_roots.fetch_add(1, Ordering::Relaxed);
                         } else if let Some(reuse) = reuse.as_ref()
@@ -591,6 +624,8 @@ impl Index {
             name_marks: Column::Owned(self.name_marks.to_vec()),
             name_count: self.name_count,
             names: Names::Owned(self.names.to_string()),
+            #[cfg(target_os = "macos")]
+            trigrams: std::sync::OnceLock::new(),
             built_at: self.built_at,
             cursors: Vec::new(),
             skipped_build_dirs: self.skipped_build_dirs,
@@ -869,6 +904,8 @@ impl Index {
         self.mtimes.owned().truncate(nodes);
         self.attrs.owned().truncate(nodes);
         self.names.truncate(names);
+        #[cfg(target_os = "macos")]
+        self.trigrams.take();
         self.recount_names();
         // Dedup entries for the removed nodes are no longer valid.
         if let Some(dedup) = self.dedup.as_mut() {

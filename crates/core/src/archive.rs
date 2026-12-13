@@ -177,14 +177,14 @@ pub enum ArchiveError {
         format: &'static str,
         /// What libarchive reported.
         #[source]
-        source: SystemReaderError,
+        source: LibarchiveError,
     },
     /// The archive reader failed in the middle of the archive.
     #[error("{}", t!("archive.corrupt", error = .source))]
     CorruptSystem {
         /// What libarchive reported.
         #[source]
-        source: SystemReaderError,
+        source: LibarchiveError,
     },
     /// An archive reader for this format is unavailable in this build.
     #[error("{}", t!("archive.reader_missing", format = .format))]
@@ -199,7 +199,7 @@ pub enum ArchiveError {
         format: &'static str,
         /// What the reader reported.
         #[source]
-        source: SystemReaderError,
+        source: LibarchiveError,
     },
     /// [`list`] was given a stream for a kind that can only be read from a file
     /// ([`ArchiveKind::needs_path`]); use [`list_path`].
@@ -213,7 +213,7 @@ pub enum ArchiveError {
 /// An error reported by bundled libarchive.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
-pub struct SystemReaderError {
+pub struct LibarchiveError {
     /// libarchive's status code.
     pub code: i32,
     /// The message as reported (libarchive's text is English, decoded from UTF-8 or the legacy decoder).
@@ -244,7 +244,7 @@ pub enum ArchiveKind {
 }
 
 impl ArchiveKind {
-    /// Whether the system reader needs a file path or gzip needs its source filename.
+    /// Whether the archive reader needs a file path or gzip needs its source filename.
     pub const fn needs_path(self) -> bool {
         matches!(self, Self::Gzip | Self::Rar)
     }
@@ -1731,7 +1731,7 @@ mod tests {
     mod formats;
     mod parallel;
     mod split_sets;
-    mod system_readers;
+    mod stream_readers;
 
     /// Tests run only in their own folder under %TEMP%, deleted afterwards (also when a test
     /// panics). The second field is what deletes it.

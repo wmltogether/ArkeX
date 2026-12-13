@@ -194,6 +194,8 @@ impl Index {
             skipped_ids: Column::Owned(skipped_ids),
             skipped: Column::Owned(skipped),
             names: Names::Owned(names),
+            #[cfg(target_os = "macos")]
+            trigrams: std::sync::OnceLock::new(),
             name_marks: Column::Owned(name_marks),
             name_count: layout.name_count,
             built_at: layout.built_at,
@@ -295,6 +297,8 @@ impl Index {
             skipped_ids,
             skipped,
             names,
+            #[cfg(target_os = "macos")]
+            trigrams: std::sync::OnceLock::new(),
             name_marks,
             name_count: layout.name_count,
             built_at: layout.built_at,

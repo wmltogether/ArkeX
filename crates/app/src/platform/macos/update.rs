@@ -1,13 +1,15 @@
 use serde::Deserialize;
 
 use crate::build_info::{self, Channel};
-use crate::platform::http::{self, HttpError};
-use crate::update::{UpdateError, Version, release_feed_entries};
+use crate::platform::http::HttpError;
+use crate::update::{
+    ReleaseSource, UpdateError, Version, release_feed_entries, release_source, release_version,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct DmgRelease {
     pub(crate) version: String,
-    pub(crate) url: String,
+    pub(crate) page: String,
 }
 
 #[derive(Deserialize)]
@@ -44,7 +46,7 @@ pub(crate) fn check() -> Result<Option<DmgRelease>, UpdateError> {
         build_info::built_channel().unwrap_or_default(),
         &current,
         arch,
-        http::get_text,
+        crate::update::routed_text,
     )
 }
 
@@ -55,24 +57,19 @@ fn check_with(
     arch: &str,
     mut get: impl FnMut(&str, &[&str]) -> Result<String, HttpError>,
 ) -> Result<Option<DmgRelease>, UpdateError> {
-    match get(
-        &build_info::releases_api_url(repo),
-        &["Accept: application/vnd.github+json"],
-    ) {
-        Ok(json) => {
+    match release_source(repo, &mut get)? {
+        ReleaseSource::Api(json) => {
             let releases = serde_json::from_str(&json)
                 .map_err(|error| HttpError::System(error.to_string()))?;
             Ok(pick_dmg(releases, repo, channel, current, arch))
         }
-        Err(HttpError::Status(403 | 429)) => {
-            log::info!("macOS update check: GitHub API limited access, reading the releases feed");
-            let page = build_info::releases_url(repo);
-            let feed = get(&format!("{page}.atom"), &["Accept: application/atom+xml"])?;
+        ReleaseSource::Feed(feed) => {
             if !feed.contains("<feed") {
                 return Err(
                     HttpError::System("GitHub did not return a releases feed".into()).into(),
                 );
             }
+            let page = build_info::releases_url(repo);
             pick_dmg_from_feed(&feed, repo, channel, current, arch, |tag| {
                 get(
                     &format!("{page}/expanded_assets/{tag}"),
@@ -80,7 +77,6 @@ fn check_with(
                 )
             })
         }
-        Err(error) => Err(error.into()),
     }
 }
 
@@ -94,12 +90,8 @@ fn pick_dmg(
     releases
         .into_iter()
         .filter_map(|release| {
-            let version = Version::parse(&release.tag_name)?;
-            if release.draft
-                || (release.prerelease && channel == Channel::Stable)
-                || version.channel() > channel
-                || &version <= current
-            {
+            let version = release_version(&release.tag_name, channel, current)?;
+            if release.draft || (release.prerelease && channel == Channel::Stable) {
                 return None;
             }
             let dmg = dmg_for_release(repo, &release.tag_name, arch, |name, url| {
@@ -126,7 +118,7 @@ fn dmg_for_release(
         let url = build_info::release_asset_url(repo, tag, &name);
         available(&name, &url).then(|| DmgRelease {
             version: version.to_owned(),
-            url,
+            page: format!("{}/tag/{tag}", build_info::releases_url(repo)),
         })
     })
 }
@@ -140,10 +132,7 @@ fn pick_dmg_from_feed(
     mut assets_for: impl FnMut(&str) -> Result<String, HttpError>,
 ) -> Result<Option<DmgRelease>, UpdateError> {
     let mut candidates: Vec<_> = release_feed_entries(feed, repo)
-        .filter_map(|(tag, _)| {
-            let version = Version::parse(tag)?;
-            (version.channel() <= channel && &version > current).then_some((version, tag))
-        })
+        .filter_map(|(tag, _)| release_version(tag, channel, current).map(|version| (version, tag)))
         .collect();
     candidates.sort_unstable_by(|(left, _), (right, _)| right.cmp(left));
     for (_, tag) in candidates {
@@ -220,7 +209,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(found.version, "0.14.0");
-        assert!(found.url.ends_with("/v0.14.0/arkex-0.14.0-macos-arm64.dmg"));
+        assert_eq!(
+            found.page,
+            format!("{}/tag/v0.14.0", build_info::releases_url(TEST_REPO))
+        );
     }
 
     #[test]
@@ -234,7 +226,10 @@ mod tests {
                 arch,
             )
             .unwrap();
-            assert!(found.url.ends_with("-universal.dmg"));
+            assert_eq!(
+                found.page,
+                format!("{}/tag/v0.13.0", build_info::releases_url(TEST_REPO))
+            );
         }
     }
 
@@ -265,8 +260,6 @@ mod tests {
             entry("v0.12.2"),
             entry("v0.16.0"),
         );
-        let expected =
-            build_info::release_asset_url(TEST_REPO, "v0.14.0", "arkex-0.14.0-macos-arm64.dmg");
         let path = format!("/{TEST_REPO}/releases/download/v0.14.0/arkex-0.14.0-macos-arm64.dmg");
         let universal =
             build_info::release_asset_url(TEST_REPO, "v0.14.0", "arkex-0.14.0-macos-universal.dmg");
@@ -304,7 +297,7 @@ mod tests {
                 found,
                 DmgRelease {
                     version: "0.14.0".into(),
-                    url: expected.clone()
+                    page: format!("{page}/tag/v0.14.0")
                 }
             );
             assert_eq!(
@@ -333,6 +326,32 @@ mod tests {
             |_| Ok("<a href=\"/test-owner/arkex/archive/refs/tags/v0.13.0.zip\">Source</a>".into()),
         );
         assert!(result.unwrap().is_none());
+    }
+
+    #[test]
+    fn macos_update_reports_invalid_catalog_responses() {
+        for limited in [false, true] {
+            let mut calls = 0;
+            let result = check_with(
+                TEST_REPO,
+                Channel::Stable,
+                &Version::parse("0.12.2").unwrap(),
+                "arm64",
+                |_, _| {
+                    calls += 1;
+                    if limited && calls == 1 {
+                        Err(HttpError::Status(429))
+                    } else {
+                        Ok("<html>Not a release catalog</html>".into())
+                    }
+                },
+            );
+            assert!(matches!(
+                result,
+                Err(UpdateError::Http(HttpError::System(_)))
+            ));
+            assert_eq!(calls, if limited { 2 } else { 1 });
+        }
     }
 
     #[test]

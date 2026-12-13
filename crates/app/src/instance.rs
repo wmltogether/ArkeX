@@ -318,7 +318,10 @@ pub(crate) enum Asked {
 /// What [`quit_resident_of`] did.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Quit {
+    #[cfg(target_os = "macos")]
+    Unsupported,
     /// No resident Arke, or it quit.
+    #[cfg(not(target_os = "macos"))]
     Gone,
     /// It was asked but is still there after the timeout.
     #[cfg_attr(

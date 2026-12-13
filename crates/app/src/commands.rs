@@ -48,56 +48,36 @@ const RECENT_MAX: usize = 8;
 /// The spelling used for persisted shortcut overrides.
 const OS: OperatingSystem = OperatingSystem::Windows;
 
-pub(crate) const FILE_COPY_KEYS: &[&str] = if cfg!(target_os = "macos") {
-    &["win-c", "ctrl-c"]
-} else {
-    &["ctrl-c"]
-};
-pub(crate) const FILE_CUT_KEYS: &[&str] = if cfg!(target_os = "macos") {
-    &["win-x", "ctrl-x"]
-} else {
-    &["ctrl-x"]
-};
-pub(crate) const FILE_PASTE_KEYS: &[&str] = if cfg!(target_os = "macos") {
-    &["win-v", "ctrl-v"]
-} else {
-    &["ctrl-v"]
-};
-pub(crate) const FILE_UNDO_KEYS: &[&str] = if cfg!(target_os = "macos") {
-    &["win-z", "ctrl-z"]
-} else {
-    &["ctrl-z"]
-};
-pub(crate) const COMMAND_PALETTE_KEYS: &[&str] = if cfg!(target_os = "macos") {
-    &["win-shift-p"]
-} else {
-    &["ctrl-shift-p"]
-};
-pub(crate) const CLOSE_TAB_KEYS: &[&str] = if cfg!(target_os = "macos") {
-    &["win-w"]
-} else {
-    &["ctrl-w", "ctrl-f4"]
-};
-pub(crate) const REOPEN_TAB_KEYS: &[&str] = if cfg!(target_os = "macos") {
-    &["win-shift-t"]
-} else {
-    &["ctrl-shift-t"]
-};
-pub(crate) const NEW_WINDOW_KEYS: &[&str] = if cfg!(target_os = "macos") {
-    &["win-n"]
-} else {
-    &["ctrl-n"]
-};
-pub(crate) const OPEN_SETTINGS_KEYS: &[&str] = if cfg!(target_os = "macos") {
-    &["win-,"]
-} else {
-    &["ctrl-,"]
-};
-pub(crate) const NEW_FOLDER_KEYS: &[&str] = if cfg!(target_os = "macos") {
-    &["win-shift-n"]
-} else {
-    &["ctrl-shift-n"]
-};
+pub(crate) use default_keys::*;
+
+#[cfg(target_os = "macos")]
+mod default_keys {
+    pub(crate) const FILE_COPY_KEYS: &[&str] = &["win-c", "ctrl-c"];
+    pub(crate) const FILE_CUT_KEYS: &[&str] = &["win-x", "ctrl-x"];
+    pub(crate) const FILE_PASTE_KEYS: &[&str] = &["win-v", "ctrl-v"];
+    pub(crate) const FILE_UNDO_KEYS: &[&str] = &["win-z", "ctrl-z"];
+    pub(crate) const COMMAND_PALETTE_KEYS: &[&str] = &["win-shift-p"];
+    pub(crate) const CLOSE_TAB_KEYS: &[&str] = &["win-w"];
+    pub(crate) const REOPEN_TAB_KEYS: &[&str] = &["win-shift-t"];
+    pub(crate) const NEW_WINDOW_KEYS: &[&str] = &["win-n"];
+    pub(crate) const OPEN_SETTINGS_KEYS: &[&str] = &["win-,"];
+    pub(crate) const NEW_FOLDER_KEYS: &[&str] = &["win-shift-n"];
+}
+
+#[cfg(not(target_os = "macos"))]
+mod default_keys {
+    pub(crate) const FILE_COPY_KEYS: &[&str] = &["ctrl-c"];
+    pub(crate) const FILE_CUT_KEYS: &[&str] = &["ctrl-x"];
+    pub(crate) const FILE_PASTE_KEYS: &[&str] = &["ctrl-v"];
+    pub(crate) const FILE_UNDO_KEYS: &[&str] = &["ctrl-z"];
+    pub(crate) const COMMAND_PALETTE_KEYS: &[&str] = &["ctrl-shift-p"];
+    pub(crate) const CLOSE_TAB_KEYS: &[&str] = &["ctrl-w", "ctrl-f4"];
+    pub(crate) const REOPEN_TAB_KEYS: &[&str] = &["ctrl-shift-t"];
+    pub(crate) const NEW_WINDOW_KEYS: &[&str] = &["ctrl-n"];
+    pub(crate) const OPEN_SETTINGS_KEYS: &[&str] = &["ctrl-,"];
+    pub(crate) const NEW_FOLDER_KEYS: &[&str] = &["ctrl-shift-n"];
+}
+
 pub(crate) struct Command {
     /// Stable name, stored in settings.
     pub(crate) id: &'static str,

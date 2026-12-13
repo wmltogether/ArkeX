@@ -1,7 +1,6 @@
 use std::path::{Component, Path};
 
 pub(super) mod app_menu;
-pub(super) mod application;
 mod clipboard;
 pub(super) mod drag;
 pub(super) mod finder_service;
@@ -14,7 +13,7 @@ pub(crate) mod sys;
 pub(crate) mod update;
 
 pub(crate) use super::unported::{SharedTexture, VirtualDrop};
-pub(crate) use super::unported::{http, takeover, tray};
+pub(crate) use super::unported::{takeover, tray};
 pub(crate) use clipboard::{FileClipboardRevision, observe_clipboard};
 pub(crate) use shell::MacShell as SystemShell;
 

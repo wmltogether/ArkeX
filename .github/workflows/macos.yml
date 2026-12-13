@@ -60,10 +60,10 @@ jobs:
         run: cargo nextest run --locked -p arke-indexd --profile ci
       - name: Check service lifecycle, volume changes and complete folder sizes
         run: |
-          cargo nextest run --locked -p arke-core -p arke-platform --lib --profile ci -E 'test(fs::macos::) | test(index_service::tests::journal::) | test(macos::search::) | test(macos::index_service::) | test(macos::volumes::)'
+          cargo nextest run --locked -p arke-core -p arke-platform --lib --profile ci -E 'test(fs::macos::) | test(index_service::tests::journal::) | test(index::tests::build::) | test(posix::) | test(macos::index_service::) | test(macos::volumes::)'
           cargo nextest run --locked -p arke-app --lib --profile ci -E '
             test(platform::search_service::) | test(platform::macos::index_service::) |
-            test(global_search::readiness_tests::) | test(media::) | test(explorer::sizes::) |
+            test(global_search::readiness_tests::) | test(media::) | test(explorer::sizes::) | test(tests::properties_window::) |
             test(workspace::settings_panel::registry::) | test(tests::source_checks::) |
             test(multi_window_setting_opens_each_folder_in_its_own_window) |
             test(posix_drive_membership) | test(a_previewed_folder_lists_its_total_size) |
@@ -75,7 +75,9 @@ jobs:
           cargo fmt --all --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Check matching and ranking on native paths
-        run: cargo test --locked -p arke-core --lib index::tests::search
+        run: |
+          cargo test --locked -p arke-core --lib index::tests::search
+          cargo nextest run --locked -p arke-core --lib --profile ci -E 'test(index::tests::macos::) | test(index::search::macos::)'
       - name: Check archive readers and POSIX links
         run: |
           cargo test --locked -p arke-core --lib archive::tests

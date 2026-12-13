@@ -75,12 +75,44 @@ pub(crate) struct Registration {
     error: Option<String>,
     generation: u64,
     pending: Option<Operation>,
+    #[cfg(target_os = "macos")]
+    journal_ready: Option<bool>,
 }
 
 impl Registration {
     #[cfg(target_os = "macos")]
     pub(crate) const fn generation(&self) -> u64 {
         self.generation
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn journal_enabled(&self, enabled: bool) -> bool {
+        enabled
+            && !self.busy()
+            && self
+                .info
+                .as_ref()
+                .is_some_and(|info| info.state == State::Enabled && info.version.is_bundled())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn reset_journal(&mut self) {
+        self.journal_ready = None;
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn observe_journal(&mut self, enabled: bool, ready: Option<bool>) -> bool {
+        if !self.journal_enabled(enabled) {
+            self.reset_journal();
+            return false;
+        }
+        ready.is_some_and(|ready| self.journal_ready.replace(ready) == Some(false) && ready)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn monitor_journal(&mut self) {
+        // A superseded startup probe cannot prove that source selection received a ready journal.
+        self.journal_ready.get_or_insert(false);
     }
 
     pub(crate) fn info(&self) -> Option<&Info> {

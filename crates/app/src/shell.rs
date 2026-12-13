@@ -40,7 +40,7 @@ pub(crate) use crate::platform::types::{
 /// The system window GPUI draws `window` in, where the platform has one.
 /// A moment on the local wall clock, as each system's [`Shell::format_time_short`] reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) struct WallClock {
     pub(crate) year: i64,
     pub(crate) month: u32,
@@ -51,7 +51,7 @@ pub(crate) struct WallClock {
 
 /// [`Shell::format_time_short`] for `then`, seen at `now`: the time only today and yesterday, the
 /// month and day this year, the full date before.
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) fn short_time_text(then: WallClock, now: WallClock) -> String {
     let day_number = |t: WallClock| {
         arke_core::time::days_from_civil(t.year, i64::from(t.month), i64::from(t.day))

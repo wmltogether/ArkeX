@@ -857,7 +857,10 @@ impl<'a> Run<'a> {
     /// Renames `path` to `new_name` in its folder; a name taken there is refused. Returns how to
     /// put it back.
     fn rename(&mut self, path: &Path, new_name: &str) -> Option<PutBack> {
-        let Some(parent) = path.parent().filter(|_| valid_name(new_name)) else {
+        let Some(parent) = path
+            .parent()
+            .filter(|_| arke_core::path::validate_posix_file_name(new_name).is_ok())
+        else {
             self.record(path, path, &io::Error::from_raw_os_error(libc::EINVAL));
             return None;
         };
@@ -878,7 +881,7 @@ impl<'a> Run<'a> {
     /// Returns its path.
     fn make(&mut self, parent: &Path, name: &str, folder: bool) -> Option<PathBuf> {
         let path = parent.join(name);
-        let made = if !valid_name(name) {
+        let made = if arke_core::path::validate_posix_file_name(name).is_err() {
             Err(io::Error::from_raw_os_error(libc::EINVAL))
         } else if folder {
             fs::create_dir(&path)
@@ -1078,11 +1081,6 @@ fn found_at(target: &Path) -> Option<Found> {
 fn inside(folder: &Path, source: &Path) -> bool {
     let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     real(folder).starts_with(real(source))
-}
-
-/// Whether `name` can name an item in a folder: not empty, not `.` or `..`, no `/` or NUL.
-fn valid_name(name: &str) -> bool {
-    !matches!(name, "" | "." | "..") && !name.contains(['/', '\0'])
 }
 
 /// A name for a copy of `name` that nothing in `folder` has, as ArkeX names a copy kept beside

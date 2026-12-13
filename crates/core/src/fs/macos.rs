@@ -2,7 +2,7 @@
 
 mod home_index;
 
-pub use home_index::{home_index_fs, home_index_includes_path};
+pub use home_index::{home_index_contains_lexically, home_index_fs};
 
 use std::path::Path;
 

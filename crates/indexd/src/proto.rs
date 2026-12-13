@@ -364,6 +364,35 @@ impl Reply {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn send_request(stream: &mut impl Write, request: &Request) -> io::Result<()> {
+    write_frame(stream, &request.encode())
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn receive_reply(stream: &mut impl Read) -> io::Result<Reply> {
+    Reply::decode(&read_frame(stream)?)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid index service reply"))
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn query_cursor(
+    stream: &mut (impl Read + Write),
+    root: &std::path::Path,
+) -> Option<Cursor> {
+    send_request(
+        stream,
+        &Request::Cursor {
+            root: root.to_path_buf(),
+        },
+    )
+    .ok()?;
+    match receive_reply(stream).ok()? {
+        Reply::Cursor(cursor) => cursor,
+        _ => None,
+    }
+}
+
 /// Writes one message (length plus payload).
 pub fn write_frame(w: &mut impl Write, payload: &[u8]) -> io::Result<()> {
     if payload.len() > MAX_FRAME {

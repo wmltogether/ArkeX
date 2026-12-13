@@ -493,6 +493,8 @@ pub struct Index {
     /// [`SKIPPED_CLUSTER`]-byte clusters).
     skipped: Column<u64>,
     names: Names,
+    #[cfg(target_os = "macos")]
+    trigrams: std::sync::OnceLock<search::macos::Trigrams>,
     /// Where every [`NAME_CHUNK`]-th entry of `names` starts: a query's first pass splits the
     /// pool there ([`Index::match_names`]).
     ///
@@ -635,7 +637,22 @@ impl Index {
     }
 
     /// Approximate heap usage in bytes (mapped parts not counted).
+    #[cfg(not(target_os = "macos"))]
     pub const fn heap_bytes(&self) -> usize {
+        self.column_heap_bytes()
+    }
+
+    /// Approximate heap usage, including lazily built name candidates (mapped parts not counted).
+    #[cfg(target_os = "macos")]
+    pub fn heap_bytes(&self) -> usize {
+        self.column_heap_bytes()
+            + self
+                .trigrams
+                .get()
+                .map_or(0, search::macos::Trigrams::heap_bytes)
+    }
+
+    const fn column_heap_bytes(&self) -> usize {
         self.names.heap_capacity()
             + self.nodes.heap_capacity() * size_of::<Node>()
             + self.sizes.heap_capacity() * 4
@@ -701,6 +718,8 @@ impl Index {
         if self.nodes.len() >= MAX_ITEMS || name.len() > NAME_MAX {
             return None;
         }
+        #[cfg(target_os = "macos")]
+        self.trigrams.take();
         let id = u32::try_from(self.nodes.len()).ok()?;
         // Repeated names (`index.js`, `package.json`, `mod.rs`...) are stored once in the pool,
         // which saves more than half on a developer's disk.

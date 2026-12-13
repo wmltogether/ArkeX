@@ -233,7 +233,7 @@ impl Explorer {
         });
     }
 
-    #[cfg(all(target_os = "macos", not(test)))]
+    #[cfg(target_os = "macos")]
     pub(crate) fn choose_app(&self, path: PathBuf, window: &gpui::Window, cx: &mut Context<Self>) {
         let tx = self.events_tx.clone();
         if arke_core::remote::is_remote(&path) {
@@ -243,14 +243,28 @@ impl Explorer {
             ));
             return;
         }
-        let request = crate::platform::application_request(t!("openwith.pick_title").into_owned());
+        let shell = Arc::clone(&self.services.shell);
         let owner = window.window_handle();
+        let title = t!("openwith.pick_title").into_owned();
         cx.spawn(async move |this, cx| {
-            match crate::platform::pick_file(&request, owner, cx).await {
-                Ok(Some(app)) => {
+            use crate::platform::application::{self, ApplicationAction, ApplicationSelection};
+            let result = application::select_application(
+                shell,
+                path.clone(),
+                ApplicationAction::Open,
+                title,
+                owner,
+                cx,
+            )
+            .await;
+            if owner.update(cx, |_, _, _| ()).is_err() {
+                return;
+            }
+            match result {
+                Ok(ApplicationSelection::Picked(app)) => {
                     let _ = this.update(cx, |this, _| this.open_with_application(path, app));
                 }
-                Ok(None) => {}
+                Ok(ApplicationSelection::Cancelled) => {}
                 Err(err) => {
                     let _ = tx.send(open_with_failure(&path, err));
                 }
@@ -259,7 +273,7 @@ impl Explorer {
         .detach();
     }
 
-    #[cfg(all(target_os = "macos", not(test)))]
+    #[cfg(target_os = "macos")]
     pub(super) fn open_with_application(&self, path: PathBuf, app: PathBuf) {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
@@ -271,7 +285,7 @@ impl Explorer {
     }
 }
 
-#[cfg(all(target_os = "macos", not(test)))]
+#[cfg(target_os = "macos")]
 fn open_with_failure(path: &std::path::Path, error: impl std::fmt::Display) -> AppEvent {
     let name = path
         .file_name()

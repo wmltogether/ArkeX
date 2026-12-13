@@ -68,9 +68,13 @@ impl Shared {
 
     /// Installs a loaded, built, refreshed or merged index, with the table of each folder's
     /// children that lets a search visit just a subtree (built here, on the service's thread, so
-    /// no search waits for it).
+    /// no search waits for it). macOS name candidates are also prepared before publication.
     pub(super) fn set_index(&self, mut index: Index) {
         index.index_children();
+        #[cfg(target_os = "macos")]
+        if !index.prepare_name_candidates(&self.stopped) {
+            return;
+        }
         *self.index.write() = Some(Arc::new(index));
         (self.on_change)();
     }

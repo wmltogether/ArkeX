@@ -7,7 +7,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
-use arke_core::fs::macos::home_index_includes_path;
+use arke_core::fs::macos::home_index_contains_lexically;
 
 pub mod cli;
 pub mod client;
@@ -72,7 +72,7 @@ impl Config {
         let metadata = std::fs::metadata(&self.home)?;
         if (metadata.dev(), metadata.ino()) != self.identity
             || self.home.canonicalize()? != self.canonical_home
-            || !home_index_includes_path(&self.home, root)
+            || !home_index_contains_lexically(&self.home, root)
             || !root.canonicalize()?.starts_with(&self.canonical_home)
         {
             return Err(io::ErrorKind::PermissionDenied.into());

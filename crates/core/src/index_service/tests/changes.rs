@@ -365,50 +365,6 @@ fn a_folder_changing_all_the_time_is_listed_once_per_wait() {
     );
 }
 
-struct DiscoveringFs(Arc<FakeFs>);
-
-impl Fs for DiscoveringFs {
-    fn read_dir(&self, path: &Path) -> std::io::Result<crate::fs::DirIter> {
-        self.0.read_dir(path)
-    }
-
-    fn stat(&self, path: &Path) -> std::io::Result<Entry> {
-        self.0.stat(path)
-    }
-
-    fn listed_name(&self, path: &Path) -> Option<String> {
-        self.0.listed_name(path)
-    }
-
-    fn watch(
-        &self,
-        path: &Path,
-        on_event: crate::fs::WatchCallback,
-    ) -> std::io::Result<Box<dyn Send>> {
-        self.0.watch(path, on_event)
-    }
-
-    fn watch_tree(
-        &self,
-        path: &Path,
-        on_event: crate::fs::WatchCallback,
-    ) -> std::io::Result<Box<dyn Send>> {
-        self.0.watch_tree(path, on_event)
-    }
-
-    fn watch_discovers_subtrees(&self) -> bool {
-        true
-    }
-
-    fn read(&self, path: &Path, max_len: u64) -> std::io::Result<Vec<u8>> {
-        self.0.read(path, max_len)
-    }
-
-    fn read_head(&self, path: &Path, len: u64) -> std::io::Result<Vec<u8>> {
-        self.0.read_head(path, len)
-    }
-}
-
 /// Opt-in subtree discovery reconciles a newly visible directory from a plain top-dir event,
 /// restores after hide/unhide (tombstone -> visible), handles same-name replacement, respects
 /// exclusions/build dirs and avoids recursing into unchanged existing subdirectories.
@@ -432,7 +388,7 @@ fn opt_in_watch_discovers_newly_visible_subtrees_and_respects_skips() {
         ],
     );
 
-    let fs: Arc<dyn Fs> = Arc::new(DiscoveringFs(Arc::clone(&fake)));
+    let fs: Arc<dyn Fs> = Arc::new(PartialReadFs::new(Arc::clone(&fake), true));
     let o = IndexOptions {
         roots: vec![root.clone()],
         excluded: vec![excluded.clone()],
@@ -554,7 +510,7 @@ fn opt_in_watch_large_newly_visible_dir_falls_back_to_rebuild() {
         &me,
         vec![Entry::new("initial.txt", EntryKind::File, 1, None, 0)],
     );
-    let fs: Arc<dyn Fs> = Arc::new(DiscoveringFs(Arc::clone(&fake)));
+    let fs: Arc<dyn Fs> = Arc::new(PartialReadFs::new(Arc::clone(&fake), true));
     let o = IndexOptions {
         roots: vec![root.clone()],
         refresh_after: Duration::from_hours(24),
@@ -965,7 +921,7 @@ fn opt_in_watch_coalesced_same_name_nested_replacement_reconciles_subtree() {
     fake.insert_dir(&outer, vec![file("keep-outer-item.txt")]);
     fake.insert_dir(&sibling_sub, vec![file("sibling-item.txt")]);
 
-    let fs: Arc<dyn Fs> = Arc::new(DiscoveringFs(Arc::clone(&fake)));
+    let fs: Arc<dyn Fs> = Arc::new(PartialReadFs::new(Arc::clone(&fake), true));
     let o = IndexOptions {
         roots: vec![root.clone()],
         excluded: vec![excluded.clone()],
@@ -1074,7 +1030,7 @@ fn opt_in_watch_coalesced_outer_replacement_ignores_pending_shallow_retry() {
     fake.insert_dir(&build_dir, vec![file("pkg-old-item.js")]);
     fake.insert_dir(&outer, vec![file("keep-outer-item.txt")]);
 
-    let fs: Arc<dyn Fs> = Arc::new(DiscoveringFs(Arc::clone(&fake)));
+    let fs: Arc<dyn Fs> = Arc::new(PartialReadFs::new(Arc::clone(&fake), true));
     let o = IndexOptions {
         roots: vec![root.clone()],
         excluded: vec![excluded.clone()],
@@ -1217,7 +1173,7 @@ fn opt_in_watch_large_coalesced_replacement_falls_back_to_rebuild() {
         vec![Entry::new("old-nested.txt", EntryKind::File, 1, None, 0)],
     );
 
-    let fs: Arc<dyn Fs> = Arc::new(DiscoveringFs(Arc::clone(&fake)));
+    let fs: Arc<dyn Fs> = Arc::new(PartialReadFs::new(Arc::clone(&fake), true));
     let o = IndexOptions {
         roots: vec![root.clone()],
         refresh_after: Duration::from_hours(24),
@@ -1257,7 +1213,7 @@ fn opt_in_watch_deferred_shallow_relist_stays_shallow_on_retry() {
     fake.insert_dir(&sub, vec![file("nested-keep.txt")]);
     fake.insert_dir(&outer, vec![file("outer-keep.txt"), file("outer-gone.txt")]);
 
-    let fs: Arc<dyn Fs> = Arc::new(DiscoveringFs(Arc::clone(&fake)));
+    let fs: Arc<dyn Fs> = Arc::new(PartialReadFs::new(Arc::clone(&fake), true));
     let o = IndexOptions {
         roots: vec![root.clone()],
         refresh_after: Duration::from_hours(24),
@@ -1369,7 +1325,7 @@ fn opt_in_watch_coalesced_batch_budget_caps_combined_walks_and_rebuilds() {
 
     let allow_build = Arc::new(AtomicBool::new(true));
     let can_build = Arc::clone(&allow_build);
-    let fs: Arc<dyn Fs> = Arc::new(DiscoveringFs(Arc::clone(&fake)));
+    let fs: Arc<dyn Fs> = Arc::new(PartialReadFs::new(Arc::clone(&fake), true));
     let o = IndexOptions {
         roots: vec![root.clone()],
         refresh_after: Duration::from_hours(24),

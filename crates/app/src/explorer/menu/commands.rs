@@ -197,9 +197,9 @@ impl Explorer {
                     .nth(ix)
                     .map(|a| a.exe);
                 if let (Some((path, _)), Some(app)) = (targets.first().cloned(), app) {
-                    #[cfg(all(target_os = "macos", not(test)))]
+                    #[cfg(target_os = "macos")]
                     self.open_with_application(path, app);
-                    #[cfg(any(not(target_os = "macos"), test))]
+                    #[cfg(not(target_os = "macos"))]
                     crate::explorer::spawn_thread("open-with", move || {
                         if let Err(err) = std::process::Command::new(&app).arg(&path).spawn() {
                             log::warn!(
@@ -486,7 +486,7 @@ impl Explorer {
     }
 
     /// Windows' own "Open with" dialog for `path`, owned by this window.
-    #[cfg(any(not(target_os = "macos"), test))]
+    #[cfg(not(target_os = "macos"))]
     pub(crate) fn choose_app(&self, path: PathBuf, window: &Window, _: &mut Context<Self>) {
         let shell = Arc::clone(&self.services.shell);
         let owner = Self::owner_from(window);

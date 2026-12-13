@@ -138,3 +138,11 @@ it can't be used; the others take `wash` under the pointer and `wash_strong` whi
   are linted and tested there. Other unsupported targets use the stand-ins in
   `platform/unported.rs` and require `ARKE_UNPORTED=1` for an app compile check.
   The macOS workflow builds the native app bundle and runs the browsing, path and settings tests.
+
+## POSIX operations
+
+`arke_platform::posix` owns local clock conversion on Linux and macOS. The app presents those values through `platform::posix` and the existing Shell methods. Local filename validation belongs to `arke_core::path`. Native service registration, filesystem visibility, peer credentials and window ownership stay in the corresponding target modules. The index daemon shares typed protocol exchanges through `proto` while each client verifies its own endpoint and peer.
+
+## macOS filename search
+
+`core/index/search/macos.rs` owns Trigram candidate selection for eligible exact filename queries, using the matcher's Unicode forms and the existing pinyin spellings. `IndexService` prepares the cache on its background worker before installing a snapshot. Candidates pass through the existing scorer, node filters, ranking and overlay handling. Broad, fuzzy and unsupported expressions retain the ordinary scan. Candidate state belongs to one immutable name pool and is rebuilt after loading, merging or refreshing; it does not change the persisted index format. The module and cache field compile only on macOS. Windows and Linux retain their existing search implementation.

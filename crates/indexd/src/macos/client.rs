@@ -12,6 +12,7 @@ use arke_core::journal::{Cursor, Journal, JournalCallback, JournalEvent, ListSin
 
 use super::{Config, uid, verify_peer};
 use crate::proto::{self, Reply, Request, VERSION};
+use crate::proto::{receive_reply as receive, send_request as send};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -24,7 +25,6 @@ pub fn running() -> bool {
 #[derive(Clone, Debug)]
 pub struct ServiceJournal {
     socket: Option<PathBuf>,
-    background: bool,
 }
 
 impl Default for ServiceJournal {
@@ -38,7 +38,6 @@ impl ServiceJournal {
     pub fn new() -> Self {
         Self {
             socket: Config::current().ok().map(|config| config.socket),
-            background: false,
         }
     }
 
@@ -46,15 +45,7 @@ impl ServiceJournal {
     pub fn at(socket: impl Into<PathBuf>) -> Self {
         Self {
             socket: Some(socket.into()),
-            background: false,
         }
-    }
-
-    /// Records the listing priority request using the existing protocol field.
-    #[must_use]
-    pub const fn background(mut self, on: bool) -> Self {
-        self.background = on;
-        self
     }
 
     /// Checks IPC ownership, peer credentials and the protocol handshake.
@@ -96,28 +87,9 @@ impl ServiceJournal {
     }
 }
 
-fn send(stream: &mut UnixStream, request: &Request) -> io::Result<()> {
-    proto::write_frame(stream, &request.encode())
-}
-
-fn receive(stream: &mut UnixStream) -> io::Result<Reply> {
-    Reply::decode(&proto::read_frame(stream)?).ok_or_else(|| io::ErrorKind::InvalidData.into())
-}
-
 impl Journal for ServiceJournal {
     fn cursor(&self, root: &Path) -> Option<Cursor> {
-        let mut stream = self.session().ok()?;
-        send(
-            &mut stream,
-            &Request::Cursor {
-                root: root.to_path_buf(),
-            },
-        )
-        .ok()?;
-        match receive(&mut stream).ok()? {
-            Reply::Cursor(cursor) => cursor,
-            _ => None,
-        }
+        proto::query_cursor(&mut self.session().ok()?, root)
     }
 
     fn list(&self, root: &Path, sink: ListSink) -> io::Result<()> {
@@ -131,7 +103,7 @@ impl Journal for ServiceJournal {
         let client = self.clone();
         let request = Request::List {
             root: root.to_path_buf(),
-            background: self.background,
+            background: false,
         };
         let (send, receive) = std::sync::mpsc::sync_channel(4);
         let worker = std::thread::Builder::new()

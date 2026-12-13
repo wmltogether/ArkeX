@@ -30,17 +30,31 @@ pub(crate) async fn select_application(
     if arke_core::remote::is_remote(&path) {
         return Err(ShellError::NotOnRemote);
     }
-    let Ok(native_owner) = owner.update(cx, |_, window, _| crate::shell::window_ref(window)) else {
-        return Ok(ApplicationSelection::Cancelled);
-    };
     #[cfg(target_os = "macos")]
     {
-        let _ = (path, action, native_owner);
-        super::macos::application::select(shell, title, owner, cx).await
+        let _ = action;
+        #[cfg(not(test))]
+        let _ = shell;
+        let selected = super::macos::picker::pick_application(
+            #[cfg(test)]
+            shell,
+            title,
+            owner,
+            cx,
+        )
+        .await?;
+        Ok(selected.map_or(
+            ApplicationSelection::Cancelled,
+            ApplicationSelection::Picked,
+        ))
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = title;
+        let Ok(native_owner) = owner.update(cx, |_, window, _| crate::shell::window_ref(window))
+        else {
+            return Ok(ApplicationSelection::Cancelled);
+        };
         let (sender, receiver) = flume::bounded(1);
         super::spawn_thread("application-dialog", move || {
             let result = match action {

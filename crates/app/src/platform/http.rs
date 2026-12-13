@@ -11,7 +11,7 @@ pub(super) fn user_agent() -> String {
 
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) use super::port::http::get_text;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) use super::port::http::{get_resumed_via, get_text_via};
 
 /// GETs `url` and returns the body as text.
@@ -47,3 +47,21 @@ pub(crate) fn get_resumed_via(
 ) -> Result<(), HttpError> {
     super::windows::http::get_resumed_via(&user_agent(), url, file, progress, proxy)
 }
+
+/// Uses URLSession's system proxy configuration unless an explicit proxy is provided.
+#[cfg(target_os = "macos")]
+pub(crate) fn get_text_via(
+    url: &str,
+    headers: &[&str],
+    proxy: Option<&str>,
+) -> Result<String, HttpError> {
+    match proxy {
+        None => get_text(url, headers),
+        Some(proxy) => {
+            arke_platform::http::blocking::get_text_via(&user_agent(), url, headers, Some(proxy))
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) use super::unported::http::get_resumed_via;

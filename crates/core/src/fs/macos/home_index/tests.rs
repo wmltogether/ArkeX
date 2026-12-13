@@ -83,7 +83,10 @@ fn home_scope_excludes_dot_components_parent_traversal_and_other_roots() {
         ("/Users/test-other/note.txt", false),
         ("relative/note.txt", false),
     ] {
-        assert_eq!(home_index_includes_path(home, Path::new(path)), included);
+        assert_eq!(
+            home_index_contains_lexically(home, Path::new(path)),
+            included
+        );
     }
 }
 

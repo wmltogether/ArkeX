@@ -4,6 +4,52 @@ use super::*;
 use crate::index::Seen;
 use crate::index_service::cache::{alt_path, save, usable_caches};
 
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_cache_publication_prepares_candidates_before_the_first_query() {
+    let (_, cache, _tmp) = temp_cache("candidates");
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        "/fixture",
+        vec![Entry::new("rarefile.txt", EntryKind::File, 1, None, 0)],
+    );
+    let options = || IndexOptions {
+        roots: vec!["/fixture".into()],
+        ..opts(Some(cache.clone()))
+    };
+    {
+        let service = IndexService::start(fs, options(), || {});
+        wait("initial cache", || ready(&service));
+        assert!(service.shared.index.read().as_ref().unwrap().heap_bytes() > 0);
+    }
+    assert_eq!(
+        Index::open(&cache).unwrap().heap_bytes(),
+        0,
+        "mapped columns have no heap allocation"
+    );
+    let fs = FakeFs::new();
+    let service = IndexService::start(
+        Arc::clone(&fs) as Arc<dyn Fs>,
+        IndexOptions {
+            passive: true,
+            ..options()
+        },
+        || {},
+    );
+    wait("prepared cache", || ready(&service));
+    assert_eq!(fs.read_dir_calls(), 0);
+    assert!(service.shared.index.read().as_ref().unwrap().heap_bytes() > 0);
+    assert_eq!(found(&service, "rarefile"), ["/fixture/rarefile.txt"]);
+
+    let previous = Arc::clone(service.shared.index.read().as_ref().unwrap());
+    service.shared.stopped.store(true, Ordering::Release);
+    service.shared.set_index(Index::open(&cache).unwrap());
+    assert!(Arc::ptr_eq(
+        &previous,
+        service.shared.index.read().as_ref().unwrap()
+    ));
+}
+
 /// Passive mode (network location not opened yet): loads the saved results but never walks or
 /// watches.
 #[test]

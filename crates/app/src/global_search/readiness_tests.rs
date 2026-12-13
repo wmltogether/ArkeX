@@ -42,7 +42,9 @@ impl Fixture {
                     version: Version::Bundled,
                 }),
             );
-            global.journal_ready = Some(false);
+            global
+                .service_registration
+                .observe_journal(true, Some(false));
         });
         fixture
     }
@@ -138,7 +140,7 @@ fn an_index_without_an_authoritative_startup_sample_adopts_a_ready_journal(
     let original = fixture.service(cx);
     fixture
         .global
-        .update(cx, |global, _| global.journal_ready = None);
+        .update(cx, |global, _| global.service_registration.reset_journal());
     let probes = fixture.observe(cx);
     probes.send(true).unwrap();
     fixture.wait(cx, |global| {

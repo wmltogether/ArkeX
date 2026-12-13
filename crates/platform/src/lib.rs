@@ -29,6 +29,8 @@ pub mod locale;
 pub mod macos;
 pub mod menu_handler;
 pub mod paths;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod posix;
 pub mod shell_new;
 pub mod takeover;
 pub mod tray;

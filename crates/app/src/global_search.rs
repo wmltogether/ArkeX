@@ -162,8 +162,6 @@ pub(crate) struct GlobalSearch {
     pub(crate) service_registration: Registration,
     service_task: Option<Task<()>>,
     #[cfg(target_os = "macos")]
-    journal_ready: Option<bool>,
-    #[cfg(target_os = "macos")]
     journal_ready_task: Option<Task<()>>,
     _settings: Subscription,
     /// Saves what the index services recorded when Arke quits ([`Self::save_before_quit`]).
@@ -215,8 +213,6 @@ impl GlobalSearch {
                 status: IndexStatus::default(),
                 service_registration: Registration::default(),
                 service_task: None,
-                #[cfg(target_os = "macos")]
-                journal_ready: None,
                 #[cfg(target_os = "macos")]
                 journal_ready_task: None,
                 _settings: sub,
@@ -329,7 +325,7 @@ impl GlobalSearch {
         #[cfg(target_os = "macos")]
         if !want {
             self.journal_ready_task = None;
-            self.journal_ready = None;
+            self.service_registration.reset_journal();
         }
         // Off: dropping the service stops the walk and the watcher.
         self.service = None;
@@ -428,17 +424,17 @@ impl GlobalSearch {
                 this.refresh_status(cx);
                 #[cfg(target_os = "macos")]
                 if real && readiness_generation == this.service_registration.generation() {
-                    if this.record_journal_ready(started.journal_ready) {
+                    if this
+                        .service_registration
+                        .observe_journal(this.enabled, started.journal_ready)
+                    {
                         this.restart_local_index(cx);
                     }
                     this.sync_journal_monitor(cx);
                 }
             });
-            if stored.is_err() {
-                return;
-            }
             // The service notifies on status changes, and periodically while building.
-            while changed_rx.recv_async().await.is_ok() {
+            while stored.is_ok() && changed_rx.recv_async().await.is_ok() {
                 while changed_rx.try_recv().is_ok() {}
                 if this.update(cx, Self::refresh_status).is_err() {
                     return;
@@ -745,29 +741,12 @@ impl GlobalSearch {
     }
 
     #[cfg(target_os = "macos")]
-    fn bundled_journal_enabled(&self) -> bool {
-        self.enabled
-            && !self.service_registration.busy()
-            && self
-                .service_registration
-                .info()
-                .is_some_and(|info| info.state == State::Enabled && info.version.is_bundled())
-    }
-
-    #[cfg(target_os = "macos")]
-    fn record_journal_ready(&mut self, ready: Option<bool>) -> bool {
-        if !self.bundled_journal_enabled() {
-            self.journal_ready = None;
-            return false;
-        }
-        ready.is_some_and(|ready| self.journal_ready.replace(ready) == Some(false) && ready)
-    }
-
-    #[cfg(target_os = "macos")]
     fn sync_journal_monitor(&mut self, cx: &mut Context<Self>) {
         self.journal_ready_task = None;
-        if !matches!(self.roots, Roots::Local) || !self.bundled_journal_enabled() {
-            self.journal_ready = None;
+        if !matches!(self.roots, Roots::Local)
+            || !self.service_registration.journal_enabled(self.enabled)
+        {
+            self.service_registration.reset_journal();
             return;
         }
         self.watch_journal_ready_events(search_service::watch_journal_ready(), cx);
@@ -780,17 +759,19 @@ impl GlobalSearch {
         cx: &mut Context<Self>,
     ) {
         let generation = self.service_registration.generation();
-        // A superseded startup probe cannot prove that choose_sources received a ready journal.
-        self.journal_ready.get_or_insert(false);
+        self.service_registration.monitor_journal();
         self.journal_ready_task = Some(cx.spawn(async move |this, cx| {
             while let Ok(ready) = events.recv_async().await {
                 let keep = this.update(cx, |this, cx| {
                     if generation != this.service_registration.generation()
-                        || !this.bundled_journal_enabled()
+                        || !this.service_registration.journal_enabled(this.enabled)
                     {
                         return false;
                     }
-                    if this.record_journal_ready(Some(ready)) {
+                    if this
+                        .service_registration
+                        .observe_journal(this.enabled, Some(ready))
+                    {
                         this.restart_local_index(cx);
                     }
                     true
@@ -837,7 +818,9 @@ impl GlobalSearch {
                     && this.status.count.is_some()
                     && this.status.scanning.is_none();
                 #[cfg(target_os = "macos")]
-                let journal_started = this.record_journal_ready(ready);
+                let journal_started = this
+                    .service_registration
+                    .observe_journal(this.enabled, ready);
                 if changed || journal_started {
                     this.restart_local_index(cx);
                 }
@@ -1283,7 +1266,7 @@ pub(crate) fn local_search_state(
     if !index?
         .roots()
         .iter()
-        .any(|home| path != home && crate::platform::home_index_includes_path(home, path))
+        .any(|home| path != home && crate::platform::home_index_contains_lexically(home, path))
     {
         return None;
     }

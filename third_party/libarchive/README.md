@@ -36,7 +36,7 @@ python3 third_party/libarchive/generate-bindings.py third_party/libarchive/libar
    You may also pass an already extracted `libarchive-<version>` directory, or omit the argument to
    default to `third_party/libarchive/libarchive-3.8.11.tar.xz`. The script formats the output with
    `rustfmt --edition 2024` so it matches `cargo fmt --all --check`.
-3. Verify the exact runtime and header version check in `crates/core/src/archive/tests/system_readers.rs`
+3. Verify the exact runtime and header version check in `crates/core/src/archive/tests/stream_readers.rs`
    (`libarchive::version()`).
 
 The header-inclusion approach in `generate-bindings.py` was informed by

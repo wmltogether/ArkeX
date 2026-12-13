@@ -6,8 +6,7 @@
 
 use super::{
     ArchiveError, ArchiveItem, ArchiveKind, ArchiveListing, ExtractOptions, ExtractProgress,
-    ExtractSummary, Places, SystemReaderError, cancelled, display_name, rar_volumes,
-    write_new_file,
+    ExtractSummary, LibarchiveError, Places, cancelled, display_name, rar_volumes, write_new_file,
 };
 use std::ffi::{CStr, c_int};
 use std::fs;
@@ -88,7 +87,7 @@ impl<'a> Reader<'a> {
         let raw = unsafe { ffi::archive_read_new() };
         if raw.is_null() {
             return Err(ArchiveError::CorruptSystem {
-                source: SystemReaderError {
+                source: LibarchiveError {
                     code: -30,
                     message: "archive_read_new failed".into(),
                 },
@@ -136,7 +135,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The current error as reported by libarchive.
-    fn error(&self, code: c_int) -> SystemReaderError {
+    fn error(&self, code: c_int) -> LibarchiveError {
         // SAFETY: `raw` is valid; the string (if any) is NUL-terminated and owned by the handle.
         let text = unsafe { ffi::archive_error_string(self.raw) };
         let message = if text.is_null() {
@@ -149,7 +148,7 @@ impl<'a> Reader<'a> {
                 Err(_) => (self.decode_legacy)(bytes),
             }
         };
-        SystemReaderError { code, message }
+        LibarchiveError { code, message }
     }
 
     /// Turns a failed open / header read into the most specific error.

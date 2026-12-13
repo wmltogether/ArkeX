@@ -30,7 +30,7 @@ struct HomeIndexFs {
 }
 
 fn within_walk(home: &Path, boundary: &Boundary, path: &Path) -> bool {
-    home_index_includes_path(home, path)
+    home_index_contains_lexically(home, path)
         && path
             .ancestors()
             .skip(1)
@@ -70,7 +70,7 @@ impl HomeIndexFs {
 }
 
 /// Whether a path is lexically inside the home index's scope. Reads no file metadata.
-pub fn home_index_includes_path(home: &Path, path: &Path) -> bool {
+pub fn home_index_contains_lexically(home: &Path, path: &Path) -> bool {
     path.strip_prefix(home).is_ok_and(|rest| {
         rest.components().all(
             |part| matches!(part, Component::Normal(name) if !name.as_bytes().starts_with(b".")),
@@ -196,3 +196,6 @@ fn visible(path: &Path, allow_symlink: bool) -> io::Result<bool> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod service_tests;
