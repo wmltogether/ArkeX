@@ -51,7 +51,97 @@ enum Destination<'a> {
 
 /// Opens a local item with its default application through Launch Services.
 pub fn open_file(path: &Path) -> Result<(), PlatformError> {
-    run(command(&[path], Destination::DefaultApp)?)
+    run(file_command(path)?)
+}
+
+fn file_command(path: &Path) -> io::Result<Command> {
+    if !path.is_absolute() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("url"))
+    {
+        return url_command(&internet_shortcut(path)?);
+    }
+    command(&[path], Destination::DefaultApp)
+}
+
+fn internet_shortcut(path: &Path) -> io::Result<String> {
+    use std::io::Read as _;
+
+    const MAX_SIZE: u64 = 64 * 1024;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_SIZE + 1)
+        .read_to_end(&mut bytes)?;
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid Internet Shortcut URL");
+    if bytes.len() as u64 > MAX_SIZE {
+        return Err(invalid());
+    }
+    let text = if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+        let little_endian = bytes[0] == 0xff;
+        let (pairs, remainder) = bytes[2..].as_chunks::<2>();
+        if !remainder.is_empty() {
+            return Err(invalid());
+        }
+        let units: Vec<_> = pairs
+            .iter()
+            .map(|pair| {
+                if little_endian {
+                    u16::from_le_bytes(*pair)
+                } else {
+                    u16::from_be_bytes(*pair)
+                }
+            })
+            .collect();
+        String::from_utf16(&units)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+    } else {
+        let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+        std::str::from_utf8(bytes)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+            .to_owned()
+    };
+    if text.contains('\0') {
+        return Err(invalid());
+    }
+    let mut in_shortcut = false;
+    for line in text.lines().map(str::trim) {
+        if let Some(section) = line
+            .strip_prefix('[')
+            .and_then(|line| line.strip_suffix(']'))
+        {
+            in_shortcut = section.trim().eq_ignore_ascii_case("InternetShortcut");
+        } else if in_shortcut
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim().eq_ignore_ascii_case("URL")
+        {
+            let value = value.trim();
+            let value = value
+                .strip_prefix('"')
+                .and_then(|value| value.strip_suffix('"'))
+                .unwrap_or(value);
+            if value.is_empty() {
+                return Err(invalid());
+            }
+            return Ok(value.to_owned());
+        }
+    }
+    Err(invalid())
+}
+
+fn url_command(url: &str) -> io::Result<Command> {
+    if url.chars().any(char::is_control)
+        || NSURL::URLWithString(&NSString::from_str(url))
+            .and_then(|url| url.scheme())
+            .is_none()
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut launch = Command::new("/usr/bin/open");
+    launch.args(["--", url]);
+    Ok(launch)
 }
 
 /// Opens an HTTP or HTTPS URL with the default browser.
@@ -59,9 +149,7 @@ pub fn open_web_url(url: &str) -> Result<(), PlatformError> {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
     }
-    let mut launch = Command::new("/usr/bin/open");
-    launch.args(["--", url]);
-    run(launch)
+    run(url_command(url)?)
 }
 
 /// Available applications in visible locations, in Launch Services order.
@@ -347,6 +435,91 @@ mod tests {
                 matches!(open_web_url(value), Err(PlatformError::Io(err)) if err.kind() == io::ErrorKind::InvalidInput)
             );
         }
+    }
+
+    #[test]
+    fn internet_shortcuts_open_the_target_url_with_native_argument_boundaries() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("-資料.URL");
+        let target = "https://example.org/資料?q=a=b&other=%20#part";
+        let text =
+            format!("[Other]\nURL=https://wrong.example/\n[InternetShortcut]\r\nURL={target}\r\n");
+        let utf16 = |little: bool| {
+            let mut bytes = if little {
+                vec![0xff, 0xfe]
+            } else {
+                vec![0xfe, 0xff]
+            };
+            bytes.extend(text.encode_utf16().flat_map(|unit| {
+                if little {
+                    unit.to_le_bytes()
+                } else {
+                    unit.to_be_bytes()
+                }
+            }));
+            bytes
+        };
+        for bytes in [
+            text.as_bytes().to_vec(),
+            [vec![0xef, 0xbb, 0xbf], text.as_bytes().to_vec()].concat(),
+            utf16(true),
+            utf16(false),
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(internet_shortcut(&path).unwrap(), target);
+            let launch = file_command(&path).unwrap();
+            assert_eq!(launch.get_program(), "/usr/bin/open");
+            assert_eq!(launch.get_args().collect::<Vec<_>>(), ["--", target]);
+        }
+        std::fs::write(
+            &path,
+            "[ internetshortcut ]\n url = \"https://example.org/\"\n",
+        )
+        .unwrap();
+        assert_eq!(internet_shortcut(&path).unwrap(), "https://example.org/");
+    }
+
+    #[test]
+    fn invalid_shortcuts_fail_before_launching_an_application() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("invalid.url");
+        for text in [
+            "",
+            "URL=https://example.org/",
+            "[Other]\nURL=https://example.org/",
+            "[InternetShortcut]\nURL=",
+            "[InternetShortcut]\nURL=--help",
+            "[InternetShortcut]\nURL=/tmp/file",
+            "[InternetShortcut]\nURL=https://example.org/\0hidden",
+            "[InternetShortcut]\n[Other]\nURL=https://example.org/",
+        ] {
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(
+                file_command(&path).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
+        for bytes in [
+            vec![0xff, 0xfe, 1],
+            vec![0xff, 0xfe, 0, 0xd8],
+            vec![b'a'; 64 * 1024 + 1],
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(
+                file_command(&path).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
+        assert_eq!(
+            file_command(&root.path().join("missing.url"))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(
+            file_command(Path::new("relative.url")).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 
     #[test]
