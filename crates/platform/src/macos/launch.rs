@@ -64,7 +64,7 @@ pub fn open_web_url(url: &str) -> Result<(), PlatformError> {
     run(launch)
 }
 
-/// The applications Launch Services offers for a local file, in system order.
+/// Available applications in visible locations, in Launch Services order.
 pub fn associated_apps(path: &Path) -> Vec<TypeApp> {
     if !path.is_absolute() {
         return Vec::new();
@@ -79,7 +79,7 @@ pub fn associated_apps(path: &Path) -> Vec<TypeApp> {
             .iter()
             .filter_map(|url| {
                 let path = url.to_file_path()?;
-                if !is_application_bundle_path(&path) {
+                if !recommended_application(&path) {
                     return None;
                 }
                 let id = path.into_os_string().into_string().ok()?;
@@ -94,6 +94,14 @@ pub fn associated_apps(path: &Path) -> Vec<TypeApp> {
             })
             .collect()
     })
+}
+
+fn recommended_application(path: &Path) -> bool {
+    is_application_bundle_path(path)
+        && !path.components().any(|part| {
+            matches!(part, std::path::Component::Normal(name) if name.as_encoded_bytes().starts_with(b"."))
+        })
+        && path.is_dir()
 }
 
 /// The display name of the default application for an existing local item.
@@ -289,6 +297,48 @@ fn run(mut launch: Command) -> Result<(), PlatformError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recommendations_exclude_hidden_tools_and_missing_bundles() {
+        let root = tempfile::Builder::new()
+            .prefix("arkex-open-with-")
+            .tempdir()
+            .unwrap();
+        for name in [
+            "Applications/Editor.app",
+            "Downloads/Editor Dev.app",
+            "mounted/Editor.app",
+            ".cache/runtime/LibreOfficeDev.app",
+            "Applications/.Tools/Editor.app",
+            "Applications/.Hidden.app",
+        ] {
+            let app = root.path().join(name);
+            std::fs::create_dir_all(&app).unwrap();
+            let hidden = name.split('/').any(|part| part.starts_with('.'));
+            assert_eq!(recommended_application(&app), !hidden, "{name}");
+        }
+        assert!(!recommended_application(&root.path().join("Gone.app")));
+        let file = root.path().join("not-a-bundle.app");
+        std::fs::write(&file, b"fixture").unwrap();
+        assert!(!recommended_application(&file));
+        assert!(!recommended_application(Path::new("relative.app")));
+
+        let hidden = root.path().join(".cache/runtime/LibreOfficeDev.app");
+        let document = root.path().join("document.txt");
+        assert!(command(&[&document], Destination::Application(&hidden)).is_ok());
+    }
+
+    #[test]
+    fn launch_services_recommendations_retain_visible_text_editors() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("notes.txt");
+        std::fs::write(&path, b"fixture").unwrap();
+        let apps = associated_apps(&path);
+        assert!(!apps.is_empty());
+        for app in apps {
+            assert!(recommended_application(Path::new(&app.id)), "{}", app.id);
+        }
+    }
 
     #[test]
     fn opening_a_web_link_rejects_other_schemes_and_arguments() {
