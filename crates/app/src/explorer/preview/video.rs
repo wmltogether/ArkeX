@@ -39,7 +39,6 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::super::kind_icon;
 use super::Preview;
 use super::pane::PreviewPane;
 use super::quick_look::{floating, open_button};
@@ -835,10 +834,7 @@ impl PreviewPane {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(kind_icon(
-                    known_kind(&preview.path, &preview.entry),
-                    theme::icon_hero(),
-                ))
+                .child(super::pane::preview_icon(preview, theme::icon_hero()))
                 .into_any_element()
         } else {
             picture(&play.texture)

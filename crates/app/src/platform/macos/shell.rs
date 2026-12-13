@@ -398,12 +398,17 @@ impl Shell for MacShell {
         2
     }
 
+    fn native_image_has_original_dimensions(&self) -> bool {
+        true
+    }
+
     fn supports_native_thumbnail(&self, entry: &arke_core::Entry) -> bool {
-        use arke_core::filetype::{FileKind, file_kind};
+        use arke_core::filetype::{FileKind, file_kind, is_svg_extension};
         entry.kind == arke_core::EntryKind::File
             && entry.size > 0
             && !entry.is_cloud_placeholder()
             && matches!(file_kind(entry), FileKind::Image | FileKind::Pdf)
+            && !is_svg_extension(entry.extension())
             && !arke_core::raw::is_raw_extension(entry.extension())
             && arke_core::filetype::design_file(entry.extension()).is_none()
     }
@@ -442,6 +447,15 @@ impl Shell for MacShell {
 
     fn type_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
         arke_platform::macos::icons::type_icon(ext, if px == 0 { 256 } else { px })
+    }
+
+    fn app_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        arke_platform::macos::icons::default_app_icon(ext, if px == 0 { 64 } else { px })
+    }
+
+    fn drive_key(&self, path: &Path) -> String {
+        self.volume_root(path)
+            .map_or_else(String::new, |root| root.to_string_lossy().into_owned())
     }
 
     fn shell_menu(
@@ -519,12 +533,18 @@ mod tests {
                 )
                 .is_none()
         );
-        for ext in [
-            "heic", "heif", "svg", "avif", "webp", "jpg", "png", "pdf", "ico",
-        ] {
+        for ext in ["heic", "heif", "avif", "webp", "jpg", "png", "pdf", "ico"] {
             let entry = Entry::new(format!("test.{ext}"), EntryKind::File, 50, None, 0);
             assert!(shell.supports_native_thumbnail(&entry), "{ext}");
         }
+        assert!(shell.native_image_has_original_dimensions());
+        assert!(!shell.supports_native_thumbnail(&Entry::new(
+            "image.svg",
+            EntryKind::File,
+            50,
+            None,
+            0
+        )));
         let folder = Entry::new("folder.png", EntryKind::Dir, 0, None, 0);
         assert!(!shell.supports_native_thumbnail(&folder));
     }
@@ -674,6 +694,8 @@ mod tests {
         assert_eq!(shell.format_time(UNIX_EPOCH - Duration::from_secs(1)), "");
 
         assert!(!shell.supports_shell_menu());
+        assert!(!shell.supports_virtual_file_paste());
+        assert!(!shell.is_drive_locked(Path::new("/")));
         assert!(!shell.has_shell_menu(&[], true));
         assert!(matches!(
             shell.shell_menu(&[], false, false),

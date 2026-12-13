@@ -149,7 +149,28 @@ fn chinese_and_english_find_the_same_setting(cx: &mut TestAppContext) {
     rust_i18n::set_locale("en");
 }
 
-/// The categories are the pages available on this platform, in their order.
+/// Someone whose pictures don't show on a NAS (#1387, #1317) looks for the setting by what they
+/// have: a NAS, a share, a mapped network drive.
+#[gpui::test]
+fn the_network_thumbnails_setting_is_found_by_nas_and_network_drive(cx: &mut TestAppContext) {
+    let (_ws, cx) = settings_window(cx);
+    let want = (2, t!("settings.network_thumbnails").into_owned());
+    for query in ["nas", "network drive", "smb", "share"] {
+        let found = search(cx, query);
+        if cfg!(target_os = "macos") {
+            assert!(
+                !found.contains(&want),
+                "{query:?} stays hidden on macOS: {found:?}"
+            );
+        } else {
+            assert!(found.contains(&want), "{query:?} finds it: {found:?}");
+        }
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+}
+
+/// The categories are the eleven pages, in their order.
 #[gpui::test]
 fn the_pages_are_listed_in_order(cx: &mut TestAppContext) {
     let (_ws, cx) = settings_window(cx);
@@ -338,6 +359,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                         | "settings.network_thumbnails"
                         | "settings.folder_sizes"
                         | "settings.recycle_pinned"
+                        | "settings.home_recent_files"
                         | "settings.drag_default"
                         | "settings.fast_copy"
                         | "settings.queue_same_drive"

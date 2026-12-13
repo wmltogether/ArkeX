@@ -59,6 +59,7 @@ extern "C" fn status(
         context.failure.set(Some(errno.unwrap_or(libc::EIO)));
         return libc::COPYFILE_QUIT;
     }
+    context.progress.wait_if_paused();
     if context.progress.cancel.load(Relaxed) {
         return libc::COPYFILE_QUIT;
     }

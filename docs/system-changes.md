@@ -81,7 +81,11 @@ asking the registration (a change Windows has been rolling out since late 2026),
 a keyboard hook while it runs in the background: it only reacts to E while a Windows key is held and
 never records what you type. When File Explorer opens at Home or This PC anyway, the log gets one line
 saying how long ago a key and a Windows key reached the hook, and whether Shift, Ctrl or Alt was held
-with a Win+E.
+with a Win+E; when the program in front ran as administrator (Windows passes none of its keys to
+the hook then), also that program's file name. Where no hook runs, the line says instead what ArkeX
+read to decide that Windows doesn't send Win+E straight to File Explorer. The same Windows change sends the taskbar's File Explorer icon straight to File Explorer,
+which ArkeX does not work around: Settings › Integration says so under the setting, and the way to
+have the icon open ArkeX is to unpin File Explorer from the taskbar and pin ArkeX instead.
 
 **On Linux**, the setting makes ArkeX the app that opens folders (`inode/directory`) in your
 `mimeapps.list` under `~/.config` (the desktop's own, such as `kde-mimeapps.list`, where it has
@@ -95,6 +99,15 @@ GNOME's Home folder key (Super+E) opens whatever app opens folders, so it opens 
 setting on. KDE Plasma's Meta+E is a shortcut of Dolphin itself and keeps opening it. To have it
 open ArkeX: System Settings › Keyboard › Shortcuts, find Dolphin and remove Meta+E from it, then
 Add New › Application, choose ArkeX, and give it Meta+E.
+
+## Folders you have no permission to open
+
+On Windows, a folder whose permissions refuse your account says so, with **Get access permanently…**, as File
+Explorer's "Click Continue to permanently get access to this folder" does. After administrator
+approval it adds your account to the folder's permissions with Full control, passed on to its
+subfolders and files: the same change File Explorer makes. It stays after ArkeX is removed; take it
+back in the folder's Properties › Security. Windows' own folders (System Volume Information,
+WindowsApps, the Windows folder, and other folders that are both hidden and system) get no button.
 
 ## Network access
 

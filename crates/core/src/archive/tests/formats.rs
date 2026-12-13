@@ -293,3 +293,30 @@ fn extracting_stops_before_the_drive_fills() {
     let done = write_new_file(&path, &[1u8; 10][..], Some(10), &mut |_| {}, &options);
     assert!(matches!(done, Ok(Written::Done)));
 }
+
+#[test]
+fn bundled_rar_reader_checks_crc_and_removes_damaged_output() {
+    use crate::archive::rar_sums::build;
+    let sb = Sandbox::new("rar-crc");
+    let body = b"native archive fixture";
+    for damaged in [false, true] {
+        let archive = sb.0.join(if damaged { "bad.rar" } else { "good.rar" });
+        let dest = sb.0.join(if damaged { "bad" } else { "good" });
+        fs::create_dir(&dest).unwrap();
+        let crc = crc32fast::hash(body) ^ u32::from(damaged);
+        fs::write(
+            &archive,
+            build::archive(false, &[build::file("sample.txt", body, Some(crc))]),
+        )
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        let result = extract(&archive, &dest, ArchiveKind::Rar, &opts(&cancel, &|_| {}));
+        if damaged {
+            assert!(result.is_err(), "a mismatched RAR CRC must fail");
+            assert!(!dest.join("sample.txt").exists());
+        } else {
+            assert_eq!(result.unwrap().files, 1);
+            assert_eq!(fs::read(dest.join("sample.txt")).unwrap(), body);
+        }
+    }
+}

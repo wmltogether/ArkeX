@@ -12,6 +12,7 @@ macos.settings.about:
   ru: "О программе"
   fr: "À propos"
   ko: "정보"
+  th: "เกี่ยวกับ"
 
 macos.settings.about_tagline:
   en: A fast, modern file explorer for macOS
@@ -24,6 +25,7 @@ macos.settings.about_tagline:
   ru: Быстрый и современный файловый менеджер для macOS
   fr: Un gestionnaire de fichiers rapide et moderne pour macOS
   ko: macOS용 빠르고 현대적인 파일 탐색기
+  th: "ตัวจัดการไฟล์ที่รวดเร็วและทันสมัยสำหรับ macOS"
 
 macos.settings.theme_desc:
   en: Light, dark, or follow macOS
@@ -36,6 +38,7 @@ macos.settings.theme_desc:
   ru: "Светлая, тёмная или как в macOS"
   fr: "Clair, sombre ou comme macOS"
   ko: "라이트, 다크 또는 macOS 설정 따르기"
+  th: "สว่าง มืด หรือตาม macOS"
 
 macos.settings.reset_all_message:
   en: Appearance, browsing and tab settings return to their defaults. ArkeX keeps your favorites, context menu, shortcuts and search exclusions.
@@ -48,6 +51,7 @@ macos.settings.reset_all_message:
   ru: "Настройки внешнего вида, просмотра и вкладок вернутся к значениям по умолчанию. ArkeX сохранит избранное, контекстное меню, сочетания клавиш и исключения поиска."
   fr: "Les réglages d’apparence, de navigation et d’onglets reviennent à leurs valeurs par défaut. ArkeX conserve vos favoris, le menu contextuel, les raccourcis et les exclusions de recherche."
   ko: "모양, 탐색 및 탭 설정을 기본값으로 되돌립니다. 즐겨찾기, 바로 가기 메뉴, 단축키 및 검색 제외 항목은 유지합니다."
+  th: "คืนค่ารูปลักษณ์ การเรียกดู และแท็บเป็นค่าเริ่มต้น ArkeX จะเก็บรายการโปรด เมนูบริบท ปุ่มลัด และข้อยกเว้นการค้นหาไว้"
 
 macos.onboarding.settings_desc:
   en: Choose an appearance and a layout based on the file manager you know.
@@ -60,6 +64,7 @@ macos.onboarding.settings_desc:
   ru: "Выберите внешний вид и расположение элементов на основе знакомого файлового менеджера."
   fr: "Choisissez une apparence et une disposition inspirée de votre gestionnaire de fichiers habituel."
   ko: "모양과 익숙한 파일 관리자를 바탕으로 한 배치를 선택합니다."
+  th: "เลือกรูปลักษณ์และเค้าโครงตามตัวจัดการไฟล์ที่คุณคุ้นเคย"
 
 macos.op.recycle:
   en: "Move to Trash"
@@ -72,6 +77,7 @@ macos.op.recycle:
   ru: "Переместить в корзину"
   fr: "Placer dans la corbeille"
   ko: "휴지통으로 이동"
+  th: "ย้ายไปถังขยะ"
 
 macos.menu.open_in_explorer:
   en: "Open in Finder"
@@ -84,6 +90,7 @@ macos.menu.open_in_explorer:
   ru: "Открыть в Finder"
   fr: "Ouvrir dans le Finder"
   ko: "Finder에서 열기"
+  th: "เปิดใน Finder"
 
 macos.menu.reveal_in_explorer:
   en: "Show in Finder"
@@ -96,6 +103,7 @@ macos.menu.reveal_in_explorer:
   ru: "Показать в Finder"
   fr: "Afficher dans le Finder"
   ko: "Finder에서 보기"
+  th: "แสดงใน Finder"
 
 macos.error.reveal_failed:
   en: "Couldn't open Finder: %{error}"
@@ -108,6 +116,7 @@ macos.error.reveal_failed:
   ru: "Не удалось открыть Finder: %{error}"
   fr: "Impossible d'ouvrir le Finder : %{error}"
   ko: "Finder를 열 수 없습니다: %{error}"
+  th: "เปิด Finder ไม่ได้: %{error}"
 
 macos.filter.computer_placeholder:
   en: "Search this Mac"
@@ -120,6 +129,7 @@ macos.filter.computer_placeholder:
   ru: "Поиск на этом Mac"
   fr: "Rechercher dans ce Mac"
   ko: "이 Mac 검색"
+  th: "ค้นหา Mac เครื่องนี้"
 
 macos.scope.computer:
   en: "This Mac"
@@ -132,6 +142,7 @@ macos.scope.computer:
   ru: "Этот Mac"
   fr: "Ce Mac"
   ko: "이 Mac"
+  th: "Mac เครื่องนี้"
 
 macos.scope.computer_off:
   en: "Searching this Mac is off"
@@ -144,6 +155,7 @@ macos.scope.computer_off:
   ru: "Поиск на этом Mac выключен"
   fr: "La recherche dans ce Mac est désactivée"
   ko: "이 Mac 검색이 꺼져 있습니다"
+  th: "ปิดการค้นหา Mac เครื่องนี้อยู่"
 
 macos.scope.computer_prompt:
   en: "Type a name to search this Mac"
@@ -156,6 +168,7 @@ macos.scope.computer_prompt:
   ru: "Введите имя для поиска на этом Mac"
   fr: "Saisissez un nom pour rechercher dans ce Mac"
   ko: "이름을 입력하여 이 Mac 검색"
+  th: "พิมพ์ชื่อเพื่อค้นหา Mac เครื่องนี้"
 
 macos.scope.widen_computer:
   en: "Search this Mac"
@@ -168,6 +181,7 @@ macos.scope.widen_computer:
   ru: "Искать на этом Mac"
   fr: "Rechercher dans ce Mac"
   ko: "이 Mac 검색"
+  th: "ค้นหา Mac เครื่องนี้"
 
 macos.scope.contents_unavailable:
   en: "This Mac can't search inside files"
@@ -180,6 +194,7 @@ macos.scope.contents_unavailable:
   ru: "Поиск внутри файлов на этом Mac недоступен"
   fr: "Ce Mac ne peut pas rechercher dans les fichiers"
   ko: "이 Mac에서는 파일 내용을 검색할 수 없습니다"
+  th: "Mac เครื่องนี้ไม่สามารถค้นหาภายในไฟล์ได้"
 
 macos.filter.contents_unavailable:
   en: "Not available for This Mac: the index only knows names"
@@ -192,6 +207,7 @@ macos.filter.contents_unavailable:
   ru: "Недоступно для этого Mac: индекс знает только имена"
   fr: "Indisponible sur ce Mac : l’index ne connaît que les noms"
   ko: "이 Mac에서는 사용할 수 없습니다. 인덱스에는 이름만 있습니다"
+  th: "ใช้ไม่ได้กับ Mac เครื่องนี้: ดัชนีมีเฉพาะชื่อ"
 
 macos.search.index_updating:
   en: "This Mac: %{count} items · updating"
@@ -204,6 +220,7 @@ macos.search.index_updating:
   ru: "Этот Mac: элементов — %{count} · обновление"
   fr: "Ce Mac : %{count} éléments · mise à jour"
   ko: "이 Mac: 항목 %{count}개 · 업데이트하는 중"
+  th: "Mac เครื่องนี้: %{count} รายการ · กำลังอัปเดต"
 
 macos.search.index_ready:
   en: "This Mac: %{count} items"
@@ -216,6 +233,7 @@ macos.search.index_ready:
   ru: "Этот Mac: элементов — %{count}"
   fr: "Ce Mac : %{count} éléments"
   ko: "이 Mac: 항목 %{count}개"
+  th: "Mac เครื่องนี้: %{count} รายการ"
 
 macos.search.index_live:
   en: "This Mac: %{count} items · live"
@@ -228,6 +246,7 @@ macos.search.index_live:
   ru: "Этот Mac: элементов — %{count} · в реальном времени"
   fr: "Ce Mac : %{count} éléments · en direct"
   ko: "이 Mac: 항목 %{count}개 · 실시간"
+  th: "Mac เครื่องนี้: %{count} รายการ · อัปเดตแบบสด"
 
 macos.settings.sidebar_follow:
   en: "Open This Mac to the current folder"
@@ -240,6 +259,7 @@ macos.settings.sidebar_follow:
   ru: "Раскрывать «Этот Mac» до текущей папки"
   fr: "Ouvrir Ce Mac sur le dossier actuel"
   ko: "이 Mac를 현재 폴더까지 펼치기"
+  th: "เปิด Mac เครื่องนี้ไปยังโฟลเดอร์ปัจจุบัน"
 
 macos.settings.global_search:
   en: "Search this Mac"
@@ -252,6 +272,7 @@ macos.settings.global_search:
   ru: "Поиск на этом Mac"
   fr: "Rechercher dans ce Mac"
   ko: "이 Mac 검색"
+  th: "ค้นหา Mac เครื่องนี้"
 
 macos.settings.search_history_desc:
   en: "Files you open often come first; the history stays on this Mac"
@@ -264,6 +285,7 @@ macos.settings.search_history_desc:
   ru: "Часто открываемые файлы идут первыми; история остается на этом Mac"
   fr: "Les fichiers que vous ouvrez souvent apparaissent en premier ; l'historique reste sur ce Mac"
   ko: "자주 여는 파일이 먼저 표시됩니다. 기록은 이 Mac에만 저장됩니다"
+  th: "ไฟล์ที่เปิดบ่อยจะแสดงก่อน ประวัติจะอยู่บน Mac เครื่องนี้"
 
 macos.settings.index_status_off:
   en: "This Mac search is off, so no index is kept"
@@ -276,6 +298,7 @@ macos.settings.index_status_off:
   ru: "Поиск на этом Mac выключен, поэтому индекс не ведется"
   fr: "La recherche dans ce Mac est désactivée : aucun index n'est conservé"
   ko: "이 Mac 검색이 꺼져 있어 인덱스를 유지하지 않습니다"
+  th: "ปิดการค้นหา Mac เครื่องนี้อยู่ จึงไม่เก็บดัชนี"
 
 macos.sidebar.this_pc:
   en: "This Mac"
@@ -288,6 +311,7 @@ macos.sidebar.this_pc:
   ru: "Этот Mac"
   fr: "Ce Mac"
   ko: "이 Mac"
+  th: "Mac เครื่องนี้"
 
 macos.cmd.focus_computer_search:
   en: "Search this Mac"
@@ -300,6 +324,7 @@ macos.cmd.focus_computer_search:
   ru: "Поиск на этом Mac"
   fr: "Rechercher dans ce Mac"
   ko: "이 Mac 검색"
+  th: "ค้นหา Mac เครื่องนี้"
 
 macos.cmd.global_search:
   en: "Bring Arke forward and search this Mac"
@@ -312,6 +337,7 @@ macos.cmd.global_search:
   ru: "Вывести Arke на передний план и искать на этом Mac"
   fr: "Mettre Arke au premier plan et rechercher dans ce Mac"
   ko: "Arke를 앞으로 가져와 이 Mac 검색"
+  th: "นำ ArkeX ขึ้นมาด้านหน้าแล้วค้นหา Mac เครื่องนี้"
 
 macos.backup.export:
   en: "Export…"
@@ -324,6 +350,7 @@ macos.backup.export:
   ru: "Экспортировать…"
   fr: "Exporter…"
   ko: "내보내기…"
+  th: "ส่งออก…"
 
 macos.filter.placeholder:
   en: "Search (⌘F)"
@@ -336,6 +363,7 @@ macos.filter.placeholder:
   ru: "Поиск (⌘F)"
   fr: "Rechercher (⌘F)"
   ko: "검색 (⌘F)"
+  th: "ค้นหา (⌘F)"
 
 macos.filter.placeholder_in:
   en: "Search %{folder} (⌘F)"
@@ -348,6 +376,7 @@ macos.filter.placeholder_in:
   ru: "Поиск в «%{folder}» (⌘F)"
   fr: "Rechercher dans %{folder} (⌘F)"
   ko: "%{folder} 검색 (⌘F)"
+  th: "ค้นหา %{folder} (⌘F)"
 
 macos.recycle.search_placeholder:
   en: "Search Recycle Bin (⌘F)"
@@ -360,6 +389,7 @@ macos.recycle.search_placeholder:
   ru: "Поиск в корзине (⌘F)"
   fr: "Rechercher dans la Corbeille (⌘F)"
   ko: "휴지통 검색 (⌘F)"
+  th: "ค้นหาถังขยะ (⌘F)"
 
 macos.path.edit_tip:
   en: "Click to type a path (⌘L)"
@@ -372,6 +402,7 @@ macos.path.edit_tip:
   ru: "Нажмите, чтобы ввести путь (⌘L)"
   fr: "Cliquez pour saisir un chemin (⌘L)"
   ko: "클릭하여 경로 입력 (⌘L)"
+  th: "คลิกเพื่อพิมพ์เส้นทาง (⌘L)"
 
 macos.list.failed_edit:
   en: "Edit path (⌘L)"
@@ -384,6 +415,7 @@ macos.list.failed_edit:
   ru: "Изменить путь (⌘L)"
   fr: "Modifier le chemin (⌘L)"
   ko: "경로 편집 (⌘L)"
+  th: "แก้ไขเส้นทาง (⌘L)"
 
 macos.settings.search_default_desc:
   en: "Where an empty search box starts, whether you press ⌘F or click into it"
@@ -396,6 +428,7 @@ macos.settings.search_default_desc:
   ru: "С чего начинается пустое поле поиска — по ⌘F или по щелчку в нём"
   fr: "Où commence une zone de recherche vide, que vous appuyiez sur ⌘F ou cliquiez dedans"
   ko: "⌘F를 누르거나 클릭할 때 빈 검색 상자가 시작하는 범위"
+  th: "ตำแหน่งเริ่มต้นของช่องค้นหาที่ว่าง ไม่ว่าจะกด ⌘F หรือคลิกในช่อง"
 
 macos.palette.find_files_hint:
   en: "Find files: search box at the top right (⌘F)"
@@ -408,6 +441,7 @@ macos.palette.find_files_hint:
   ru: "Поиск файлов: поле поиска вверху справа (⌘F)"
   fr: "Rechercher des fichiers : zone de recherche en haut à droite (⌘F)"
   ko: "파일 찾기: 오른쪽 위의 검색 상자 (⌘F)"
+  th: "ค้นหาไฟล์: ช่องค้นหามุมขวาบน (⌘F)"
 
 macos.nav.back:
   en: Back (⌘[)
@@ -420,6 +454,7 @@ macos.nav.back:
   ru: "Назад (⌘[)"
   fr: "Précédent (⌘[)"
   ko: "뒤로 (⌘[)"
+  th: "ย้อนกลับ (⌘[)"
 
 macos.nav.forward:
   en: Forward (⌘])
@@ -432,6 +467,7 @@ macos.nav.forward:
   ru: "Вперед (⌘])"
   fr: "Suivant (⌘])"
   ko: "앞으로 (⌘])"
+  th: "ไปข้างหน้า (⌘])"
 
 macos.nav.back_to:
   en: "Back to %{folder} (⌘[)"
@@ -444,6 +480,7 @@ macos.nav.back_to:
   ru: "Назад в «%{folder}» (⌘[)"
   fr: "Retour à %{folder} (⌘[)"
   ko: "%{folder}(으)로 뒤로 (⌘[)"
+  th: "ย้อนกลับไปยัง %{folder} (⌘[)"
 
 macos.nav.forward_to:
   en: "Forward to %{folder} (⌘])"
@@ -456,6 +493,7 @@ macos.nav.forward_to:
   ru: "Вперед в «%{folder}» (⌘])"
   fr: "Avancer à %{folder} (⌘])"
   ko: "%{folder}(으)로 앞으로 (⌘])"
+  th: "ไปข้างหน้าไปยัง %{folder} (⌘])"
 
 macos.nav.refresh:
   en: Refresh (⌘R)
@@ -468,6 +506,7 @@ macos.nav.refresh:
   ru: "Обновить (⌘R)"
   fr: "Actualiser (⌘R)"
   ko: "새로 고침 (⌘R)"
+  th: "รีเฟรช (⌘R)"
 
 macos.info.hidden:
   en: "%{count} hidden (⇧⌘. to show)"
@@ -480,6 +519,7 @@ macos.info.hidden:
   ru: "Скрыто: %{count} (⇧⌘. — показать)"
   fr: "%{count} masqués (⇧⌘. pour afficher)"
   ko: "%{count}개 숨김 (⇧⌘.로 표시)"
+  th: "ซ่อนอยู่ %{count} รายการ (⇧⌘. เพื่อแสดง)"
 
 macos.shelf.tip:
   en: "Collect files from different folders here, then copy or move them together. Drop files here or press ⇧⌘A."
@@ -492,6 +532,7 @@ macos.shelf.tip:
   ru: "Собирайте здесь файлы из разных папок, а затем копируйте или перемещайте их вместе. Перетащите файлы сюда или нажмите ⇧⌘A."
   fr: "Rassemblez ici des fichiers de différents dossiers, puis copiez-les ou déplacez-les ensemble. Déposez des fichiers ici ou appuyez sur ⇧⌘A."
   ko: "서로 다른 폴더의 파일을 여기에 모아 한꺼번에 복사하거나 이동할 수 있습니다. 여기에 파일을 놓거나 ⇧⌘A를 누르세요."
+  th: "รวบรวมไฟล์จากหลายโฟลเดอร์ไว้ที่นี่ แล้วคัดลอกหรือย้ายพร้อมกัน วางไฟล์ที่นี่หรือกด ⇧⌘A"
 
 macos.settings.checkboxes_desc:
   en: "Select several items without holding ⌘"
@@ -504,6 +545,7 @@ macos.settings.checkboxes_desc:
   ru: "Выбор нескольких элементов без удержания ⌘"
   fr: "Sélectionnez plusieurs éléments sans maintenir ⌘"
   ko: "⌘ 키를 누르지 않고 여러 항목 선택"
+  th: "เลือกหลายรายการโดยไม่ต้องกด ⌘ ค้างไว้"
 
 macos.settings.single_click_desc:
   en: "⌘+click or ⇧+click to select"
@@ -516,6 +558,7 @@ macos.settings.single_click_desc:
   ru: "Для выделения — щелчок с ⌘ или ⇧"
   fr: "⌘+clic ou ⇧+clic pour sélectionner"
   ko: "⌘+클릭 또는 ⇧+클릭으로 선택"
+  th: "คลิกพร้อมกด ⌘ หรือ ⇧ เพื่อเลือก"
 
 macos.nav.up:
   en: Up (⌥↑)
@@ -528,6 +571,7 @@ macos.nav.up:
   ru: "Вверх (⌥↑)"
   fr: "Monter d'un niveau (⌥↑)"
   ko: "위로 (⌥↑)"
+  th: "ขึ้น (⌥↑)"
 
 finder_service.skipped_one:
   en: "Skipped 1 unavailable or non-folder item from Finder"
@@ -540,6 +584,7 @@ finder_service.skipped_one:
   ru: "Пропущен 1 недоступный элемент или не папка из Finder"
   fr: "1 élément indisponible ou non-dossier provenant du Finder a été ignoré"
   ko: "Finder에서 사용할 수 없거나 폴더가 아닌 항목 1개를 건너뛰었습니다"
+  th: "ข้าม 1 รายการจาก Finder ที่ใช้ไม่ได้หรือไม่ใช่โฟลเดอร์"
 
 finder_service.skipped_other:
   en: "Skipped %{count} unavailable or non-folder items from Finder"
@@ -552,6 +597,7 @@ finder_service.skipped_other:
   ru: "Пропущено элементов из Finder (недоступны или не папки): %{count}"
   fr: "%{count} éléments indisponibles ou non-dossiers provenant du Finder ont été ignorés"
   ko: "Finder에서 사용할 수 없거나 폴더가 아닌 항목 %{count}개를 건너뛰었습니다"
+  th: "ข้าม %{count} รายการจาก Finder ที่ใช้ไม่ได้หรือไม่ใช่โฟลเดอร์"
 
 finder_service.none_valid:
   en: "Could not open any selected folder from Finder"
@@ -564,6 +610,7 @@ finder_service.none_valid:
   ru: "Не удалось открыть ни одну выбранную папку из Finder"
   fr: "Impossible d'ouvrir les dossiers sélectionnés depuis le Finder"
   ko: "Finder에서 선택한 폴더를 열 수 없습니다"
+  th: "ไม่สามารถเปิดโฟลเดอร์ที่เลือกจาก Finder ได้"
 
 finder_shelf.settings_title:
   en: "Finder Shelf integration"
@@ -576,6 +623,7 @@ finder_shelf.settings_title:
   ru: "Интеграция полки с Finder"
   fr: "Intégration de l'étagère dans le Finder"
   ko: "Finder 임시 보관함 통합"
+  th: "การเชื่อมต่อ Shelf กับ Finder"
 
 finder_shelf.settings_desc:
   en: "Choose the folders where Finder shows ArkeX → Add to Shelf. Enable ArkeX under Finder extensions in System Settings."
@@ -588,6 +636,7 @@ finder_shelf.settings_desc:
   ru: "Выберите папки, в которых Finder показывает «ArkeX → Add to Shelf». Включите ArkeX в расширениях Finder в Системных настройках."
   fr: "Choisissez les dossiers dans lesquels le Finder affiche « ArkeX → Add to Shelf ». Activez ArkeX dans les extensions du Finder dans Réglages Système."
   ko: "Finder에 'ArkeX → Add to Shelf'를 표시할 폴더를 선택하세요. 시스템 설정의 Finder 확장 프로그램에서 ArkeX를 활성화하세요."
+  th: "เลือกโฟลเดอร์ที่ Finder แสดง ArkeX → เพิ่มไปยัง Shelf เปิดใช้ ArkeX ในส่วนขยาย Finder ของการตั้งค่าระบบ"
 
 finder_shelf.settings_choose:
   en: "Choose folders…"
@@ -600,6 +649,7 @@ finder_shelf.settings_choose:
   ru: "Выбрать папки…"
   fr: "Choisir des dossiers…"
   ko: "폴더 선택…"
+  th: "เลือกโฟลเดอร์…"
 
 finder_shelf.settings_clear:
   en: "Clear folders"
@@ -612,6 +662,7 @@ finder_shelf.settings_clear:
   ru: "Очистить папки"
   fr: "Effacer les dossiers"
   ko: "폴더 지우기"
+  th: "ล้างรายการโฟลเดอร์"
 
 finder_shelf.settings_error:
   en: "Could not load or save these folders. Choose accessible folders other than the entire Mac or home folder."
@@ -624,6 +675,7 @@ finder_shelf.settings_error:
   ru: "Не удалось загрузить или сохранить эти папки. Выберите доступные папки, отличные от всего Mac или домашней папки."
   fr: "Impossible de charger ou d'enregistrer ces dossiers. Choisissez des dossiers accessibles autres que l'ensemble du Mac ou le dossier de départ."
   ko: "이 폴더를 불러오거나 저장할 수 없습니다. 전체 Mac이나 홈 폴더가 아닌 접근 가능한 폴더를 선택하세요."
+  th: "โหลดหรือบันทึกโฟลเดอร์เหล่านี้ไม่ได้ เลือกโฟลเดอร์ที่เข้าถึงได้ โดยไม่เลือกทั้ง Mac หรือโฟลเดอร์เริ่มต้น"
 
 macos.settings.service_desc:
   en: "Keep tracking changes while ArkeX is closed. Manage background permission for your account in Login Items."
@@ -636,6 +688,7 @@ macos.settings.service_desc:
   ru: "Продолжать отслеживать изменения при закрытом ArkeX. Разрешение фоновой работы вашей учётной записи настраивается в Объектах входа."
   fr: "Continuez à suivre les modifications quand ArkeX est fermé. Gérez l’autorisation d’arrière-plan de votre compte dans les éléments d’ouverture."
   ko: "ArkeX가 닫혀 있을 때도 변경 사항을 추적합니다. 계정의 백그라운드 권한은 로그인 항목에서 관리하세요."
+  th: "ติดตามการเปลี่ยนแปลงต่อเมื่อปิด ArkeX จัดการสิทธิ์เบื้องหลังสำหรับบัญชีของคุณได้ในรายการเข้าสู่ระบบ"
 
 macos.settings.service_install:
   en: "Enable"
@@ -648,6 +701,7 @@ macos.settings.service_install:
   ru: "Включить"
   fr: "Activer"
   ko: "활성화"
+  th: "เปิดใช้"
 
 macos.settings.service_remove:
   en: "Disable"
@@ -660,6 +714,7 @@ macos.settings.service_remove:
   ru: "Отключить"
   fr: "Désactiver"
   ko: "비활성화"
+  th: "ปิดใช้"
 
 macos.search.service_busy:
   en: "Applying changes…"
@@ -672,6 +727,7 @@ macos.search.service_busy:
   ru: "Применение изменений…"
   fr: "Application des modifications…"
   ko: "변경 사항 적용 중…"
+  th: "กำลังใช้การเปลี่ยนแปลง…"
 
 macos.search.service_install:
   en: "Enable the background service to keep tracking changes while ArkeX is closed. Manage permission in Login Items."
@@ -684,6 +740,7 @@ macos.search.service_install:
   ru: "Включите фоновую службу, чтобы отслеживать изменения при закрытом ArkeX. Разрешение настраивается в Объектах входа."
   fr: "Activez le service en arrière-plan pour suivre les modifications quand ArkeX est fermé. Gérez l’autorisation dans les éléments d’ouverture."
   ko: "백그라운드 서비스를 활성화하면 ArkeX가 닫혀 있을 때도 변경 사항을 추적합니다. 권한은 로그인 항목에서 관리하세요."
+  th: "เปิดใช้บริการเบื้องหลังเพื่อติดตามการเปลี่ยนแปลงเมื่อปิด ArkeX จัดการสิทธิ์ได้ในรายการเข้าสู่ระบบ"
 
 macos.search.service_live:
   en: "Updating live. Click to disable the background service."
@@ -696,6 +753,7 @@ macos.search.service_live:
   ru: "Обновляется в реальном времени. Нажмите, чтобы отключить фоновую службу."
   fr: "Mise à jour en direct. Cliquez pour désactiver le service en arrière-plan."
   ko: "실시간으로 업데이트하는 중입니다. 클릭하면 백그라운드 서비스가 비활성화됩니다."
+  th: "กำลังอัปเดตแบบสด คลิกเพื่อปิดบริการเบื้องหลัง"
 
 macos.search.service_building:
   en: "Building the index; live updates start when it is ready. Click to disable the background service."
@@ -708,6 +766,7 @@ macos.search.service_building:
   ru: "Построение индекса; затем начнутся обновления в реальном времени. Нажмите, чтобы отключить фоновую службу."
   fr: "Création de l’index ; les mises à jour en direct commenceront ensuite. Cliquez pour désactiver le service en arrière-plan."
   ko: "색인 생성 중입니다. 완료되면 실시간 업데이트가 시작됩니다. 클릭하면 백그라운드 서비스가 비활성화됩니다."
+  th: "กำลังสร้างดัชนี จะอัปเดตแบบสดเมื่อพร้อม คลิกเพื่อปิดบริการเบื้องหลัง"
 
 macos.search.service_offline:
   en: "The background service is not connected; using normal updates for now. Click to disable it."
@@ -720,3 +779,43 @@ macos.search.service_offline:
   ru: "Фоновая служба не подключена; пока используются обычные обновления. Нажмите, чтобы отключить её."
   fr: "Le service en arrière-plan n’est pas connecté ; mises à jour normales pour l’instant. Cliquez pour le désactiver."
   ko: "백그라운드 서비스에 연결되어 있지 않아 현재 일반 업데이트를 사용합니다. 클릭하면 비활성화됩니다."
+  th: "บริการเบื้องหลังไม่ได้เชื่อมต่อ ขณะนี้ใช้การอัปเดตปกติ คลิกเพื่อปิดบริการ"
+
+macos.settings.copy_path_style_desc:
+  en: How Copy path writes a path to the clipboard
+  zh-TW: 「複製路徑」寫入剪貼簿的格式
+  zh-CN: “复制路径”写入剪贴板的格式
+  de: Wie „Pfad kopieren“ einen Pfad in die Zwischenablage schreibt
+  es: Cómo se escribe la ruta en el portapapeles al copiarla
+  pt-BR: Como Copiar caminho escreve o caminho na área de transferência
+  ja: 「パスをコピー」でクリップボードに書き込む形式
+  ru: Формат пути при копировании в буфер обмена
+  fr: Format du chemin copié dans le presse-papiers
+  ko: 경로를 클립보드에 복사하는 형식
+  th: รูปแบบเส้นทางเมื่อคัดลอกไปยังคลิปบอร์ด
+
+macos.settings.copy_path_quoted:
+  en: In quotes (/a/b)
+  zh-TW: 加引號（/a/b）
+  zh-CN: 加引号（/a/b）
+  de: In Anführungszeichen (/a/b)
+  es: Entre comillas (/a/b)
+  pt-BR: Entre aspas (/a/b)
+  ja: 引用符付き（/a/b）
+  ru: В кавычках (/a/b)
+  fr: Entre guillemets (/a/b)
+  ko: 따옴표 포함 (/a/b)
+  th: ใส่เครื่องหมายอัญประกาศ (/a/b)
+
+macos.settings.copy_path_plain:
+  en: Plain (/a/b)
+  zh-TW: 不加引號（/a/b）
+  zh-CN: 不加引号（/a/b）
+  de: Ohne Anführungszeichen (/a/b)
+  es: Sin comillas (/a/b)
+  pt-BR: Sem aspas (/a/b)
+  ja: 引用符なし（/a/b）
+  ru: Без кавычек (/a/b)
+  fr: Sans guillemets (/a/b)
+  ko: 따옴표 없음 (/a/b)
+  th: ไม่ใส่เครื่องหมายอัญประกาศ (/a/b)

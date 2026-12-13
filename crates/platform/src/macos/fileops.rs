@@ -64,6 +64,10 @@ pub fn perform(op: &SettledOp, progress: &OpProgress) -> (Outcome, Option<Undo>)
             }
             if !batch.cancelled && op.is_move() {
                 for folder in &op.emptied {
+                    if check_cancel(progress).is_err() {
+                        batch.cancelled = true;
+                        break;
+                    }
                     if let Err(error) = check_item(folder).and_then(|()| fs::remove_dir(folder))
                         && !matches!(
                             error.kind(),
@@ -222,6 +226,7 @@ fn failure(path: &Path, error: &io::Error) -> ItemFailure {
 }
 
 fn check_cancel(progress: &OpProgress) -> io::Result<()> {
+    progress.wait_if_paused();
     if progress.cancel.load(Relaxed) {
         return Err(io::Error::from_raw_os_error(libc::ECANCELED));
     }

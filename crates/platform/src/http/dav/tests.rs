@@ -128,6 +128,7 @@ fn streams_uploads_and_downloads_with_progress() {
                     reader: &mut payload.as_slice(),
                     len: payload.len() as u64
                 },
+                elsewhere: Vec::new(),
             },
             &mut Vec::new(),
             &mut |n| {
@@ -148,6 +149,7 @@ fn streams_uploads_and_downloads_with_progress() {
                 url: server.base.clone(),
                 headers: Vec::new(),
                 body: Body::Empty,
+                elsewhere: Vec::new(),
             },
             &mut out,
             &mut |n| {
@@ -180,6 +182,7 @@ fn cancelled_downloads_and_local_write_failures_are_reported() {
         url: server.base.clone(),
         headers: Vec::new(),
         body: Body::Empty,
+        elsewhere: Vec::new(),
     };
     let mut out = Vec::new();
     assert!(matches!(
@@ -203,7 +206,8 @@ fn truncated_downloads_are_not_successful() {
                 method: "GET",
                 url: server.base.clone(),
                 headers: Vec::new(),
-                body: Body::Empty
+                body: Body::Empty,
+                elsewhere: Vec::new(),
             },
             &mut Vec::new(),
             &mut |_| true
@@ -223,6 +227,7 @@ fn upload_cancellation_and_truncated_sources_are_reported() {
                 url: server.base.clone(),
                 headers: Vec::new(),
                 body: Body::Stream { reader, len },
+                elsewhere: Vec::new(),
             },
             &mut Vec::new(),
             progress,
@@ -267,45 +272,6 @@ fn failures_map_to_remote_errors() {
     ));
 }
 
-/// A redirect is followed to a URL, `//host` or a path on the same scheme, host and port
-/// only, as on Windows.
-#[test]
-fn redirects_are_followed_within_the_same_server_only() {
-    let from = "https://nas.example.com/dav/a/";
-    let follows = |location: &str| same_server_redirect(from, location);
-    assert_eq!(
-        follows("https://NAS.example.com:443/dav/b/").as_deref(),
-        Some("https://NAS.example.com:443/dav/b/")
-    );
-    assert_eq!(
-        follows("/dav/b/").as_deref(),
-        Some("https://nas.example.com/dav/b/")
-    );
-    assert_eq!(
-        follows("//nas.example.com/b").as_deref(),
-        Some("https://nas.example.com/b")
-    );
-    assert_eq!(follows("https://elsewhere.example.com/dav/b/"), None);
-    assert_eq!(follows("//elsewhere.example.com/b"), None);
-    assert_eq!(
-        follows("https://nas.example.com:8443/dav/"),
-        None,
-        "another port"
-    );
-    assert_eq!(follows("http://nas.example.com/dav/"), None, "to http");
-    assert_eq!(follows("ftp://nas.example.com/"), None);
-    assert_eq!(follows("b/"), None);
-    assert_eq!(
-        same_server_redirect("http://127.0.0.1:8080/dav/", "https://127.0.0.1:8080/dav/"),
-        None,
-        "another scheme"
-    );
-    assert_eq!(
-        same_server_redirect("http://[::1]:8080/a", "/b").as_deref(),
-        Some("http://[::1]:8080/b")
-    );
-}
-
 fn redirect(status: u16, location: &str) -> String {
     format!(
         "HTTP/1.1 {status} Moved\r\nLocation: {location}\r\nContent-Length: 0\r\n\
@@ -341,18 +307,21 @@ fn a_webdav_request_follows_redirects_on_its_own_server() {
         }
     });
     let http = UreqTransport::new().unwrap();
-    let send = |method: &'static str, path: &str, body: Body<'_>, out: &mut Vec<u8>| {
+    let ask = |method: &'static str, path: &str, body: Body<'_>, out: &mut Vec<u8>| {
         http.send(
             Request {
                 method,
                 url: format!("{}{path}", server.base),
                 headers: vec![("Authorization", "Basic dTpw".into())],
                 body,
+                elsewhere: Vec::new(),
             },
             out,
             &mut |_| true,
         )
-        .unwrap()
+    };
+    let send = |method: &'static str, path: &str, body: Body<'_>, out: &mut Vec<u8>| {
+        ask(method, path, body, out).unwrap()
     };
 
     let mut out = Vec::new();
@@ -365,7 +334,10 @@ fn a_webdav_request_follows_redirects_on_its_own_server() {
     );
 
     seen.lock().clear();
-    assert_eq!(send("GET", "/away", Body::Empty, &mut Vec::new()), 302);
+    assert!(matches!(
+        ask("GET", "/away", Body::Empty, &mut Vec::new()),
+        Err(RemoteError::Elsewhere(other)) if other == "http://127.0.0.1:9"
+    ));
     assert_eq!(*seen.lock(), ["GET /away Basic dTpw"]);
 
     seen.lock().clear();
@@ -380,4 +352,60 @@ fn a_webdav_request_follows_redirects_on_its_own_server() {
     seen.lock().clear();
     assert_eq!(send("GET", "/loop", Body::Empty, &mut Vec::new()), 302);
     assert_eq!(seen.lock().len(), MAX_REDIRECTS + 1);
+}
+
+#[test]
+fn cross_server_redirect_asks_then_follows_without_credentials() {
+    let storage_auth = Arc::new(parking_lot::Mutex::new(Vec::<Option<String>>::new()));
+    let storage_seen = Arc::clone(&storage_auth);
+    let storage = Server::start(move |request| {
+        let auth = request
+            .headers()
+            .get("authorization")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        storage_seen.lock().push(auth);
+        assert_eq!(request.uri().path(), "/blob/file.bin");
+        response(200, b"payload")
+    });
+    let target = format!("{}/blob/file.bin", storage.base);
+    let origin = Server::start(move |request| {
+        assert_eq!(request.headers()["authorization"], "Basic dTpw");
+        redirect(302, &target).into_bytes()
+    });
+    let http = UreqTransport::new().unwrap();
+    let mut out = Vec::new();
+    let denied = http.send(
+        Request {
+            method: "GET",
+            url: format!("{}/files/file.bin", origin.base),
+            headers: vec![("Authorization", "Basic dTpw".into())],
+            body: Body::Empty,
+            elsewhere: Vec::new(),
+        },
+        &mut out,
+        &mut |_| true,
+    );
+    assert!(matches!(
+        denied,
+        Err(RemoteError::Elsewhere(server)) if server == storage.base
+    ));
+    assert!(storage_auth.lock().is_empty());
+
+    let status = http
+        .send(
+            Request {
+                method: "GET",
+                url: format!("{}/files/file.bin", origin.base),
+                headers: vec![("Authorization", "Basic dTpw".into())],
+                body: Body::Empty,
+                elsewhere: vec![storage.base.clone()],
+            },
+            &mut out,
+            &mut |_| true,
+        )
+        .unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(out, b"payload");
+    assert_eq!(*storage_auth.lock(), [None]);
 }

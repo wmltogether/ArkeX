@@ -33,7 +33,7 @@ pub(super) fn format_time_short(time: SystemTime) -> String {
     let (Some(then), Some(now)) = (local(time), local(SystemTime::now())) else {
         return String::new();
     };
-    short_time_text(wall(then), wall(now))
+    short_time_text(wall(then), wall(now), || (None, None))
 }
 
 pub(super) fn local_parts(time: SystemTime) -> Option<[u16; 6]> {

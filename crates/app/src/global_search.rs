@@ -4,6 +4,8 @@
 //! - Windows indexes local fixed drives (no network or removable drives), stored at
 //!   `%LOCALAPPDATA%\ArkeX\index.bin`.
 //! - The walk runs on a background thread at lowest I/O priority (`THREAD_MODE_BACKGROUND_BEGIN`).
+//!   A hard disk is walked by one thread, depth first, one partition after the other
+//!   ([`root_drives`], #1329).
 //! - Core logic is in `arke_core::index_service`; this module handles toggling, status and
 //!   dispatching queries.
 //! - With the optional background service (`arke-indexd`) installed, NTFS drives update live from
@@ -23,7 +25,7 @@ use std::sync::Weak;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use arke_core::Fs;
-use arke_core::index::{IndexHit, ItemSink};
+use arke_core::index::{IndexHit, ItemSink, RootDrive};
 use arke_core::index_query::{self as iq, NameMatch};
 use arke_core::index_service::{IndexOptions, IndexService, IndexStatus};
 use arke_core::journal::Journal;
@@ -340,9 +342,7 @@ impl GlobalSearch {
 
     fn start(&mut self, cx: &mut Context<Self>) {
         #[cfg(target_os = "macos")]
-        {
-            self.journal_ready_task = None;
-        }
+        drop(self.journal_ready_task.take());
         let fs = Arc::clone(&self.fs);
         let shell = Arc::clone(&self.shell);
         let roots = self.roots.clone();
@@ -378,8 +378,10 @@ impl GlobalSearch {
             };
             let roots = without_skipped(roots, &skipped_drives);
             log::info!("global search index roots: {roots:?}");
+            let drives = local_root_drives(&roots, real, shell.as_ref());
             let options = local_index_options(
                 roots,
+                drives,
                 cache,
                 installed.then(|| {
                     Arc::new(crate::platform::sys::SearchServiceJournal::new()) as Arc<dyn Journal>
@@ -517,6 +519,9 @@ impl GlobalSearch {
             let cache = cache_dir.map(|dir| dir.join(net_cache_name(&root, target.as_deref())));
             let options = IndexOptions {
                 roots: vec![root],
+                // A share: what is behind it is the server's, and each listing waits on the
+                // network more than on its disks.
+                drives: Vec::new(),
                 cache,
                 // Each listing waits on the server: several at once, but few enough that the NAS
                 // still answers everyone else.
@@ -792,9 +797,7 @@ impl GlobalSearch {
             return;
         };
         #[cfg(target_os = "macos")]
-        {
-            self.journal_ready_task = None;
-        }
+        drop(self.journal_ready_task.take());
         let (tx, rx) = flume::bounded(1);
         crate::explorer::spawn_thread("index-service-status", move || {
             let result = search_service::query();
@@ -862,9 +865,7 @@ impl GlobalSearch {
             return;
         };
         #[cfg(target_os = "macos")]
-        {
-            self.journal_ready_task = None;
-        }
+        drop(self.journal_ready_task.take());
         cx.notify();
         let (tx, rx) = flume::bounded(1);
         crate::explorer::spawn_thread("index-service-setup", move || {
@@ -1100,6 +1101,7 @@ impl Drop for CancelOnDrop {
 /// benchmark builds exactly what the app builds.
 pub(crate) fn local_index_options(
     roots: Vec<PathBuf>,
+    drives: Vec<RootDrive>,
     cache: Option<PathBuf>,
     journal: Option<Arc<dyn Journal>>,
     can_build: Arc<dyn Fn() -> bool + Send + Sync>,
@@ -1107,7 +1109,8 @@ pub(crate) fn local_index_options(
     excluded: Vec<PathBuf>,
     real: bool,
 ) -> IndexOptions {
-    // Half the cores (max 8) so indexing doesn't saturate small machines.
+    // Half the cores (max 8) so indexing doesn't saturate small machines. Drives with a seek
+    // penalty get one thread each instead (`drives`, #1329).
     let threads =
         (std::thread::available_parallelism().map_or(4, std::num::NonZero::get) / 2).clamp(1, 8);
     let cache = if real && cfg!(target_os = "macos") {
@@ -1118,6 +1121,7 @@ pub(crate) fn local_index_options(
     };
     IndexOptions {
         roots,
+        drives,
         cache,
         threads,
         thread_init: Arc::new(crate::platform::sys::lower_io_priority),
@@ -1145,6 +1149,37 @@ pub(crate) fn local_index_fs(fs: Arc<dyn Fs>, roots: &[PathBuf]) -> Arc<dyn Fs> 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn local_index_fs(fs: Arc<dyn Fs>, _roots: &[PathBuf]) -> Arc<dyn Fs> {
     fs
+}
+
+/// The drive each of `roots` is on, for how a walk lists it (#1329): a drive that `seeks` says
+/// is a hard disk is walked by one thread of its own, and the partitions of one physical disk
+/// (`disk`: [`Shell::drive_key`]) one after the other; the others share the walk's threads.
+/// Asks each drive once (no disk access, microseconds); background thread.
+fn local_root_drives(roots: &[PathBuf], real: bool, shell: &dyn Shell) -> Vec<RootDrive> {
+    if real {
+        root_drives(roots, crate::platform::sys::drive_seeks, |root| {
+            shell.drive_key(root)
+        })
+    } else {
+        Vec::new()
+    }
+}
+
+pub(crate) fn root_drives(
+    roots: &[PathBuf],
+    seeks: impl Fn(&std::path::Path) -> bool,
+    disk: impl Fn(&std::path::Path) -> String,
+) -> Vec<RootDrive> {
+    roots
+        .iter()
+        .map(|root| {
+            if seeks(root) {
+                RootDrive::Seeking(disk(root))
+            } else {
+                RootDrive::Parallel
+            }
+        })
+        .collect()
 }
 
 /// Drops the drives the user excluded in settings.
@@ -1531,6 +1566,34 @@ pub(crate) mod tests {
         assert!(!service_adequate("", "0.12.0", min));
     }
     use std::path::Path;
+
+    /// #1329: hard disks are named by their physical disk, so two partitions of one disk walk
+    /// one after the other; a drive without a seek penalty isn't asked which disk it is on.
+    #[test]
+    fn hard_disks_are_named_by_their_physical_disk() {
+        let roots: Vec<PathBuf> = [r"C:\", r"D:\", r"E:\", r"F:\"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        let seeks = |root: &Path| !root.starts_with(r"C:\");
+        let disk = |root: &Path| {
+            assert!(!root.starts_with(r"C:\"), "the SSD isn't asked");
+            if root.starts_with(r"F:\") {
+                "disk2".to_owned()
+            } else {
+                "disk1".to_owned()
+            }
+        };
+        assert_eq!(
+            root_drives(&roots, seeks, disk),
+            [
+                RootDrive::Parallel,
+                RootDrive::Seeking("disk1".into()),
+                RootDrive::Seeking("disk1".into()),
+                RootDrive::Seeking("disk2".into()),
+            ]
+        );
+    }
 
     /// A drive letter mapped to another share gets another cache (its old index is another
     /// share's); a `\\server\share` location keeps the name it always had.

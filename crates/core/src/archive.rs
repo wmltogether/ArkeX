@@ -31,6 +31,8 @@ mod libarchive;
 use libarchive as rar;
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 mod rar;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+mod rar_sums;
 mod sevenz;
 mod split;
 mod zip_parallel;
@@ -519,8 +521,14 @@ pub fn extract(
             let counting = CountingReader::new(file);
             let read = counting.read_counter();
             let tar = compressed_tar::decode(kind, BufReader::new(counting))?;
-            let summary =
-                extract_tar_with_counter(tar, &|| read.load(Ordering::Relaxed), total, dest, opts)?;
+            let summary = extract_tar_with_counter(
+                tar,
+                &|| read.load(Ordering::Relaxed),
+                total,
+                None,
+                dest,
+                opts,
+            )?;
             if !summary.cancelled {
                 (opts.progress)(ExtractProgress {
                     done: total,
@@ -1659,8 +1667,52 @@ fn extract_tar(
         reader,
         &|| counter.load(Ordering::Relaxed),
         total,
+        None,
         dest,
         opts,
+    )
+}
+
+/// Says whether a file of this size and CRC-32 is one the archive has.
+type KnownFile<'a> = &'a dyn Fn(u64, u32) -> bool;
+
+/// Reads an entry through, and fails at its end if what came isn't a file the archive has. The
+/// writer then takes the file away again, as for any other entry that can't be read.
+struct Verified<'a, R> {
+    inner: R,
+    size: u64,
+    crc: crc32fast::Hasher,
+    known: KnownFile<'a>,
+}
+
+impl<'a, R> Verified<'a, R> {
+    fn new(inner: R, known: KnownFile<'a>) -> Self {
+        Self {
+            inner,
+            size: 0,
+            crc: crc32fast::Hasher::new(),
+            known,
+        }
+    }
+}
+
+impl<R: Read> Read for Verified<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.size += n as u64;
+        self.crc.update(&buf[..n]);
+        if n == 0 && !buf.is_empty() && !(self.known)(self.size, self.crc.clone().finalize()) {
+            return Err(damaged());
+        }
+        Ok(n)
+    }
+}
+
+/// A file came out of an archive other than the archive says it is.
+fn damaged() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "it doesn't match the archive's checksum",
     )
 }
 
@@ -1669,6 +1721,8 @@ fn extract_tar_with_counter(
     // Compressed position so far, the progress unit for tar streams.
     read: &dyn Fn() -> u64,
     total: u64,
+    // Every file is held against this, where the archive behind the stream states its sums.
+    known: Option<KnownFile<'_>>,
     dest: &Path,
     opts: &ExtractOptions<'_>,
 ) -> Result<ExtractSummary, ArchiveError> {
@@ -1707,9 +1761,15 @@ fn extract_tar_with_counter(
                     progress.done = read();
                     (opts.progress)(progress);
                 };
-                let size = entry.size();
-                write_new_file(&target, &mut entry, Some(size), &mut on_bytes, opts)?
-                    .count(&mut summary);
+                let size = Some(entry.size());
+                match known {
+                    Some(known) => {
+                        let entry = Verified::new(&mut entry, known);
+                        write_new_file(&target, entry, size, &mut on_bytes, opts)
+                    }
+                    None => write_new_file(&target, &mut entry, size, &mut on_bytes, opts),
+                }?
+                .count(&mut summary);
                 progress.files = summary.files;
             }
             // pax / GNU long names are handled by the tar crate; links and device files are

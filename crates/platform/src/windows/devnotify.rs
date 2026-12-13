@@ -21,6 +21,7 @@ use crate::DriveEvent;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use arke_core::wide;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
@@ -48,6 +49,9 @@ use windows::core::{Owned, PCWSTR, w};
 
 /// The shell's folder rename notice, delivered to the hidden window.
 const WM_FOLDER_RENAMED: u32 = WM_APP + 1;
+
+/// A drive that takes longer than this to be looked at and opened is logged.
+const SLOW_OPEN: Duration = Duration::from_millis(500);
 
 const DRIVE_REMOVABLE: u32 = 2;
 const DRIVE_FIXED: u32 = 3;
@@ -234,10 +238,26 @@ impl Watcher {
     }
 
     fn watch(&mut self, letter: char) {
-        if self.volumes.contains_key(&letter) || !Self::wanted(letter) {
+        if self.volumes.contains_key(&letter) {
             return;
         }
-        if let Some((handle, notify)) = self.open(letter) {
+        let started = Instant::now();
+        let opened = if Self::wanted(letter) {
+            self.open(letter)
+        } else {
+            None
+        };
+        // A drive that shows as a local disk but answers like a network one (a cloud drive
+        // mounted as a disk) is read directly by the drive list too, so its slowness is worth a
+        // line (#1409). Timed at start and when a drive arrives, never on a timer.
+        let took = started.elapsed();
+        if took >= SLOW_OPEN {
+            log::info!(
+                "{letter}: answered in {} ms (removal notices)",
+                took.as_millis()
+            );
+        }
+        if let Some((handle, notify)) = opened {
             self.volumes.insert(
                 letter,
                 Volume {

@@ -298,12 +298,13 @@ pub(super) static GROUPS: &[GroupDef] = &[
     )
     .note("settings.search_network_desc")
     .needs(global_search_on),
+    // Not behind "Search this PC": the history is kept, and can be turned off, whether or not
+    // the whole-PC search is on (#977).
     GroupDef::boxed(
         GroupId::Ranking,
         PageId::Search,
         Some("settings.search_ranking"),
-    )
-    .needs(global_search_on),
+    ),
     GroupDef::bare(GroupId::Menu, PageId::ContextMenu),
     GroupDef::bare(GroupId::Keys, PageId::Shortcuts),
     GroupDef::bare(GroupId::IntegrationNote, PageId::Integration),
@@ -761,6 +762,7 @@ pub(super) static ROWS: &[Row] = &[
     )
     .sub()
     .hidden_on_macos()
+    .words(&["settings.network_thumbnails_words"])
     .holds(on_off!(network_thumbnails)),
     Row::new(
         (P::Browsing, G::Shown, 70),
@@ -954,6 +956,14 @@ pub(super) static ROWS: &[Row] = &[
         &s.decimal_sizes
     ))),
     Row::new(
+        (P::Browsing, G::Details, 35),
+        "kb-sizes",
+        "settings.kb_sizes",
+        sorting::kb_sizes,
+    )
+    .words(&["kb", "kilobytes", "explorer"])
+    .holds(on_off!(kb_sizes)),
+    Row::new(
         (P::Browsing, G::Details, 40),
         "group-rows",
         "settings.group_rows",
@@ -1053,6 +1063,15 @@ pub(super) static ROWS: &[Row] = &[
     .words(&["recycle bin", "favorites"])
     .hidden_on_macos()
     .holds(on_off!(recycle_pinned)),
+    Row::new(
+        (P::SidebarHome, G::Sidebar, 50),
+        "home-recent-files",
+        "settings.home_recent_files",
+        tabs_sidebar::home_recent_files,
+    )
+    .words(&["home", "recent", "history", "privacy"])
+    .hidden_on_macos()
+    .holds(on_off!(home_recent_files)),
     // File operations.
     Row::new(
         (P::FileOps, G::Copy, 10),
@@ -1190,6 +1209,25 @@ pub(super) static ROWS: &[Row] = &[
         search_page::history,
     )
     .holds(on_off!(search_history)),
+    // The other kinds of history Arke keeps, each with a switch of its own (#977).
+    Row::new(
+        (P::Search, G::Ranking, 20),
+        "remember-folders",
+        "settings.remember_folders",
+        search_page::remember_folders,
+    )
+    .sub()
+    .words(&["history", "recent", "privacy"])
+    .holds(on_off!(remember_folders)),
+    Row::new(
+        (P::Search, G::Ranking, 30),
+        "remember-commands",
+        "settings.remember_commands",
+        search_page::remember_commands,
+    )
+    .sub()
+    .words(&["history", "recent", "palette", "privacy"])
+    .holds(on_off!(remember_commands)),
     // Context menu and keyboard shortcuts: the user's own lists.
     Row::new(
         (P::ContextMenu, G::Menu, 5),
@@ -1202,6 +1240,17 @@ pub(super) static ROWS: &[Row] = &[
     .when(|p| !p.s.menu_hidden.iter().any(|k| k == "more_options"))
     .hidden_on_macos()
     .holds(on_off!(expand_more_options)),
+    Row::new(
+        (P::ContextMenu, G::Menu, 7),
+        "copy-path-style",
+        "settings.copy_path_style",
+        context_menu::copy_path_style,
+    )
+    .words(&["copy as path", "quotes", "slash", "backslash"])
+    .holds(plain!(copy_path_style, |s| label_of(
+        &context_menu::copy_path_options(),
+        &s.copy_path_style
+    ))),
     Row::new(
         (P::ContextMenu, G::Menu, 10),
         "context-menu",
@@ -1691,6 +1740,7 @@ mod tests {
                 "network-thumbnails",
                 "folder-sizes",
                 "recycle-pinned",
+                "home-recent-files",
                 "drag-default",
                 "fast-copy",
                 "queue-same-drive",

@@ -591,7 +591,13 @@ impl Workspace {
         // A section's heading: the section moves among the ones drawn (R-2), the keyboard stays
         // on its heading, and screen readers are told where it went ("Network, 3 of 5").
         if let Some(section) = row.section {
-            let shown = super::arrange::sidebar_shown(cx);
+            let recycle_browser = self
+                .active_view()
+                .read(cx)
+                .services
+                .shell
+                .supports_recycle_browser();
+            let shown = super::arrange::sidebar_shown(recycle_browser, cx);
             let mut moved = None;
             SettingsStore::global(cx).update(cx, |s, cx| {
                 s.update(

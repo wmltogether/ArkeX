@@ -59,6 +59,7 @@ mod known_folder_icons;
 mod layout_entry;
 mod lazy_submenus;
 mod list_inset;
+mod list_view;
 #[cfg(windows)]
 mod live_preview_save;
 #[cfg(windows)]
@@ -68,6 +69,7 @@ mod menu_customize;
 mod menu_parts;
 mod motion;
 mod notice_timeout;
+mod op_pause;
 mod open_many;
 mod ops_panel;
 mod page_filter;
@@ -331,8 +333,15 @@ pub(crate) struct FakeShell {
     type_icons: Mutex<Vec<String>>,
     /// The sizes those type icons were asked at, in the same order.
     type_icon_sizes: Mutex<Vec<u32>>,
+    /// Extensions whose default app's icon was asked for (#280).
+    app_icons: Mutex<Vec<String>>,
+    /// The extensions whose default app has an icon; none unless a test says so, so other tests'
+    /// pictures aren't joined by badges.
+    app_icon_types: Mutex<Vec<String>>,
     /// Videos asked for a thumbnail; ones named `broken*` have none.
     video_thumbs: Mutex<Vec<PathBuf>>,
+    /// Online-only cloud files asked for a thumbnail (#1317); ones named `uncached*` have none.
+    pub(crate) cloud_thumbs: Mutex<Vec<PathBuf>>,
     /// Files on a phone whose picture was asked for.
     device_thumbs: Mutex<Vec<PathBuf>>,
     /// Files asked for their details; ones named `silent*` have none.
@@ -533,6 +542,18 @@ pub(crate) struct FakeShell {
     posix_perm_gate: Mutex<Option<flume::Receiver<()>>>,
     /// Drives holding a blank disc.
     blank_discs: Mutex<Vec<PathBuf>>,
+    /// BitLocker drives that are locked; asking to unlock one (`unlock_drive`) lists it as asked
+    /// and unlocks it.
+    pub(crate) locked_drives: Mutex<Vec<PathBuf>>,
+    /// The drives `unlock_drive` was asked for.
+    pub(crate) unlocks_asked: Mutex<Vec<PathBuf>>,
+    /// Folders whose permissions refuse the user (#1085), and how each stands; any other is
+    /// `NotDenied`.
+    pub(crate) folder_access: Mutex<Vec<(PathBuf, crate::shell::FolderAccess)>>,
+    /// What `grant_folder_access` answers (the system's prompt), and the folders it was asked
+    /// for. Granted, the folder is no longer refused.
+    pub(crate) access_answer: Mutex<Option<crate::shell::AccessGrant>>,
+    pub(crate) access_asked: Mutex<Vec<PathBuf>>,
     /// Drives that can be ejected (USB sticks); ejecting one fails as a drive in use does.
     ejectable: Mutex<Vec<PathBuf>>,
     /// Drives Arke asked to eject itself, in order.
@@ -609,6 +630,7 @@ impl FakeShell {
             reason,
             detail: String::new(),
             holders,
+            code: None,
         }];
         Some(ShellError::Items { failed })
     }
@@ -908,6 +930,7 @@ impl Shell for FakeShell {
                             reason,
                             detail: String::new(),
                             holders,
+                            code: None,
                         }
                     })
                     .collect();
@@ -1181,6 +1204,7 @@ impl Shell for FakeShell {
                     reason: *reason,
                     detail: String::new(),
                     holders: holders.clone(),
+                    code: None,
                 });
             } else {
                 self.recycled.lock().retain(|kept| kept != item);
@@ -1751,6 +1775,37 @@ impl Shell for FakeShell {
         self.blank_discs.lock().iter().any(|d| d == root)
     }
 
+    fn is_drive_locked(&self, root: &Path) -> bool {
+        assert!(!arke_core::fs::is_ui_thread());
+        self.locked_drives.lock().iter().any(|d| d == root)
+    }
+
+    fn unlock_drive(&self, root: &Path) -> Result<bool, ShellError> {
+        assert!(!arke_core::fs::is_ui_thread());
+        self.unlocks_asked.lock().push(root.to_path_buf());
+        self.locked_drives.lock().retain(|d| d != root);
+        Ok(true)
+    }
+
+    fn folder_access(&self, path: &Path) -> crate::shell::FolderAccess {
+        assert!(!arke_core::fs::is_ui_thread());
+        self.folder_access
+            .lock()
+            .iter()
+            .find(|(p, _)| p == path)
+            .map_or_default(|(_, access)| *access)
+    }
+
+    fn grant_folder_access(&self, path: &Path) -> Result<crate::shell::AccessGrant, ShellError> {
+        assert!(!arke_core::fs::is_ui_thread());
+        self.access_asked.lock().push(path.to_path_buf());
+        let answer = (*self.access_answer.lock()).unwrap_or(crate::shell::AccessGrant::Granted);
+        if answer == crate::shell::AccessGrant::Granted {
+            self.folder_access.lock().retain(|(p, _)| p != path);
+        }
+        Ok(answer)
+    }
+
     fn is_ejectable(&self, root: &Path) -> bool {
         self.ejectable.lock().iter().any(|d| d == root)
     }
@@ -2157,6 +2212,20 @@ impl Shell for FakeShell {
         })
     }
 
+    fn app_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "app_icon called on the UI thread"
+        );
+        self.app_icons.lock().push(ext.to_owned());
+        let has = self.app_icon_types.lock().iter().any(|t| t == ext);
+        has.then(|| arke_core::thumbs::Thumbnail {
+            width: px,
+            height: px,
+            rgba: vec![255; (px * px * 4) as usize],
+        })
+    }
+
     fn device_thumbnail(&self, path: &Path) -> Result<Option<Vec<u8>>, ShellError> {
         assert!(
             !arke_core::fs::is_ui_thread(),
@@ -2194,6 +2263,26 @@ impl Shell for FakeShell {
         )
     }
 
+    fn cloud_thumbnail(
+        &self,
+        path: &Path,
+        max_side: u32,
+    ) -> Result<Option<arke_core::thumbs::Thumbnail>, ShellError> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "cloud_thumbnail called on the UI thread"
+        );
+        self.cloud_thumbs.lock().push(path.to_path_buf());
+        let uncached = path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with("uncached"));
+        Ok((!uncached).then(|| arke_core::thumbs::Thumbnail {
+            width: max_side,
+            height: max_side,
+            rgba: vec![90; (max_side * max_side * 4) as usize],
+        }))
+    }
+
     fn media_details(
         &self,
         path: &Path,
@@ -2207,7 +2296,13 @@ impl Shell for FakeShell {
             .file_name()
             .map_or_default(|n| n.to_string_lossy().into_owned());
         Ok((!name.starts_with("silent")).then(|| {
-            arke_core::media_info::MediaDetails::from_raw(1920, 1080, 1_870_000_000, 4_500_000)
+            arke_core::media_info::MediaDetails::from_raw(
+                1920,
+                1080,
+                1_870_000_000,
+                4_500_000,
+                29_970,
+            )
         }))
     }
 

@@ -119,6 +119,8 @@ pub(crate) use port::SharedTexture;
 #[cfg(all(windows, test))]
 pub(crate) use ::windows::Win32::System::Com::IDataObject as DropData;
 
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) use arke_platform::os_code;
 pub(crate) use arke_platform::{DriveEvent, spawn_thread};
 
 #[cfg(target_os = "macos")]

@@ -120,6 +120,19 @@ pub(super) fn pick_row(cx: &mut VisualTestContext, ix: usize) {
     cx.run_until_parked();
 }
 
+/// Moves the pointer over row `ix` of the open menu (lines not counted), then lets `wait` pass.
+pub(super) fn hover_row(cx: &mut VisualTestContext, ix: usize, wait: std::time::Duration) {
+    let mut menu = menu_window(cx).unwrap_or_else(|| panic!("no menu open to hover row {ix}"));
+    let id: &'static str = format!("sidebar-menu-item-{ix}").leak();
+    let at = menu
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("the menu has no row {ix} drawn"))
+        .center();
+    menu.simulate_mouse_move(at, None, Modifiers::none());
+    cx.executor().advance_clock(wait);
+    cx.run_until_parked();
+}
+
 /// Opens tab `ix`'s menu and reads its labels.
 pub(super) fn tab_menu_labels(cx: &mut VisualTestContext, ix: usize) -> Vec<String> {
     open_tab_menu(cx, ix);

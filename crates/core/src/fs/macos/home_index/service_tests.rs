@@ -233,6 +233,7 @@ fn home_index_reconciles_unhide_dot_rename_hide_and_visible_move() {
     let fs = home_index_fs(Arc::clone(&controlled) as Arc<dyn Fs>, home.clone());
     let opts = IndexOptions {
         roots: vec![home.clone()],
+        drives: Vec::new(),
         cache: None,
         threads: 2,
         thread_init: Arc::new(|| {}),
@@ -335,6 +336,7 @@ fn home_index_reconciles_noindex_markers_and_suffix_renames() {
         fs,
         IndexOptions {
             roots: vec![home.clone()],
+            drives: Vec::new(),
             cache: None,
             threads: 2,
             thread_init: Arc::new(|| {}),
@@ -424,6 +426,7 @@ fn home_index_skips_unreadable_subdir_while_reconciling_readable_siblings() {
     let fs = home_index_fs(Arc::clone(&controlled) as Arc<dyn Fs>, home.clone());
     let opts = IndexOptions {
         roots: vec![home],
+        drives: Vec::new(),
         cache: None,
         threads: 2,
         thread_init: Arc::new(|| {}),
@@ -508,6 +511,7 @@ fn home_index_reconciles_coalesced_same_name_nested_replacement() {
     let fs = home_index_fs(Arc::clone(&controlled) as Arc<dyn Fs>, home.clone());
     let opts = IndexOptions {
         roots: vec![home.clone()],
+        drives: Vec::new(),
         cache: None,
         threads: 2,
         thread_init: Arc::new(|| {}),
@@ -574,6 +578,7 @@ fn macos_home_index_reconciles_native_same_name_nested_replacement() {
     let fs = home_index_fs(Arc::new(crate::RealFs), home.clone());
     let opts = IndexOptions {
         roots: vec![home.clone()],
+        drives: Vec::new(),
         cache: None,
         threads: 2,
         thread_init: Arc::new(|| {}),

@@ -488,6 +488,7 @@ fn macos_index_service_consumes_remote_listing_and_live_journal_updates() {
     let view = arke_core::fs::macos::home_index_fs(Arc::new(NoWalk), home.path().to_path_buf());
     let options = IndexOptions {
         roots: vec![home.path().to_path_buf()],
+        drives: Vec::new(),
         cache: None,
         threads: 1,
         thread_init: Arc::new(|| {}),
@@ -617,6 +618,7 @@ fn native_index(
     use arke_core::index_service::{IndexOptions, IndexService};
     let options = IndexOptions {
         roots: vec![home.to_path_buf()],
+        drives: Vec::new(),
         cache: None,
         threads: 1,
         thread_init: Arc::new(|| {}),

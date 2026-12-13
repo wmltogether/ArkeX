@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arke_remote::dav::{Body, Progress, Request, Transport};
+use arke_remote::redirect::Hop;
 use arke_remote::{RemoteError, RemoteResult};
 use ureq::SendBody;
 
@@ -17,43 +18,6 @@ const CHUNK: usize = 256 * 1024;
 
 /// Redirects one request follows at most, as on Windows.
 const MAX_REDIRECTS: usize = 5;
-
-/// Where a redirect from `from` to `location` (a URL, `//host/path` or a path on the server)
-/// goes, when it is followed: only within the same scheme, host and port, with the request as it
-/// was, login and all (Windows' `arke_remote::http::redirect_target`). `None` for another server,
-/// another scheme (https to http included) or a relative path.
-fn same_server_redirect(from: &str, location: &str) -> Option<String> {
-    use ureq::http::Uri;
-    let origin: Uri = from.parse().ok()?;
-    let scheme = origin.scheme_str()?;
-    let authority = origin.authority()?;
-    let location = location.trim();
-    let target = if location.starts_with("https://") || location.starts_with("http://") {
-        location.to_owned()
-    } else if let Some(rest) = location.strip_prefix("//") {
-        format!("{scheme}://{rest}")
-    } else if location.starts_with('/') {
-        format!("{scheme}://{authority}{location}")
-    } else {
-        return None;
-    };
-    let next: Uri = target.parse().ok()?;
-    let port = |uri: &Uri| {
-        uri.port_u16().or_else(|| match uri.scheme_str() {
-            Some("https") => Some(443),
-            Some("http") => Some(80),
-            _ => None,
-        })
-    };
-    let same = next.scheme_str() == Some(scheme)
-        && next
-            .host()
-            .zip(origin.host())
-            .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
-        && port(&next).is_some()
-        && port(&next) == port(&origin);
-    same.then_some(target)
-}
 
 /// HTTP for WebDAV, one client (and its connections) for the app's lifetime.
 struct UreqTransport {
@@ -137,9 +101,10 @@ impl Read for Upload<'_> {
 }
 
 impl Transport for UreqTransport {
-    /// Follows redirects within the same server itself ([`same_server_redirect`]); one to another
-    /// server is the caller's to decide on (its status comes back), and an upload's isn't
-    /// followed, its body being sent already. As WinHTTP's transport does on Windows.
+    /// Follows redirects within the same server itself ([`arke_remote::redirect::next_hop`]), and to
+    /// another server the user allowed for the location without the sign-in; one to a server
+    /// not allowed is [`RemoteError::Elsewhere`], for the user to be asked (#381). An upload's
+    /// isn't followed, its body being sent already. As WinHTTP's transport does on Windows.
     fn send(
         &self,
         request: Request<'_>,
@@ -149,22 +114,32 @@ impl Transport for UreqTransport {
         let Request {
             method,
             mut url,
-            headers,
+            mut headers,
             mut body,
+            elsewhere,
         } = request;
         let mut redirects = 0;
         loop {
             let (status, location) =
                 self.once(method, &url, &headers, &mut body, out, &mut *progress)?;
             let again = !matches!(body, Body::Stream { .. }) && redirects < MAX_REDIRECTS;
-            let next = location
-                .filter(|_| again && (300..400).contains(&status))
-                .and_then(|location| same_server_redirect(&url, &location));
-            let Some(next) = next else {
-                return Ok(status);
-            };
-            url = next;
-            redirects += 1;
+            match arke_remote::redirect::next_hop(
+                status,
+                location.as_deref(),
+                &url,
+                again,
+                &elsewhere,
+            ) {
+                Hop::Follow { url: next, sign_in } => {
+                    if !sign_in {
+                        headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
+                    }
+                    url = next;
+                    redirects += 1;
+                }
+                Hop::Ask(server) => return Err(RemoteError::Elsewhere(server)),
+                Hop::Stop => return Ok(status),
+            }
         }
     }
 }

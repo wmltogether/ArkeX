@@ -95,6 +95,7 @@ impl HomeIndexFixture {
         started.recv().unwrap();
         let options = IndexOptions {
             roots: vec![home.path().to_path_buf()],
+            drives: Vec::new(),
             cache: None,
             threads: 1,
             thread_init: Arc::new(|| {}),

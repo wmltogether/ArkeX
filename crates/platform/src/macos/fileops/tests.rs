@@ -897,3 +897,45 @@ fn a_retained_source_is_reported_with_a_complete_destination() {
     );
     assert!(error.to_string().contains("/recovery/item"));
 }
+
+#[test]
+fn paused_native_file_operations_resume_or_cancel_without_writing() {
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+    for cancel in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("paused.txt");
+        let op = SettledOp::unchecked(FileOp::NewFile {
+            parent: temp.path().to_path_buf(),
+            name: "paused.txt".into(),
+        });
+        let progress = Arc::new(OpProgress::default());
+        progress.pause.set(true);
+        let (tx, rx) = mpsc::channel();
+        let worker_progress = Arc::clone(&progress);
+        let worker = std::thread::spawn(move || {
+            tx.send(perform(&op, &worker_progress).0).unwrap();
+        });
+        assert!(matches!(
+            rx.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        assert!(!path.exists());
+        if cancel {
+            progress.request_cancel();
+        } else {
+            progress.pause.set(false);
+        }
+        let outcome = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        worker.join().unwrap();
+        assert_eq!(
+            outcome,
+            if cancel {
+                OpOutcome::Cancelled
+            } else {
+                OpOutcome::Done
+            }
+        );
+        assert_eq!(path.exists(), !cancel);
+    }
+}

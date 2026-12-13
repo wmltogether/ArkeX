@@ -448,6 +448,23 @@ fn the_collapsed_sidebar_uses_the_name(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("rail Backup (Z:)").is_some());
 }
 
+/// A drive's menu ends with "More options", which opens the file list's menu for the drive, with
+/// Windows' items in it (#1056).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_drives_more_options_opens_the_windows_menu(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    open_drive_c(cx);
+    let more = t!("menu.more_options").to_string();
+    let drive = row_menu(cx, "Local Disk (C:)");
+    assert_eq!(drive.last(), Some(&more), "{drive:?}");
+    side_menus::pick(cx, &more);
+    cx.run_until_parked();
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    let labels = menu_labels(&view, cx).expect("the file list's menu opened");
+    assert!(labels.contains(&t!("menu.open").to_string()), "{labels:?}");
+}
+
 /// A local drive's menu has the drive things (copy path, Terminal, File Explorer, Format, Disk
 /// Cleanup, Properties); the drive Windows runs from can't be formatted; a folder has the folder
 /// things too, but none of a drive's own.
@@ -484,6 +501,51 @@ fn a_drive_menu_has_drive_things(cx: &mut TestAppContext) {
         "{folder:?}"
     );
     assert!(!folder.contains(&format), "{folder:?}");
+}
+
+/// A folder of the tree ends with "More options" too, as a drive does, and it opens the file
+/// list's menu for that folder with Windows' items in it, with no need to open its parent first.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_tree_folders_more_options_opens_the_windows_menu(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    open_drive_c(cx);
+    let more = t!("menu.more_options").to_string();
+    let folder = row_menu(cx, "a");
+    assert_eq!(folder.last(), Some(&more), "{folder:?}");
+    side_menus::pick(cx, &more);
+    cx.run_until_parked();
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    let labels = menu_labels(&view, cx).expect("the file list's menu opened");
+    assert!(labels.contains(&t!("menu.open").to_string()), "{labels:?}");
+}
+
+/// The user's folder under This PC has the Windows menu too, as drives and the folders in the
+/// tree do: it is a folder of this PC, not a share.
+#[gpui::test]
+fn the_users_folder_has_more_options(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\a", 1);
+    fs.insert_dir(r"C:\Users\me", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().push(Place {
+        label: "me".into(),
+        path: PathBuf::from(r"C:\Users\me"),
+        kind: PlaceKind::Folder(crate::shell::KnownFolder::Profile),
+    });
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\a");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", |v| {
+        loaded(r"C:\a")(v) && v.places.len() > 1
+    });
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    refresh(cx);
+    let menu = row_menu(cx, "me");
+    assert_eq!(
+        menu.last(),
+        Some(&t!("menu.more_options").to_string()),
+        "{menu:?}"
+    );
 }
 
 /// An optical drive (a disc or a mounted image) has no Format or Disk Cleanup, as in File
@@ -537,14 +599,18 @@ fn network_menus_keep_the_folder_order(cx: &mut TestAppContext) {
     let drawn = row_menu_drawn;
     let rows = |keys: &[&str]| -> Vec<String> {
         keys.iter()
-            .map(|k| match *k {
-                "-" => "-".to_owned(),
-                "open" => format!(
-                    "{} [{}]",
-                    t!("sidebar.open_in_new_tab"),
-                    t!("menu.ctrl_click")
-                ),
-                key => t!(key).into_owned(),
+            .flat_map(|k| match *k {
+                "-" => vec!["-".to_owned()],
+                "open" => vec![
+                    format!(
+                        "{} [{}]",
+                        t!("sidebar.open_in_new_tab"),
+                        t!("menu.ctrl_click")
+                    ),
+                    t!("menu.open_new_window").into_owned(),
+                    t!("menu.open_in_split").into_owned(),
+                ],
+                key => vec![t!(key).into_owned()],
             })
             .collect()
     };
@@ -555,6 +621,7 @@ fn network_menus_keep_the_folder_order(cx: &mut TestAppContext) {
             "-",
             "sidebar.add_favorite",
             "menu.rename",
+            "sidebar.hide_place",
             "-",
             "sidebar.disconnect_drive",
             "sidebar.search_network",
@@ -563,6 +630,7 @@ fn network_menus_keep_the_folder_order(cx: &mut TestAppContext) {
             "menu.open_in_explorer",
             "menu.copy_path",
             "menu.properties",
+            "menu.more_options",
         ])
     );
     assert_eq!(

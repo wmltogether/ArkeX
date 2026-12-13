@@ -123,6 +123,7 @@ fn menus() -> Vec<Menu> {
         Menu::new(t!("app_menu.view").into_owned()).items([
             item("cmd.view_icons", explorer::ViewIcons),
             item("cmd.view_details", explorer::ViewDetails),
+            item("cmd.view_list", explorer::ViewList),
             item("cmd.view_columns", explorer::ViewColumns),
             item("cmd.view_photos", explorer::ViewPhotos),
             MenuItem::separator(),

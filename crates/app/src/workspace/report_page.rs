@@ -1,6 +1,9 @@
-//! Settings > About > Report a problem: collects version, Windows build, main settings and recent log
-//! lines into text that can be copied, saved, or used to open a prefilled GitHub issue.
+//! Settings > About > Report a problem: collects version, Windows build, how Arke is installed, its
+//! memory, main settings, the security software, the drives and recent log lines into text that
+//! can be copied, saved, or used to open a prefilled GitHub issue.
 //!
+//! - What describes the PC (install, memory, security software, drives) is read only while the
+//!   report is prepared, see `diagnostics`.
 //! - Opening an issue needs a GitHub account; without one, copy or save and send it another way.
 //! - Personal details are taken out first (`arke_core::scrub`): the profile folder becomes
 //!   `%USERPROFILE%`, the account and computer names `<user>` and `<pc>`, servers `<server>`, and
@@ -23,6 +26,8 @@ use crate::assets::Icon;
 use crate::build_info;
 use crate::settings::{Settings, SettingsStore};
 use crate::theme;
+
+mod diagnostics;
 
 /// Most bytes of recent log to include (a few minutes of a busy session; the issue URL keeps
 /// fewer, see `issue_url`). The log files hold 512 KB each.
@@ -70,15 +75,21 @@ fn draft(cx: &App) -> ReportDraft {
 fn identity() -> arke_core::scrub::Identity {
     let var = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
     arke_core::scrub::Identity {
-        profile: var("USERPROFILE"),
-        user: var("USERNAME"),
-        computer: var("COMPUTERNAME"),
+        profile: var("USERPROFILE").or_else(|| var("HOME")),
+        user: var("USERNAME")
+            .or_else(|| var("USER"))
+            .or_else(|| var("LOGNAME")),
+        computer: var("COMPUTERNAME").or_else(|| var("HOSTNAME")),
     }
 }
 
 /// The report as sent: composed, then scrubbed. Runs on a background thread.
 fn prepare(s: &Settings, with_log: bool, mask_names: bool) -> String {
-    arke_core::scrub::scrub(&compose(s, with_log, true), &identity(), mask_names)
+    arke_core::scrub::scrub(
+        &compose(s, with_log, true, mask_names),
+        &identity(),
+        mask_names,
+    )
 }
 
 /// Why copying or saving the report failed.
@@ -109,9 +120,16 @@ fn environment() -> String {
 }
 
 /// Where this copy came from, so a report about a package made elsewhere can be told apart: the
-/// package manager that owns it, or Arke's own download, which updates itself.
+/// package manager that owns it, or ArkeX's own download.
 fn installed_from(manager: Option<crate::update::PackageManager>) -> &'static str {
-    manager.map_or("Arke's download (updates itself)", |manager| manager.name())
+    manager.map_or(
+        if cfg!(target_os = "macos") {
+            "ArkeX's download"
+        } else {
+            "ArkeX's download (updates itself)"
+        },
+        |manager| manager.name(),
+    )
 }
 
 /// The system's version for the report and the issue form's version field: Windows' build, or on
@@ -173,9 +191,12 @@ fn settings_summary(s: &Settings) -> String {
     )
 }
 
-/// "Open folders in Arke" and Win+E: the settings, and who the registry says handles folders and
+/// "Open folders in ArkeX" and Win+E: the settings, and who the registry says handles folders and
 /// Win+E now (read only). `with_registry` is false on the UI thread (the issue URL).
 fn shell_integration(s: &Settings, with_registry: bool) -> String {
+    if cfg!(target_os = "macos") {
+        return format!("- single window {}\n", s.single_window);
+    }
     let mut out = format!(
         "- open folders in ArkeX {}, Win+E too {}, single window {}\n",
         s.open_folders_in_arke, s.win_e_opens_arke, s.single_window
@@ -221,20 +242,35 @@ fn recent_log() -> String {
     log_tail(&previous, &current, LOG_BYTES)
 }
 
-/// Full report text. Runs on a background thread, except for the issue URL, which leaves out what
-/// needs reading (`with_registry`).
-fn compose(s: &Settings, with_log: bool, with_registry: bool) -> String {
+/// Full report text. Runs on a background thread; `with_registry` false leaves out what needs
+/// reading the system (the registry, the drives, the security software), as the tests do.
+/// `mask_names` hides volume labels, as the scrub that follows hides file names.
+fn compose(s: &Settings, with_log: bool, with_registry: bool, mask_names: bool) -> String {
+    use std::fmt::Write as _;
+    let mut environment = environment();
+    if with_registry {
+        environment.push_str(&diagnostics::environment_lines());
+    }
     let mut out = format!(
         "## {}\n\n{}\n## {}\n\n{}\n## {}\n\n{}",
         t!("report.environment"),
-        environment(),
+        environment,
         t!("report.settings"),
         settings_summary(s),
         t!("report.shell"),
         shell_integration(s, with_registry)
     );
+    if with_registry && cfg!(windows) {
+        let _ = write!(
+            out,
+            "\n## {}\n\n{}\n## {}\n\n{}",
+            t!("report.security"),
+            diagnostics::security_section(),
+            t!("report.disks"),
+            diagnostics::disks_section(mask_names)
+        );
+    }
     if with_log {
-        use std::fmt::Write as _;
         let _ = write!(
             out,
             "\n## {}\n\n```\n{}\n```\n",
@@ -271,10 +307,10 @@ pub(super) fn issue_url(repo: &str, report: &str) -> String {
     } else {
         "x64"
     };
+    // No title: the reporter names the problem (a prefix made every report read as a bug).
     let url = |log: &str| {
         format!(
-            "https://github.com/{repo}/issues/new?template=bug_report.yml&title={}&version={}&windows={}&arch={}&log={}",
-            encode(&t!("report.default_title")),
+            "https://github.com/{repo}/issues/new?template=bug_report.yml&version={}&windows={}&arch={}&log={}",
             encode(build_info::VERSION),
             encode(&os),
             arch,
@@ -318,6 +354,12 @@ pub(super) fn issue_url(repo: &str, report: &str) -> String {
     }
 }
 
+/// New-issue URL on the idea form: an idea needs no version, log or settings, so nothing is filled
+/// in or copied.
+pub(super) fn idea_url(repo: &str) -> String {
+    format!("https://github.com/{repo}/issues/new?template=feature_request.yml")
+}
+
 /// Prepares the report again in the background (card opened, an option changed, Refresh).
 fn refresh_draft(cx: &mut App) {
     let mut d = draft(cx);
@@ -357,6 +399,8 @@ fn text_to_send(cx: &App) -> (Option<String>, bool, bool) {
 pub(super) enum ReportAction {
     /// Copy the report; with a repository, also open a new issue there.
     Copy(Option<&'static str>),
+    /// Open the idea form in the repository (no report).
+    Suggest(&'static str),
     /// Copy the support address.
     CopyEmail(&'static str),
     /// Save the report to Downloads.
@@ -368,6 +412,7 @@ impl Workspace {
     pub(super) fn report(&mut self, action: ReportAction, cx: &mut Context<Self>) {
         match action {
             ReportAction::Copy(repo) => self.copy_report(repo, cx),
+            ReportAction::Suggest(repo) => open_url(&idea_url(repo), cx),
             ReportAction::CopyEmail(address) => self.copy_support_email(address, cx),
             ReportAction::Save => self.save_report(cx),
         }
@@ -506,6 +551,14 @@ pub(super) fn report_card(
             true,
             cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
                 cx.emit(SettingsEvent::Report(ReportAction::Copy(Some(repo))));
+            }),
+        ));
+        actions = actions.child(button(
+            "report-idea",
+            t!("report.github_idea"),
+            false,
+            cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                cx.emit(SettingsEvent::Report(ReportAction::Suggest(repo)));
             }),
         ));
     }
@@ -703,14 +756,21 @@ mod tests {
     fn a_report_names_where_arke_was_installed_from() {
         assert_eq!(installed_from(Some(PackageManager::Aur)), "AUR");
         assert_eq!(installed_from(Some(PackageManager::Apt)), "APT");
-        assert_eq!(installed_from(None), "Arke's download (updates itself)");
+        assert_eq!(
+            installed_from(None),
+            if cfg!(target_os = "macos") {
+                "ArkeX's download"
+            } else {
+                "ArkeX's download (updates itself)"
+            }
+        );
     }
 
     #[test]
     fn issue_urls_are_encoded_and_short_enough() {
         // Multi-byte UTF-8 is percent-encoded byte by byte.
         assert_eq!(encode("a b/中"), "a%20b%2F%E4%B8%AD");
-        let report = compose(&crate::settings::Settings::default(), false, false);
+        let report = compose(&crate::settings::Settings::default(), false, false, true);
         assert!(
             report.contains(", start Home\n"),
             "the start location (#116)"
@@ -724,9 +784,17 @@ mod tests {
             "where Arke came from"
         );
         let url = issue_url("me/arke-releases", &report);
-        assert!(url.starts_with(
-            "https://github.com/me/arke-releases/issues/new?template=bug_report.yml&title="
-        ));
+        assert!(
+            url.starts_with(
+                "https://github.com/me/arke-releases/issues/new?template=bug_report.yml&version="
+            ),
+            "the bug form, with no title: {url}"
+        );
+        assert_eq!(
+            super::idea_url("me/arke-releases"),
+            "https://github.com/me/arke-releases/issues/new?template=feature_request.yml",
+            "an idea carries no report"
+        );
         assert!(url.contains(&format!("&version={}", encode(crate::build_info::VERSION))));
         assert!(url.contains("&arch=x64") || url.contains("&arch=ARM64"));
         assert!(

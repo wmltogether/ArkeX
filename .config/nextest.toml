@@ -23,7 +23,6 @@ filter = 'package(arke-core) & test(overflowing_watch_asks_for_a_rescan_and_keep
 test-group = 'heavy'
 slow-timeout = { period = "30s", terminate-after = 4 }
 
-
 # The UI tests (`tests::`) run real threads beside GPUI's test clock; on a slow, busy CI runner one
 # now and then misses a step. Retry them more before calling the run red.
 [[profile.ci.overrides]]

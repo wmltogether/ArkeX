@@ -37,6 +37,21 @@ pub fn type_icon(extension: &str, px: u32) -> Option<Thumbnail> {
     })
 }
 
+/// Looks up the default application's icon for files with `extension` (lowercase, no dot),
+/// without reading any file. Call on a background thread.
+pub fn default_app_icon(extension: &str, px: u32) -> Option<Thumbnail> {
+    if extension.is_empty() || extension.contains(['/', '\\', '\0']) {
+        return None;
+    }
+    autoreleasepool(|_| {
+        let content = UTType::typeWithFilenameExtension(&NSString::from_str(extension))?;
+        let workspace = NSWorkspace::sharedWorkspace();
+        let app_url = workspace.URLForApplicationToOpenContentType(&content)?;
+        let app_path = app_url.path()?;
+        rasterize(&workspace.iconForFile(&app_path), px)
+    })
+}
+
 fn rasterize(image: &NSImage, px: u32) -> Option<Thumbnail> {
     let side = px.clamp(1, 512);
     let mut rect = NSRect::new(

@@ -1,5 +1,6 @@
+# Blank issues stay on for anything the forms do not fit. Settings › About › Report a problem opens the bug form filled in.
 blank_issues_enabled: true
 contact_links:
-  - name: ArkeX security
+  - name: Security vulnerability / 安全漏洞
     url: https://github.com/wmltogether/ArkeX/security
-    about: Look up private reporting options for the fork.
+    about: Please report security issues for ArkeX privately, not in a public issue. / 请私下回报 ArkeX 的安全问题，不要开公开 issue。

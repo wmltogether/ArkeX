@@ -22,6 +22,7 @@ pub mod a11y;
 pub mod assets;
 pub mod chrome;
 pub mod components;
+pub mod file_art;
 pub mod keynav;
 pub mod motion;
 mod platform;

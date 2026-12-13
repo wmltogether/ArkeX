@@ -6,7 +6,8 @@
 
 use super::{
     ArchiveError, ArchiveItem, ArchiveKind, ArchiveListing, ExtractOptions, ExtractProgress,
-    ExtractSummary, LibarchiveError, Places, cancelled, display_name, rar_volumes, write_new_file,
+    ExtractSummary, LibarchiveError, Places, Verified, cancelled, display_name, rar_sums,
+    rar_volumes, write_new_file,
 };
 use std::ffi::{CStr, c_int};
 use std::fs;
@@ -349,6 +350,8 @@ pub(super) fn extract(
         .map(|m| m.len())
         .sum();
     let mut reader = Reader::open(&volumes, opts.decode_legacy)?;
+    let sums = rar_sums::read(&volumes);
+    let known = sums.as_ref().map(|sums| |size, crc| sums.has(size, crc));
     let places = Places::new(dest);
     let mut summary = ExtractSummary::default();
     let mut progress = ExtractProgress {
@@ -385,8 +388,14 @@ pub(super) fn extract(
                     progress.done = position.load(Ordering::Relaxed).min(total);
                     (opts.progress)(progress);
                 };
-                write_new_file(&target, &mut reader, None, &mut on_bytes, opts)?
-                    .count(&mut summary);
+                match &known {
+                    Some(known) => {
+                        let file = Verified::new(&mut reader, known);
+                        write_new_file(&target, file, None, &mut on_bytes, opts)
+                    }
+                    None => write_new_file(&target, &mut reader, None, &mut on_bytes, opts),
+                }?
+                .count(&mut summary);
                 progress.files = summary.files;
             }
             EntryType::Other => summary.skipped_unsafe += 1,

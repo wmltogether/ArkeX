@@ -113,11 +113,17 @@ fn begin_open_sheet(
     owner: &NSWindow,
     request: &PickRequest,
 ) -> io::Result<flume::Receiver<io::Result<Option<PathBuf>>>> {
-    let types: Vec<_> = extensions(&request.patterns)
-        .map(content_type)
-        .collect::<Option<_>>()
-        .filter(|types: &Vec<_>| !types.is_empty())
-        .ok_or_else(|| io::Error::other("The file picker has no supported content types"))?;
+    let unrestricted = patterns_unrestricted(&request.patterns);
+    let types = if unrestricted {
+        None
+    } else {
+        let types: Vec<_> = extensions(&request.patterns)
+            .map(content_type)
+            .collect::<Option<_>>()
+            .filter(|types: &Vec<_>| !types.is_empty())
+            .ok_or_else(|| io::Error::other("The file picker has no supported content types"))?;
+        Some(types)
+    };
     // SAFETY: This runs on AppKit's main thread. The factory can return nil on failure.
     let panel: Option<Retained<NSOpenPanel>> = unsafe { msg_send![class!(NSOpenPanel), openPanel] };
     let panel = panel.ok_or_else(|| io::Error::other("macOS could not create the open panel"))?;
@@ -127,7 +133,12 @@ fn begin_open_sheet(
     panel.setTreatsFilePackagesAsDirectories(false);
     panel.setAllowsMultipleSelection(false);
     panel.setCanCreateDirectories(false);
-    panel.setAllowedContentTypes(&NSArray::from_retained_slice(&types));
+    if unrestricted || request.folder.as_deref().is_some_and(has_hidden_component) {
+        panel.setShowsHiddenFiles(true);
+    }
+    if let Some(types) = types {
+        panel.setAllowedContentTypes(&NSArray::from_retained_slice(&types));
+    }
     if let Some(folder) = request.folder.as_ref().and_then(NSURL::from_directory_path) {
         panel.setDirectoryURL(Some(&folder));
     }
@@ -182,10 +193,29 @@ fn begin_save_sheet(
     Ok(rx)
 }
 
+fn patterns_unrestricted(patterns: &str) -> bool {
+    let trimmed = patterns.trim();
+    trimmed.is_empty()
+        || trimmed
+            .split(';')
+            .map(str::trim)
+            .any(|pattern| matches!(pattern, "*" | "*.*"))
+}
+
+fn has_hidden_component(path: &Path) -> bool {
+    path.components().any(|component| {
+        component
+            .as_os_str()
+            .to_str()
+            .is_some_and(|name| name.starts_with('.') && name != "." && name != "..")
+    })
+}
+
 fn extensions(patterns: &str) -> impl Iterator<Item = &str> {
     patterns
         .split(';')
-        .filter_map(|pattern| pattern.strip_prefix("*."))
+        .filter_map(|pattern| pattern.trim().strip_prefix("*."))
+        .filter(|ext| !ext.is_empty() && *ext != "*")
 }
 
 fn ensure_extension(name: &str, extension: &str) -> String {
@@ -368,5 +398,20 @@ mod tests {
                 Some(path)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::*;
+
+    #[test]
+    fn wildcard_key_filters_and_hidden_start_folders_are_supported() {
+        for pattern in ["*", "*.*", "*.pem;*.*"] {
+            assert!(patterns_unrestricted(pattern), "{pattern}");
+        }
+        assert!(!patterns_unrestricted("*.pem;*.key"));
+        assert!(has_hidden_component(Path::new("/Users/test/.ssh")));
+        assert!(!has_hidden_component(Path::new("/Users/test/keys")));
     }
 }

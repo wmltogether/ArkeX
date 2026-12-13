@@ -442,9 +442,10 @@ impl Properties {
     }
 
     /// Copies path text using the same format as the file menu.
-    pub(crate) fn copy_path(&self) {
-        let text =
-            arke_core::path::format_clipboard_paths(self.targets.iter().map(|(p, _)| p.as_path()));
+    pub(crate) fn copy_path(&self, cx: &gpui::App) {
+        let style = crate::settings::SettingsStore::try_global(cx)
+            .map_or_default(|s| s.read(cx).settings.copy_path_style);
+        let text = style.format_paths(self.targets.iter().map(|(p, _)| p.as_path()));
         self.copy_text(text);
     }
 
