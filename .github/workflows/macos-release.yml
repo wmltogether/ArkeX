@@ -94,6 +94,8 @@ jobs:
           cmake --version
           minimum=$(plutil -extract LSMinimumSystemVersion raw script/macos/Info.plist)
           echo "MACOSX_DEPLOYMENT_TARGET=$minimum" >> "$GITHUB_ENV"
+          # Restored compiler caches can contain incomplete generated source trees.
+          rm -rf target/gpui-upstream target/gpui-pre-apple
           cargo xtask gpui-patches prepare-apple
       - name: Verify source and native regressions
         run: |
