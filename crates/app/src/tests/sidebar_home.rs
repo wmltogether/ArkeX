@@ -3,6 +3,65 @@
 use super::*;
 
 #[gpui::test]
+fn switching_language_reloads_place_labels_and_keeps_custom_favorites(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let documents = root.path().join("Documents");
+    let project = root.path().join("Project");
+    let fs = FakeFs::new();
+    fs.insert_dir(root.path(), vec![dir("Documents"), dir("Project")]);
+    let shell = Arc::new(FakeShell::default());
+    shell.extra_places.lock().push(Place {
+        path: documents.clone(),
+        label: "文稿".into(),
+        kind: PlaceKind::Folder(KnownFolder::Documents),
+    });
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), root.path().to_str().unwrap());
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "initial place label", |v| {
+        v.places
+            .iter()
+            .any(|p| p.path == documents && p.label == "文稿")
+    });
+    let custom = crate::place_names::key(&project);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.language = crate::settings::Language::ZhCn;
+                    st.favorites = Some(vec![documents.clone(), project.clone()]);
+                    st.favorite_names.insert(custom.clone(), "My studio".into());
+                },
+                cx,
+            );
+        });
+    });
+    rust_i18n::set_locale("zh-CN");
+    cx.cx.update(|cx| {
+        let store = crate::settings::SettingsStore::global(cx);
+        crate::follow_language_setting(&store, cx);
+        assert_eq!(&*rust_i18n::locale(), "zh-CN");
+    });
+    shell.extra_places.lock()[0].label = "Documents".into();
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.language = crate::settings::Language::En, cx);
+        });
+    });
+    wait_until(cx, &view, "translated place label", |v| {
+        v.places
+            .iter()
+            .any(|p| p.path == documents && p.label == "Documents")
+    });
+    cx.update(|_, cx| {
+        assert_eq!(&*rust_i18n::locale(), "en");
+        let store = crate::settings::SettingsStore::global(cx);
+        let settings = &store.read(cx).settings;
+        assert_eq!(settings.favorites.as_ref().unwrap(), &[documents, project]);
+        assert_eq!(settings.favorite_names.get(&custom).unwrap(), "My studio");
+    });
+}
+
+#[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn pin_folders_favorites_and_expand_the_tree(cx: &mut TestAppContext) {
     let fs = FakeFs::new();

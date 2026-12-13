@@ -431,6 +431,7 @@ fn apply_language(locale: &str, cx: &mut App) {
     if *rust_i18n::locale() != *locale {
         rust_i18n::set_locale(locale);
         arke_core::format::language_changed();
+        workspace::reload_places_everywhere(cx);
         #[cfg(target_os = "macos")]
         platform::refresh_app_menu(cx);
         changed = true;
