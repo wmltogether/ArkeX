@@ -1,8 +1,6 @@
 name: macOS release
 
 on:
-  push:
-    branches: [dev-macos, main]
   workflow_dispatch:
     inputs:
       channel:
@@ -45,7 +43,7 @@ jobs:
       - name: Resolve the release version
         id: version
         env:
-          CHANNEL: ${{ inputs.channel || 'nightly' }}
+          CHANNEL: ${{ inputs.channel }}
           NUMBER: ${{ inputs.number }}
         run: |
           args=("$CHANNEL")
