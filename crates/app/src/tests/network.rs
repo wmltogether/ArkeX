@@ -239,6 +239,131 @@ fn network_dialog_hides_protocols_and_password_persistence_without_backends(
     assert!(field_text(cx, &t!("net.host")).is_some());
 }
 
+#[cfg(target_os = "macos")]
+fn macos_dav_server() -> (u16, std::thread::JoinHandle<()>) {
+    use std::io::{BufRead as _, Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let worker = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let (mut stream, _) = loop {
+                match listener.accept() {
+                    Ok(connection) => break connection,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "missing WebDAV request");
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(error) => panic!("accept: {error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            assert!(first.starts_with("PROPFIND /dav"), "{first}");
+            let (mut authorization, mut length) = (None, None);
+            loop {
+                let mut line = String::new();
+                assert_ne!(
+                    reader.read_line(&mut line).unwrap(),
+                    0,
+                    "incomplete HTTP headers"
+                );
+                if line == "\r\n" {
+                    break;
+                }
+                let (name, value) = line.trim_end().split_once(':').unwrap();
+                if name.eq_ignore_ascii_case("authorization") {
+                    authorization = Some(value.trim().to_owned());
+                } else if name.eq_ignore_ascii_case("content-length") {
+                    length = Some(value.trim().parse::<usize>().unwrap());
+                }
+            }
+            assert_eq!(authorization.as_deref(), Some("Basic dTpw"));
+            let mut body = vec![0; length.unwrap()];
+            reader.read_exact(&mut body).unwrap();
+            let xml = b"<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/dav/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/dav/hello.txt</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>2</d:getcontentlength></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>";
+            write!(
+                stream,
+                "HTTP/1.1 207 Multi-Status\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                xml.len()
+            )
+            .unwrap();
+            stream.write_all(xml).unwrap();
+        }
+    });
+    (port, worker)
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_webdav_dialog_signs_in_and_lists_the_server(cx: &mut TestAppContext) {
+    let (port, server) = macos_dav_server();
+    let temp = tempfile::tempdir().unwrap();
+    let remotes = arke_remote::Remotes::new(arke_remote::RemotesConfig {
+        known_hosts: None,
+        cache_dir: temp.path().to_path_buf(),
+        secrets: Arc::new(crate::platform::sys::SystemSecrets),
+        transport: crate::platform::sys::webdav_transport().unwrap(),
+        portable: Arc::new(arke_remote::mtp::NoDevices),
+    });
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", Vec::new());
+    let local = Arc::new(FakeShell {
+        network_caps: Some(crate::platform::SystemShell.network_capabilities()),
+        ..Default::default()
+    });
+    let services = Services {
+        fs: Arc::new(arke_remote::RoutingFs::new(fs, Arc::clone(&remotes))),
+        shell: Arc::new(crate::remote_shell::RemoteShell::new(
+            local,
+            Arc::clone(&remotes),
+        )),
+        remotes,
+    };
+    let (ws, cx) = setup_workspace_services(cx, services, "/p".into());
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "local folder", loaded("/p"));
+    super::screen::connect(cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_net_dialog(
+                crate::net_dialog::NetDialogKind::Map {
+                    letters: Vec::new(),
+                },
+                None,
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    let screen = Screen::read(cx);
+    assert!(in_dialog(&screen, &t!("net.proto_sftp")).is_some());
+    assert!(in_dialog(&screen, &t!("net.proto_dav")).is_some());
+    assert!(in_dialog(&screen, &t!("net.proto_smb")).is_none());
+    assert!(in_dialog(&screen, &t!("net.remember")).is_none());
+    press(cx, &t!("net.proto_dav"));
+    type_in(cx, &t!("net.host"), &format!("http://127.0.0.1:{port}/dav"));
+    type_in(cx, &t!("net.user_dav"), "u");
+    type_in(cx, &t!("net.password"), "p");
+    cx.simulate_keystrokes("enter");
+    wait_until(
+        cx,
+        &view,
+        "WebDAV listing",
+        loaded(&format!("http://u@127.0.0.1:{port}/dav")),
+    );
+    assert_eq!(view.update(cx, |v, _| names(v)), ["hello.txt"]);
+    assert!(ws.update(cx, |ws, _| ws.net_dialog_for_test()).is_none());
+    server.join().unwrap();
+}
+
 /// Remote folders compare exactly (a server may tell `Docs` from `docs`), local ones ignoring
 /// case and a trailing separator, and a local path is never the same as a remote one.
 #[test]

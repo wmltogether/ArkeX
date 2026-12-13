@@ -5,7 +5,6 @@ pub mod admin;
 pub mod apps;
 pub mod bookmarks;
 pub mod clipboard;
-pub mod dav;
 pub mod desktop;
 pub mod desktop_entry;
 pub mod disks;
@@ -44,6 +43,8 @@ pub mod uri;
 pub mod user_dirs;
 pub mod x11_windows;
 pub mod xdg;
+
+pub use crate::http::dav;
 
 /// ArkeX's application id (reverse DNS, as freedesktop.org names apps): its windows' app id on
 /// Wayland and the name of its desktop entry, [`DESKTOP_ID`].

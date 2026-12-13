@@ -1,9 +1,6 @@
-//! HTTP for WebDAV places on Linux: [`arke_remote::dav::Transport`] over ureq (the part of ArkeX
-//! that WinHTTP is on Windows, `arke-remote`'s `http.rs`). The distribution's certificate store and
-//! the environment's proxy apply; a certificate the system doesn't trust is
-//! [`RemoteError::Certificate`], which the app turns into its "allow this server" question, and
-//! plain `http` is sent when the layer above allows it for that place. Blocking; background
-//! threads only.
+//! Blocking WebDAV HTTP for macOS and Linux over ureq. Uses the system certificate trust
+//! and environment proxy settings; it does not resolve macOS system proxies or PAC scripts.
+//! Plain HTTP is allowed only when the protocol layer permits it for the location.
 
 use std::io::{self, Read, Write};
 use std::sync::Arc;
@@ -13,7 +10,7 @@ use arke_remote::dav::{Body, Progress, Request, Transport};
 use arke_remote::{RemoteError, RemoteResult};
 use ureq::SendBody;
 
-use super::http::{Options, agent, describe, describe_io, error_text, host_of};
+use super::blocking::{Options, agent, error_text, host_of, is_certificate_text};
 
 /// The size of the pieces a download is read in.
 const CHUNK: usize = 256 * 1024;
@@ -59,18 +56,14 @@ fn same_server_redirect(from: &str, location: &str) -> Option<String> {
 }
 
 /// HTTP for WebDAV, one client (and its connections) for the app's lifetime.
-pub struct UreqTransport {
+struct UreqTransport {
     /// Shared by every request.
     agent: ureq::Agent,
 }
 
 impl UreqTransport {
     /// Makes the client (no network access yet).
-    ///
-    /// # Errors
-    ///
-    /// The client can't be set up: the system's certificates can't be loaded.
-    pub fn new() -> RemoteResult<Self> {
+    fn new() -> RemoteResult<Self> {
         let agent = agent(
             "ArkeX",
             None,
@@ -263,149 +256,40 @@ pub fn webdav_transport() -> Option<Arc<dyn Transport>> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::{BufRead as _, BufReader};
-
-    /// A redirect is followed to a URL, `//host` or a path on the same scheme, host and port
-    /// only, as on Windows.
-    #[test]
-    fn redirects_are_followed_within_the_same_server_only() {
-        let from = "https://nas.example.com/dav/a/";
-        let follows = |location: &str| same_server_redirect(from, location);
-        assert_eq!(
-            follows("https://NAS.example.com:443/dav/b/").as_deref(),
-            Some("https://NAS.example.com:443/dav/b/")
-        );
-        assert_eq!(
-            follows("/dav/b/").as_deref(),
-            Some("https://nas.example.com/dav/b/")
-        );
-        assert_eq!(
-            follows("//nas.example.com/b").as_deref(),
-            Some("https://nas.example.com/b")
-        );
-        assert_eq!(follows("https://elsewhere.example.com/dav/b/"), None);
-        assert_eq!(follows("//elsewhere.example.com/b"), None);
-        assert_eq!(
-            follows("https://nas.example.com:8443/dav/"),
-            None,
-            "another port"
-        );
-        assert_eq!(follows("http://nas.example.com/dav/"), None, "to http");
-        assert_eq!(follows("ftp://nas.example.com/"), None);
-        assert_eq!(follows("b/"), None);
-        assert_eq!(
-            same_server_redirect("http://127.0.0.1:8080/dav/", "https://127.0.0.1:8080/dav/"),
-            None,
-            "another scheme"
-        );
-        assert_eq!(
-            same_server_redirect("http://[::1]:8080/a", "/b").as_deref(),
-            Some("http://[::1]:8080/b")
-        );
-    }
-
-    /// A server on this machine answering each request with what `answer` says for its method and
-    /// path, the connection closed after each; the requests are recorded as `METHOD path
-    /// authorization`.
-    fn serve(answer: fn(&str, &str) -> String) -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
-        let log = Arc::clone(&seen);
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut first = String::new();
-                reader.read_line(&mut first).unwrap();
-                let mut parts = first.split_whitespace();
-                let (method, path) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-                let (mut auth, mut len) = (String::new(), 0usize);
-                loop {
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    let line = line.trim_end();
-                    if line.is_empty() {
-                        break;
-                    }
-                    let (name, value) = line.split_once(':').unwrap_or((line, ""));
-                    if name.eq_ignore_ascii_case("authorization") {
-                        auth = value.trim().to_owned();
-                    } else if name.eq_ignore_ascii_case("content-length") {
-                        len = value.trim().parse().unwrap_or(0);
-                    }
-                }
-                let mut body = vec![0; len];
-                let _ = reader.read_exact(&mut body);
-                log.lock().push(format!("{method} {path} {auth}"));
-                let reply = answer(method, path);
-                let _ = stream.write_all(reply.as_bytes());
-            }
-        });
-        (base, seen)
-    }
-
-    fn redirect(status: u16, location: &str) -> String {
-        format!(
-            "HTTP/1.1 {status} Moved\r\nLocation: {location}\r\nContent-Length: 0\r\n\
-             Connection: close\r\n\r\n"
-        )
-    }
-
-    /// Against a real server: a redirect on the same server is followed with the login; one to
-    /// another server, and an upload's, come back as their status; a loop stops after
-    /// [`MAX_REDIRECTS`].
-    #[test]
-    fn a_webdav_request_follows_redirects_on_its_own_server() {
-        let (base, seen) = serve(|_, path| match path {
-            "/a" => redirect(301, "/b"),
-            "/away" => redirect(302, "http://127.0.0.1:9/x"),
-            "/up" => redirect(307, "/b"),
-            "/loop" => redirect(302, "/loop"),
-            _ => "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".into(),
-        });
-        let http = UreqTransport::new().unwrap();
-        let send = |method: &'static str, path: &str, body: Body<'_>, out: &mut Vec<u8>| {
-            http.send(
-                Request {
-                    method,
-                    url: format!("{base}{path}"),
-                    headers: vec![("Authorization", "Basic dTpw".into())],
-                    body,
-                },
-                out,
-                &mut |_| true,
-            )
-            .unwrap()
-        };
-
-        let mut out = Vec::new();
-        assert_eq!(send("PROPFIND", "/a", Body::Bytes(b"<x/>"), &mut out), 200);
-        assert_eq!(out, b"ok");
-        assert_eq!(
-            *seen.lock(),
-            ["PROPFIND /a Basic dTpw", "PROPFIND /b Basic dTpw"],
-            "the same request again, login and all"
-        );
-
-        seen.lock().clear();
-        assert_eq!(send("GET", "/away", Body::Empty, &mut Vec::new()), 302);
-        assert_eq!(*seen.lock(), ["GET /away Basic dTpw"]);
-
-        seen.lock().clear();
-        let mut data: &[u8] = b"data";
-        let upload = Body::Stream {
-            reader: &mut data,
-            len: 4,
-        };
-        assert_eq!(send("PUT", "/up", upload, &mut Vec::new()), 307);
-        assert_eq!(*seen.lock(), ["PUT /up Basic dTpw"]);
-
-        seen.lock().clear();
-        assert_eq!(send("GET", "/loop", Body::Empty, &mut Vec::new()), 302);
-        assert_eq!(seen.lock().len(), MAX_REDIRECTS + 1);
+/// What a failed WebDAV request means for the user. `host` is the server's name.
+fn describe(error: &ureq::Error, host: &str) -> RemoteError {
+    match error {
+        ureq::Error::HostNotFound => RemoteError::NoSuchHost(host.to_owned()),
+        ureq::Error::ConnectionFailed => RemoteError::Unreachable(host.to_owned()),
+        ureq::Error::Timeout(_) => RemoteError::Timeout,
+        ureq::Error::Io(io) => describe_io(io, host),
+        other if is_certificate_text(&other.to_string()) => RemoteError::Certificate,
+        other => RemoteError::Server(error_text(other)),
     }
 }
+
+/// [`describe`] for an I/O failure.
+fn describe_io(error: &io::Error, host: &str) -> RemoteError {
+    use io::ErrorKind::{
+        BrokenPipe, ConnectionAborted, ConnectionRefused, ConnectionReset, HostUnreachable,
+        NetworkUnreachable, TimedOut, UnexpectedEof,
+    };
+    if let Some(inner) = error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<ureq::Error>())
+    {
+        return describe(inner, host);
+    }
+    match error.kind() {
+        ConnectionRefused | HostUnreachable | NetworkUnreachable => {
+            RemoteError::Unreachable(host.to_owned())
+        }
+        TimedOut => RemoteError::Timeout,
+        ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof => RemoteError::Lost,
+        _ if is_certificate_text(&error.to_string()) => RemoteError::Certificate,
+        _ => RemoteError::Server(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests;

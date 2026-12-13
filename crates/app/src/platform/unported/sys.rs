@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "linux", test))]
 use std::process::Child;
 use std::process::{Command, ExitCode};
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use std::sync::Arc;
 #[cfg(not(target_os = "linux"))]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -441,7 +441,7 @@ pub(crate) fn file_in_use(_path: &Path) -> bool {
 }
 
 /// The HTTP transport for WebDAV: none here, and the log says so.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn webdav_transport() -> Option<Arc<dyn arke_remote::dav::Transport>> {
     log::info!("WebDAV: no HTTP transport on this system yet");
     None

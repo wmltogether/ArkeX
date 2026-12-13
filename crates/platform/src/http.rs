@@ -2,6 +2,8 @@
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod blocking;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod dav;
 
 /// Why an HTTPS GET failed. Display is the text shown in Settings > About.
 #[derive(Debug, thiserror::Error)]

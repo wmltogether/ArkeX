@@ -1,4 +1,4 @@
-//! HTTPS GETs for update checks and Linux downloads, and the HTTP agent Linux WebDAV uses.
+//! HTTPS GETs for update checks and Linux downloads, and the macOS/Linux WebDAV HTTP agent.
 //! Pure Rust (ureq with rustls); the certificates come from the system store through
 //! `rustls-platform-verifier`, and the proxy is the one the environment names
 //! (`HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) unless the caller gives one. Call from a background

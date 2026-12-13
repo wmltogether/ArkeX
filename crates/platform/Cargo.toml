@@ -26,8 +26,8 @@ tempfile = { workspace = true, optional = true }
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 ureq.workspace = true
 
-# Remote networking is implemented on Windows and Linux.
-[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+# Native HTTP transports implement the shared WebDAV boundary.
+[target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies]
 arke-remote.workspace = true
 
 # The C library: local time and disk space (`posix.rs`, `linux/mounts.rs`)
