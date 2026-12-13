@@ -21,6 +21,8 @@ russh = { version = "0.65", default-features = false, features = ["ring", "flate
 ring = "0.17"
 num-bigint = "0.5"
 russh-sftp = "3"
+# One app-managed SMB client on every supported target; reuse the existing Tokio runtime.
+smb2 = { version = "=0.43.4", default-features = false, features = ["tokio"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
 # PROPFIND responses
 roxmltree = "0.21"

@@ -892,6 +892,11 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn network_capabilities(&self) -> NetworkCapabilities {
         NetworkCapabilities::default()
     }
+
+    /// Whether this port exposes app-managed SMB connections.
+    fn supports_smb_client(&self) -> bool {
+        false
+    }
     /// Capabilities available in the Properties window for this shell.
     fn properties_capabilities(&self) -> PropertiesCapabilities {
         PropertiesCapabilities::default()

@@ -290,6 +290,28 @@ net.proto_smb:
   ru: "Общая папка"
   fr: "Dossier partagé"
   ko: "공유 폴더"
+net.proto_smb_client:
+  en: SMB
+  zh-TW: SMB
+  zh-CN: SMB
+  de: SMB
+  es: SMB
+  pt-BR: SMB
+  ja: SMB
+  ru: SMB
+  fr: SMB
+  ko: SMB
+net.smb_client_intro:
+  en: 'Connect within ArkeX. Enter a user name, DOMAIN\user, or Guest.'
+  zh-TW: '在 ArkeX 內連線。輸入使用者名稱、DOMAIN\user 或 Guest。'
+  zh-CN: '在 ArkeX 内连接。输入用户名、DOMAIN\user 或 Guest。'
+  de: 'In ArkeX verbinden. Benutzername, DOMAIN\user oder Guest eingeben.'
+  es: 'Conectar dentro de ArkeX. Introduce un usuario, DOMAIN\user o Guest.'
+  pt-BR: 'Conecte no ArkeX. Informe um usuário, DOMAIN\user ou Guest.'
+  ja: 'ArkeX 内で接続します。ユーザー名、DOMAIN\user、または Guest を入力してください。'
+  ru: 'Подключение в ArkeX. Введите имя пользователя, DOMAIN\user или Guest.'
+  fr: 'Connexion dans ArkeX. Saisissez un utilisateur, DOMAIN\user ou Guest.'
+  ko: 'ArkeX 안에서 연결합니다. 사용자 이름, DOMAIN\user 또는 Guest를 입력하세요.'
 net.proto_sftp:
   en: SFTP
   zh-TW: SFTP

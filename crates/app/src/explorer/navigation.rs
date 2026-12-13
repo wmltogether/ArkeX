@@ -857,8 +857,8 @@ pub(crate) fn rebased_path(path: &Path, from: &Path, to: &Path) -> Option<PathBu
 /// Tab title for a path: its last component, the share name of a UNC root
 /// (`\\wsl.localhost\Ubuntu` -> `Ubuntu`), or the whole path for drive roots.
 fn tab_title_for(path: &Path) -> String {
-    if let Some(name) = path.file_name() {
-        return name.to_string_lossy().into_owned();
+    if let Some(name) = arke_core::path::file_name(path) {
+        return name;
     }
     if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
         && let std::path::Prefix::UNC(_, share) | std::path::Prefix::VerbatimUNC(_, share) =

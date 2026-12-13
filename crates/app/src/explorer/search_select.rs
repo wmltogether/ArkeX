@@ -103,7 +103,12 @@ impl Explorer {
         let Some(results) = self.search.results.as_ref() else {
             return Vec::new();
         };
-        let at = |hit: &Arc<SearchHit>| (results.root.join(&*hit.rel), Arc::clone(hit));
+        let at = |hit: &Arc<SearchHit>| {
+            (
+                arke_core::path::join(&results.root, &hit.rel),
+                Arc::clone(hit),
+            )
+        };
         if !self.search_pick.picked {
             return self
                 .search_hit(self.search.cursor)
@@ -409,7 +414,7 @@ impl Explorer {
         let Some(root) = self.search.results.as_ref().map(|r| r.root.clone()) else {
             return;
         };
-        let path = root.join(&*hit.rel);
+        let path = arke_core::path::join(&root, &hit.rel);
         if let Some(parent) = path.parent() {
             self.navigate_selecting(
                 parent.to_path_buf(),

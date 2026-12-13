@@ -21,7 +21,7 @@ impl Explorer {
         };
         view.iter()
             .filter(|e| self.selection.contains(&e.name))
-            .map(|e| (model.path.join(&*e.name), e.is_dir_like()))
+            .map(|e| (arke_core::path::join(&model.path, &e.name), e.is_dir_like()))
             .collect()
     }
 
@@ -104,7 +104,7 @@ impl Explorer {
         }
         view.iter()
             .filter(|e| self.selection.contains(&e.name))
-            .map(|e| (model.path.join(&*e.name), e.is_dir_like()))
+            .map(|e| (arke_core::path::join(&model.path, &e.name), e.is_dir_like()))
             .collect()
     }
 

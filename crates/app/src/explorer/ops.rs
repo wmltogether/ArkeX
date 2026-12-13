@@ -544,10 +544,7 @@ fn landed(settled: &SettledOp, created: &[PathBuf]) -> Vec<Arc<str>> {
         .filter(|item| path_key(&item.folder) == home)
         .map(|item| (path_key(&item.source), &item.landing))
         .collect();
-    let name_of = |path: &Path| {
-        path.file_name()
-            .map(|n| Arc::<str>::from(n.to_string_lossy().as_ref()))
-    };
+    let name_of = |path: &Path| arke_core::path::file_name(path).map(Arc::<str>::from);
     let beside: std::collections::HashMap<String, Arc<str>> =
         if tops.values().any(|l| **l == Landing::Duplicate) {
             settled_copies(settled, created)
@@ -1271,7 +1268,12 @@ impl Explorer {
         };
         view.iter()
             .filter(|e| self.selection.contains(&e.name))
-            .map(|e| (model.path.join(&*e.name), Arc::clone(&e.name)))
+            .map(|e| {
+                (
+                    arke_core::path::join(&model.path, &e.name),
+                    Arc::clone(&e.name),
+                )
+            })
             .collect()
     }
 
@@ -1466,15 +1468,15 @@ impl Explorer {
                     follow.select = files
                         .paths
                         .iter()
-                        .filter_map(|p| p.file_name())
-                        .map(|n| Arc::from(n.to_string_lossy().as_ref()))
+                        .filter_map(|p| arke_core::path::file_name(p))
+                        .map(Arc::from)
                         .collect();
                     let cut = files.cut;
                     follow.subject = files
                         .paths
                         .first()
-                        .and_then(|p| p.file_name())
-                        .map(|n| (n.to_string_lossy().into_owned(), files.paths.len()));
+                        .and_then(|p| arke_core::path::file_name(p))
+                        .map(|name| (name, files.paths.len()));
                     // Kept until they are copied.
                     let late = super::late_files::fetch(&files.paths, &progress.cancel);
                     let op = if cut {
@@ -1611,7 +1613,10 @@ impl Explorer {
             // (the empty file stays, and Ctrl+Z still removes it).
             let result = match result {
                 Ok(OpOutcome::Done) => shell
-                    .fill_new_file(&dest.join(&name), &crate::shell::NewFill::Data(bytes))
+                    .fill_new_file(
+                        &arke_core::path::join(&dest, &name),
+                        &crate::shell::NewFill::Data(bytes),
+                    )
                     .map(|()| OpOutcome::Done),
                 other => other,
             };
@@ -1716,8 +1721,8 @@ impl Explorer {
         let touched = Some(dest.clone());
         let names: Vec<Arc<str>> = sources
             .iter()
-            .filter_map(|p| p.file_name())
-            .map(|n| Arc::from(n.to_string_lossy().as_ref()))
+            .filter_map(|p| arke_core::path::file_name(p))
+            .map(Arc::from)
             .collect();
         let arrive = Some((dest.clone(), names));
         let op = if is_move {
@@ -2225,7 +2230,7 @@ impl Explorer {
             select_if_still: true,
             ..OpFollowUp::default()
         };
-        let path = dir.join(&*renaming.name);
+        let path = arke_core::path::join(&dir, &renaming.name);
         // Confirm extension changes on files (can be disabled in settings). Folders have no
         // extension.
         let is_file = self
@@ -2247,7 +2252,7 @@ impl Explorer {
         }
         self.rename_in_flight = Some(RenameInFlight {
             from: path.clone(),
-            to: dir.join(&new_name),
+            to: arke_core::path::join(&dir, &new_name),
             open: None,
         });
         self.run_op(FileOp::Rename { path, new_name }, follow, cx);
@@ -2328,7 +2333,8 @@ impl Explorer {
             .iter()
             .zip(batch_names(&stem, &exts))
             .filter_map(|((name, _), new_name)| {
-                (new_name != arke_core::tree::leaf(name)).then(|| (dir.join(&***name), new_name))
+                (new_name != arke_core::tree::leaf(name))
+                    .then(|| (arke_core::path::join(dir, name), new_name))
             })
             .collect();
         if items.is_empty() {
@@ -2532,7 +2538,7 @@ impl Explorer {
         };
         let mv = FileOp::Move {
             sources,
-            dest: parent.join(&name),
+            dest: arke_core::path::join(&parent, &name),
         };
         let shell = Arc::clone(&self.services.shell);
         let env = self.job_env(false, cx);
@@ -3020,7 +3026,9 @@ impl Explorer {
             // A new file of a type: given its start before it shows to be renamed (#735).
             if let (Ok(OpOutcome::Done), Some(fill), FileOp::NewFile { parent, name }) =
                 (&result, &follow.fill, &op)
-                && let Err(e) = env.shell.fill_new_file(&parent.join(name), fill)
+                && let Err(e) = env
+                    .shell
+                    .fill_new_file(&arke_core::path::join(parent, name), fill)
             {
                 log::warn!("new {name}: not filled: {e}");
             }
@@ -3690,6 +3698,25 @@ mod tests {
         };
         assert_eq!(names(&created), ["a - Copy.txt", "b.txt"]);
         assert_eq!(names(&[]), ["b.txt"]);
+    }
+
+    #[test]
+    fn smb_transfer_selects_literal_landing_names() {
+        let root = arke_core::remote::RemoteUrl::parse_input("smb://u@nas/Share").unwrap();
+        let source = root.child("報告%20draft.txt").unwrap().to_path();
+        let dest = root.join("destination").to_path();
+        let op = SettledOp {
+            items: vec![Placed {
+                source: source.clone(),
+                folder: dest.clone(),
+                landing: Landing::Free,
+            }],
+            ..SettledOp::plain(FileOp::Copy {
+                sources: vec![source],
+                dest,
+            })
+        };
+        assert_eq!(landed(&op, &[]), [Arc::from("報告%20draft.txt")]);
     }
 
     /// Items that failed only for properties the destination can't keep (#613) run again where

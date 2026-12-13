@@ -102,6 +102,7 @@ mod sidebar_sections;
 mod sidebar_tree;
 mod similar_results;
 mod small_behaviors;
+mod smb;
 mod sort_options;
 mod status_chip;
 mod stuck_drag;
@@ -344,6 +345,7 @@ pub(crate) struct FakeShell {
     shell_menu_unavailable: bool,
     properties_caps: Option<crate::shell::PropertiesCapabilities>,
     network_caps: Option<crate::shell::NetworkCapabilities>,
+    smb_client: bool,
     shell_invoked: Mutex<Vec<(u64, u32)>>,
     shell_released: Mutex<Vec<u64>>,
     /// Folders whose background "Show more options" menu was read.
@@ -1331,6 +1333,10 @@ impl Shell for FakeShell {
                 webdav: true,
                 remember_passwords: true,
             })
+    }
+
+    fn supports_smb_client(&self) -> bool {
+        self.smb_client
     }
 
     fn properties_capabilities(&self) -> crate::shell::PropertiesCapabilities {

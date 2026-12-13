@@ -337,7 +337,7 @@ impl Explorer {
             return;
         };
         // Remote URLs in one spelling, as `navigate` does (`Path::join` adds a backslash).
-        let path = arke_core::remote::canonical(dir.join(&*entry.name));
+        let path = arke_core::remote::canonical(arke_core::path::join(dir, &entry.name));
         let id = self.tree.next_id;
         self.tree.next_id += 1;
         let tx = self.events_tx.clone();

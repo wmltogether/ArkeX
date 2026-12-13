@@ -1059,7 +1059,7 @@ impl RemoteShell {
                 }
                 Landing::Free | Landing::Replaces => own,
             };
-            let target = item.folder.join(&name);
+            let target = arke_core::path::join(&item.folder, &name);
             let found = self.found_at(&target);
             let replacing = item.landing == Landing::Replaces;
             let replaced: &[Seen] = if replacing { &op.replaced } else { &[] };
@@ -1086,7 +1086,7 @@ impl RemoteShell {
                 (Some(from), Some(folder), Some(entry)) => {
                     let url = folder.join(&name);
                     let replace = replacing && found.is_some();
-                    if is_move && from.same_origin(&folder) {
+                    if is_move && from.can_rename_to(&folder) {
                         if replace {
                             swap_in(remotes, &from, &url)?;
                         } else {
@@ -1171,6 +1171,10 @@ fn outcome(result: Result<(), ShellError>) -> Result<OpOutcome, ShellError> {
 impl Shell for RemoteShell {
     fn network_capabilities(&self) -> crate::shell::NetworkCapabilities {
         self.inner.network_capabilities()
+    }
+
+    fn supports_smb_client(&self) -> bool {
+        self.inner.supports_smb_client()
     }
     fn properties_capabilities(&self) -> crate::shell::PropertiesCapabilities {
         self.inner.properties_capabilities()

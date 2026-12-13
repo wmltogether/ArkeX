@@ -1,4 +1,4 @@
-//! Remote locations (SFTP, WebDAV, phones and other portable devices over MTP) as paths.
+//! Remote locations (SMB, SFTP, WebDAV and portable devices over MTP) as paths.
 //!
 //! A remote folder travels through Arke as an ordinary `PathBuf` holding its URL, like
 //! `sftp://alice@nas:2222/home/alice`, `https://dav.example.com/files` or
@@ -8,15 +8,20 @@
 //! apart (path bar input, parent, breadcrumbs) ask this module first.
 //!
 //! The canonical form uses `/` and no trailing slash (the root is just `sftp://host`), omits
-//! the default port, and keeps names as they are (no percent-encoding). `Path::join` adds `\`, so parsing
-//! accepts both separators. Nothing here touches the network.
+//! the default port. SMB percent-encodes each component to preserve literal backslashes and
+//! reserved characters; older protocols retain their literal-name form. Use `path::join` for
+//! entry names. Parsing also accepts separators added by Windows paths. Nothing here touches
+//! the network.
 
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 /// Protocol of a remote location.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Scheme {
+    /// App-managed SMB2/3, independent of OS mounts and UNC paths.
+    Smb,
     /// SSH file transfer (`sftp://`).
     Sftp,
     /// WebDAV over plain HTTP (`http://`).
@@ -31,6 +36,7 @@ impl Scheme {
     /// Port used when the URL names none.
     pub const fn default_port(self) -> u16 {
         match self {
+            Self::Smb => 445,
             Self::Sftp => 22,
             Self::Dav => 80,
             Self::Davs => 443,
@@ -42,6 +48,7 @@ impl Scheme {
     /// URL scheme as written in the canonical form.
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Smb => "smb",
             Self::Sftp => "sftp",
             Self::Dav => "http",
             Self::Davs => "https",
@@ -61,6 +68,7 @@ impl Scheme {
 
     fn parse(name: &str) -> Option<Self> {
         match name.to_ascii_lowercase().as_str() {
+            "smb" => Some(Self::Smb),
             "sftp" | "ssh" => Some(Self::Sftp),
             "http" | "dav" | "webdav" => Some(Self::Dav),
             "https" | "davs" | "webdavs" => Some(Self::Davs),
@@ -133,9 +141,46 @@ fn normalize_path(raw: &str) -> String {
     out
 }
 
+fn normalize_smb_path(raw: &str) -> String {
+    let mut parts = Vec::new();
+    for part in raw.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if parts.len() > 1 {
+                    parts.pop();
+                }
+            }
+            name => parts.push(name),
+        }
+    }
+    format!("/{}", parts.join("/"))
+}
+
+fn smb_path_from_url(raw: &str) -> Option<String> {
+    let mut decoded = Vec::new();
+    for part in raw.split(['/', '\\']) {
+        let part = percent_decode(part);
+        if part.contains(['/', '\0']) {
+            return None;
+        }
+        decoded.push(part);
+    }
+    Some(normalize_smb_path(&decoded.join("/")))
+}
+
+fn smb_component(text: &str) -> String {
+    const RESERVED: &percent_encoding::AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+    utf8_percent_encode(text, RESERVED).to_string()
+}
+
 impl RemoteUrl {
-    /// Parses a path that holds a remote URL (canonical or joined with `\`). Names are taken
-    /// literally; `None` for local paths and malformed URLs.
+    /// Parses a remote path, decoding canonical SMB components while preserving the literal
+    /// names of older protocols. `None` for local paths and malformed URLs.
     pub fn from_path(path: &Path) -> Option<Self> {
         Self::parse(path.to_str()?, false)
     }
@@ -148,7 +193,16 @@ impl RemoteUrl {
 
     fn parse(s: &str, decode: bool) -> Option<Self> {
         let (scheme, rest) = split_scheme(s)?;
-        let end = rest.find(['/', '\\']).unwrap_or(rest.len());
+        let end = if scheme == Scheme::Smb {
+            rest.find('/').unwrap_or_else(|| {
+                let after_user = rest.find('@').map_or(0, |at| at + 1);
+                rest[after_user..]
+                    .find('\\')
+                    .map_or(rest.len(), |at| after_user + at)
+            })
+        } else {
+            rest.find(['/', '\\']).unwrap_or(rest.len())
+        };
         let (authority, raw_path) = rest.split_at(end);
         let (user, host_port) = match authority.rfind('@') {
             Some(at) => (Some(&authority[..at]), &authority[at + 1..]),
@@ -156,13 +210,20 @@ impl RemoteUrl {
         };
         let user = user
             .map(|u| {
-                if decode {
+                if decode || scheme == Scheme::Smb {
                     percent_decode(u)
                 } else {
                     u.to_owned()
                 }
             })
             .filter(|u| !u.is_empty());
+        if scheme == Scheme::Smb
+            && user
+                .as_ref()
+                .is_some_and(|user| user.contains([':', '/', '\0']))
+        {
+            return None;
+        }
         let (host, port) = if let Some(v6) = host_port.strip_prefix('[') {
             let close = v6.find(']')?;
             let port = &v6[close + 1..];
@@ -180,7 +241,9 @@ impl RemoteUrl {
             None | Some("") => scheme.default_port(),
             Some(p) => p.parse::<u16>().ok().filter(|p| *p != 0)?,
         };
-        let path = if decode {
+        let path = if scheme == Scheme::Smb {
+            smb_path_from_url(raw_path)?
+        } else if decode {
             percent_decode(raw_path)
         } else {
             raw_path.to_owned()
@@ -190,7 +253,11 @@ impl RemoteUrl {
             user,
             host: host.to_ascii_lowercase(),
             port,
-            path: normalize_path(&path),
+            path: if scheme == Scheme::Smb {
+                path
+            } else {
+                normalize_path(&path)
+            },
         })
     }
 
@@ -203,7 +270,11 @@ impl RemoteUrl {
     pub fn origin(&self) -> String {
         let mut s = format!("{}://", self.scheme.as_str());
         if let Some(user) = &self.user {
-            s.push_str(user);
+            s.push_str(&if self.scheme == Scheme::Smb {
+                smb_component(user)
+            } else {
+                user.clone()
+            });
             s.push('@');
         }
         s.push_str(&self.host_port());
@@ -255,7 +326,11 @@ impl RemoteUrl {
     #[must_use]
     pub fn join(&self, rel: &str) -> Self {
         Self {
-            path: normalize_path(&format!("{}/{rel}", self.path)),
+            path: if self.scheme == Scheme::Smb {
+                normalize_smb_path(&format!("{}/{rel}", self.path))
+            } else {
+                normalize_path(&format!("{}/{rel}", self.path))
+            },
             ..self.clone()
         }
     }
@@ -264,7 +339,11 @@ impl RemoteUrl {
     #[must_use]
     pub fn with_path(&self, path: &str) -> Self {
         Self {
-            path: normalize_path(path),
+            path: if self.scheme == Scheme::Smb {
+                normalize_smb_path(path)
+            } else {
+                normalize_path(path)
+            },
             ..self.clone()
         }
     }
@@ -275,6 +354,31 @@ impl RemoteUrl {
             && self.user == other.user
             && self.host == other.host
             && self.port == other.port
+    }
+
+    /// A direct child, preserving protocol-specific literal filename characters.
+    pub fn child(&self, name: &str) -> Option<Self> {
+        let valid = !name.is_empty()
+            && name != "."
+            && name != ".."
+            && !name.contains(['/', '\0'])
+            && (self.scheme == Scheme::Smb || !name.contains('\\'));
+        valid.then(|| self.join(name))
+    }
+
+    /// Whether a rename can stay on this connection and, for SMB, inside one share.
+    pub fn can_rename_to(&self, other: &Self) -> bool {
+        self.same_origin(other)
+            && (self.scheme != Scheme::Smb || {
+                !self.is_root()
+                    && !other.is_root()
+                    && self
+                        .path
+                        .split('/')
+                        .nth(1)
+                        .zip(other.path.split('/').nth(1))
+                        .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
+            })
     }
 
     /// Path bar segments: the server first, then each folder.
@@ -293,7 +397,13 @@ impl fmt::Display for RemoteUrl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // The root has no trailing slash, so `Path::parent` of a joined child gives back
         // exactly this form.
-        if self.is_root() {
+        if self.scheme == Scheme::Smb {
+            write!(f, "{}", self.origin())?;
+            for part in self.path.split('/').filter(|part| !part.is_empty()) {
+                write!(f, "/{}", smb_component(part))?;
+            }
+            Ok(())
+        } else if self.is_root() {
             write!(f, "{}", self.origin())
         } else {
             write!(f, "{}{}", self.origin(), self.path)
@@ -312,6 +422,86 @@ pub fn canonical(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smb_locators_preserve_accounts_names_and_share_boundaries() {
+        let root = RemoteUrl::parse_input(r"smb://DOMAIN\alice@[::1]:1445/Share").unwrap();
+        assert_eq!(root.scheme, Scheme::Smb);
+        assert_eq!(root.port, 1445);
+        assert_eq!(root.user.as_deref(), Some(r"DOMAIN\alice"));
+        let child = root.child("報告\\part%20 #?.txt").unwrap();
+        assert_eq!(child.name(), Some("報告\\part%20 #?.txt"));
+        assert_eq!(RemoteUrl::from_path(&child.to_path()), Some(child.clone()));
+        assert_eq!(
+            RemoteUrl::parse_input(&child.to_string()),
+            Some(child.clone())
+        );
+        assert_eq!(
+            crate::path::join(&root.to_path(), child.name().unwrap()),
+            child.to_path()
+        );
+        assert_eq!(
+            crate::path::leaf_name(&child.to_path()).as_deref(),
+            child.name()
+        );
+        assert_eq!(root.join("../../Elsewhere").path, "/Share/Elsewhere");
+        assert_eq!(root.parent().unwrap().path, "/");
+        assert!(child.can_rename_to(&root.join("renamed.txt")));
+        assert!(!child.can_rename_to(&root.with_path("/Other/file.txt")));
+        assert!(!root.can_rename_to(&root.parent().unwrap()));
+        assert_eq!(root.breadcrumbs().last().unwrap().0, "Share");
+        assert_eq!(RemoteUrl::parse_input("smb://host").unwrap().port, 445);
+        for invalid in [
+            "smb://u:secret@host/Share",
+            "smb://host/Share/a%2Fb",
+            "smb://host/Share/a%00b",
+        ] {
+            assert!(RemoteUrl::parse_input(invalid).is_none(), "{invalid}");
+        }
+        for invalid in ["", ".", "..", "a/b", "a\0b"] {
+            assert!(root.child(invalid).is_none());
+        }
+    }
+
+    #[test]
+    fn smb_names_are_distinct_and_existing_paths_keep_their_contract() {
+        let root = RemoteUrl::parse_input("smb://u@nas/Share").unwrap();
+        for name in ["a:b", "a?b", r"a\b", "a%5Cb", "é", "e\u{301}"] {
+            let child = root.child(name).unwrap();
+            assert_eq!(
+                crate::path::file_name(&child.to_path()).as_deref(),
+                Some(name)
+            );
+            assert_eq!(
+                RemoteUrl::from_path(&child.to_path()).unwrap().name(),
+                Some(name)
+            );
+        }
+        assert_ne!(root.child(r"a\b"), root.child("a%5Cb"));
+        assert!(RemoteUrl::from_path(Path::new(r"\\nas\Share")).is_none());
+        assert_eq!(
+            crate::path::join(Path::new("/local"), "a%20b"),
+            Path::new("/local").join("a%20b")
+        );
+        let old = RemoteUrl::from_path(Path::new("sftp://u@nas/a%20b")).unwrap();
+        assert_eq!(old.path, "/a%20b");
+        assert!(old.child(r"a\b").is_none());
+        for parent in [
+            "/local",
+            "sftp://u@NAS/root",
+            "https://NAS/root",
+            "mtp://phone/photos",
+        ] {
+            let parent = Path::new(parent);
+            assert_eq!(crate::path::join(parent, "a%20b"), parent.join("a%20b"));
+            assert_eq!(
+                crate::path::file_name(parent),
+                parent
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            );
+        }
+    }
 
     fn url(s: &str) -> RemoteUrl {
         RemoteUrl::from_path(Path::new(s)).unwrap()

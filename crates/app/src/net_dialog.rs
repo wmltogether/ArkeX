@@ -74,6 +74,7 @@ pub(crate) enum NetDialogEvent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Protocol {
     Smb,
+    SmbClient,
     Sftp,
     WebDav,
 }
@@ -163,10 +164,10 @@ impl NetDialog {
         if let NetDialogKind::RemoteLogin { url, key_file: key } = &kind
             && let Some(url) = RemoteUrl::from_path(url)
         {
-            protocol = if url.scheme == Scheme::Sftp {
-                Protocol::Sftp
-            } else {
-                Protocol::WebDav
+            protocol = match url.scheme {
+                Scheme::Smb => Protocol::SmbClient,
+                Scheme::Sftp => Protocol::Sftp,
+                _ => Protocol::WebDav,
             };
             host.update(cx, |i, cx| i.set_text(url.host.clone(), cx));
             port.update(cx, |i, cx| i.set_text(url.port.to_string(), cx));
@@ -259,23 +260,32 @@ impl NetDialog {
 
     const fn is_remote(&self) -> bool {
         matches!(self.kind, NetDialogKind::RemoteLogin { .. })
-            || matches!(self.protocol, Protocol::Sftp | Protocol::WebDav)
+            || matches!(
+                self.protocol,
+                Protocol::SmbClient | Protocol::Sftp | Protocol::WebDav
+            )
     }
 
     fn set_protocol(&mut self, protocol: Protocol, window: &mut Window, cx: &mut Context<Self>) {
         if self.protocol == protocol || !self.protocols().contains(&protocol) {
             return;
         }
+        let previous = self.protocol;
         self.protocol = protocol;
         self.error = None;
         self.pending_key = None;
         let default_port = match protocol {
             Protocol::WebDav => "443",
+            Protocol::SmbClient => "445",
             _ => "22",
         };
         // Follow the protocol's default port unless the user typed another one.
         let typed = self.port.read(cx).text().trim().to_owned();
-        if typed.is_empty() || typed == "22" || typed == "443" {
+        if typed.is_empty()
+            || typed == "22"
+            || typed == "443"
+            || (previous == Protocol::SmbClient && typed == "445")
+        {
             self.port
                 .update(cx, |i, cx| i.set_text(default_port.to_owned(), cx));
         }
@@ -327,12 +337,16 @@ impl NetDialog {
             if url.user.is_none() && !user.is_empty() {
                 url.user = Some(user);
             }
+            if url.scheme == Scheme::Smb {
+                return RemoteUrl::from_path(&url.to_path())
+                    .ok_or_else(|| t!("net.bad_address").into_owned());
+            }
             return Ok(url);
         }
         if host.is_empty() {
             return Err(t!("net.need_host").into_owned());
         }
-        if self.protocol == Protocol::Sftp && user.is_empty() {
+        if matches!(self.protocol, Protocol::Sftp | Protocol::SmbClient) && user.is_empty() {
             return Err(t!("net.need_user").into_owned());
         }
         let scheme = match &self.kind {
@@ -341,10 +355,23 @@ impl NetDialog {
                 RemoteUrl::from_path(url).map_or("https", |u| u.scheme.as_str())
             }
             _ if self.protocol == Protocol::Sftp => "sftp",
+            _ if self.protocol == Protocol::SmbClient => "smb",
             _ => "https",
         };
         let port = self.port.read(cx).committed_text().trim().to_owned();
         let path = self.path.read(cx).committed_text().trim().to_owned();
+        if scheme == "smb" {
+            let authority = if port.is_empty() {
+                host
+            } else {
+                format!("{host}:{port}")
+            };
+            let mut url = RemoteUrl::parse_input(&format!("smb://{authority}"))
+                .ok_or_else(|| t!("net.bad_address").into_owned())?;
+            url.user = (!user.is_empty()).then_some(user);
+            return RemoteUrl::from_path(&url.with_path(&path).to_path())
+                .ok_or_else(|| t!("net.bad_address").into_owned());
+        }
         let authority = if user.is_empty() {
             host
         } else {
@@ -487,7 +514,7 @@ impl NetDialog {
         if newly_allowed {
             self.remotes.set_insecure_allowed(&url, true);
         }
-        let remember = self.remember && self.shell.network_capabilities().remember_passwords;
+        let remember = self.remember && self.can_remember_passwords();
         self.busy = true;
         self.error = None;
         cx.notify();
@@ -748,10 +775,10 @@ impl NetDialog {
             }
             NetDialogKind::Map { .. } if self.is_remote() => (
                 t!("net.add_title").into_owned(),
-                if self.protocol == Protocol::Sftp {
-                    t!("net.sftp_intro").into_owned()
-                } else {
-                    t!("net.dav_intro").into_owned()
+                match self.protocol {
+                    Protocol::SmbClient => t!("net.smb_client_intro").into_owned(),
+                    Protocol::Sftp => t!("net.sftp_intro").into_owned(),
+                    _ => t!("net.dav_intro").into_owned(),
                 },
                 t!("net.map_ok").into_owned(),
             ),
@@ -763,16 +790,26 @@ impl NetDialog {
         }
     }
 
+    fn can_remember_passwords(&self) -> bool {
+        self.protocol != Protocol::SmbClient && self.shell.network_capabilities().remember_passwords
+    }
+
     fn protocols(&self) -> Vec<Protocol> {
         let caps = self.shell.network_capabilities();
-        [Protocol::Smb, Protocol::Sftp, Protocol::WebDav]
-            .into_iter()
-            .filter(|p| match p {
-                Protocol::Smb => caps.smb,
-                Protocol::Sftp => true,
-                Protocol::WebDav => caps.webdav,
-            })
-            .collect()
+        [
+            Protocol::Smb,
+            Protocol::SmbClient,
+            Protocol::Sftp,
+            Protocol::WebDav,
+        ]
+        .into_iter()
+        .filter(|p| match p {
+            Protocol::Smb => caps.smb,
+            Protocol::SmbClient => self.shell.supports_smb_client(),
+            Protocol::Sftp => true,
+            Protocol::WebDav => caps.webdav,
+        })
+        .collect()
     }
 
     fn render_protocols(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -790,6 +827,7 @@ impl NetDialog {
         .children(
             [
                 (Protocol::Smb, t!("net.proto_smb")),
+                (Protocol::SmbClient, t!("net.proto_smb_client")),
                 (Protocol::Sftp, t!("net.proto_sftp")),
                 (Protocol::WebDav, t!("net.proto_dav")),
             ]
@@ -945,7 +983,7 @@ impl NetDialog {
                 ))
             })
             .child(labeled(
-                if sftp {
+                if sftp || self.protocol == Protocol::SmbClient {
                     t!("net.user").into_owned()
                 } else {
                     t!("net.user_dav").into_owned()
@@ -1091,7 +1129,7 @@ impl Render for NetDialog {
             .when(crate::a11y::active(), |d| {
                 d.child(crate::a11y::end_label_scope())
             })
-            .when(self.shell.network_capabilities().remember_passwords, |dialog| dialog.child(
+            .when(self.can_remember_passwords(), |dialog| dialog.child(
                 Checkbox::new(
                     "net-remember",
                     t!("net.remember").into_owned(),
