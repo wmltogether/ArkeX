@@ -1,7 +1,6 @@
 //! ArkeX marks for the window chrome and About page.
 //!
-//! The mark is multi-color, so it is a PNG (`cargo run -p genicon` renders it from the SVGs at 2x)
-//! rather than an SVG drawn as a one-color mask like the UI icons.
+//! PNGs preserve the full palette when GPUI draws the marks.
 
 use std::sync::{Arc, LazyLock};
 
@@ -11,8 +10,11 @@ use crate::theme;
 
 static SMALL: LazyLock<Arc<Image>> =
     LazyLock::new(|| png(include_bytes!("../assets/brand/arke-32.png")));
-static LARGE: LazyLock<Arc<Image>> =
-    LazyLock::new(|| png(include_bytes!("../assets/brand/arke-96.png")));
+#[cfg(target_os = "macos")]
+const ABOUT_ICON: &[u8] = include_bytes!("../assets/brand/arkex-macos.png");
+#[cfg(not(target_os = "macos"))]
+const ABOUT_ICON: &[u8] = include_bytes!("../assets/brand/arke-96.png");
+static LARGE: LazyLock<Arc<Image>> = LazyLock::new(|| png(ABOUT_ICON));
 
 fn png(bytes: &'static [u8]) -> Arc<Image> {
     Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec()))

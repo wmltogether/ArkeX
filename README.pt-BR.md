@@ -1,4 +1,4 @@
-<p align="center"><img src="crates/app/assets/brand/arke.svg" width="88" alt="ArkeX"></p>
+<p align="center"><img src="crates/app/assets/brand/arkex-macos.png" width="88" alt="ArkeX"></p>
 
 <h1 align="center">ArkeX</h1>
 

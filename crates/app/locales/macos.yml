@@ -14,16 +14,16 @@ macos.settings.about:
   ko: "정보"
 
 macos.settings.about_tagline:
-  en: A file manager for macOS
-  zh-TW: macOS 檔案管理器
-  zh-CN: macOS 文件管理器
-  de: Ein Dateimanager für macOS
-  es: Un gestor de archivos para macOS
-  pt-BR: Um gerenciador de arquivos para macOS
-  ja: macOS 向けのファイルマネージャー
-  ru: "Файловый менеджер для macOS"
-  fr: "Un gestionnaire de fichiers pour macOS"
-  ko: "macOS용 파일 관리자"
+  en: A fast, modern file explorer for macOS
+  zh-TW: 為 macOS 打造的快速、現代化檔案管理器
+  zh-CN: 为 macOS 打造的快速、现代化文件管理器
+  de: Ein schneller, moderner Dateimanager für macOS
+  es: Un explorador de archivos rápido y moderno para macOS
+  pt-BR: Um gerenciador de arquivos rápido e moderno para macOS
+  ja: macOS 向けの高速でモダンなファイルマネージャー
+  ru: Быстрый и современный файловый менеджер для macOS
+  fr: Un gestionnaire de fichiers rapide et moderne pour macOS
+  ko: macOS용 빠르고 현대적인 파일 탐색기
 
 macos.settings.theme_desc:
   en: Light, dark, or follow macOS

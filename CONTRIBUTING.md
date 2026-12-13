@@ -48,11 +48,18 @@ reports desktop `--quit` as unsupported and cannot provide desktop `--background
 
 On macOS, GPUI needs both `font-kit` for text and `runtime_shaders` for runtime Metal shader compilation. The sidebar and toolbar use AppKit Liquid Glass on macOS 26 and later. Earlier systems use GPUI's blur. The Solid setting and the system's Reduce Transparency preference select an opaque frame. Inspect a real window for legible text, one set of native window controls and a sidebar that responds to the backdrop.
 
-Regenerate the bundled Dock icon on macOS after changing the brand SVGs.
+Edit `crates/app/assets/brand/ArkeX.icon` in Icon Composer. The macOS bundle script
+compiles the layered icon with the macOS 26 SDK or later. Older toolchains use
+the checked-in ICNS. After editing the icon, refresh that fallback and the shared
+PNG for the macOS About page and READMEs with Xcode 27:
 
 ```sh
-cargo run --locked -p genicon -- macos-iconset target/ArkeX.iconset
-iconutil -c icns target/ArkeX.iconset -o crates/app/assets/brand/ArkeX.icns
+brand=crates/app/assets/brand
+ictool="$(xcode-select -p)/../Applications/Icon Composer.app/Contents/Executables/ictool"
+"$ictool" "$brand/ArkeX.icon" --export-image --output-file "$brand/arkex-macos.png" \
+    --platform macOS --rendition Default --width 256 --height 256 --scale 1 --design-generation 27
+./script/build_and_run.sh --build-only
+cp target/debug/ArkeX.app/Contents/Resources/ArkeX.icns "$brand/ArkeX.icns"
 ```
 
 ### Windows
