@@ -16,24 +16,31 @@ fn directory_packages() -> (Arc<FakeFs>, Arc<FakeShell>, String) {
         "Other.APP",
         "Project.xcodeproj",
         "Workspace.xcworkspace",
+        "Resources.bundle",
         "Photos.photoslibrary",
         "Music.musiclibrary",
     ];
-    let mut entries: Vec<_> = packages.iter().map(|name| dir(name)).collect();
-    entries.extend([dir("ordinary"), dir("Music"), file("readme.txt", 1)]);
+    let mut entries: Vec<_> = packages
+        .iter()
+        .map(|name| dir(name).with_package(true))
+        .collect();
+    entries.extend([
+        dir("ordinary"),
+        dir("Music"),
+        dir("Module.framework"),
+        file("readme.txt", 1),
+    ]);
     fs.insert_dir(root, entries);
     for name in packages {
         fs.insert_dir(Path::new(root).join(name), vec![dir("Contents")]);
     }
     fs.insert_dir(Path::new(root).join("ordinary"), vec![]);
     fs.insert_dir(Path::new(root).join("Music"), vec![file("track.mp3", 1)]);
-    let shell = Arc::new(FakeShell {
-        packages: packages
-            .iter()
-            .map(|name| Path::new(root).join(name))
-            .collect(),
-        ..FakeShell::default()
-    });
+    fs.insert_dir(
+        Path::new(root).join("Module.framework"),
+        vec![dir("Headers")],
+    );
+    let shell = Arc::new(FakeShell::default());
     (fs, shell, root.to_owned())
 }
 
@@ -112,6 +119,7 @@ fn document_packages_open_as_documents_and_expose_contents_explicitly(cx: &mut T
     for (opened, name) in [
         "Project.xcodeproj",
         "Workspace.xcworkspace",
+        "Resources.bundle",
         "Photos.photoslibrary",
         "Music.musiclibrary",
     ]
@@ -203,6 +211,7 @@ fn multiple_packages_open_with_files_and_skip_ordinary_directories(cx: &mut Test
         "Other.APP",
         "Photos.photoslibrary",
         "Project.xcodeproj",
+        "Resources.bundle",
         "Workspace.xcworkspace",
         "readme.txt",
     ]
@@ -218,25 +227,32 @@ fn ordinary_directories_have_no_package_command_and_still_open_in_place(cx: &mut
     let (fs, shell, root) = directory_packages();
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), &root);
     wait_until(cx, &view, "packages listed", loaded(&root));
-    let ordinary_row = view.update(cx, |v, _| {
-        names(v).iter().position(|name| name == "ordinary").unwrap()
-    });
-    right_click(&view, cx, Some(ordinary_row));
-    assert!(
-        !menu_labels(&view, cx)
-            .unwrap()
-            .iter()
-            .any(|label| label == "Show package contents")
-    );
-    run_command(&view, cx, MenuCommand::Open);
-    let ordinary = Path::new(&root).join("ordinary");
-    wait_until(
-        cx,
-        &view,
-        "ordinary folder entered",
-        loaded(ordinary.to_str().unwrap()),
-    );
-    assert!(shell.opened.lock().is_empty());
+    for name in ["ordinary", "Module.framework"] {
+        let row = view.update(cx, |v, _| {
+            names(v).iter().position(|item| item == name).unwrap()
+        });
+        right_click(&view, cx, Some(row));
+        assert!(
+            !menu_labels(&view, cx)
+                .unwrap()
+                .iter()
+                .any(|label| label == "Show package contents"),
+            "{name}"
+        );
+        run_command(&view, cx, MenuCommand::Open);
+        let directory = Path::new(&root).join(name);
+        wait_until(
+            cx,
+            &view,
+            "ordinary directory entered",
+            loaded(directory.to_str().unwrap()),
+        );
+        assert!(shell.opened.lock().is_empty());
+        view.update(cx, |v, cx| {
+            v.navigate(PathBuf::from(&root), arke_core::NavKind::New, cx);
+        });
+        wait_until(cx, &view, "returned to directory parent", loaded(&root));
+    }
 }
 
 #[gpui::test]
@@ -265,7 +281,7 @@ fn applications_in_search_results_launch_without_entering_the_bundle(cx: &mut Te
 fn a_vanished_application_reports_the_launch_failure_without_navigation(cx: &mut TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let fs = FakeFs::new();
-    fs.insert_dir(temp.path(), vec![dir("Gone.app")]);
+    fs.insert_dir(temp.path(), vec![dir("Gone.app").with_package(true)]);
     let services = Services {
         fs,
         shell: Arc::new(crate::platform::SystemShell),

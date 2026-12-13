@@ -208,7 +208,7 @@ fn macos_native_images_and_application_icons_load_in_the_list_and_preview(cx: &m
         ["photo.png", "photo.jpg"]
             .iter()
             .all(|name| media.contains(&(root.join(name), MediaKind::Thumbnail)))
-            && media.contains(&(root.join("工具 App.app"), MediaKind::FolderIcon))
+            && media.contains(&(root.join("工具 App.app"), MediaKind::PackageIcon))
     });
     let media = loaded_media(&view, cx);
     assert!(

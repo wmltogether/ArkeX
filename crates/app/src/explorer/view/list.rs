@@ -610,7 +610,7 @@ impl Explorer {
             entries.get(ix).and_then(|e| {
                 if allowed {
                     folder_px
-                        .filter(|_| !self.services.shell.is_package(&dir.join(&*e.name)))
+                        .filter(|_| !e.is_package())
                         .filter(|_| known.as_ref().is_none_or(|here| here.of(e).is_none()))
                         .and_then(|px| MediaKey::folder_pictures(&dir, e, px))
                         .or_else(|| {
@@ -868,7 +868,7 @@ impl Explorer {
                                             if !shares
                                                 && known.is_none()
                                                 && MediaKey::shows_pictures(entry)
-                                                && !self.current_path().is_some_and(|dir| self.services.shell.is_package(&dir.join(&*entry.name))) =>
+                                                && !entry.is_package() =>
                                         {
                                             folder_with_pictures(pictures, tile.icon)
                                         }

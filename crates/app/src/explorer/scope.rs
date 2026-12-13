@@ -263,15 +263,17 @@ fn to_results(found: Found, generation: arke_core::service::Gen) -> SearchResult
             } else {
                 EntryKind::File
             };
+            let entry = Entry::new(
+                name.as_str(),
+                kind,
+                hit.size,
+                hit.modified,
+                hit.attributes(),
+            );
+            entry.read_package(|| hit.path.clone());
             Arc::new(SearchHit {
                 rel: Arc::from(hit.path.to_string_lossy().as_ref()),
-                entry: Entry::new(
-                    name.as_str(),
-                    kind,
-                    hit.size,
-                    hit.modified,
-                    hit.attributes(),
-                ),
+                entry,
                 snippet: None,
             })
         })
@@ -716,14 +718,17 @@ impl Explorer {
             cx.notify();
             return;
         };
+        let generation = self.search.service.current_gen();
+        let results = cx
+            .background_executor()
+            .spawn(async move { to_results(search.await, generation) });
         self.pc_query.task = Some(cx.spawn(async move |this, cx| {
-            let found = search.await;
+            let results = results.await;
             let _ = this.update(cx, |this, cx| {
                 if this.pc_query.serial != serial || this.active_scope() != Scope::Computer {
                     return;
                 }
-                let results =
-                    this.without_gone(to_results(found, this.search.service.current_gen()));
+                let results = this.without_gone(results);
                 let results = this.arrange_results(results);
                 this.show_search_results(results);
                 cx.notify();

@@ -587,6 +587,7 @@ impl Job {
                 hidden_count += 1;
                 continue;
             }
+            entry.read_package(|| path.join(&*entry.name));
             entries.push(entry);
 
             // Cached contents already shown: skip partial snapshots (the list would shrink and grow
@@ -793,6 +794,7 @@ impl Job {
                 }
                 let fp = fingerprint(&entry);
                 if last.get(&entry.name) != Some(&fp) {
+                    entry.read_package(|| dir.join(&*entry.name));
                     upserts.push(entry.clone());
                 }
                 now.insert(entry.name, fp);
@@ -828,7 +830,10 @@ impl Job {
                 Change::Present(_, entry) if entry.concealed(show_hidden) => {
                     delta.removed.push(Arc::clone(&entry.name));
                 }
-                Change::Present(_, entry) => delta.upserts.push(entry),
+                Change::Present(_, entry) => {
+                    entry.read_package(|| dir.join(&*entry.name));
+                    delta.upserts.push(entry);
+                }
                 Change::Removed(path) => {
                     if let Some(name) = path.file_name() {
                         delta.removed.push(name.to_string_lossy().into());
@@ -858,13 +863,14 @@ impl Job {
             Ok(entry) if !entry.concealed(show_hidden) => {
                 // Found under another spelling (the case changed, or a short 8.3 name): the
                 // item goes in under the name it has, and nothing stays under this one (#310).
-                match self.fs.listed_name(full) {
-                    Some(listed) => {
-                        delta.upserts.push(entry.renamed(&listed));
-                        delta.removed.push(name.into());
-                    }
-                    None => delta.upserts.push(entry),
-                }
+                let entry = if let Some(listed) = self.fs.listed_name(full) {
+                    delta.removed.push(name.into());
+                    entry.renamed(&listed)
+                } else {
+                    entry
+                };
+                entry.read_package(|| full.to_owned());
+                delta.upserts.push(entry);
             }
             // Gone, or now hidden: remove from the list.
             _ => delta.removed.push(name.into()),
@@ -1680,6 +1686,57 @@ mod tests {
             e,
             IoEvent::Delta { delta, .. } if delta.upserts.iter().any(|u| &*u.name == "new.txt")
         )));
+        svc.cancel();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_package_metadata_reaches_listings_and_watch_updates() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["Document.bundle", "Module.framework"] {
+            std::fs::create_dir(root.path().join(name)).unwrap();
+        }
+        let (svc, events) = service(Arc::new(RealFs));
+        svc.navigate(root.path().to_owned(), opts(true));
+        assert!(wait_for(&events, Duration::from_secs(5), |event| matches!(
+            event,
+            IoEvent::Listing { complete: true, entries, .. }
+                if entries.iter().any(|entry| &*entry.name == "Document.bundle" && entry.is_package())
+                && entries.iter().any(|entry| &*entry.name == "Module.framework" && !entry.is_package())
+        )));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            std::fs::write(root.path().join("watch-ready.txt"), b"ready").unwrap();
+            if wait_for(&events, Duration::from_millis(100), |event| {
+                matches!(
+                    event,
+                    IoEvent::Delta { delta, .. }
+                        if delta.upserts.iter().any(|entry| &*entry.name == "watch-ready.txt")
+                )
+            }) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Native watch did not become ready"
+            );
+        }
+        std::fs::rename(
+            root.path().join("Document.bundle"),
+            root.path().join("ordinary"),
+        )
+        .unwrap();
+        std::fs::create_dir(root.path().join("New.bundle")).unwrap();
+        for (name, package) in [("ordinary", false), ("New.bundle", true)] {
+            assert!(
+                wait_for(&events, Duration::from_secs(5), |event| matches!(
+                    event,
+                    IoEvent::Delta { delta, .. }
+                        if delta.upserts.iter().any(|entry| &*entry.name == name && entry.is_package() == package)
+                )),
+                "{name}"
+            );
+        }
         svc.cancel();
     }
 

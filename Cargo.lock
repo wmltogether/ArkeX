@@ -404,6 +404,7 @@ dependencies = [
  "memmap2",
  "notify",
  "nucleo",
+ "objc2-core-foundation",
  "parking_lot",
  "percent-encoding",
  "rayon-core",

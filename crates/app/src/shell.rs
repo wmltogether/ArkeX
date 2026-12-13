@@ -981,12 +981,6 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// `sort` is the order of the folder view it is opened from: viewers that step through the folder (Photos'
     /// previous and next) follow it, as when opened from File Explorer. `None` outside a folder view.
     fn open(&self, path: &Path, sort: Option<arke_core::SortSpec>) -> Result<(), ShellError>;
-    /// Whether a listed directory opens as a package through the shell. Pure, with no I/O.
-    /// Its contents remain browsable through an explicit package-content command.
-    fn is_package(&self, path: &Path) -> bool {
-        let _ = path;
-        false
-    }
     /// Opens several files with their default programs, handing the files that share a program to
     /// it in one call, as File Explorer does for Enter on a selection (#747): a player gets them
     /// as one playlist in one window instead of one window each. Returns the files that failed,

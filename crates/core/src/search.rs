@@ -555,6 +555,12 @@ fn snapshot(nucleo: &Nucleo<Arc<SearchHit>>, a: &Active, searching: bool) -> Sea
         (hits, 0)
     };
     let p = &a.walk.progress;
+    for hit in &hits {
+        if a.walk.cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        hit.entry.read_package(|| a.root.join(&*hit.rel));
+    }
     SearchResults {
         generation: a.generation,
         root: a.root.clone(),
@@ -1499,6 +1505,40 @@ mod tests {
             "the pass went on"
         );
         assert_eq!(rels(&settle(&rx, g)), ["plan.txt"]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn indexed_results_read_native_package_metadata_before_publication() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["Document.bundle", "Module.framework"] {
+            std::fs::create_dir(root.path().join(name)).unwrap();
+        }
+        let source: TreeSource = Arc::new(|_, _, _, found| {
+            for name in ["Document.bundle", "Module.framework"] {
+                if found(name, dir(name)).is_break() {
+                    break;
+                }
+            }
+            Some(IndexedTree::default())
+        });
+        let (sink, rx) = collect();
+        let svc = SearchService::with_index(Arc::new(crate::RealFs), sink, Some(source));
+        let generation = svc.start(
+            root.path().to_owned(),
+            false,
+            "type:folder",
+            Clock::default(),
+        );
+        let results = settle(&rx, generation);
+        assert_eq!(results.hits.len(), 2);
+        for hit in results.hits.iter() {
+            assert_eq!(
+                hit.entry.is_package(),
+                &*hit.entry.name == "Document.bundle"
+            );
+            assert_eq!(hit.entry.kind, EntryKind::Dir);
+        }
     }
 
     /// Searching inside a snapshot folder on purpose finds what's in it.

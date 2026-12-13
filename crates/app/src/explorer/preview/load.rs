@@ -527,7 +527,7 @@ fn native_preview(
 ) -> Option<PreviewData> {
     use crate::shell::ImagePurpose;
     use image::ImageDecoder as _;
-    let (purpose, side) = if entry.is_dir_like() && shell.is_package(path) {
+    let (purpose, side) = if entry.is_dir_like() && entry.is_package() {
         (ImagePurpose::Icon, 512)
     } else if shell.supports_native_thumbnail(entry) {
         (ImagePurpose::Preview, IMAGE_SIDE)
@@ -581,7 +581,7 @@ pub(super) fn load(
     let kind = sniffed_kind(fs, path, entry);
     let size = entry.size;
     if entry.is_dir_like() {
-        if shell.is_package(path) {
+        if entry.is_package() {
             return shell
                 .file_icon(path, 512)
                 .map_or(PreviewData::Nothing, picture_data);
@@ -792,7 +792,7 @@ impl PreviewPane {
         if entry.is_dir_like()
             && !self.props.look_open
             && !self.services.shell.supports_explorer_folder_sizes()
-            && !self.services.shell.is_package(&path)
+            && !entry.is_package()
         {
             self.set_preview(
                 Some(Preview {

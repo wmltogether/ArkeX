@@ -585,7 +585,7 @@ impl Explorer {
             let targets = self.menu_targets();
             let files: Vec<PathBuf> = targets
                 .into_iter()
-                .filter(|(path, is_dir)| !is_dir || self.services.shell.is_package(path))
+                .filter(|(path, is_dir)| !is_dir || self.is_package_path(path))
                 .map(|(path, _)| path)
                 .collect();
             if files.len() > 1 {
@@ -677,6 +677,24 @@ impl Explorer {
         }
     }
 
+    pub(super) fn is_package_path(&self, path: &Path) -> bool {
+        if self.search.mode {
+            self.search.results.as_ref().is_some_and(|results| {
+                results
+                    .hits
+                    .iter()
+                    .any(|hit| hit.entry.is_package() && results.root.join(&*hit.rel) == path)
+            })
+        } else {
+            self.model.as_ref().is_some_and(|model| {
+                self.view().is_some_and(|view| {
+                    view.iter()
+                        .any(|entry| entry.is_package() && model.path.join(&*entry.name) == path)
+                })
+            })
+        }
+    }
+
     pub(super) fn open_index(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some((path, is_dir)) = self.path_at(ix) else {
             return;
@@ -686,7 +704,7 @@ impl Explorer {
         if self.hold_open_for_rename(&path, is_dir) {
             return;
         }
-        if is_dir && !self.services.shell.is_package(&path) {
+        if is_dir && !self.is_package_path(&path) {
             self.navigate(path, NavKind::New, cx);
         } else {
             self.open_file(path, cx);

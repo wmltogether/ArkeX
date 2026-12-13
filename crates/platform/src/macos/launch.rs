@@ -337,26 +337,6 @@ pub fn is_application_bundle_path(path: &Path) -> bool {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
 }
 
-/// Recognizes supported macOS directory-package names without filesystem work.
-/// Callers already know the item is directory-like from its listing metadata.
-pub fn is_directory_package_path(path: &Path) -> bool {
-    path.is_absolute()
-        && path
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| {
-                [
-                    "app",
-                    "xcodeproj",
-                    "xcworkspace",
-                    "photoslibrary",
-                    "musiclibrary",
-                ]
-                .iter()
-                .any(|known| extension.eq_ignore_ascii_case(known))
-            })
-}
-
 fn command(paths: &[impl AsRef<Path>], destination: Destination<'_>) -> io::Result<Command> {
     if paths.is_empty() || paths.iter().any(|path| !path.as_ref().is_absolute()) {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -407,6 +387,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn directory_packages_follow_native_workspace_classification() {
+        use arke_core::{Entry, EntryKind};
+
+        let root = tempfile::tempdir().unwrap();
+        let workspace = NSWorkspace::sharedWorkspace();
+        for name in [
+            "Editor.app",
+            "工具 Box.APP",
+            "Project.xcodeproj",
+            "Workspace.xcworkspace",
+            "Module.framework",
+            "Resources.bundle",
+            "Extension.plugin",
+            "Photos.photoslibrary",
+            "Music.musiclibrary",
+            "Music",
+            "ordinary",
+            "Project.xcodeproj.backup",
+        ] {
+            let path = root.path().join(name);
+            std::fs::create_dir(&path).unwrap();
+            let entry = Entry::new(name, EntryKind::Dir, 0, None, 0);
+            entry.read_package(|| path.clone());
+            assert_eq!(
+                entry.is_package(),
+                workspace.isFilePackageAtPath(&NSString::from_str(path.to_str().unwrap())),
+                "{name}"
+            );
+            assert_eq!(entry.kind, EntryKind::Dir);
+        }
+        let file = root.path().join("file.app");
+        std::fs::write(&file, b"fixture").unwrap();
+        let entry = Entry::new("file.app", EntryKind::File, 7, None, 0);
+        entry.read_package(|| file.clone());
+        assert!(!entry.is_package());
+    }
+
+    #[test]
     fn recommendations_exclude_hidden_tools_and_missing_bundles() {
         let root = tempfile::Builder::new()
             .prefix("arkex-open-with-")
@@ -434,39 +452,6 @@ mod tests {
         let hidden = root.path().join(".cache/runtime/LibreOfficeDev.app");
         let document = root.path().join("document.txt");
         assert!(command(&[&document], Destination::Application(&hidden)).is_ok());
-    }
-
-    #[test]
-    fn directory_package_names_match_native_finder_classification() {
-        let root = tempfile::tempdir().unwrap();
-        let workspace = NSWorkspace::sharedWorkspace();
-        for (name, expected) in [
-            ("Editor.app", true),
-            ("Project.xcodeproj", true),
-            ("Workspace.xcworkspace", true),
-            ("Module.framework", false),
-            ("Photos.photoslibrary", true),
-            ("Music.musiclibrary", true),
-            ("Music", false),
-            ("ordinary", false),
-            ("Project.xcodeproj.backup", false),
-        ] {
-            let path = root.path().join(name);
-            std::fs::create_dir(&path).unwrap();
-            assert_eq!(is_directory_package_path(&path), expected, "{name}");
-            assert_eq!(
-                workspace.isFilePackageAtPath(&NSString::from_str(path.to_str().unwrap())),
-                expected,
-                "{name}"
-            );
-        }
-        assert!(is_directory_package_path(Path::new(
-            "/tmp/Project.XCODEPROJ"
-        )));
-        assert!(!is_directory_package_path(Path::new("Project.xcodeproj")));
-        assert!(!is_application_bundle_path(Path::new(
-            "/tmp/Module.framework"
-        )));
     }
 
     #[test]

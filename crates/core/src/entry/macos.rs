@@ -9,6 +9,31 @@ pub(super) fn is_hidden(entry: &super::Entry) -> bool {
     entry.always_concealed() || super::posix::is_hidden(entry)
 }
 
+pub(super) fn is_package(path: &Path) -> Option<bool> {
+    use objc2_core_foundation::{CFBoolean, CFRetained, CFType, CFURL, kCFURLIsPackageKey};
+
+    let url = CFURL::from_file_path(path)?;
+    let mut value = std::ptr::null_mut::<CFType>();
+    // SAFETY: The property key is public on every supported macOS version. The output
+    // receives a retained CF object; a null error pointer opts out of error details.
+    let found = unsafe {
+        url.resource_property_for_key(
+            kCFURLIsPackageKey,
+            (&raw mut value).cast(),
+            std::ptr::null_mut(),
+        )
+    };
+    if !found {
+        return None;
+    }
+    // SAFETY: A successful CFURLCopyResourcePropertyForKey follows the Copy ownership rule.
+    let value = unsafe { CFRetained::from_raw(std::ptr::NonNull::new(value)?) };
+    value
+        .downcast::<CFBoolean>()
+        .ok()
+        .map(|value| value.value())
+}
+
 pub(crate) fn is_system_component(name: &str) -> bool {
     super::is_macos_metadata(name)
         || matches!(name, ".file" | ".vol" | ".Spotlight-V100" | ".fseventsd")

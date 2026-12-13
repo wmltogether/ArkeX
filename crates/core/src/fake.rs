@@ -274,7 +274,10 @@ impl Fs for FakeFs {
         self.block_on(path);
         let listed = self.state.lock().dirs.get(path).cloned();
         if let Some(entries) = listed {
-            return Ok(Box::new(entries.into_iter().map(Ok)));
+            return Ok(Box::new(entries.into_iter().map(|entry| {
+                let package = entry.is_package();
+                Ok(entry.with_package(package))
+            })));
         }
         // Listing a file fails like on Windows (ERROR_DIRECTORY).
         let is_file = self.stat(path).is_ok_and(|e| !e.is_dir_like());
@@ -300,8 +303,12 @@ impl Fs for FakeFs {
                 list.iter().find(|e| *e.name == *name).cloned().or_else(|| {
                     list.iter()
                         .find(|e| e.name.eq_ignore_ascii_case(&name))
-                        .map(|e| e.renamed(&name))
+                        .map(|e| e.renamed(&name).with_package(e.is_package()))
                 })
+            })
+            .map(|entry| {
+                let package = entry.is_package();
+                entry.with_package(package)
             })
             .ok_or_else(|| io::ErrorKind::NotFound.into())
     }

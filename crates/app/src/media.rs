@@ -111,8 +111,10 @@ pub(crate) enum MediaKind {
     Video,
     /// A PDF's first page, rendered by Windows in process (the same renderer as the preview).
     Pdf,
-    /// A native folder/package icon or a Windows `desktop.ini` custom icon, at `px`.
+    /// A Windows `desktop.ini` custom icon, at `px`.
     FolderIcon,
+    /// The native icon of a directory presented as a document or application.
+    PackageIcon,
     /// The first pictures of a folder, as two small prints on a transparent square that the
     /// icons view draws between the folder icon's back and its front (#324). Made from one read of
     /// the folder's listing and the pictures' own thumbnails.
@@ -330,12 +332,12 @@ impl MediaKey {
     ) -> Option<Self> {
         if entry.is_dir_like() && !entry.is_cloud_placeholder() {
             let path = dir.join(&*entry.name);
-            if shell.is_package(&path) {
+            if entry.is_package() {
                 return Some(Self {
                     path,
                     modified: entry.modified,
                     size: entry.size,
-                    kind: MediaKind::FolderIcon,
+                    kind: MediaKind::PackageIcon,
                     px: thumbnail_px.unwrap_or(0),
                 });
             }
@@ -555,7 +557,7 @@ impl MediaKey {
     pub(crate) fn with_icon_px(mut self, px: u32) -> Self {
         // A folder icon asked at the thumbnail size keeps it.
         if self.kind == MediaKind::SystemIcon
-            || (self.kind == MediaKind::FolderIcon && self.px == 0)
+            || (matches!(self.kind, MediaKind::FolderIcon | MediaKind::PackageIcon) && self.px == 0)
         {
             self.px = px;
         }
@@ -767,12 +769,9 @@ fn folder_look(
     dir: &Path,
     px: u32,
 ) -> Option<FolderLook> {
-    if shell.is_package(dir) {
-        return shell.file_icon(dir, px).map(FolderLook::Icon);
-    }
     if !fs
         .stat(dir)
-        .is_ok_and(|e| crate::localized::may_have_name(e.attributes))
+        .is_ok_and(|entry| crate::localized::may_have_name(entry.attributes))
     {
         return None;
     }
@@ -1142,7 +1141,7 @@ impl MediaStore {
                 shell.icon_workers(),
                 move |key: &MediaKey, cancelled| {
                     if key.type_icon_extension().is_none()
-                        && (key.kind != MediaKind::FolderIcon || shell.is_package(&key.path))
+                        && key.kind != MediaKind::FolderIcon
                         && load_native(shell.as_ref(), key, ImagePurpose::Icon, cancelled, &tx)
                     {
                         return;
@@ -1352,7 +1351,9 @@ impl MediaStore {
                 // again).
                 match key.kind {
                     MediaKind::Thumbnail | MediaKind::Preview => self.thumbs.acknowledge(&key),
-                    MediaKind::SystemIcon | MediaKind::FolderIcon => self.icons.acknowledge(&key),
+                    MediaKind::SystemIcon | MediaKind::FolderIcon | MediaKind::PackageIcon => {
+                        self.icons.acknowledge(&key);
+                    }
                     MediaKind::Video => self.videos.acknowledge(&key),
                     MediaKind::Pdf => self.pdfs.acknowledge(&key),
                     MediaKind::FolderPictures => self.folder_pictures.acknowledge(&key),
@@ -1391,7 +1392,9 @@ impl MediaStore {
             MediaEvent::Unavailable(key) => {
                 match key.kind {
                     MediaKind::Thumbnail => self.thumbs.acknowledge(&key),
-                    MediaKind::SystemIcon | MediaKind::FolderIcon => self.icons.acknowledge(&key),
+                    MediaKind::SystemIcon | MediaKind::FolderIcon | MediaKind::PackageIcon => {
+                        self.icons.acknowledge(&key);
+                    }
                     MediaKind::Pdf => self.pdfs.acknowledge(&key),
                     _ => self.videos.acknowledge(&key),
                 }
@@ -1789,7 +1792,9 @@ impl MediaStore {
             }
             match key.kind {
                 MediaKind::Thumbnail | MediaKind::Preview => thumbs.push(key.clone()),
-                MediaKind::SystemIcon | MediaKind::FolderIcon => icons.push(key.clone()),
+                MediaKind::SystemIcon | MediaKind::FolderIcon | MediaKind::PackageIcon => {
+                    icons.push(key.clone());
+                }
                 MediaKind::Video => videos.push(key.clone()),
                 MediaKind::Pdf => pdfs.push(key.clone()),
                 MediaKind::FolderPictures => folders.push(key.clone()),

@@ -40,6 +40,9 @@ serde_json.workspace = true
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 libc.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFURL", "CFString", "CFNumber", "CFError"] }
+
 # Folder watching and the folder size walk call the file system directly; see winfs.rs
 # The saved search index checks physical memory and reads ahead with PrefetchVirtualMemory; see index/persist.rs
 # The Windows archive interoperability test uses the system tar.exe.

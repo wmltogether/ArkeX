@@ -42,6 +42,8 @@ pub struct Entry {
     /// Windows-compatible attribute encoding used by the index and journal. Native adapters
     /// project supported flags into this encoding; POSIX permissions stay in `mode`.
     pub attributes: u32,
+    /// Native directory-package classification, filled on background threads.
+    pub(crate) package: OnceLock<bool>,
     #[cfg(target_os = "macos")]
     pub(crate) system_path_hidden: bool,
     /// Whether optional Finder metadata was read; indexing must retry an unknown result.
@@ -188,6 +190,7 @@ impl Entry {
             modified,
             created: None,
             attributes,
+            package: OnceLock::new(),
             #[cfg(target_os = "macos")]
             system_path_hidden: false,
             #[cfg(target_os = "macos")]
@@ -336,6 +339,40 @@ impl Entry {
     /// Folder, or a link to a folder: something to navigate into.
     pub const fn is_dir_like(&self) -> bool {
         matches!(self.kind, EntryKind::Dir | EntryKind::Link { is_dir: true })
+    }
+
+    /// Whether the host presents this directory as a document or application.
+    pub fn is_package(&self) -> bool {
+        self.is_dir_like() && self.package.get().copied().unwrap_or(false)
+    }
+
+    /// Records classification supplied by the filesystem adapter.
+    #[must_use]
+    pub fn with_package(self, package: bool) -> Self {
+        Self {
+            package: OnceLock::from(package),
+            ..self
+        }
+    }
+
+    /// Reads optional native package metadata once. Background thread only.
+    /// Constructs the path only for an uncached directory on a supporting platform.
+    pub fn read_package(&self, path: impl FnOnce() -> std::path::PathBuf) {
+        if !self.is_dir_like() || self.package.get().is_some() {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let path = path();
+            if !crate::remote::is_remote(&path) {
+                crate::fs::debug_assert_not_ui_thread("package metadata", &path);
+                if let Some(package) = macos::is_package(&path) {
+                    let _ = self.package.set(package);
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = path;
     }
 
     /// Has the Hidden attribute (ignores the dot-prefix rule; see [`Self::concealed`]).
@@ -642,6 +679,27 @@ mod tests {
         assert_eq!(renamed.attributes_shown(), "rw-r-----");
         assert_eq!(&*renamed.name, "Report.TXT");
         assert_eq!(&*renamed.sort_key, "report.txt");
+    }
+
+    #[test]
+    fn package_metadata_is_preserved_by_cloning_and_invalidated_by_renaming() {
+        let entry = Entry::new("Document.bundle", EntryKind::Dir, 0, None, 0).with_package(true);
+        assert!(entry.is_package());
+        entry.read_package(|| panic!("Cached package metadata must not construct a path"));
+        let entries = [entry.clone(), entry];
+        assert!(entries.iter().all(Entry::is_package));
+        assert!(!entries[0].renamed("ordinary").is_package());
+        assert!(
+            !Entry::new("file.app", EntryKind::File, 1, None, 0)
+                .with_package(true)
+                .is_package()
+        );
+        let remote = Entry::new("Editor.app", EntryKind::Dir, 0, None, 0);
+        remote.read_package(|| std::path::PathBuf::from("sftp://host/Editor.app"));
+        assert!(!remote.is_package());
+        #[cfg(not(target_os = "macos"))]
+        Entry::new("ordinary", EntryKind::Dir, 0, None, 0)
+            .read_package(|| panic!("Unsupported platforms must not construct a path"));
     }
 
     /// A listed file carries its mode, so its permissions show.

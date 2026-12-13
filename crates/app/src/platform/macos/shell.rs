@@ -177,10 +177,6 @@ impl Shell for MacShell {
         Ok(arke_platform::macos::open_file(path)?)
     }
 
-    fn is_package(&self, path: &Path) -> bool {
-        arke_platform::macos::is_directory_package_path(path)
-    }
-
     fn default_app(&self, path: &Path) -> Option<String> {
         arke_platform::macos::default_application_name(path)
     }
@@ -492,39 +488,6 @@ mod tests {
         assert!(!shell.supports_native_thumbnail(&folder));
     }
 
-    #[test]
-    fn application_packages_are_local_paths_and_remain_directories_elsewhere() {
-        let native = MacShell;
-        let wrapped = crate::remote_shell::RemoteShell::new(
-            Arc::new(MacShell),
-            crate::remote_shell::test_remotes(),
-        );
-        for path in [
-            "/Applications/Editor.app",
-            "/Applications/工具 Box.APP",
-            "/tmp/Project.xcodeproj",
-            "/tmp/Workspace.xcworkspace",
-            "/tmp/Photos.photoslibrary",
-            "/tmp/Music.musiclibrary",
-        ] {
-            assert!(native.is_package(Path::new(path)));
-            assert!(wrapped.is_package(Path::new(path)));
-        }
-        for path in [
-            "/Applications",
-            "/Applications/Editor.app.backup",
-            "Editor.app",
-            "sftp://host/Editor.app",
-            "davs://host/Editor.app",
-            "mtp://device/Editor.app",
-            "/Users/test/Music",
-            "sftp://host/Project.xcodeproj",
-            "davs://host/Photos.photoslibrary",
-            "/System/Library/Frameworks/AppKit.framework",
-        ] {
-            assert!(!wrapped.is_package(Path::new(path)), "{path}");
-        }
-    }
     #[test]
     fn system_shell_executes_native_file_ops_through_trait() {
         let shell: &dyn Shell = &crate::platform::SystemShell;

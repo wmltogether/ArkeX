@@ -343,7 +343,7 @@ impl Explorer {
 
     fn open_targets(&mut self, targets: &[(PathBuf, bool)], cx: &mut Context<Self>) {
         if let [(path, true)] = targets
-            && !self.services.shell.is_package(path)
+            && !self.is_package_path(path)
         {
             self.navigate(path.clone(), arke_core::NavKind::New, cx);
             return;
@@ -352,7 +352,7 @@ impl Explorer {
         // could be entered, so those folders are ignored.
         let files = targets
             .iter()
-            .filter(|(path, is_dir)| !is_dir || self.services.shell.is_package(path))
+            .filter(|(path, is_dir)| !is_dir || self.is_package_path(path))
             .map(|(path, _)| path.clone())
             .collect();
         self.open_files(files, cx);
