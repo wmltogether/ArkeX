@@ -490,6 +490,50 @@ fn cancelling_a_cross_volume_move_keeps_the_source_and_publishes_nothing() {
 
 #[test]
 #[ignore = "requires a disposable mounted volume in ARKEX_FILEOPS_TEST_VOLUME"]
+fn cross_volume_move_reports_failed_source_cleanup_without_claiming_completion() {
+    let temp = tempfile::tempdir().unwrap();
+    let volume = std::env::var_os("ARKEX_FILEOPS_TEST_VOLUME").expect("disposable volume path");
+    let destination = tempfile::tempdir_in(volume).unwrap();
+    assert!(different_devices(temp.path(), destination.path()));
+    let source = temp.path().join("source");
+    let locked = source.join("locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("data.txt"), b"payload").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+    let progress = OpProgress::default();
+    let op = SettledOp::unchecked(FileOp::Move {
+        sources: vec![source.clone()],
+        dest: destination.path().to_path_buf(),
+    });
+
+    let (result, undo) = perform(&op, &progress);
+    let staging = staging_entries(temp.path());
+    assert_eq!(staging.len(), 1);
+    let held = temp.path().join(&staging[0]).join("item");
+    let target = destination.path().join("source");
+    fs::set_permissions(held.join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(target.join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
+
+    let Err(PlatformError::Items { failed }) = result else {
+        panic!("expected a partial move failure, got {result:?}");
+    };
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].path, source);
+    assert!(failed[0].detail.contains("destination copy was kept"));
+    assert!(failed[0].detail.contains(&target.display().to_string()));
+    assert!(failed[0].detail.contains(&held.display().to_string()));
+    assert_eq!(progress.done.load(Relaxed), 0);
+    assert!(undo.is_none());
+    assert!(!source.exists());
+    assert_eq!(fs::read(held.join("locked/data.txt")).unwrap(), b"payload");
+    assert_eq!(
+        fs::read(target.join("locked/data.txt")).unwrap(),
+        b"payload"
+    );
+}
+
+#[test]
+#[ignore = "requires a disposable mounted volume in ARKEX_FILEOPS_TEST_VOLUME"]
 fn cross_volume_move_keeps_the_source_on_failed_copy_and_can_be_undone() {
     let temp = tempfile::tempdir().unwrap();
     let volume = std::env::var_os("ARKEX_FILEOPS_TEST_VOLUME").expect("disposable volume path");
@@ -686,6 +730,41 @@ fn a_changed_source_after_publication_keeps_the_complete_destination() {
     assert!(error.to_string().contains("destination copy was kept"));
     assert_eq!(fs::read(&source).unwrap(), b"payloadchanged");
     assert_eq!(fs::read(&target).unwrap(), b"payload");
+}
+
+#[test]
+fn a_failed_source_cleanup_reports_the_retained_item_and_complete_destination() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    let locked = source.join("locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("data.txt"), b"payload").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).unwrap();
+    let target_folder = temp.path().join("destination");
+    fs::create_dir(&target_folder).unwrap();
+    let target = target_folder.join("source");
+    let progress = OpProgress::default();
+    let snapshot = source_snapshot(&source, &fs::metadata(&source).unwrap(), &progress).unwrap();
+    copy_item(&source, &target, true, false, &progress).unwrap();
+    let destination = Destination::capture(&target_folder).unwrap();
+    let complete = identity(&fs::symlink_metadata(&target).unwrap());
+
+    let result = retire(&source, &snapshot, &destination, &target, complete);
+    let staging = staging_entries(temp.path());
+    assert_eq!(staging.len(), 1);
+    let held = temp.path().join(&staging[0]).join("item");
+    fs::set_permissions(held.join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::set_permissions(target.join("locked"), fs::Permissions::from_mode(0o755)).unwrap();
+
+    let error = result.unwrap_err();
+    assert!(error.to_string().contains("destination copy was kept"));
+    assert!(error.to_string().contains(&held.display().to_string()));
+    assert!(!source.exists());
+    assert_eq!(fs::read(held.join("locked/data.txt")).unwrap(), b"payload");
+    assert_eq!(
+        fs::read(target.join("locked/data.txt")).unwrap(),
+        b"payload"
+    );
 }
 
 #[test]

@@ -510,7 +510,24 @@ fn with_held_item<T>(
             Err(HeldError::Restored(error))
         }
     };
-    if let Err(error) = fs::remove_dir_all(&stage) {
+    if outcome.is_ok() {
+        let removed = match fs::symlink_metadata(&held) {
+            Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&held),
+            Ok(_) => fs::remove_file(&held),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = removed {
+            return Err(HeldError::Retained(io::Error::new(
+                error.kind(),
+                format!(
+                    "could not remove the original ({error}). Remaining items are at {}",
+                    held.display()
+                ),
+            )));
+        }
+    }
+    if let Err(error) = fs::remove_dir(&stage) {
         log::warn!("could not remove a file operation staging directory: {error}");
     }
     outcome
