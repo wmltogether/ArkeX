@@ -1,5 +1,6 @@
 //! Local file operations for the macOS shell.
 
+mod aliases;
 mod copy;
 #[cfg(test)]
 mod tests;
@@ -20,6 +21,7 @@ use crate::types::{
     Undo,
 };
 
+pub use self::aliases::{alias_target, create_aliases};
 use self::copy::{copy_item, native_path, rename_exclusive};
 pub use self::trash::empty_trash;
 use self::trash::trash_item;

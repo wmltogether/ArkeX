@@ -1556,9 +1556,10 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn hand_drive_to_explorer(&self, root: &Path) {
         let _ = root;
     }
-    /// Shortcut (`.lnk`) target and whether it is a folder. Uses the data stored in the link (`IShellLink`) without
-    /// touching the target, so disconnected network targets do not hang. `None` for non-file-system targets
-    /// (Control Panel, URLs, ...). Background thread.
+    /// A native shortcut's file-system target and whether it is a folder. Windows reads `.lnk`
+    /// metadata without contacting the target; macOS resolves Finder aliases without UI or
+    /// mounting volumes. `None` when the adapter cannot resolve a file-system target.
+    /// Background thread.
     fn shortcut_target(&self, path: &Path) -> Option<(PathBuf, bool)> {
         let _ = path;
         None
@@ -1573,8 +1574,9 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn supports_shortcuts(&self) -> bool {
         false
     }
-    /// Creates a shortcut in `dest` for each of `sources` (localized "<name> - Shortcut.lnk", numbered on collision)
-    /// and returns the created paths. Background thread.
+    /// Creates native shortcuts in `dest` for `sources`, numbering occupied names, and returns
+    /// the created paths. Windows uses `.lnk`, macOS Finder aliases and Linux symbolic links.
+    /// Background thread.
     fn create_shortcuts(
         &self,
         sources: &[PathBuf],

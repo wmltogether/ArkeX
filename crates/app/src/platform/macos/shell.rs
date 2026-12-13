@@ -100,6 +100,36 @@ impl MacShell {
 }
 
 impl Shell for MacShell {
+    fn supports_shortcuts(&self) -> bool {
+        true
+    }
+
+    fn create_shortcuts(
+        &self,
+        sources: &[PathBuf],
+        dest: &Path,
+    ) -> Result<Vec<PathBuf>, ShellError> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "create_shortcuts must not run on the UI thread"
+        );
+        Ok(arke_platform::macos::fileops::create_aliases(
+            sources,
+            dest,
+            |name| rust_i18n::t!("dnd.shortcut_name", name = name).into_owned(),
+        )?)
+    }
+
+    fn shortcut_target(&self, path: &Path) -> Option<(PathBuf, bool)> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "shortcut_target must not run on the UI thread"
+        );
+        let target = arke_platform::macos::fileops::alias_target(path).ok()?;
+        let directory = std::fs::metadata(&target).ok()?.is_dir();
+        Some((target, directory))
+    }
+
     fn properties_capabilities(&self) -> PropertiesCapabilities {
         PropertiesCapabilities {
             native_dialog: false,
@@ -667,15 +697,41 @@ mod tests {
     }
 
     #[test]
+    fn mac_shell_creates_and_resolves_native_finder_aliases() {
+        let shell = crate::remote_shell::RemoteShell::new(
+            Arc::new(crate::platform::SystemShell),
+            crate::remote_shell::test_remotes(),
+        );
+        assert!(shell.supports_shortcuts());
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("報告.txt");
+        let folder = temp.path().join("Documents");
+        std::fs::write(&file, b"payload").unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        let made = shell
+            .create_shortcuts(&[file.clone(), folder.clone()], temp.path())
+            .unwrap();
+        for (alias, (target, directory)) in made.iter().zip([(&file, false), (&folder, true)]) {
+            let (resolved, is_directory) = shell.shortcut_target(alias).unwrap();
+            assert_eq!(
+                resolved.canonicalize().unwrap(),
+                target.canonicalize().unwrap()
+            );
+            assert_eq!(is_directory, directory);
+            assert!(std::fs::symlink_metadata(alias).unwrap().is_file());
+        }
+        assert_eq!(shell.shortcut_target(&file), None);
+        assert!(matches!(
+            shell.create_shortcuts(&[PathBuf::from("sftp://host/file.txt")], temp.path()),
+            Err(ShellError::NotOnRemote)
+        ));
+    }
+
+    #[test]
     fn mac_shell_exposes_posix_properties_and_remote_shell_rejects_remote_paths() {
         use std::os::unix::fs::{PermissionsExt, symlink};
 
         let shell: &dyn Shell = &crate::platform::SystemShell;
-        assert!(!shell.supports_shortcuts());
-        assert!(matches!(
-            shell.create_shortcuts(&[], Path::new("/")),
-            Err(ShellError::Unsupported)
-        ));
         let caps = shell.properties_capabilities();
         assert!(!caps.native_dialog);
         assert!(!caps.dos_attributes);
