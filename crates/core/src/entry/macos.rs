@@ -132,31 +132,56 @@ pub(crate) fn attributes(metadata: &std::fs::Metadata) -> u32 {
 }
 
 pub(crate) fn finder_hidden(path: &Path) -> std::io::Result<bool> {
-    use std::os::unix::ffi::OsStrExt as _;
+    #[derive(Default)]
+    #[repr(C)]
+    struct FinderInfo {
+        length: u32,
+        returned: [u32; 5],
+        info: [u8; 32],
+    }
 
-    let name = std::ffi::CString::new(path.as_os_str().as_bytes())
+    let name = CString::new(path.as_os_str().as_bytes())
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
-    let mut info = [0; 32];
-    // SAFETY: The path is NUL-terminated and the buffer has the supplied writable length.
-    // XATTR_NOFOLLOW reads the link's flags, never those of its target.
-    let len = unsafe {
-        libc::getxattr(
+    let mut attrs = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: libc::ATTR_CMN_RETURNED_ATTRS | libc::ATTR_CMN_FNDRINFO,
+        volattr: 0,
+        dirattr: 0,
+        fileattr: 0,
+        forkattr: 0,
+    };
+    let mut buffer = FinderInfo::default();
+    // FinderInfo is metadata here: getxattr requires extra access and can trigger TCC
+    // when a passive listing encounters Desktop, Documents or Downloads.
+    // SAFETY: The path is NUL-terminated; attrlist and the packed result have valid storage.
+    // FSOPT_NOFOLLOW reads the link's metadata rather than its target's.
+    let result = unsafe {
+        libc::getattrlist(
             name.as_ptr(),
-            c"com.apple.FinderInfo".as_ptr(),
-            info.as_mut_ptr().cast(),
-            info.len(),
-            0,
-            libc::XATTR_NOFOLLOW,
+            (&raw mut attrs).cast(),
+            (&raw mut buffer).cast(),
+            std::mem::size_of_val(&buffer),
+            libc::FSOPT_NOFOLLOW,
         )
     };
-    if len < 0 {
+    if result < 0 {
         let error = std::io::Error::last_os_error();
         return match error.raw_os_error() {
             Some(libc::ENOATTR | libc::ENOTSUP) => Ok(false),
             _ => Err(error),
         };
     }
-    Ok(len >= 10 && u16::from_be_bytes([info[8], info[9]]) & 0x4000 != 0)
+    if buffer.returned[0] & libc::ATTR_CMN_FNDRINFO == 0 {
+        return Ok(false);
+    }
+    if buffer.length as usize != std::mem::size_of_val(&buffer) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Invalid FinderInfo metadata length",
+        ));
+    }
+    Ok(u16::from_be_bytes([buffer.info[8], buffer.info[9]]) & 0x4000 != 0)
 }
 
 #[cfg(test)]
@@ -221,30 +246,37 @@ mod tests {
 
     #[test]
     fn listings_and_stat_preserve_native_visibility_without_following_links() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = std::env::var_os("ARKEX_VOLUME_TEST_MOUNT")
+            .map_or_else(tempfile::tempdir, tempfile::tempdir_in)
+            .unwrap();
         for name in ["bsd-hidden", "finder-hidden", ".dotfile", "ordinary"] {
             std::fs::write(dir.path().join(name), b"fixture").unwrap();
+        }
+        for name in ["directory", "finder-directory"] {
+            std::fs::create_dir(dir.path().join(name)).unwrap();
         }
         let bsd = CString::new(dir.path().join("bsd-hidden").as_os_str().as_bytes()).unwrap();
         // SAFETY: bsd is a NUL-terminated path to an owned temporary fixture.
         assert_eq!(unsafe { libc::chflags(bsd.as_ptr(), libc::UF_HIDDEN) }, 0);
-        let finder = CString::new(dir.path().join("finder-hidden").as_os_str().as_bytes()).unwrap();
         let mut info = [0_u8; 32];
         info[8] = 0x40;
-        assert_eq!(
-            // SAFETY: finder is NUL-terminated and info provides the supplied readable bytes.
-            unsafe {
-                libc::setxattr(
-                    finder.as_ptr(),
-                    c"com.apple.FinderInfo".as_ptr(),
-                    info.as_ptr().cast(),
-                    info.len(),
-                    0,
-                    libc::XATTR_NOFOLLOW,
-                )
-            },
-            0
-        );
+        for name in ["finder-hidden", "finder-directory"] {
+            let finder = CString::new(dir.path().join(name).as_os_str().as_bytes()).unwrap();
+            assert_eq!(
+                // SAFETY: finder is NUL-terminated and info provides the supplied readable bytes.
+                unsafe {
+                    libc::setxattr(
+                        finder.as_ptr(),
+                        c"com.apple.FinderInfo".as_ptr(),
+                        info.as_ptr().cast(),
+                        info.len(),
+                        0,
+                        libc::XATTR_NOFOLLOW,
+                    )
+                },
+                0
+            );
+        }
         symlink("bsd-hidden", dir.path().join("bsd-link")).unwrap();
         symlink("finder-hidden", dir.path().join("finder-link")).unwrap();
         symlink("missing", dir.path().join("dangling")).unwrap();
@@ -252,7 +284,17 @@ mod tests {
         for item in RealFs.read_dir(dir.path()).unwrap() {
             let entry = item.unwrap();
             let stat = RealFs.stat(&dir.path().join(&*entry.name)).unwrap();
-            let expected = matches!(&*entry.name, "bsd-hidden" | "finder-hidden");
+            let finder_hidden = matches!(&*entry.name, "finder-hidden" | "finder-directory");
+            let expected = &*entry.name == "bsd-hidden" || finder_hidden;
+            // HFS+ synchronizes UF_HIDDEN into FinderInfo; APFS need not do so.
+            if &*entry.name != "bsd-hidden" {
+                assert_eq!(
+                    super::finder_hidden(&dir.path().join(&*entry.name)).unwrap(),
+                    finder_hidden,
+                    "{}",
+                    entry.name
+                );
+            }
             assert_eq!(entry.has_hidden_attribute(), expected, "{}", entry.name);
             assert_eq!(entry.is_hidden(), expected || &*entry.name == ".dotfile");
             assert_eq!(stat.attributes, entry.attributes);
@@ -270,7 +312,10 @@ mod tests {
             let entry = Entry::from_dir_entry(&item).unwrap();
             assert_eq!(
                 entry.has_hidden_attribute(),
-                matches!(&*entry.name, "bsd-hidden" | "finder-hidden")
+                matches!(
+                    &*entry.name,
+                    "bsd-hidden" | "finder-hidden" | "finder-directory"
+                )
             );
         }
     }
