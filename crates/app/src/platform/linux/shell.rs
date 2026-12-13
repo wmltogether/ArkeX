@@ -1042,6 +1042,10 @@ impl Shell for SystemShell {
         Ok(arke_platform::linux::templates::fill(path, fill)?)
     }
 
+    fn supports_shortcuts(&self) -> bool {
+        true
+    }
+
     /// Symbolic links named "Link to X", as file managers make them.
     fn create_shortcuts(
         &self,

@@ -671,6 +671,11 @@ mod tests {
         use std::os::unix::fs::{PermissionsExt, symlink};
 
         let shell: &dyn Shell = &crate::platform::SystemShell;
+        assert!(!shell.supports_shortcuts());
+        assert!(matches!(
+            shell.create_shortcuts(&[], Path::new("/")),
+            Err(ShellError::Unsupported)
+        ));
         let caps = shell.properties_capabilities();
         assert!(!caps.native_dialog);
         assert!(!caps.dos_attributes);

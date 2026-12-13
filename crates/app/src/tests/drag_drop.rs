@@ -7,6 +7,103 @@ use crate::explorer::drop_policy::{Allowed, Choice, Offers, Role, Target, Transf
 /// A folder row of the list, as a place to let go on.
 const ROW: Target = Target::Folder(Role::ListRow);
 
+#[test]
+fn shortcut_creation_capability_follows_the_wrapped_shell() {
+    for supported in [false, true] {
+        let shell = Arc::new(FakeShell {
+            shortcut_creation: Some(supported),
+            ..FakeShell::default()
+        });
+        let wrapped =
+            crate::remote_shell::RemoteShell::new(shell, crate::remote_shell::test_remotes());
+        assert_eq!(wrapped.supports_shortcuts(), supported);
+    }
+}
+
+#[gpui::test]
+fn drag_menus_omit_unsupported_shortcuts_and_modified_drops_still_copy(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, point, px};
+
+    let root = if cfg!(windows) {
+        r"C:\drag-fixture"
+    } else {
+        "/drag-fixture"
+    };
+    let source_path = Path::new(root).join("report.txt");
+    let folder = Path::new(root).join("sub");
+    let fs = FakeFs::new();
+    fs.insert_dir(root, vec![dir("sub"), file("report.txt", 1)]);
+    fs.insert_dir(&folder, vec![]);
+    let shell = Arc::new(FakeShell {
+        shortcut_creation: Some(false),
+        ..FakeShell::default()
+    });
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), root);
+    wait_until(cx, &view, "load", loaded(root));
+    let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let source = point(bounds.left() + px(60.), bounds.top() + row * 1.5);
+    let destination = point(bounds.left() + px(200.), bounds.top() + row * 0.5);
+
+    for (button, modifiers) in [
+        (MouseButton::Right, Modifiers::none()),
+        (
+            MouseButton::Left,
+            Modifiers {
+                alt: true,
+                ..Modifiers::none()
+            },
+        ),
+    ] {
+        cx.simulate_mouse_down(source, button, modifiers);
+        cx.simulate_mouse_move(source + point(px(30.), px(4.)), button, modifiers);
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(cx.has_active_drag()));
+        cx.simulate_mouse_move(destination, button, modifiers);
+        cx.simulate_mouse_up(destination, button, modifiers);
+        cx.run_until_parked();
+        view.update(cx, |v, _| {
+            let commands = v.context_menu.open.as_ref().unwrap().commands();
+            assert_eq!(commands.len(), 3);
+            assert!(commands.contains(&MenuCommand::DropCopy));
+            assert!(commands.contains(&MenuCommand::DropMove));
+            assert!(commands.contains(&MenuCommand::DropCancel));
+            assert_eq!(
+                v.pending_drop.as_ref().unwrap().sources.as_slice(),
+                std::slice::from_ref(&source_path)
+            );
+        });
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(view.update(cx, |v, _| v.pending_drop.is_none()));
+        assert!(shell.ops().is_empty());
+    }
+
+    let modifiers = Modifiers {
+        control: true,
+        shift: true,
+        ..Modifiers::none()
+    };
+    cx.simulate_mouse_down(source, MouseButton::Left, modifiers);
+    cx.simulate_mouse_move(
+        source + point(px(30.), px(4.)),
+        MouseButton::Left,
+        modifiers,
+    );
+    cx.simulate_mouse_move(destination, MouseButton::Left, modifiers);
+    cx.simulate_mouse_up(destination, MouseButton::Left, modifiers);
+    wait_shell_in(cx, "copy without shortcut support", || {
+        !shell.ops().is_empty()
+    });
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Copy {
+            sources: vec![source_path],
+            dest: folder,
+        }]
+    );
+    assert!(shell.shortcuts_made.lock().is_empty());
+}
+
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn macos_exports_the_original_file_selection_and_clears_it_when_the_drag_ends(

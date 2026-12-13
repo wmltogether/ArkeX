@@ -22,9 +22,10 @@
 //! - No key: a move on the same volume, a copy to another volume, to or from a server or a phone
 //!   ([`Payload::volume`], [`Dest::volume`]: a server's or a phone's volume is its origin, so a
 //!   move within one stays a move).
-//! - Ctrl copies, Shift moves, Ctrl+Shift makes shortcuts. Shortcuts can only be made in folders
-//!   Windows' shell has ([`DestKind::Local`], [`DestKind::Unc`]); on a server or a phone
-//!   Ctrl+Shift copies.
+//! - Ctrl copies, Shift moves, Ctrl+Shift makes shortcuts when the receiving shell supports
+//!   them ([`Dest::supports_shortcuts`]) in local folders or shares ([`DestKind::Local`],
+//!   [`DestKind::Unc`]). Otherwise Ctrl+Shift picks the first allowed transfer, normally a copy,
+//!   and menus omit shortcut creation.
 //! - Alt, or a drag with the right button, asks with Arke's own menu ([`Op::Ask`]). Its first
 //!   item (its `default`) is what the same drop would do with no key held (in the folder the
 //!   items are in already, where that is nothing, a copy: see Folders). This holds for
@@ -369,8 +370,8 @@ pub(crate) enum DestKind {
 }
 
 impl DestKind {
-    /// Windows' shell has the folder: shortcuts can be made in it, and it has a drop target of
-    /// its own for shell drops.
+    /// A local folder or share, eligible for native shortcuts and shell drop targets when the
+    /// receiving shell implements them.
     const fn in_shell(self) -> bool {
         matches!(self, Self::Local | Self::Unc)
     }
@@ -380,6 +381,8 @@ impl DestKind {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Dest<'a> {
     pub(crate) kind: DestKind,
+    /// The receiving shell implements shortcut creation. Independent of the source's offers.
+    pub(crate) supports_shortcuts: bool,
     /// Its volume, as [`Payload::volume`].
     pub(crate) volume: Option<&'a str>,
     /// False when the dragged items are in this folder already, or it is one of them or inside
@@ -816,7 +819,7 @@ fn offers_for(input: &DropInput<'_>, dest: Dest<'_>) -> Allowed {
         copy: input.allowed.copy,
         // Where they are already, a move would do nothing.
         moves: input.allowed.moves && on_disk && !dest.here,
-        links: input.allowed.links && on_disk && dest.kind.in_shell(),
+        links: input.allowed.links && on_disk && dest.kind.in_shell() && dest.supports_shortcuts,
     }
 }
 
@@ -1127,6 +1130,7 @@ mod tests {
             zone: Zone::Middle,
             dest: matches!(target, Target::Folder(_) | Target::Program).then_some(Dest {
                 kind: DestKind::Local,
+                supports_shortcuts: true,
                 volume: Some("c:"),
                 useful: true,
                 here: false,
@@ -2183,6 +2187,59 @@ mod tests {
     fn every_rule() {
         for (name, input, expected) in table() {
             assert_eq!(Expect::of(decide(&input)), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn unsupported_shortcuts_never_appear_in_folder_drop_feedback_or_menus() {
+        for (name, mut input, _) in table() {
+            if !matches!(input.target, Target::Folder(_)) {
+                continue;
+            }
+            input.dest.as_mut().unwrap().supports_shortcuts = false;
+            let decision = decide(&input);
+            assert_ne!(decision.op, Op::Transfer(Transfer::Link), "{name}");
+            assert_ne!(decision.op, Op::Shell(Transfer::Link), "{name}");
+            assert_ne!(decision.label, Some(Label::Shortcut), "{name}");
+            if matches!(decision.op, Op::Transfer(_) | Op::Shell(_) | Op::Ask { .. }) {
+                assert_ne!(decision.ole_effect, Some(DropEffect::Link), "{name}");
+            }
+            if let Op::Ask { default, offers } = decision.op {
+                assert!(!offers.has(Choice::Transfer(Transfer::Link)), "{name}");
+                assert!(offers.has(default), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn unsupported_shortcuts_preserve_copy_move_and_source_restrictions() {
+        for (source, default) in [
+            (Source::Files, Transfer::Move),
+            (Source::Shelf, Transfer::Copy),
+            (Source::External, Transfer::Move),
+            (Source::Shell, Transfer::Copy),
+        ] {
+            let mut input = drag(source, ROW);
+            input.dest.as_mut().unwrap().supports_shortcuts = false;
+            let expected = if source == Source::Shell {
+                Op::Shell(Transfer::Copy)
+            } else {
+                COPY
+            };
+            assert_eq!(decide(&input.ctrl().shift()).op, expected);
+            assert_eq!(decide(&input.alt()).op, ask(default, NO_LINKS));
+            assert_eq!(
+                decide(&input.useless().alt()).op,
+                ask(Transfer::Copy, Allowed::COPY)
+            );
+            assert!(
+                !decide(&input.allowing(Allowed {
+                    copy: false,
+                    moves: false,
+                    links: true,
+                }))
+                .accepts
+            );
         }
     }
 

@@ -1196,21 +1196,19 @@ impl FileDrag {
         }
     }
 
-    /// What letting go over `target` (in `zone` of it, showing the folder `dest`) would do, with
-    /// the keys and the button of the drag.
-    pub(crate) fn decide(
-        &self,
-        target: Target,
-        zone: Zone,
-        dest: Option<&Path>,
-        window: &Window,
-        cx: &App,
-    ) -> DropDecision {
-        let dest_volume = dest.and_then(volume);
-        let dest = dest.map(|path| {
-            let (useful, here) = self.useful(target, path);
+    /// What letting go over `place` (in `zone` of it) would do, with the keys and the button of
+    /// the drag.
+    fn decide(&self, place: &DropPlace, zone: Zone, window: &Window, cx: &App) -> DropDecision {
+        let dest_volume = place.dest.as_deref().and_then(volume);
+        let dest = place.dest.as_deref().map(|path| {
+            let (useful, here) = self.useful(place.target, path);
             Dest {
                 kind: dest_kind(path),
+                supports_shortcuts: place
+                    .tab
+                    .as_ref()
+                    .and_then(|tab| tab.view(cx))
+                    .is_some_and(|view| view.read(cx).services.shell.supports_shortcuts()),
                 volume: dest_volume.as_deref(),
                 useful,
                 here,
@@ -1229,7 +1227,7 @@ impl FileDrag {
                 volume: self.volume.as_deref(),
             },
             allowed: self.allowed,
-            target,
+            target: place.target,
             zone,
             dest,
             keys,
@@ -1514,13 +1512,7 @@ impl DropPlace {
 
     /// The policy's answer for `drag` over this place, now.
     fn decide(&self, drag: &FileDrag, window: &Window, cx: &App) -> DropDecision {
-        drag.decide(
-            self.target,
-            self.zone(window, cx),
-            self.dest.as_deref(),
-            window,
-            cx,
-        )
+        drag.decide(self, self.zone(window, cx), window, cx)
     }
 
     /// What its countdown does when the policy's `action` ends it.
@@ -1741,7 +1733,7 @@ fn moved<T: 'static>(
     };
     let pos = e.event.position;
     let zone = place.zone_at(e.bounds, pos);
-    let decision = drag.decide(place.target, zone, place.dest.as_deref(), window, cx);
+    let decision = drag.decide(place, zone, window, cx);
     report(place, Some((zone, decision)), e, cx);
     let Some(tab) = &place.tab else {
         return;
@@ -2557,7 +2549,14 @@ pub(crate) fn drop_for_test(
     let Some(drag) = FileDrag::files(dragged, cx) else {
         return;
     };
-    let decision = drag.decide(target, Zone::Middle, dest.as_deref(), window, cx);
+    let place = DropPlace {
+        dest: dest.as_deref().map(Rc::from),
+        ..DropPlace::new(
+            target,
+            crate::spring::Target::Explorer(dragged.source.clone()),
+        )
+    };
+    let decision = place.decide(&drag, window, cx);
     if !decision.accepts {
         return;
     }
@@ -2575,7 +2574,14 @@ pub(crate) fn decide_for_test(
     window: &Window,
     cx: &App,
 ) -> Option<DropDecision> {
-    FileDrag::files(dragged, cx).map(|drag| drag.decide(target, Zone::Middle, dest, window, cx))
+    let place = DropPlace {
+        dest: dest.map(Rc::from),
+        ..DropPlace::new(
+            target,
+            crate::spring::Target::Explorer(dragged.source.clone()),
+        )
+    };
+    FileDrag::files(dragged, cx).map(|drag| place.decide(&drag, window, cx))
 }
 
 #[cfg(test)]

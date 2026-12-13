@@ -1742,6 +1742,9 @@ impl Shell for RemoteShell {
         }
         self.inner.set_cloud_pin(paths, pin)
     }
+    fn supports_shortcuts(&self) -> bool {
+        self.inner.supports_shortcuts()
+    }
     fn create_shortcuts(
         &self,
         sources: &[PathBuf],

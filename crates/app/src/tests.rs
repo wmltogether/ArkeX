@@ -301,6 +301,7 @@ pub(crate) struct FakeShell {
     file_list_media: Option<bool>,
     disk_tools: Option<bool>,
     permanent_delete: Option<bool>,
+    shortcut_creation: Option<bool>,
     /// What Windows' Quick Access has pinned (`None`: unreadable).
     quick_access: Mutex<Option<Vec<PathBuf>>>,
     opened: Mutex<Vec<PathBuf>>,
@@ -1679,6 +1680,10 @@ impl Shell for FakeShell {
             .lock()
             .push((program.to_path_buf(), files.to_vec()));
         Ok(())
+    }
+
+    fn supports_shortcuts(&self) -> bool {
+        self.shortcut_creation.unwrap_or(true)
     }
 
     fn create_shortcuts(

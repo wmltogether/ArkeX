@@ -1569,6 +1569,10 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = (paths, pin);
         Err(ShellError::Unsupported)
     }
+    /// Whether this shell can create shortcuts through [`Self::create_shortcuts`]. No I/O.
+    fn supports_shortcuts(&self) -> bool {
+        false
+    }
     /// Creates a shortcut in `dest` for each of `sources` (localized "<name> - Shortcut.lnk", numbered on collision)
     /// and returns the created paths. Background thread.
     fn create_shortcuts(

@@ -2034,6 +2034,10 @@ impl Shell for WinShell {
         })
     }
 
+    fn supports_shortcuts(&self) -> bool {
+        true
+    }
+
     fn create_shortcuts(
         &self,
         sources: &[PathBuf],
@@ -2715,6 +2719,7 @@ mod tests {
         std::fs::create_dir_all(&dest).unwrap();
         std::fs::write(&target, "x").unwrap();
         let shell = WinShell;
+        assert!(shell.supports_shortcuts());
         let first = shell
             .create_shortcuts(std::slice::from_ref(&target), &dest)
             .unwrap();
