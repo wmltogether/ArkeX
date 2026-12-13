@@ -1,79 +1,36 @@
-<p align="center"><img src="crates/app/assets/brand/arke.svg" width="96" alt="Логотип Arke"></p>
+<p align="center"><img src="crates/app/assets/brand/arke.svg" width="88" alt="ArkeX"></p>
 
 <h1 align="center">ArkeX</h1>
 
-ArkeX is an independent fork of [Arke](https://github.com/Koimsurai/Arke) that brings the file explorer to macOS and maintains the Windows implementation.
+<p align="center"><b>Быстрая и современная альтернатива Finder для macOS, которая не заставляет ждать. Создана на Rust и GPUI.</b><br>
+ArkeX — независимый форк <a href="https://github.com/Koimsurai/Arke">Arke</a>, ориентированный на macOS.</p>
 
-| Platform | Run ArkeX | Installation and data |
-| --- | --- | --- |
-| macOS development build | `./script/build_and_run.sh` builds and opens `ArkeX.app`. Pass a folder path to browse it. | Standard app bundle. Settings live in `~/Library/Application Support/ArkeX`. |
-| Windows | `cargo arkex` builds and starts `arkex.exe`. | Per-user or all-users installer. Portable mode is available only on Windows, with `arkex-data` beside the executable. |
+<p align="center"><strong>ArkeX активно развивается. Стабильная версия пока недоступна.</strong></p>
 
-The macOS port currently targets browsing, paths and settings. See [build instructions and milestones](CONTRIBUTING.md#development) for prerequisites and acceptance tests. Report ArkeX issues in the [fork's issue tracker](https://github.com/wmltogether/ArkeX/issues).
-
-<details>
-<summary>Upstream Arke Windows manual, downloads and acknowledgements</summary>
-
-The following is the original Windows project's documentation. Its releases, benchmarks, distribution channels and platform FAQ refer to upstream Arke.
-
-
-<p align="center"><b>Проводник для Windows, который никогда не зависает.</b><br>
-Отрисовка на GPU, написан на Rust, один небольшой exe.</p>
+<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.ru.md">Русский</a> · <a href="README.fr.md">Français</a> · <a href="README.ko.md">한국어</a></p>
 
 <p align="center">
-  <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=version&color=c2410c" alt="Последний выпуск"></a>
-  <a href="https://github.com/Koimsurai/Arke/stargazers"><img src="https://img.shields.io/github/stars/Koimsurai/Arke?style=flat&label=stars&color=c2410c" alt="Звезды на GitHub"></a>
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-c2410c" alt="Windows 10 и 11">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-c2410c" alt="AGPL-3.0"></a>
+  <img src="https://img.shields.io/badge/macOS-13%2B-18181b?logo=apple&logoColor=white" alt="macOS 13 or later">
+  <img src="https://img.shields.io/badge/Apple_Silicon_%26_Intel-supported-c2410c" alt="Apple Silicon and Intel">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-52525b" alt="AGPL-3.0"></a>
 </p>
 
-<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.de.md">Deutsch</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <b>Русский</b> · <a href="README.fr.md">Français</a> · <a href="README.ko.md">한국어</a></p>
+<p align="center">
+  <a href="#начало-работы">Начало работы</a> ·
+  <a href="https://github.com/wmltogether/ArkeX/releases">Выпуски</a> ·
+  <a href="https://github.com/wmltogether/ArkeX/issues">Обратная связь</a>
+</p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.webp">
-  <img src=".github/assets/hero.webp" alt="Arke показывает папку с областью просмотра и контекстным меню">
-</picture>
+![ArkeX в macOS с английским интерфейсом, боковой панелью, списком файлов и предпросмотром](.github/assets/macos/overview.png)
 
-<div align="center">
+## Возможности для macOS
 
-### Скачать
-
-| | x64 | ARM64 |
-| --- | --- | --- |
-| **Установщик** | [arke-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-setup.exe) | [arke-arm64-setup.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64-setup.exe) |
-| **Портативная версия** | [arke.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke.exe) | [arke-arm64.exe](https://github.com/Koimsurai/Arke/releases/latest/download/arke-arm64.exe) |
-
-[Все релизы](https://github.com/Koimsurai/Arke/releases) · [Scoop](#установка)
-
-</div>
-
-> [!IMPORTANT]
-> Arke публикуется только здесь, в [GitHub Releases](https://github.com/Koimsurai/Arke/releases), и в [Scoop bucket](https://github.com/Koimsurai/scoop-bucket), а зеркало находится на [SourceForge](https://sourceforge.net/projects/arke/). Другие сайты для загрузки не мои, и их файлы не совпадают с официальными релизами; `arke-explorer.com` и `github.com/arke-file-explorer` [распространяют вредоносное ПО](https://github.com/Koimsurai/Arke/issues/1034). К каждому релизу приложены контрольные суммы SHA-256 для проверки, а при первом запуске Arke никогда не запрашивает права администратора.
-
-<table align="center">
-  <tr>
-    <td align="center" width="25%"><h3>0,2 с</h3>20 000 файлов в Корзину<br><sub>Проводник: 47 с</sub></td>
-    <td align="center" width="25%"><h3>0,7 с</h3>чтобы открыть папку со 100 000 файлов<br><sub>Проводник: 2–3 с</sub></td>
-    <td align="center" width="25%"><h3>10 с</h3>чтобы проиндексировать диск с 4 миллионами файлов<br><sub>Everything: 21 с</sub></td>
-    <td align="center" width="25%"><h3>0</h3>телеметрии, учетных записей<br>и рекламы<br><sub>бесплатно, с открытым кодом</sub></td>
-  </tr>
-</table>
-
-## Почему Arke
-
-- **Он остается отзывчивым.** Построение списка, сортировка, эскизы, поиск и файловые операции
-  выполняются вне потока интерфейса. Недоступная сетевая папка или папка со 100 000 файлов не
-  мешает прокручивать, печатать и переключать вкладки.
-- **Он мгновенно находит что угодно.** Arke ведет индекс имен файлов на ваших локальных дисках,
-  актуальный уже в момент открытия.
-- **Он создан для работы со многими папками одновременно.** Вкладки на вертикальной боковой панели,
-  рабочие области и две панели, которые синхронно перемещаются или сравнивают содержимое.
-- **Он бережно относится к вашей системе.** В Windows ничего не меняется, пока вы сами не попросите
-  ([что может измениться и как это отменить](docs/system-changes.md), на английском). Расширения
-  оболочки других программ работают в отдельном процессе, поэтому ошибка в одном из них не обрушит
-  Arke.
-
-Если Arke вам полезен, звезда ⭐ на GitHub поможет другим найти его.
+- **Современный интерфейс** Отрисовка с ускорением GPU, переключение тем и Liquid Glass в macOS 26 и новее (WIP).
+- **Быстрая индексация** Индекс оптимизирован для macOS и APFS. Пакетное чтение метаданных и триграммный индекс имён ускоряют поиск файлов.
+- **Поиск файлов** Ищите файлы и папки по имени, пиньиню или инициалам и используйте «Этот Mac» для глобального поиска по именам файлов.
+- **Привычное управление** Адресная строка, предпросмотр файлов, быстрый запуск терминала и свойства файлов с привычными для разных настольных платформ элементами управления.
+- **Встроенная работа с архивами** Создавайте, просматривайте и распаковывайте архивы распространённых форматов.
+- **Сетевые подключения** Встроенные подключения SFTP и WebDAV, а также просмотр общих папок SMB, подключённых системой.
 
 ## Возможности
 
@@ -84,10 +41,10 @@ The following is the original Windows project's documentation. Its releases, ben
   </tr>
   <tr>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/split-view-dark.webp"><img src=".github/assets/split-view.webp" alt="Вкладка, разделенная на две панели: слева таблица, справа значки"></picture><br><b>Две панели</b><br>Две панели во вкладке, которые синхронно перемещаются или сравнивают содержимое.</td>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/quick-look-dark.webp"><img src=".github/assets/quick-look.webp" alt="Быстрый просмотр показывает файл Markdown"></picture><br><b>Быстрый просмотр</b><br>Пробел показывает изображения, файлы RAW с камер, PDF, Office, Markdown, код, архивы, видео и аудио.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/quick-look-dark.webp"><img src=".github/assets/quick-look.webp" alt="Быстрый просмотр показывает файл Markdown"></picture><br><b>Быстрый просмотр</b><br>Пробел показывает изображения, файлы RAW с камер, PDF, Office, Markdown, код, архивы, видео и аудио. <b>Предпросмотр аудио и видео в macOS находится в разработке (WIP).</b></td>
   </tr>
   <tr>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/context-menu-dark.webp"><img src=".github/assets/context-menu.webp" alt="Контекстное меню Arke"></picture><br><b>Быстрое контекстное меню</b><br>Собственное меню Arke; полное меню Windows — в один щелчок.</td>
+    <td width="50%" valign="top"><img src=".github/assets/macos/context-menu.png" alt="Контекстное меню ArkeX в macOS"><br><b>Быстрое контекстное меню</b><br>Контекстное меню ArkeX.</td>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/themes-dark.webp"><img src=".github/assets/themes.webp" alt="Параметры темы и цвета выделения, светлая и темная"></picture><br><b>Ваши цвета</b><br>Светлая, темная и темно-серая темы, цвета выделения, а также оттенок или изображение фона.</td>
   </tr>
 </table>
@@ -96,173 +53,50 @@ The following is the original Windows project's documentation. Its releases, ben
   дате и поиском внутри файлов ([синтаксис поиска](docs/search.md), на английском).
 - **Файлы**: очередь, которую можно приостановить, отмена и повтор действий, пакетное
   переименование и полка для сбора файлов.
-- **Расположения**: сетевые папки, которые быстро выдают ошибку, если сервер не в сети, состояние
-  OneDrive, телефоны, SFTP и WebDAV (экспериментально), а также архивы zip, 7z, tar и RAR.
-- **Windows**: по желанию открывает папки вместо Проводника, а сценарии и лаунчеры могут
-  взаимодействовать с ним ([интеграция](docs/integration.md), на английском).
+- **Расположения** Сетевые папки с быстрым уведомлением о недоступности, поддержка Android MTP (**WIP**), SFTP и WebDAV (экспериментально), а также архивы zip, 7z, tar и RAR.
 - **Клавиатура и средства чтения с экрана**: все доступно с клавиатуры, любое сочетание клавиш можно
   изменить ([руководство по клавиатуре](docs/keyboard.md), на английском), а со средствами чтения с
   экрана Arke работает (проверено с NVDA).
 
-[Все возможности](docs/features.md) (на английском) · [Журнал изменений](CHANGELOG.md)
+## Начало работы
 
-## Производительность
+Требуется **macOS 13.0 или новее**.
 
-<p align="center"><img src=".github/assets/responsive.gif" alt="Arke открывает папку со 100 000 файлов, одновременно прокручивает, пересортировывает и фильтрует ее, а затем меньше чем за секунду сообщает, что сервер не в сети, пока просмотр продолжается (в реальном времени)"></p>
+1. На странице [Releases](https://github.com/wmltogether/ArkeX/releases) выберите файл с окончанием `macos-arm64.dmg` для Apple Silicon или `macos-x64.dmg` для Intel.
+2. Откройте образ диска и перетащите **ArkeX.app** в **Программы**.
+3. При первом запуске macOS может заблокировать сборку с подписью ad hoc. Если вы доверяете источнику загрузки, разрешите открытие ArkeX в **Системные настройки → Конфиденциальность и безопасность**.
 
-<table>
-  <tr>
-    <td width="50%" valign="top"><img src=".github/assets/search-compare.gif" alt="Поиск одного файла по всему диску C: в Проводнике, Files и Arke (скорость 3×; таймер показывает реальные секунды)"><br>Поиск одного файла на C: в Проводнике, Files и Arke</td>
-    <td width="50%" valign="top"><img src=".github/assets/delete-compare.gif" alt="Отправка одной и той же папки с 20 000 файлов (2,48 ГБ) в корзину: Arke за 0,2 с, Проводник за 47,3 с, затем восстановление из корзины (скорость 5×; таймеры показывают реальные секунды)"><br>20 000 файлов в корзину в Arke и в Проводнике</td>
-  </tr>
-</table>
+### Если macOS блокирует первый запуск
 
-| | Arke | Для сравнения |
-| --- | --- | --- |
-| Построить индекс всего диска с нуля (около 4 миллионов файлов) | около 10 с, затем около 130 МБ памяти | Everything 1.4.1: 21 с, около 400 МБ |
-| Найти один файл где угодно на C: | результаты появляются по мере ввода | Files 4.3: около 26 с · Проводник: нет результата за 30 с* |
-| Открыть папку со 100 000 файлов | около 0,7 с, 128 МБ | File Pilot 0.8.5: 1,0–1,4 с, 563 МБ · Проводник: 2–3 с |
-| Отправить 20 000 файлов (2,48 ГБ) в корзину | 0,2 с | Проводник: 47,3 с |
+Сначала убедитесь, что установочный файл получен из [Releases этого репозитория](https://github.com/wmltogether/ArkeX/releases). Переместите приложение в **Программы**, откройте **Терминал** и выполните команды ниже, чтобы удалить атрибут карантина загрузки и запустить ArkeX.
 
-\* Вне папок, которые индексирует поиск Windows; внутри них Проводник находит файлы намного быстрее.
-[Как это измерялось](docs/benchmarks.md) (на английском)
-
-## Установка
-
-Обе загрузки — один и тот же Arke, с теми же возможностями и обновлениями:
-
-- **Установщик**: добавляет Arke в меню «Пуск» и в Параметры › Приложения, для вашей учетной записи
-  без разрешения администратора или для всех пользователей.
-- **Портативная версия**: один exe, который запускается из любой папки. Параметры › О программе и
-  обновления › **Удалить Arke с этого компьютера** удаляет его.
-
-Через [Scoop](https://scoop.sh), который потом сам обновляет Arke:
-
-```bash
-scoop bucket add arke https://github.com/Koimsurai/scoop-bucket
-scoop install arke/arke
+```sh
+xattr -dr com.apple.quarantine "/Applications/ArkeX.app"
+open "/Applications/ArkeX.app"
 ```
 
-Arke проверяет GitHub на наличие новой версии примерно раз в час и устанавливает только файлы,
-подписанные его собственным ключом. Для exe нет подписи кода Windows, поэтому при первом запуске
-SmartScreen может запросить подтверждение.
+Команда `xattr` удаляет только атрибут карантина загрузки у ArkeX.app и его содержимого. Если приложение установлено в другом месте, укажите фактический путь. Также можно разрешить приложение в разделе **Конфиденциальность и безопасность** по [инструкции Apple](https://support.apple.com/ru-ru/102445).
 
-## Вопросы и ответы
+### Сборка из исходного кода
 
-<details>
-<summary><b>Затрагивает ли меня AGPL, если я просто пользуюсь программой дома или на работе?</b></summary>
+Если подходящего пакета для вашего Mac нет, ArkeX можно собрать из исходного кода. Установите Xcode с macOS SDK, CMake, Python 3 и rustup, затем выполните следующие команды.
 
-Нет. Лицензия накладывает обязательства только тогда, когда вы распространяете измененный Arke (или
-предоставляете его по сети); использование, в том числе внутри компании, никаких обязательств не
-налагает.
-
-</details>
-
-<details>
-<summary><b>Что он меняет в моей системе и как это убрать?</b></summary>
-
-Ничего, пока вы сами не попросите. Установщик, дополнительная служба поиска и дополнительный
-параметр «Открывать папки в Arke» пишут в реестр, и каждое из этих изменений отменяется, когда вы
-удаляете Arke или отключаете параметр. В документе
-[What Arke changes on your system](docs/system-changes.md) (на английском) перечислены все ключи и
-файлы. Параметры › О программе и обновления › **Удалить Arke с этого компьютера** удаляет все.
-
-</details>
-
-<details>
-<summary><b>Почему SmartScreen или мой антивирус предупреждает об этом?</b></summary>
-
-Для exe нет подписи кода, а у нового неподписанного exe нет репутации в SmartScreen. К каждому
-выпуску прилагаются контрольные суммы SHA-256 и результат проверки в VirusTotal, команда
-`gh attestation verify arke-<version>.exe -R Koimsurai/Arke` подтверждает, что exe собран рабочим
-процессом выпуска этого репозитория, а собрать Arke можно и самостоятельно из исходного кода.
-
-Некоторые антивирусы блокируют каждую новую версию, пока вы ее не разрешите. Если антивирус
-останавливает новую версию после обновления, Arke возвращает прежнюю версию и сообщает об этом;
-разрешите `arke.exe` и обновитесь снова.
-
-</details>
-
-<details>
-<summary><b>Будет ли версия для Linux или macOS?</b></summary>
-
-Пока нет. `crates/core` в основном не зависит от платформы, но части, которые делают Arke быстрым в
-Windows (индекс MFT, интеграция с оболочкой), специфичны для Windows. Расскажите в задаче, что вам
-нужно.
-
-</details>
-
-## Чего Arke делать не будет
-
-Эти просьбы возникают часто, и ответ на них определен; [причины и чем пользоваться
-вместо этого](docs/what-arke-wont-do.md) (на английском).
-
-- **Плагины, работающие внутри Arke.** Другие программы работают с ним через
-  [API интеграции](docs/integration.md).
-- **Внедрение кода в другие программы**, например замена их диалогов «Открыть» и «Сохранить».
-- **Самостоятельный запуск от имени администратора.** Разрешение запрашивает только та операция,
-  которой оно нужно.
-- **Особая поддержка отдельной программы.**
-- **Доступ к сети, о котором вы не просили**, и телеметрия.
-- **Веб-браузер** внутри Arke.
-- **Параметр на каждое предпочтение** и **все, что замедляет Arke.**
-- **Pull request** — примерно до версии 1.0.
-
-## Обратная связь
-
-**Параметры › О программе и обновления › Сообщить о проблеме** заполняет задачу вашими версиями,
-основными параметрами и последними строками журнала, удаляя из них вашу учетную запись, а также
-имена компьютера, серверов и файлов. Если Arke не запускается, журнал находится в
-`%LOCALAPPDATA%\Arke\arke.log`. Идеи и правки формулировок тоже приветствуются в виде
-[задач](https://github.com/Koimsurai/Arke/issues).
-
-## Сборка из исходного кода
-
-Нужны Windows 10 или 11, инструменты сборки MSVC и rustup.
-
-```bash
-cargo arke                     # run
-cargo nextest run --workspace  # tests
+```sh
+git clone https://github.com/wmltogether/ArkeX.git
+cd ArkeX
+./script/build_and_run.sh
 ```
 
-В [CONTRIBUTING.md](CONTRIBUTING.md) (на английском) описаны соглашения и процесс выпуска, в
-[docs/architecture.md](docs/architecture.md) (на английском) — устройство кода.
+Скрипт собирает и запускает ArkeX. Чтобы открыть конкретную папку, передайте её путь скрипту. Подробнее в [инструкции по сборке](CONTRIBUTING.md#macos).
 
-## Политика подписи кода
+<details>
+<summary><b>Где ArkeX хранит данные?</b></summary>
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by
-[SignPath Foundation](https://signpath.org/) (бесплатная подпись кода от SignPath.io, сертификат
-выдан SignPath Foundation). Коммиты, ревью и утверждение: [Koimsurai](https://github.com/Koimsurai).
-Подписываются только exe, собранные процессом выпуска этого репозитория на GitHub Actions из коммита
-с тегом, и каждый выпуск перед подписью утверждается вручную.
+- Настройки и данные приложения находятся в `~/Library/Application Support/ArkeX`.
+- Кэш находится в `~/Library/Caches/ArkeX`.
 
-## Конфиденциальность
-
-Arke не собирает и не отправляет никаких данных о вас или ваших файлах. Он выходит в сеть только
-для проверки новой версии на GitHub (можно отключить), для ее скачивания и для доступа к сетевым
-расположениям, которые вы открываете сами
-([подробности](docs/system-changes.md#network-access), на английском).
-
-## Благодарности
-
-Arke построен на [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui), UI-фреймворке
-редактора Zed. Синтаксис поиска следует [Everything](https://www.voidtools.com/), внешний вид многим
-обязан приложению [Files](https://files.community/), а боковая панель вкладок — поклон браузеру Arc.
-Спасибо сообществу [LINUX DO](https://linux.do).
-
-Arke упомянут в [технической рассылке Жуаня Ифэна №420](https://www.ruanyifeng.com/blog/2026/11/weekly-issue-420.html),
-а также включен в [awesome-rust](https://github.com/rust-unofficial/awesome-rust),
-[awesome-gpui](https://github.com/zed-industries/awesome-gpui) и
-[AlternativeTo](https://alternativeto.net/software/arke/about/).
-
-Имя взято из греческой мифологии: Арка — сестра-близнец Ириды, обе — крылатые вестницы.
+</details>
 
 ## Лицензия
 
-[AGPL-3.0](LICENSE). Уведомления о сторонних компонентах находятся в
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), а тексты лицензий зависимостей — в
-[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
-
-Copyright © 2026 Koimsurai ([NOTICE](NOTICE))
-
-</details>
+ArkeX — изменённая версия Arke, распространяемая по [AGPL-3.0](LICENSE). Уведомления об авторских правах и распространении приведены в [NOTICE](NOTICE). Уведомления и полные тексты лицензий сторонних компонентов находятся в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) и [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
