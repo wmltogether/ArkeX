@@ -2,21 +2,23 @@
 //! forward history's): their rows, and the panel they are drawn in.
 
 use std::path::Path;
+use std::rc::Rc;
 
 use arke_core::filetype::FileKind;
 use gpui::{
     AnimationExt, AnyElement, App, ClickEvent, Context, KeyDownEvent, MouseDownEvent,
-    MouseMoveEvent, Pixels, Point, SharedString, Window, div, prelude::*, px, svg,
+    MouseMoveEvent, Pixels, Point, SharedString, Window, canvas, div, prelude::*, px, svg,
 };
 use rust_i18n::t;
 
+use super::submenu::{HoverWait, RowBounds, opens_submenu};
 use super::tree::place_default_name;
 use super::{SidebarAction, SidebarRow, row};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::{
     Cues, MenuConfirm, MenuDismiss, MenuDown, MenuEnd, MenuHome, MenuLeft, MenuRight, MenuUp,
-    access_key_text, access_text, assign_access, kind_icon,
+    access_key_text, access_text, assign_access, kind_icon, submenu_chevron,
 };
 use crate::settings::{FAVORITES_MAX, SettingsStore};
 use crate::shell::{Access, PlaceKind};
@@ -40,7 +42,7 @@ pub(in crate::workspace) enum MenuFor {
 
 /// The icon on the left of a menu row, as the file list's menu has one on each of Arke's own
 /// rows. `None`: the row keeps the icon's room empty.
-const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
+pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
     use SidebarAction as A;
     Some(match action {
         A::OpenInNewTab(_) | A::OpenRecycleInNewTab | A::SwitchToTab(_) => Icon::TabOpen,
@@ -175,7 +177,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
 }
 
 /// The access keys of a menu's rows, one key to one row (`assign_access`).
-fn menu_access(items: &[SidebarRow]) -> Vec<Option<Access>> {
+pub(super) fn menu_access(items: &[SidebarRow]) -> Vec<Option<Access>> {
     let rows: Vec<(Option<&'static str>, &str)> = items
         .iter()
         .map(|(label, action)| (access_name(label, action), &**label))
@@ -318,34 +320,31 @@ fn favorite_file_menu(path: &Path) -> Vec<SidebarRow> {
 }
 
 pub(in crate::workspace) struct SidebarMenu {
-    /// Where it was opened; "More options" opens the file list's menu there.
+    /// Where it was opened.
     pub(super) position: Point<Pixels>,
-    items: Vec<(SharedString, SidebarAction)>,
+    pub(super) items: Vec<(SharedString, SidebarAction)>,
     /// The tabs when it opened: rows name tabs by index, so a tab opened or closed meanwhile
     /// would make them act on the wrong one; the menu closes instead.
     tabs: Vec<u64>,
     /// The window it is drawn in (`popup.rs`).
-    popup: crate::popup::Single,
+    pub(super) popup: crate::popup::Single,
+    /// Where its rows that open a submenu were drawn.
+    pub(super) rows: RowBounds,
     /// The keys while it is open: its element in the window takes the keyboard when it is first
     /// drawn, so the arrow keys, Enter and Esc work and a screen reader is in the menu (#795).
-    focus: gpui::FocusHandle,
+    pub(super) focus: gpui::FocusHandle,
     /// Whether it has taken the keyboard yet.
     has_keys: bool,
     /// The row the arrow keys are on.
-    highlighted: Option<usize>,
-    /// While a list opened from a row ("Show hidden items ›") is shown in its place: the rows it
-    /// came from and that row, which Left and its first row go back to.
-    parent: Option<(Vec<SidebarRow>, usize)>,
+    pub(super) highlighted: Option<usize>,
     /// The letter that picks each row (#795), and whether the underlines are drawn.
     access: Vec<Option<Access>>,
-    cues: Cues,
-    /// While the pointer rests on a row that opens a list: the short wait before it opens, as a
-    /// submenu of the file list's menu opens on hover. Dropped (so cancelled) when the pointer
-    /// moves to another row.
-    hover_task: Option<gpui::Task<()>>,
+    pub(super) cues: Cues,
+    /// While the pointer rests on a row: the short wait before a submenu opens or closes.
+    pub(super) hover_wait: Option<HoverWait>,
     /// Where the menu opened on the screen (physical pixels), and whether the pointer has left that
     /// spot: Windows tells a window that opens under a resting pointer that it moved, which must
-    /// not open a list by itself (as for the file list's menu, #601).
+    /// not open a submenu by itself (as for the file list's menu, #601).
     at: (i32, i32),
     pointer_moved: bool,
 }
@@ -353,10 +352,6 @@ pub(in crate::workspace) struct SidebarMenu {
 /// How far (physical pixels) the pointer may drift from where a menu opened and still count as
 /// resting there.
 const SPAWN_SLACK: i32 = 2;
-
-/// Hover delay before a row that opens a list does, as the file list's menu's submenus have
-/// (`explorer/menu/keys.rs`).
-const SUBMENU_DELAY: std::time::Duration = std::time::Duration::from_millis(180);
 
 /// The second, dimmer text of a menu row: the folder a history entry is in.
 fn menu_detail(action: &SidebarAction) -> Option<SharedString> {
@@ -634,11 +629,11 @@ impl Workspace {
             items,
             tabs,
             popup: crate::popup::Single::new(),
+            rows: RowBounds::default(),
             focus: cx.focus_handle(),
             has_keys: false,
             highlighted: None,
-            parent: None,
-            hover_task: None,
+            hover_wait: None,
             at: (i32::MIN, i32::MIN),
             pointer_moved: false,
         });
@@ -646,14 +641,14 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The pointer moved over row `ix` of the open menu: a row that opens a list ("Show hidden
-    /// items ›") opens it after a short wait, as a submenu of the file list's menu does; any other
-    /// row cancels a wait that was running. Only a real move counts, so a menu that opens with the
-    /// pointer resting on that row doesn't open it by itself.
+    /// The pointer moved over row `ix` of the open menu: its submenu opens after a short wait
+    /// (`hover_sub_menu`). Only a real move counts, so a menu that opens with the pointer resting
+    /// on that row doesn't open it by itself.
     pub(in crate::workspace) fn hover_menu_row(
         &mut self,
         ix: usize,
         screen: (i32, i32),
+        window: &Window,
         cx: &mut Context<Self>,
     ) {
         let Some(menu) = self.menu.as_mut() else {
@@ -663,143 +658,9 @@ impl Workspace {
             menu.pointer_moved = (screen.0 - menu.at.0).abs() > SPAWN_SLACK
                 || (screen.1 - menu.at.1).abs() > SPAWN_SLACK;
         }
-        if !menu.pointer_moved {
-            return;
+        if menu.pointer_moved {
+            self.hover_sub_menu(ix, window, cx);
         }
-        let opens = match menu.items.get(ix) {
-            Some((_, SidebarAction::Layout(layout))) if layout.opens_list() => Some(layout.clone()),
-            _ => None,
-        };
-        let Some(layout) = opens.filter(|_| menu.parent.is_none()) else {
-            menu.hover_task = None;
-            return;
-        };
-        if menu.hover_task.is_some() {
-            return;
-        }
-        menu.hover_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SUBMENU_DELAY).await;
-            let _ = this.update(cx, |this, cx| {
-                if let Some(menu) = this.menu.as_mut() {
-                    menu.hover_task = None;
-                }
-                this.open_menu_level(&layout, cx);
-            });
-        }));
-    }
-
-    /// "Show hidden items ›" (`action`): the open menu lists the area's hidden items in its place,
-    /// under a first row that goes back; that row (or Left) brings the menu it came from back, on
-    /// the row that opened the list. The keyboard stays in the menu, on the first item when it
-    /// was used to get here.
-    pub(in crate::workspace) fn open_menu_level(
-        &mut self,
-        action: &super::super::arrange::LayoutAction,
-        cx: &mut Context<Self>,
-    ) {
-        use super::super::arrange::LayoutAction;
-        let recycle_browser = self.services.shell.supports_recycle_browser();
-        let hidden = match action {
-            LayoutAction::Hidden(area) => {
-                SettingsStore::try_global(cx).map_or_else(Vec::new, |s| {
-                    crate::layout::hidden_items(*area, &s.read(cx).settings)
-                        .into_iter()
-                        .filter(|item| recycle_browser || *item != crate::layout::Item::RecycleBin)
-                        .collect()
-                })
-            }
-            _ => Vec::new(),
-        };
-        // The places taken off the sidebar one by one (#670), named as the sidebar names them,
-        // after its sections.
-        let hidden_places: Vec<(String, std::path::PathBuf)> = match action {
-            LayoutAction::Hidden(crate::layout::Area::Sidebar) => SettingsStore::try_global(cx)
-                .map_or_else(Vec::new, |s| {
-                    let settings = &s.read(cx).settings;
-                    let places = &self.active_view().read(cx).places;
-                    settings
-                        .hidden_places
-                        .iter()
-                        .map(|path| {
-                            let name = places.iter().find(|p| p.path == *path).map_or_else(
-                                || super::display_name(path),
-                                |p| crate::place_names::place_label(&settings.place_names, p),
-                            );
-                            (name, path.clone())
-                        })
-                        .collect()
-                }),
-            _ => Vec::new(),
-        };
-        // "Add back default folders ›" (#1081): the default folders that aren't favorites now,
-        // named as the sidebar names them; picking one adds it back.
-        let defaults: Vec<(String, std::path::PathBuf)> = match action {
-            LayoutAction::DefaultFolders => {
-                SettingsStore::try_global(cx).map_or_else(Vec::new, |s| {
-                    let settings = &s.read(cx).settings;
-                    crate::quick_access::default_folders_missing(settings, cx)
-                        .into_iter()
-                        .map(|p| {
-                            let name = crate::place_names::place_label(&settings.place_names, &p);
-                            (name, p.path)
-                        })
-                        .collect()
-                })
-            }
-            _ => Vec::new(),
-        };
-        let Some(menu) = self.menu.as_mut() else {
-            return;
-        };
-        let keyed = menu.highlighted.is_some();
-        match action {
-            LayoutAction::Hidden(_) | LayoutAction::DefaultFolders => {
-                let from = menu.highlighted.or_else(|| {
-                    menu.items
-                        .iter()
-                        .position(|(_, a)| matches!(a, SidebarAction::Layout(l) if l.opens_list()))
-                });
-                let title = if *action == LayoutAction::DefaultFolders {
-                    t!("sidebar.add_back_defaults")
-                } else {
-                    t!("layout.show_hidden")
-                };
-                let mut rows: Vec<SidebarRow> =
-                    vec![row(title, SidebarAction::Layout(LayoutAction::Back))];
-                rows.extend(defaults.into_iter().map(|(name, path)| {
-                    row(
-                        std::borrow::Cow::Owned(name),
-                        SidebarAction::TogglePin(path),
-                    )
-                }));
-                rows.extend(
-                    hidden.into_iter().map(|item| {
-                        row(item.name(), SidebarAction::Layout(LayoutAction::Show(item)))
-                    }),
-                );
-                rows.extend(hidden_places.into_iter().map(|(name, path)| {
-                    row(
-                        std::borrow::Cow::Owned(name),
-                        SidebarAction::Layout(LayoutAction::ShowPlace(path)),
-                    )
-                }));
-                let parent = std::mem::replace(&mut menu.items, rows);
-                menu.parent = Some((parent, from.unwrap_or(0)));
-                // On the first item, or on the way back when nothing is hidden any more.
-                let first = usize::from(menu.items.len() > 1);
-                menu.highlighted = keyed.then_some(first);
-            }
-            LayoutAction::Back => {
-                let Some((items, at)) = menu.parent.take() else {
-                    return;
-                };
-                menu.items = items;
-                menu.highlighted = keyed.then_some(at);
-            }
-            _ => return,
-        }
-        menu.access = menu_access(&menu.items);
-        cx.notify();
     }
 
     /// The open menu was opened from the keyboard: its access keys are underlined from the start.
@@ -902,11 +763,12 @@ impl Workspace {
         }
     }
 
-    /// Whether the open menu has the keyboard.
-    pub(in crate::workspace) fn menu_has_keys(&self, window: &Window) -> bool {
+    /// Whether the open menu, or its submenu, has the keyboard.
+    pub(in crate::workspace) fn menu_has_keys(&self, window: &Window, cx: &App) -> bool {
         self.menu
             .as_ref()
             .is_some_and(|m| m.has_keys && m.focus.is_focused(window))
+            || self.sub_menu_has_keys(window, cx)
     }
 
     /// Up and Down: the row before or after, round the ends, as in a Windows menu.
@@ -942,15 +804,17 @@ impl Workspace {
     /// Enter: runs the highlighted row, as its click does (nothing when it can't run now).
     fn sidebar_menu_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.drop_stale_menu();
-        let Some((_, action)) = self
+        let Some((ix, action)) = self
             .menu
             .as_ref()
-            .and_then(|m| m.highlighted.and_then(|ix| m.items.get(ix)))
+            .and_then(|m| m.highlighted.and_then(|ix| Some((ix, m.items.get(ix)?))))
+            .map(|(ix, (_, action))| (ix, action.clone()))
         else {
             return;
         };
-        let action = action.clone();
-        if self.menu_row_enabled(&action) {
+        if opens_submenu(&action) {
+            self.open_sub_menu(ix, true, window, cx);
+        } else if self.menu_row_enabled(&action) {
             self.run_sidebar_action(action, window, cx);
         }
         cx.notify();
@@ -1022,6 +886,7 @@ impl Workspace {
                         checked,
                         menu.highlighted == Some(ix),
                     )
+                    .when(opens_submenu(action), |d| d.aria_expanded(false))
                     .when_some(
                         self.menu_shortcut(action, cx),
                         gpui::StatefulInteractiveElement::aria_keyshortcuts,
@@ -1045,8 +910,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        self.sync_sub_menu(window, cx);
         self.sync_menu_keys(window, cx);
         let told = self.told_menu_rows(cx);
+        let sub_menu = self.render_sub_menu(cx);
         let menu = self.menu.as_mut()?;
         let focus = menu.focus.clone();
         let at = crate::popup::to_screen(window, menu.position);
@@ -1063,6 +930,12 @@ impl Workspace {
             cx,
         );
         Some(
+            div()
+                .absolute()
+                .size_0()
+                // Beside the menu's own, not in it: each answers its keys.
+                .children(sub_menu)
+                .child(
             div()
                 .id("sidebar-menu-keys")
                 .role(gpui::Role::Menu)
@@ -1087,25 +960,16 @@ impl Workspace {
                 .on_action(cx.listener(|this, _: &MenuEnd, _, cx| {
                     this.sidebar_menu_edge(true, cx);
                 }))
-                // Right opens the list a row opens ("Show hidden items ›"), Left goes back from
-                // it; otherwise they do nothing (and don't reach what is behind).
-                .on_action(cx.listener(|this, _: &MenuLeft, _, cx| {
-                    if this.menu.as_ref().is_some_and(|m| m.parent.is_some()) {
-                        this.open_menu_level(&super::super::arrange::LayoutAction::Back, cx);
-                    }
-                }))
-                .on_action(cx.listener(|this, _: &MenuRight, _, cx| {
-                    let opens = this.menu.as_ref().and_then(|m| {
-                        let (_, action) = m.items.get(m.highlighted?)?;
-                        match action {
-                            SidebarAction::Layout(layout) if layout.opens_list() => {
-                                Some(layout.clone())
-                            }
-                            _ => None,
-                        }
+                // Right opens the row's submenu, which answers Left; otherwise they do nothing (and
+                // don't reach what is behind).
+                .on_action(cx.listener(|_, _: &MenuLeft, _, _| {}))
+                .on_action(cx.listener(|this, _: &MenuRight, window, cx| {
+                    let row = this.menu.as_ref().and_then(|m| {
+                        let ix = m.highlighted?;
+                        opens_submenu(&m.items.get(ix)?.1).then_some(ix)
                     });
-                    if let Some(layout) = opens {
-                        this.open_menu_level(&layout, cx);
+                    if let Some(ix) = row {
+                        this.open_sub_menu(ix, true, window, cx);
                     }
                 }))
                 .on_action(cx.listener(|this, _: &MenuConfirm, window, cx| {
@@ -1119,7 +983,8 @@ impl Workspace {
                 .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, _, cx| {
                     this.menu = None;
                     cx.notify();
-                }))
+                })),
+                )
                 .into_any_element(),
         )
     }
@@ -1180,6 +1045,7 @@ impl Workspace {
     ) -> Option<AnyElement> {
         let menu = self.menu.as_ref()?;
         let owner = menu.popup.owner();
+        let open = self.open_sub_menu_row(cx);
         let mut rows: Vec<AnyElement> = Vec::with_capacity(menu.items.len() * 2);
         for (ix, (label, action)) in menu.items.iter().enumerate() {
             if line_before(&menu.items, ix) {
@@ -1228,7 +1094,10 @@ impl Workspace {
                             theme::text_disabled()
                         })
                 }));
-            let highlighted = menu.highlighted == Some(ix);
+            let submenu = opens_submenu(&action);
+            let opens_left = open.is_some_and(|(_, left)| left);
+            let highlighted =
+                menu.highlighted == Some(ix) || open.is_some_and(|(from, _)| from == ix);
             let access = menu.access.get(ix).copied().flatten();
             rows.push(
                 div()
@@ -1286,24 +1155,30 @@ impl Workspace {
                                 .child(s),
                         )
                     })
-                    // "Show hidden items ›": it opens a list.
-                    .when(
-                        matches!(&action, SidebarAction::Layout(layout) if layout.opens_list()),
-                        |d| {
-                            d.child(
-                                svg()
-                                    .path(Icon::ChevronRight.path())
-                                    .flex_none()
-                                    .size(theme::icon_sm())
-                                    .text_color(theme::text_subtle()),
+                    .when(submenu, |d| d.child(submenu_chevron(opens_left)).relative())
+                    // Where its submenu goes.
+                    .when(submenu, |d| {
+                        let rows = Rc::clone(&menu.rows);
+                        d.child(
+                            canvas(
+                                move |bounds, _, _| {
+                                    rows.borrow_mut().insert(ix, bounds);
+                                },
+                                |_, (), _, _| {},
                             )
-                        },
-                    )
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full(),
+                        )
+                    })
                     .on_mouse_move({
                         let hover = crate::popup::listener_in(
                             owner,
                             cx,
-                            move |this, at: &(i32, i32), _, cx| this.hover_menu_row(ix, *at, cx),
+                            move |this, at: &(i32, i32), window, cx| {
+                                this.hover_menu_row(ix, *at, window, cx);
+                            },
                         );
                         // The pointer's place on the screen: the popup is its own window.
                         move |event: &MouseMoveEvent, window, cx| {
@@ -1315,7 +1190,9 @@ impl Workspace {
                         cx,
                         move |this, _: &ClickEvent, window, cx| {
                             this.drop_stale_menu();
-                            if this.menu.is_some() && enabled {
+                            if submenu {
+                                this.open_sub_menu(ix, false, window, cx);
+                            } else if this.menu.is_some() && enabled {
                                 this.run_sidebar_action(action.clone(), window, cx);
                             }
                             cx.notify();

@@ -127,14 +127,18 @@ impl Explorer {
             };
             size(width, height)
         });
+        // As they are drawn, in whole device pixels: at 125% a row of 26.25 pixels is 26 tall, and
+        // the geometry would be off by a row far down a tall column (#1449).
+        let snap = |length| window.pixel_snap(length);
+        let (cell, capped) = self.flow_cell(entries, window);
         Flow::new(
             view,
-            self.row_height(),
-            self.flow_cell(entries, window),
-            flow::column_gap(),
+            snap(self.row_height()),
+            (snap(cell), capped),
+            snap(flow::column_gap()),
             Margins {
-                left: theme::list_inset(),
-                top: theme::s_4(),
+                left: snap(theme::list_inset()),
+                top: snap(theme::s_4()),
                 bottom: scrollbar_gutter(),
                 tail: list_tail(),
             },

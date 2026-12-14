@@ -277,6 +277,16 @@ const fn recent_click_opens(single_click: bool, click_count: usize) -> bool {
     single_click || is_double_click(click_count)
 }
 
+/// The pointer over a recent file or a card: a hand where one click opens it, otherwise the arrow
+/// the file list has (#1448).
+fn card_cursor() -> gpui::CursorStyle {
+    if crate::prefs::single_click() {
+        gpui::CursorStyle::PointingHand
+    } else {
+        gpui::CursorStyle::Arrow
+    }
+}
+
 /// A card's background: the picked one wears the accent wash of a selected file row.
 fn card_bg(selected: bool) -> gpui::Rgba {
     if selected {
@@ -931,7 +941,7 @@ impl HomePage {
                 .items_center()
                 .gap(theme::s_12())
                 .when(ix > 0, |d| d.border_t_1().border_color(theme::line()))
-                .cursor_pointer()
+                .cursor(card_cursor())
                 .when(self.selected_recent.as_ref() == Some(&file.path), |d| {
                     d.bg(theme::selection())
                 })
@@ -1156,7 +1166,6 @@ impl HomePage {
             .bg(card_bg(selected))
             .border_1()
             .border_color(theme::line())
-            .cursor_pointer()
             .when(!selected, |d| d.hover(|s| s.bg(theme::wash())))
             .child(match self.favorite_images.get(path) {
                 // The folder's own icon from its desktop.ini, in its own colors.
@@ -1218,7 +1227,9 @@ impl HomePage {
             },
             cx,
         );
-        self.quick_cell(ix, crate::reorder::draggable(card, dragged), drag, cx)
+        // The cursor says how the card opens, over the hand of what drags to reorder.
+        let card = crate::reorder::draggable(card, dragged).cursor(card_cursor());
+        self.quick_cell(ix, card, drag, cx)
     }
 
     /// The cell a favorite card sits in, which is what is dragged to reorder the favorites.
@@ -1330,7 +1341,7 @@ impl HomePage {
             .bg(card_bg(selected))
             .border_1()
             .border_color(theme::line())
-            .cursor_pointer()
+            .cursor(card_cursor())
             .when(!selected, |d| d.hover(|s| s.bg(theme::wash())))
             .child(visual)
             .child(

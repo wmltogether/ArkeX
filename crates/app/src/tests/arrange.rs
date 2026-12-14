@@ -179,8 +179,8 @@ fn shift_alt_moves_a_pane_bar_button_and_says_where(cx: &mut TestAppContext) {
 }
 
 /// A button's right click offers what it can do there and Hide; hidden, it isn't drawn (its keys
-/// and menus still work), and any button's menu brings it back from "Show hidden items ›", a list
-/// that opens in the same menu.
+/// and menus still work), and any button's menu brings it back from "Show hidden items ›", a
+/// submenu.
 #[gpui::test]
 fn a_hidden_button_comes_back_from_show_hidden_items(cx: &mut TestAppContext) {
     let (_ws, view, cx) = open(cx);
@@ -212,9 +212,10 @@ fn a_hidden_button_comes_back_from_show_hidden_items(cx: &mut TestAppContext) {
     pick(cx, &show);
     assert_eq!(
         labels(cx),
-        Some(vec![show.clone(), t!("sel.cut").into_owned()]),
-        "the hidden buttons, under the way back"
+        Some(vec![t!("sel.cut").into_owned()]),
+        "the hidden buttons, in a submenu"
     );
+    assert_eq!(side_menus::first_level_labels(cx), Some(rows), "beside it");
     pick(cx, &t!("sel.cut"));
     assert!(current(cx).pane_bar_hidden.is_empty());
     assert!(drawn(cx, "sel-cut"), "back");

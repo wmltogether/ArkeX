@@ -542,7 +542,7 @@ fn heading_menu(hide: &str, up: bool, down: bool) -> Vec<String> {
 }
 
 /// Brings the hidden section `name` back from the menu of `from` (a heading, or the sidebar's
-/// empty space): "Show hidden items ›", then its row in the list that opens in its place.
+/// empty space): "Show hidden items ›", then its row in the submenu.
 fn show_again(ws: &Entity<Workspace>, cx: &mut VisualTestContext, from: &str, name: &str) {
     let show = t!("layout.show_hidden").into_owned();
     refresh(cx);
@@ -551,8 +551,7 @@ fn show_again(ws: &Entity<Workspace>, cx: &mut VisualTestContext, from: &str, na
     let rows = labels(cx).expect("a menu");
     assert!(rows.contains(&show), "{from}: {rows:?}");
     pick(ws, cx, &show);
-    let rows = labels(cx).expect("the hidden items, in the same menu");
-    assert_eq!(rows.first(), Some(&show), "a way back first: {rows:?}");
+    let rows = labels(cx).expect("the hidden items, in a submenu");
     assert!(rows.iter().any(|r| r == name), "{name} in {rows:?}");
     pick(ws, cx, name);
 }
@@ -621,13 +620,8 @@ fn sections_hide_from_their_heading_and_come_back(cx: &mut TestAppContext) {
     pick(&ws, cx, &show);
     assert_eq!(
         menu(&ws, cx),
-        Some(vec![
-            show.clone(),
-            "-".to_owned(),
-            favorites.clone(),
-            this_pc.clone()
-        ]),
-        "in the same menu, in their order, under the way back"
+        Some(vec![favorites.clone(), this_pc.clone()]),
+        "in a submenu, in their order"
     );
     pick(&ws, cx, &this_pc);
     assert_eq!(current(cx).hidden_sections, vec![SidebarSection::Favorites]);
@@ -642,8 +636,9 @@ fn sections_hide_from_their_heading_and_come_back(cx: &mut TestAppContext) {
     );
 }
 
-/// "Show hidden items ›" opens its list when the pointer rests on it, as a submenu of the file
-/// list's menu does, and not before the short wait; another row cancels it.
+/// "Show hidden items ›" opens its submenu beside it when the pointer rests on it, as in the file
+/// list's menu, and not before the short wait; resting on another row closes it, or cancels the
+/// wait.
 #[gpui::test]
 fn show_hidden_items_opens_on_hover(cx: &mut TestAppContext) {
     use std::time::Duration;
@@ -666,14 +661,21 @@ fn show_hidden_items_opens_on_hover(cx: &mut TestAppContext) {
         "not before the wait"
     );
     side_menus::hover_row(cx, 0, Duration::from_millis(300));
-    let opened = labels(cx).expect("the menu stays open");
-    assert!(opened.contains(&this_pc), "its list opened: {opened:?}");
-    assert_eq!(
-        opened.first(),
-        Some(&show),
-        "under the way back: {opened:?}"
-    );
+    assert_eq!(labels(cx), Some(vec![this_pc.clone()]), "its submenu");
+    let first = side_menus::first_level_labels(cx).expect("the menu stays open");
+    assert!(first.contains(&show), "{first:?}");
 
+    // Resting on another row closes the submenu; the menu stays.
+    side_menus::hover_row(cx, 1, Duration::from_millis(300));
+    cx.executor().advance_clock(Duration::from_millis(500));
+    assert_eq!(labels(cx), Some(first.clone()), "only the menu");
+
+    // Esc in the submenu goes back to the menu, then closes it.
+    side_menus::hover_row(cx, 0, Duration::from_millis(300));
+    assert_eq!(labels(cx), Some(vec![this_pc.clone()]));
+    cx.simulate_keystrokes("escape");
+    cx.executor().advance_clock(Duration::from_millis(500));
+    assert_eq!(labels(cx), Some(first), "back to the menu");
     // Another row before the wait is over: nothing opens.
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
@@ -684,6 +686,33 @@ fn show_hidden_items_opens_on_hover(cx: &mut TestAppContext) {
     side_menus::hover_row(cx, 1, Duration::from_millis(300));
     let kept = labels(cx).expect("the menu is open");
     assert!(!kept.contains(&this_pc), "{kept:?}");
+}
+
+/// Without a Recycle Bin browser (macOS), the sidebar's "Show hidden items ›" submenu omits
+/// Recycle Bin even if it appears in `hidden_sections`, while keeping other hidden sections.
+#[gpui::test]
+fn show_hidden_items_submenu_omits_recycle_bin_without_recycle_browser(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\w", Vec::new());
+    let shell = Arc::new(FakeShell {
+        recycle_browser: Some(false),
+        ..FakeShell::default()
+    });
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\w");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\w"));
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    change(cx, |st| {
+        st.hidden_sections = vec![SidebarSection::RecycleBin, SidebarSection::Network];
+    });
+    refresh(cx);
+
+    let at = bounds(cx, "tab-list-end").center();
+    right_click(cx, at);
+    side_menus::hover_row(cx, 0, Duration::from_millis(300));
+    let sub = labels(cx).expect("Show hidden items submenu is open");
+    assert_eq!(sub, vec![t!("sidebar.network").into_owned()]);
 }
 
 /// Home hides from its row's menu, and only its row: the tiles and the list under Favorites stay

@@ -1242,6 +1242,121 @@ fn marquee_takes_the_tiles_under_it(
     crate::theme::set_scale(100);
 }
 
+/// A marquee in the views of rows takes the rows under it however far down, at every density and
+/// display scale (#1449): at 125% a compact row is 26.25 px, drawn 26 px tall, and a box 100 rows
+/// down took the row above the one it was on.
+#[gpui::test]
+fn a_marquee_takes_the_rows_under_it(cx: &mut TestAppContext) {
+    use crate::explorer::ViewMode;
+    use crate::settings::{Density, SettingsStore};
+    use gpui::{Modifiers, MouseButton, point, px};
+    let fs = FakeFs::new();
+    let names: Vec<String> = (0..520).map(|i| format!("f{i:03}.txt")).collect();
+    fs.insert_dir(r"C:\g", names.iter().map(|n| file(n, 1)).collect());
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\g");
+    wait_until(cx, &view, "load", loaded(r"C:\g"));
+    for mode in [ViewMode::Details, ViewMode::Columns] {
+        view.update(cx, |v, cx| v.pick_view_mode(mode, cx));
+        for density in [Density::Compact, Density::Standard, Density::Comfortable] {
+            cx.update(|_, cx| {
+                SettingsStore::global(cx)
+                    .update(cx, |s, cx| s.update(|st| st.density = density, cx));
+            });
+            for scale in [1., 1.25, 1.5, 1.75, 2.25] {
+                cx.simulate_scale_factor_change(scale);
+                cx.simulate_keystrokes("end");
+                for _ in 0..3 {
+                    cx.update(|window, _| window.refresh());
+                    cx.run_until_parked();
+                }
+                let list = view.update(cx, |v, _| v.list_bounds_for_test());
+                let mut checked = 0;
+                for ix in (400..520).step_by(3) {
+                    let id: &'static str = format!("row-{ix}").leak();
+                    let Some(row) = cx
+                        .debug_bounds(id)
+                        .filter(|r| r.top() > list.top() && r.bottom() < list.bottom())
+                    else {
+                        continue;
+                    };
+                    // From the empty inset left of the rows into this one only.
+                    let y = row.center().y;
+                    let (from, to) = (
+                        point(row.left() - px(2.), y - px(2.)),
+                        point(row.left() + px(60.), y + px(2.)),
+                    );
+                    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+                    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+                    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+                    assert_eq!(
+                        view.update(cx, |v, _| selected_names(v)),
+                        [names[ix].as_str()],
+                        "{mode:?}, {density:?}, {scale}"
+                    );
+                    checked += 1;
+                }
+                assert!(checked > 2, "{mode:?}, {density:?}, {scale}: {checked}");
+            }
+        }
+    }
+}
+
+/// The same down the columns of the List view, whose rows are drawn in whole device pixels too
+/// (#1449).
+#[gpui::test]
+fn a_marquee_takes_the_cells_down_a_column(cx: &mut TestAppContext) {
+    use crate::explorer::ViewMode;
+    use crate::settings::{Density, SettingsStore};
+    use gpui::{Modifiers, MouseButton, point, px};
+    let fs = FakeFs::new();
+    // A little over one column's worth, so few rows are drawn.
+    let names: Vec<String> = (0..110).map(|i| format!("f{i:03}.txt")).collect();
+    fs.insert_dir(r"C:\g", names.iter().map(|n| file(n, 1)).collect());
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\g");
+    wait_until(cx, &view, "load", loaded(r"C:\g"));
+    cx.simulate_resize(gpui::size(px(700.), px(1900.)));
+    view.update(cx, |v, cx| v.pick_view_mode(ViewMode::List, cx));
+    for density in [Density::Compact, Density::Comfortable] {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.density = density, cx));
+        });
+        for scale in [1.25, 1.75] {
+            cx.simulate_scale_factor_change(scale);
+            for _ in 0..3 {
+                cx.update(|window, _| window.refresh());
+                cx.run_until_parked();
+            }
+            let column = cx.debug_bounds("list-column-0").unwrap();
+            let mut checked = 0;
+            for (ix, name) in names.iter().enumerate().step_by(9) {
+                let id: &'static str = format!("row-{ix}").leak();
+                let Some(row) = cx
+                    .debug_bounds(id)
+                    .filter(|r| r.left() < column.right() && r.bottom() <= column.bottom())
+                else {
+                    continue;
+                };
+                // From the gap after the column back into this cell only.
+                let y = row.center().y;
+                let (from, to) = (
+                    point(row.right() + px(2.), y - px(2.)),
+                    point(row.right() - px(8.), y + px(2.)),
+                );
+                cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+                cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+                cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+                assert_eq!(
+                    view.update(cx, |v, _| selected_names(v)),
+                    [name.as_str()],
+                    "{density:?}, {scale}"
+                );
+                checked += 1;
+            }
+            assert!(checked > 4, "{density:?}, {scale}: {checked}");
+        }
+    }
+}
+
 /// Grouped details: sections by sort column; headers take rows but aren't items. Clicking a header
 /// selects its section, and the keyboard steps item by item, skipping headers.
 #[gpui::test]

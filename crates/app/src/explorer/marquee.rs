@@ -408,14 +408,20 @@ impl Explorer {
         hits
     }
 
-    /// The pitch the icon grid's list really draws its items at: the height it laid out (whole
-    /// device pixels, so at 125% or 150% not what the tile sizes add up to) over its item count.
+    /// The height of a row as the list shown really draws it ([`Self::laid_out_item_height`]):
+    /// what turns a place in the list into a row, and back.
+    pub(super) fn laid_out_row_height(&self) -> Pixels {
+        self.laid_out_item_height(self.row_height())
+    }
+
+    /// The pitch the list shown really draws its items at: the height it laid out (whole device
+    /// pixels, so at 125% or 150% not what the row or tile sizes add up to) over its item count.
     /// A computed height drifts from it by a fraction a row, a row and more far down a long folder
-    /// (#1270). `fallback` is used before the first layout.
+    /// (#1270, #1449). `fallback` is used before the first layout.
     fn laid_out_item_height(&self, fallback: Pixels) -> Pixels {
-        let items = self.measured.grid_items;
+        let items = self.measured.laid_items;
         let contents = self
-            .scroll
+            .marquee_list()
             .0
             .borrow()
             .last_item_size
@@ -434,7 +440,7 @@ impl Explorer {
         len: usize,
         item: impl Fn(usize) -> Option<usize>,
     ) -> Vec<usize> {
-        let height = self.row_height();
+        let height = self.laid_out_row_height();
         let (r0, r1) = (
             (area.top() / height).floor().max(0.),
             (area.bottom() / height).floor(),

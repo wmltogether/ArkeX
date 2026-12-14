@@ -61,7 +61,8 @@ pub(crate) use arke_platform::windows::{long_tempdir, set_file_times};
 
 use crate::shell::WindowRef;
 use crate::shell::{
-    ClipboardFiles, CloudPin, FileOp, KnownFolder, OpOutcome, Place, PlaceKind, Shell, ShellError,
+    ClipboardFiles, CloudPin, FileOp, KnownFolder, OpOutcome, Place, PlaceKind, RegionalPart,
+    Shell, ShellError,
 };
 
 const DRIVE_REMOVABLE: u32 = 2;
@@ -686,8 +687,36 @@ fn slow_drives(slow: &[(char, std::time::Duration)]) -> String {
         .join(", ")
 }
 
+/// What a removable drive says when asked for its free space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Media {
+    /// Free and total bytes.
+    Space(u64, u64),
+    /// A BitLocker drive that is locked: there is a disk, which gives nothing until unlocked.
+    Locked,
+    /// An empty slot, or a disk with nothing to read.
+    None,
+}
+
+/// What a failed space query says about the drive.
+fn media_of(space: windows::core::Result<Option<(u64, u64)>>) -> Media {
+    match space {
+        Ok(Some((free, total))) => Media::Space(free, total),
+        Err(e) if e.code() == windows::Win32::Foundation::FVE_E_LOCKED_VOLUME => Media::Locked,
+        Ok(None) | Err(_) => Media::None,
+    }
+}
+
 /// Free and total bytes on removable media, if any is inserted, without the "insert a disk" prompt.
 fn media_space(root: &[u16]) -> Option<(u64, u64)> {
+    match media(root) {
+        Media::Space(free, total) => Some((free, total)),
+        Media::Locked | Media::None => None,
+    }
+}
+
+/// What the drive at `root` holds, without the "insert a disk" prompt.
+fn media(root: &[u16]) -> Media {
     use windows::Win32::System::Diagnostics::Debug::{
         SEM_FAILCRITICALERRORS, SetThreadErrorMode, THREAD_ERROR_MODE,
     };
@@ -695,14 +724,14 @@ fn media_space(root: &[u16]) -> Option<(u64, u64)> {
     // SAFETY: changes only this thread's error mode and restores it; previous is an out param.
     let changed =
         unsafe { SetThreadErrorMode(SEM_FAILCRITICALERRORS, Some(&raw mut previous)) }.is_ok();
-    let space = disk_space(root);
+    let media = media_of(query_space(root));
     if changed {
         // Ignored: putting back the mode just read can't reasonably fail, and there is nothing
         // else to restore if it did.
         // SAFETY: restores the previous mode.
         let _ = unsafe { SetThreadErrorMode(previous, None) };
     }
-    space
+    media
 }
 
 /// How long the drive list waits for an optical drive to say whether it holds a disc. A drive
@@ -753,6 +782,11 @@ pub(crate) fn profile_label(path: &Path) -> String {
 /// (free, total) bytes for a drive root. Meant for fixed drives; network and removable drives
 /// can block.
 fn disk_space(root: &[u16]) -> Option<(u64, u64)> {
+    query_space(root).ok().flatten()
+}
+
+/// As [`disk_space`], with the reason a drive gave nothing.
+fn query_space(root: &[u16]) -> windows::core::Result<Option<(u64, u64)>> {
     let (mut free, mut total) = (0u64, 0u64);
     // SAFETY: root is a NUL-terminated "X:\" wide string; both out pointers are valid.
     unsafe {
@@ -762,9 +796,8 @@ fn disk_space(root: &[u16]) -> Option<(u64, u64)> {
             Some(&raw mut total),
             None,
         )
-        .ok()?;
-    }
-    (total > 0).then_some((free, total))
+    }?;
+    Ok((total > 0).then_some((free, total)))
 }
 
 /// Bytes this user may still write on the drive holding the existing folder `dir` (quotas
@@ -921,13 +954,19 @@ impl Shell for WinShell {
                 && looks_like_floppy(letter, dos_device(letter).as_deref());
             // Skip empty removable slots (card readers, USB): opening them only gives "device not
             // ready", and Explorer hides them too. Empty slots answer without a disk prompt.
-            let removable_space = (drive_type == DRIVE_REMOVABLE && !floppy)
-                .then(|| media_space(&root_w))
-                .flatten();
-            if drive_type == DRIVE_REMOVABLE && !floppy && removable_space.is_none() {
-                hidden |= 1 << i;
-                continue;
-            }
+            // A locked BitLocker stick is no empty slot: Explorer lists it, to unlock it (#1450).
+            let removable_space = if drive_type == DRIVE_REMOVABLE && !floppy {
+                match media(&root_w) {
+                    Media::Space(free, total) => Some((free, total)),
+                    Media::Locked => None,
+                    Media::None => {
+                        hidden |= 1 << i;
+                        continue;
+                    }
+                }
+            } else {
+                None
+            };
             // Labels for fixed drives, and for removable ones that just answered with their media
             // (an empty slot was left out above, so reading it asks for nothing, #315); network
             // or optical drives can block or ask for media.
@@ -1214,9 +1253,11 @@ impl Shell for WinShell {
             hour: u32::from(t.wHour),
             minute: u32::from(t.wMinute),
         };
-        // The time and full date in the user's regional format (#467).
-        crate::shell::short_time_text(wall(&then), wall(&now), || {
-            (regional_time(&then), regional_date(&then, false))
+        // In the user's regional format (#467).
+        crate::shell::short_time_text(wall(&then), wall(&now), |part| match part {
+            RegionalPart::Time => regional_time(&then),
+            RegionalPart::Date => regional_date(&then, false),
+            RegionalPart::MonthDay => regional_month_day(&then),
         })
     }
 
@@ -2689,6 +2730,33 @@ fn regional_date(local: &SYSTEMTIME, long: bool) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..n - 1]))
 }
 
+/// `local`'s month and day as the user's short date has them, without its year (#1494).
+fn regional_month_day(local: &SYSTEMTIME) -> Option<String> {
+    use windows::Win32::Globalization::{
+        ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx, GetLocaleInfoEx, LOCALE_SSHORTDATE,
+    };
+    let mut short = [0u16; 80];
+    // SAFETY: a null locale name is the user's locale; `short` is a valid out buffer.
+    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SSHORTDATE, Some(&mut short)) };
+    let n = usize::try_from(n).ok().filter(|&n| n > 1)?;
+    let short = String::from_utf16_lossy(&short[..n - 1]);
+    let pattern = wide(crate::shell::month_day_pattern(&short)?);
+    let mut buf = [0u16; 128];
+    // SAFETY: as above; `pattern` is NUL-terminated, and it, `local` and `buf` outlive the call.
+    let n = unsafe {
+        GetDateFormatEx(
+            PCWSTR::null(),
+            ENUM_DATE_FORMATS_FLAGS(0),
+            Some(std::ptr::from_ref(local)),
+            PCWSTR(pattern.as_ptr()),
+            Some(&mut buf),
+            PCWSTR::null(),
+        )
+    };
+    let n = usize::try_from(n).ok().filter(|&n| n > 1)?;
+    Some(String::from_utf16_lossy(&buf[..n - 1]))
+}
+
 /// `local`'s time of day in the user's short time pattern (with seconds when that pattern has
 /// them, as set in Windows' regional settings).
 fn regional_time(local: &SYSTEMTIME) -> Option<String> {
@@ -3021,6 +3089,18 @@ mod tests {
         assert_eq!(space_read(DRIVE_REMOTE), SpaceRead::Skip);
         assert_eq!(space_read(DRIVE_REMOVABLE), SpaceRead::Skip);
         assert_eq!(space_read(0), SpaceRead::Skip);
+    }
+
+    /// A locked BitLocker stick is told from an empty card reader slot, which isn't listed (#1450).
+    #[test]
+    fn a_locked_stick_is_no_empty_slot() {
+        use windows::Win32::Foundation::{ERROR_NOT_READY, WIN32_ERROR};
+        let failed = |code: u32| media_of(Err(WIN32_ERROR(code).to_hresult().into()));
+        // What GetDiskFreeSpaceExW leaves as the last error for a locked drive.
+        assert_eq!(failed(0x8031_0000), Media::Locked);
+        assert_eq!(failed(ERROR_NOT_READY.0), Media::None);
+        assert_eq!(media_of(Ok(None)), Media::None);
+        assert_eq!(media_of(Ok(Some((1, 2)))), Media::Space(1, 2));
     }
 
     #[test]

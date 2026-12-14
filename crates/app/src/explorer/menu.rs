@@ -23,7 +23,8 @@
 //! - `windows_menu.rs`: the Windows menu under "Show more options" and pinned commands;
 //! - `new_types.rs`: the file types under a folder's "New";
 //! - `open_with.rs`: a file's "Open with" submenu and the apps it lists;
-//! - `archive.rs`: compressing and extracting.
+//! - `archive.rs`: compressing and extracting;
+//! - `side.rs`: the submenus of the sidebar's and Home's own menus.
 
 use rust_i18n::t;
 use std::cell::RefCell;
@@ -52,6 +53,7 @@ mod new_types;
 mod open_with;
 mod parts;
 mod render;
+mod side;
 mod windows_menu;
 use access::own_access;
 pub(crate) use access::{Cues, assign_access};
@@ -60,7 +62,8 @@ use access::{button_key, button_text_access, drawn_text};
 pub(crate) use archive::Archives;
 pub(crate) use parts::ShellMenuEvent;
 use render::footer_start;
-pub(crate) use render::{access_key_text, access_text};
+pub(crate) use render::{access_key_text, access_text, submenu_chevron};
+pub(crate) use side::{SideMenu, SideRow, SideRows};
 #[cfg(test)]
 use windows_menu::entry_pin;
 pub(crate) use windows_menu::pin_is_submenu;
@@ -285,6 +288,8 @@ pub(crate) enum MenuCommand {
     CopyText,
     /// The preview's text menu: select all of the text.
     SelectAllText,
+    /// Row of a submenu of the sidebar's or Home's own menu, which the window runs (`side.rs`).
+    Side(usize),
 }
 
 /// An app listed under "Open with": one the user added in Settings › Context menu.
@@ -848,6 +853,9 @@ pub(crate) struct ContextMenu {
     /// the Windows menu comes in) is told of a hover that nobody made, and "More options" opened
     /// by itself (#601).
     pointer_moved: bool,
+    /// A submenu of the sidebar's or Home's own menu, whose first level is drawn there
+    /// (`side.rs`).
+    side: Option<SideMenu>,
 }
 
 /// A pane's context menu through its life: made on a right press, shown on the release, and
@@ -859,9 +867,6 @@ pub(crate) struct Menus {
     /// The menu for a right press on an item, made on the press so the Windows menu is read
     /// while the button is still down; shown on release (#278).
     pub(crate) early: Option<EarlyMenu>,
-    /// While a drive's menu is being made from the sidebar or Home (#1056): the drive, as the menu's
-    /// target in place of the selection. Set and cleared within one call.
-    pub(crate) drive_menu: Option<Vec<(PathBuf, bool)>>,
     /// A dismissed context menu fading out (drawn inert, see `motion::Leaving`).
     pub(crate) closing: Option<crate::motion::Leaving<ContextMenu>>,
 }
@@ -948,6 +953,7 @@ impl ContextMenu {
             scrolls: RefCell::default(),
             hover_task: None,
             pointer_moved: false,
+            side: None,
         }
     }
 

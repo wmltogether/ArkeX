@@ -56,7 +56,7 @@ impl Explorer {
         let Some(menu) = self.context_menu.open.take() else {
             return;
         };
-        window.focus(&self.list_focus, cx);
+        self.give_back_keys(&menu, window, cx);
         let targets = menu.targets;
         let pending_drop = self.pending_drop.take();
         match command {
@@ -345,6 +345,7 @@ impl Explorer {
                 }
             }
             // Disabled rows like "Loading..."; never executed.
+            C::Side(ix) => Self::run_side_row(ix, cx),
             C::DropCancel | C::MoreOptions | C::PinPending(_) => {}
             C::Shell(id) => {
                 if let Some(session) = menu.shell_session {
@@ -410,7 +411,7 @@ impl Explorer {
 
     /// "Copy path": one path per line, written as Settings › Context menu says (#408 #391): in
     /// quotes, as Explorer's "Copy as path" does, unless it was changed.
-    pub(in crate::explorer) fn copy_paths(&self, targets: &[(PathBuf, bool)], cx: &gpui::App) {
+    pub(crate) fn copy_paths(&self, targets: &[(PathBuf, bool)], cx: &gpui::App) {
         let style =
             SettingsStore::try_global(cx).map_or_default(|s| s.read(cx).settings.copy_path_style);
         let text = if targets.is_empty() {

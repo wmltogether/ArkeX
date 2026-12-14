@@ -510,6 +510,8 @@ pub(crate) struct FakeShell {
     type_apps_read: std::sync::atomic::AtomicUsize,
     /// Files opened with one of those apps: the file and the app's id.
     opened_with: Mutex<Vec<(PathBuf, String)>>,
+    /// Override for `Shell::supports_recycle_browser` (`None` = true).
+    recycle_browser: Option<bool>,
     /// Files the "choose the default app" dialog (Properties "Change...") was opened for.
     set_default_app_calls: Mutex<Vec<PathBuf>>,
     #[cfg(target_os = "macos")]
@@ -990,7 +992,7 @@ impl Shell for FakeShell {
         self.permanent_delete.unwrap_or(true)
     }
     fn supports_recycle_browser(&self) -> bool {
-        true
+        self.recycle_browser.unwrap_or(true)
     }
     fn has_recycle_bin(&self, path: &Path) -> bool {
         // By drive, like Windows: Delete asks once per drive, not per item.

@@ -32,6 +32,7 @@ pub enum DateLength {
 enum Layout {
     DateTime(DateLength),
     Date(DateLength),
+    MonthDay,
     Time,
 }
 
@@ -44,6 +45,10 @@ impl Layout {
         match self {
             Self::DateTime(length) => (date(length), NSDateFormatterStyle::ShortStyle),
             Self::Date(length) => (date(length), NSDateFormatterStyle::NoStyle),
+            Self::MonthDay => (
+                NSDateFormatterStyle::ShortStyle,
+                NSDateFormatterStyle::NoStyle,
+            ),
             Self::Time => (
                 NSDateFormatterStyle::NoStyle,
                 NSDateFormatterStyle::ShortStyle,
@@ -62,7 +67,7 @@ const MEMO_LIMIT: usize = 4096;
 #[derive(Default)]
 struct Formatters {
     generation: u64,
-    by_layout: HashMap<Layout, Retained<NSDateFormatter>>,
+    by_layout: HashMap<Layout, Option<Retained<NSDateFormatter>>>,
     texts: HashMap<(Layout, i64), String>,
 }
 
@@ -122,7 +127,98 @@ fn widen_short_year(pattern: &str) -> String {
     widened
 }
 
-fn build_formatter(layout: Layout, locale: &NSLocale) -> Retained<NSDateFormatter> {
+/// The month and day of an ICU short date pattern, without its year: `dd.MM.` of `dd.MM.yy`,
+/// `MM/dd` of `y/MM/dd`, `M/d` of `M/d/yy`, `M月d日` of `yyyy年M月d日`, `M'月'd'日'` of
+/// `yyyy'年'M'月'd'日'`. `None` when the pattern has unclosed quotes, lacks day or month fields, or
+/// places the year between them.
+fn month_day_pattern(pattern: &str) -> Option<&str> {
+    let (mut day, mut month, mut years) = (None, None, Vec::new());
+    let mut quoted = false;
+    let mut chars = pattern.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        if c == '\'' {
+            if chars.next_if(|&(_, next)| next == '\'').is_some() {
+                continue;
+            }
+            quoted = !quoted;
+            continue;
+        }
+        if quoted {
+            continue;
+        }
+        let mut end = start + c.len_utf8();
+        while let Some((at, next)) = chars.next_if(|&(_, next)| next == c) {
+            end = at + next.len_utf8();
+        }
+        match c {
+            // Three or more `d`s are not a day-of-month field.
+            'd' if end - start <= 2 => day = Some(start..end),
+            'M' | 'L' => month = Some(start..end),
+            'y' | 'Y' | 'u' | 'g' | 'G' => years.push(start),
+            _ => {}
+        }
+    }
+    if quoted {
+        return None;
+    }
+    let (day, month) = (day?, month?);
+    let (start, mut end) = (day.start.min(month.start), day.end.max(month.end));
+    if years.iter().any(|year| (start..end).contains(year)) {
+        return None;
+    }
+    end = extend_trailing_unit(pattern, end);
+    Some(&pattern[start..end])
+}
+
+/// Extends `end` past an immediately attached date-unit suffix (trailing `.`, unquoted non-ASCII
+/// unit such as `日`/`일`/`月`, or quoted alphabetic unit literal such as `'日'`/`'月'`), while
+/// leaving trailing separators before a following year (`/` or `'/'` or `' de '`) excluded.
+fn extend_trailing_unit(pattern: &str, mut end: usize) -> usize {
+    let rest = &pattern[end..];
+    if rest.starts_with('.') {
+        return end + 1;
+    }
+    if let Some(after_open) = rest.strip_prefix('\'') {
+        let mut chars = after_open.char_indices().peekable();
+        let mut close_at = None;
+        while let Some((idx, c)) = chars.next() {
+            if c == '\'' {
+                if chars.next_if(|&(_, next)| next == '\'').is_some() {
+                    continue;
+                }
+                close_at = Some(idx);
+                break;
+            }
+        }
+        if let Some(close) = close_at {
+            let body = &after_open[..close];
+            if body.chars().any(char::is_alphabetic) && !body.chars().any(char::is_whitespace) {
+                end += 1 + close + 1;
+                if pattern[end..].starts_with('.') {
+                    end += 1;
+                }
+            }
+        }
+        return end;
+    }
+    let mut unit_len = 0usize;
+    for ch in rest.chars() {
+        if !ch.is_ascii() && ch.is_alphabetic() {
+            unit_len += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if unit_len > 0 {
+        end += unit_len;
+        if pattern[end..].starts_with('.') {
+            end += 1;
+        }
+    }
+    end
+}
+
+fn build_formatter(layout: Layout, locale: &NSLocale) -> Option<Retained<NSDateFormatter>> {
     let formatter = NSDateFormatter::new();
     formatter.setLocale(Some(locale));
     // Times arrive as wall-clock seconds already moved by the local UTC offset, so the
@@ -131,17 +227,22 @@ fn build_formatter(layout: Layout, locale: &NSLocale) -> Retained<NSDateFormatte
     let (date, time) = layout.styles();
     formatter.setDateStyle(date);
     formatter.setTimeStyle(time);
-    if matches!(
-        layout,
-        Layout::DateTime(DateLength::Short) | Layout::Date(DateLength::Short)
-    ) {
-        let pattern = formatter.dateFormat().to_string();
-        let widened = widen_short_year(&pattern);
-        if widened != pattern {
-            formatter.setDateFormat(Some(&NSString::from_str(&widened)));
+    match layout {
+        Layout::DateTime(DateLength::Short) | Layout::Date(DateLength::Short) => {
+            let pattern = formatter.dateFormat().to_string();
+            let widened = widen_short_year(&pattern);
+            if widened != pattern {
+                formatter.setDateFormat(Some(&NSString::from_str(&widened)));
+            }
         }
+        Layout::MonthDay => {
+            let pattern = formatter.dateFormat().to_string();
+            let md = month_day_pattern(&pattern)?;
+            formatter.setDateFormat(Some(&NSString::from_str(md)));
+        }
+        Layout::DateTime(DateLength::Long) | Layout::Date(DateLength::Long) | Layout::Time => {}
     }
-    formatter
+    Some(formatter)
 }
 
 /// `wall_secs` (seconds since 1970 on the local wall clock: the Unix time plus the UTC offset
@@ -163,10 +264,11 @@ fn format(layout: Layout, wall_secs: i64) -> Option<String> {
             let formatter = cache
                 .by_layout
                 .entry(layout)
-                .or_insert_with(|| build_formatter(layout, &NSLocale::currentLocale()));
+                .or_insert_with(|| build_formatter(layout, &NSLocale::currentLocale()))
+                .as_ref()?;
             let date = NSDate::dateWithTimeIntervalSince1970(wall_secs as f64);
-            formatter.stringFromDate(&date).to_string()
-        });
+            Some(formatter.stringFromDate(&date).to_string())
+        })?;
         if text.is_empty() {
             return None;
         }
@@ -187,6 +289,12 @@ pub fn date_time(wall_secs: i64, length: DateLength) -> Option<String> {
 /// The date at `wall_secs` in the user's regional format.
 pub fn date(wall_secs: i64, length: DateLength) -> Option<String> {
     format(Layout::Date(length), wall_secs)
+}
+
+/// The month and day at `wall_secs` in the user's short regional date order, without the year
+/// (`04.12.`, `12/4`, `04/12`, `12/04`).
+pub fn month_day(wall_secs: i64) -> Option<String> {
+    format(Layout::MonthDay, wall_secs)
 }
 
 /// The time of day at `wall_secs` in the user's time pattern: their 12 or 24 hour clock, and
@@ -248,10 +356,90 @@ mod tests {
 
     fn written(identifier: &str, layout: Layout, wall_secs: i64) -> String {
         let locale = NSLocale::localeWithLocaleIdentifier(&NSString::from_str(identifier));
-        let formatter = build_formatter(layout, &locale);
+        let formatter = build_formatter(layout, &locale).unwrap();
         formatter
             .stringFromDate(&NSDate::dateWithTimeIntervalSince1970(wall_secs as f64))
             .to_string()
+    }
+
+    #[test]
+    fn month_day_pattern_strips_year_and_preserves_regional_order() {
+        for (pattern, want) in [
+            ("dd.MM.yy", Some("dd.MM.")),
+            ("d. M. yy", Some("d. M.")),
+            ("M/d/yy", Some("M/d")),
+            ("dd/MM/y", Some("dd/MM")),
+            ("dd'/'MM'/'yyyy", Some("dd'/'MM")),
+            ("y/MM/dd", Some("MM/dd")),
+            ("yyyy-MM-dd", Some("MM-dd")),
+            ("yyyy. MM. dd.", Some("MM. dd.")),
+            ("dd.LL.yyyy", Some("dd.LL.")),
+            ("yyyy年M月d日", Some("M月d日")),
+            ("y年M月d日", Some("M月d日")),
+            ("yyyy'年'M'月'd'日'", Some("M'月'd'日'")),
+            ("yyyy년 M월 d일", Some("M월 d일")),
+            ("dd日MM月yyyy年", Some("dd日MM月")),
+            ("dd'日'MM'月'yyyy'年'", Some("dd'日'MM'月'")),
+            ("yyyy年M月d日 (E)", Some("M月d日")),
+            ("d 'de' MMMM 'de' y", Some("d 'de' MMMM")),
+            ("dd/yyyy/MM", None),
+            ("yyyy'年'M'月'd'日", None),
+            ("MM/yyyy", None),
+            ("", None),
+        ] {
+            assert_eq!(month_day_pattern(pattern), want, "{pattern}");
+        }
+    }
+
+    #[test]
+    fn regional_month_day_follows_locale_order_without_year() {
+        let dec_4 = wall(2026, 12, 4, 9, 5, 0);
+        assert_eq!(written("en_US", Layout::MonthDay, dec_4), "12/4");
+        assert_eq!(written("en_GB", Layout::MonthDay, dec_4), "04/12");
+        assert_eq!(written("de_DE", Layout::MonthDay, dec_4), "04.12.");
+        assert_eq!(written("ja_JP", Layout::MonthDay, dec_4), "12/04");
+        let czech = written("cs_CZ", Layout::MonthDay, dec_4);
+        assert!(
+            czech == "04. 12." || czech == "4. 12." || czech == "04.12.",
+            "unexpected cs_CZ month-day: {czech}"
+        );
+
+        // Exercise extracted custom ICU patterns directly through Foundation's NSDateFormatter.
+        let render_custom = |locale_id: &str, custom_pattern: &str| -> Option<String> {
+            let md = month_day_pattern(custom_pattern)?;
+            let locale = NSLocale::localeWithLocaleIdentifier(&NSString::from_str(locale_id));
+            let formatter = NSDateFormatter::new();
+            formatter.setLocale(Some(&locale));
+            formatter.setTimeZone(Some(&NSTimeZone::timeZoneForSecondsFromGMT(0)));
+            formatter.setDateFormat(Some(&NSString::from_str(md)));
+            Some(
+                formatter
+                    .stringFromDate(&NSDate::dateWithTimeIntervalSince1970(dec_4 as f64))
+                    .to_string(),
+            )
+        };
+        assert_eq!(
+            render_custom("ja_JP", "yyyy年M月d日").as_deref(),
+            Some("12月4日")
+        );
+        assert_eq!(
+            render_custom("zh_CN", "yyyy'年'M'月'd'日'").as_deref(),
+            Some("12月4日")
+        );
+        assert_eq!(
+            render_custom("ko_KR", "yyyy년 M월 d일").as_deref(),
+            Some("12월 4일")
+        );
+        assert_eq!(
+            render_custom("zh_TW", "dd'日'MM'月'yyyy'年'").as_deref(),
+            Some("04日12月")
+        );
+        assert_eq!(
+            render_custom("de_DE", "dd.MM.yyyy").as_deref(),
+            Some("04.12.")
+        );
+        assert_eq!(render_custom("en_US", "M/d/yyyy").as_deref(), Some("12/4"));
+        assert_eq!(render_custom("en_US", "dd/yyyy/MM"), None);
     }
 
     #[test]
@@ -300,7 +488,7 @@ mod tests {
         // A time pattern the user customised with seconds keeps them: the formatter writes
         // what its pattern says.
         let locale = NSLocale::localeWithLocaleIdentifier(&NSString::from_str("de_DE"));
-        let formatter = build_formatter(Layout::Time, &locale);
+        let formatter = build_formatter(Layout::Time, &locale).unwrap();
         formatter.setDateFormat(Some(&NSString::from_str("HH:mm:ss")));
         let seconds = formatter
             .stringFromDate(&NSDate::dateWithTimeIntervalSince1970(afternoon as f64))

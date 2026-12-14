@@ -330,9 +330,11 @@ impl Shell for MacShell {
     }
 
     fn format_time_short(&self, time: SystemTime) -> String {
-        use arke_platform::macos::regional::{DateLength, date, time_of_day};
-        super::super::posix::format_time_short_with(time, |wall| {
-            (time_of_day(wall), date(wall, DateLength::Short))
+        use arke_platform::macos::regional::{DateLength, date, month_day, time_of_day};
+        super::super::posix::format_time_short_with(time, |wall, part| match part {
+            crate::shell::RegionalPart::Time => time_of_day(wall),
+            crate::shell::RegionalPart::Date => date(wall, DateLength::Short),
+            crate::shell::RegionalPart::MonthDay => month_day(wall),
         })
     }
 
@@ -949,6 +951,25 @@ mod tests {
         assert!(!shell.format_time(sample).is_empty());
         assert!(!shell.format_time_long(sample).is_empty());
         assert!(!shell.format_time_short(sample).is_empty());
+        // A date earlier this year (more than two days away) formats through macOS' regional
+        // month-day helper rather than ignoring the system region (#1494).
+        let now = SystemTime::now();
+        let this_year_other = if let Some([_, m, d, ..]) = shell.local_parts(now) {
+            if m == 1 && d <= 2 {
+                now + Duration::from_hours(240)
+            } else {
+                now - Duration::from_hours(72)
+            }
+        } else {
+            sample
+        };
+        rust_i18n::set_locale("en");
+        let short_this_year = shell.format_time_short(this_year_other);
+        assert!(!short_this_year.is_empty());
+        assert!(
+            !short_this_year.starts_with("Today") && !short_this_year.starts_with("Yesterday"),
+            "{short_this_year}"
+        );
         assert_eq!(shell.format_time(UNIX_EPOCH - Duration::from_secs(1)), "");
         assert_eq!(
             shell.format_time_long(UNIX_EPOCH - Duration::from_secs(1)),

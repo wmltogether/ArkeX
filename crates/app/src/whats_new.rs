@@ -632,4 +632,31 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn network_copy_highlight_qualifies_windows_speedup_and_deduplicates_feature() {
+        for lang in notes::LANGS {
+            let release = releases(lang)
+                .into_iter()
+                .find(|r| r.version == "0.13.0")
+                .unwrap_or_else(|| panic!("{lang}: missing 0.13.0 release"));
+            let (highlights, rest) = split(&release.blocks);
+            let card = highlights
+                .iter()
+                .find(|h| h.media.as_deref() == Some("network-copy"))
+                .unwrap_or_else(|| panic!("{lang}: missing network-copy highlight"));
+            assert!(
+                card.text.contains("Windows"),
+                "{lang}: network-copy highlight must qualify Windows speedup: {}",
+                card.text
+            );
+            let remaining = others(&rest, &highlights);
+            assert!(
+                !remaining
+                    .iter()
+                    .any(|b| matches!(b, Block::Item(item) if item == &card.text)),
+                "{lang}: duplicate network-copy feature item was not deduplicated"
+            );
+        }
+    }
 }

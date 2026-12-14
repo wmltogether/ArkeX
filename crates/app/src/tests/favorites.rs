@@ -340,8 +340,8 @@ fn a_default_folder_taken_off_comes_back_from_the_heading(cx: &mut TestAppContex
     side_menus::pick(cx, &add_back);
     assert_eq!(
         side_menus::labels(cx),
-        Some(vec![add_back.clone(), "Desktop".to_owned()]),
-        "the way back, then the folder"
+        Some(vec!["Desktop".to_owned()]),
+        "in a submenu"
     );
     side_menus::pick(cx, "Desktop");
     refresh(cx);

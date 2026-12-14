@@ -105,6 +105,8 @@ pub(crate) use menu::{
 };
 // The access keys of those menus, drawn and told as the file list's menu does.
 pub(crate) use menu::{Cues, access_key_text, access_text, assign_access};
+// Their submenus, which are the file list's menu's.
+pub(crate) use menu::{SideMenu, SideRow, SideRows, submenu_chevron};
 #[cfg(test)]
 pub(crate) use preview::VideoShown;
 #[cfg(test)]
@@ -765,6 +767,8 @@ pub(crate) enum ExplorerEvent {
         back: bool,
         position: gpui::Point<Pixels>,
     },
+    /// This row of a submenu of the window's own menu was picked (`menu/side.rs`).
+    SideMenu(usize),
 }
 
 /// Where this `Explorer` sits in its tab. Set by `Workspace` before every render.

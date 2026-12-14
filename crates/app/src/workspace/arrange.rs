@@ -4,8 +4,8 @@
 //! Each arrangeable item's menu starts with what can be done to it here, and only that: "Move
 //! left" or "Move right" (up or down in the sidebar) where it has a place to go, "Hide" where it
 //! can be hidden (#836, R-2: Shift+Alt with the arrows does the same from the keyboard). Every
-//! menu of a region then has "Show hidden items ›" while something is hidden there, a level of
-//! the same menu listing them, and "Reset …" while the region isn't as built, which resets at
+//! menu of a region then has "Show hidden items ›" while something is hidden there, a submenu
+//! listing them, and "Reset …" while the region isn't as built, which resets at
 //! once and offers Undo on the notice (R-12). The pane bar's menus end with "Edit layout…", as
 //! the navigation group's pen does ([`crate::layout::EditLayout`]): the layout editor
 //! (`edit_layout.rs`). Back's and Forward's history menus end with where else the navigation
@@ -38,11 +38,9 @@ pub(super) enum LayoutAction {
     /// A row of the sidebar's "Show hidden items" for a place taken off it on its own (a drive,
     /// a folder of This PC, #670): puts it back.
     ShowPlace(std::path::PathBuf),
-    /// "Show hidden items ›": the menu lists the area's hidden items instead.
+    /// "Show hidden items ›": a submenu of the area's hidden items.
     Hidden(Area),
-    /// The first row of that list: back to the menu it came from.
-    Back,
-    /// "Add back default folders ›" in the Favorites heading's menu (#1081): the menu lists the
+    /// "Add back default folders ›" in the Favorites heading's menu (#1081): a submenu of the
     /// default folders that aren't favorites now; picking one adds it back.
     DefaultFolders,
     /// "Reset …": the area as built, with Undo on the notice.
@@ -54,17 +52,11 @@ pub(super) enum LayoutAction {
 }
 
 impl LayoutAction {
-    /// Its row opens another level of the menu (or goes back from one) instead of closing it.
-    pub(super) const fn stays_open(&self) -> bool {
-        matches!(self, Self::Hidden(_) | Self::Back | Self::DefaultFolders)
-    }
-
     /// The icon on the left of its row.
     pub(super) const fn glyph(&self) -> Option<crate::assets::Icon> {
         use crate::assets::Icon;
         Some(match self {
             Self::Hide(_) => Icon::EyeOff,
-            Self::Back => Icon::ArrowLeft,
             Self::Reset(_) => Icon::Undo,
             Self::NavTo(_, NavPlace::SidebarTop) => Icon::Sidebar,
             Self::NavTo(..) => Icon::ArrowRight,
@@ -83,8 +75,7 @@ impl LayoutAction {
             Self::NavTo(..) => 1,
             Self::Hidden(_) | Self::Reset(_) => 2,
             Self::Edit => 3,
-            Self::Back => 4,
-            Self::Show(_) | Self::ShowPlace(_) => 5,
+            Self::Show(_) | Self::ShowPlace(_) => 4,
         }
     }
 
@@ -104,7 +95,7 @@ impl LayoutAction {
         }))
     }
 
-    /// Its row has a chevron on its right: it opens a list.
+    /// Its row opens a submenu (`sidebar/submenu.rs`).
     pub(super) const fn opens_list(&self) -> bool {
         matches!(self, Self::Hidden(_) | Self::DefaultFolders)
     }
@@ -322,8 +313,8 @@ impl Workspace {
                 });
             }
             LayoutAction::Edit => self.edit_layout(&EditLayout, window, cx),
-            // Levels of the menu, which stays open for them (`sidebar/menu.rs`).
-            LayoutAction::Hidden(_) | LayoutAction::Back | LayoutAction::DefaultFolders => {}
+            // Their rows open a submenu (`sidebar/submenu.rs`).
+            LayoutAction::Hidden(_) | LayoutAction::DefaultFolders => {}
         }
         cx.notify();
     }

@@ -138,9 +138,6 @@ impl Explorer {
     }
 
     pub(in crate::explorer) fn menu_targets(&self) -> Vec<(PathBuf, bool)> {
-        if let Some(drive) = &self.context_menu.drive_menu {
-            return drive.clone();
-        }
         if self.search.mode {
             return self.selected_hit_items();
         }
@@ -163,22 +160,6 @@ impl Explorer {
     ) {
         let extended = window.modifiers().shift;
         self.open_context_menu_with(position, extended, window, cx);
-    }
-
-    /// The file list's menu for `drive`, with the Windows menu's items in it, at `position`: what
-    /// "Show more options" in the sidebar's and Home's menu for a drive opens (#1056), for the
-    /// tools Windows adds to a drive's menu. The selection stays as it was.
-    pub(crate) fn open_drive_menu(
-        &mut self,
-        drive: PathBuf,
-        position: Point<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.cancel_early_menu();
-        self.context_menu.drive_menu = Some(vec![(drive, true)]);
-        self.open_context_menu_with(position, false, window, cx);
-        self.context_menu.drive_menu = None;
     }
 
     fn open_context_menu_with(
@@ -380,12 +361,10 @@ impl Explorer {
             .position(|e| matches!(e, MenuEntry::Submenu { shell: true, .. }));
         // The items of "More options" in the main menu, asked for as the menu opens whatever the
         // prefetch setting says: there is no submenu to open them from. Empty rows hold their
-        // place until they are read.
-        // A drive's menu from the sidebar or Home has them there too: "Show more options" was
-        // already picked. With Shift held it is always so, as File Explorer shows its whole menu
-        // at once (#885).
+        // place until they are read. With Shift held it is always so, as File Explorer shows its
+        // whole menu at once (#885).
         let expand = menu.shell_slot.is_some()
-            && (extended || self.context_menu.drive_menu.is_some() || {
+            && (extended || {
                 let settings = &SettingsStore::global(cx).read(cx).settings;
                 settings.expand_more_options
             });
@@ -435,7 +414,12 @@ impl Explorer {
     /// Shows `menu`, opened in `window`: its levels open in windows of their own owned by it
     /// (`render_context_menu`). Like a Windows menu, it closes when `window` stops being the active
     /// window (a click in another program, on the taskbar, Alt+Tab) or moves.
-    fn show_menu(&mut self, mut menu: ContextMenu, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_menu(
+        &mut self,
+        mut menu: ContextMenu,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         menu.owner = Some(window.window_handle());
         // Asked once, as the menu opens.
         if crate::platform::sys::keyboard_cues_always() {

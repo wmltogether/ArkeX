@@ -1039,7 +1039,7 @@ impl Explorer {
             |g| (g.slots.len(), super::super::groups::slot_height(tile.h)),
         );
         let items = count + tail_items(item_h);
-        self.measured.grid_items = items;
+        self.measured.laid_items = items;
         let list = uniform_list(
             "grid",
             items,
@@ -1061,9 +1061,11 @@ impl Explorer {
     /// Details list (also the last column of the column view); when grouped, headers and items are
     /// laid out together.
     fn details_list(&mut self, len: usize, focused: bool, cx: &mut Context<Self>) -> AnyElement {
+        let items = self.display_len(len) + tail_items(self.row_height());
+        self.measured.laid_items = items;
         let list = uniform_list(
             "files",
-            self.display_len(len) + tail_items(self.row_height()),
+            items,
             cx.processor(
                 move |this, range: Range<usize>, window, cx| {
                     if let Some(groups) = this.groups() {
@@ -1615,9 +1617,11 @@ impl Explorer {
                     self.no_match_state(t!("list.no_match").into_owned(), None, cx)
                 }
                 Some(_) => {
+                    let items = self.search_row_count();
+                    self.measured.laid_items = items;
                     let list = uniform_list(
                         "search-results",
-                        self.search_row_count(),
+                        items,
                         cx.processor(move |this, range: Range<usize>, _window, cx| {
                             this.render_search_rows(range, focused, cx)
                         }),

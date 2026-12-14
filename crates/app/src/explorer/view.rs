@@ -116,10 +116,10 @@ pub(crate) struct Measured {
     pub(crate) grid_left: Pixels,
     /// Extra space between two of the grid's columns: what they leave over, spread between them.
     pub(crate) grid_gap: Pixels,
-    /// How many items the icon grid's list was given on its last render (rows or slots, plus the
-    /// tail). The marquee divides the list's laid-out height by it to get the pitch the list
-    /// really draws at (#1270).
-    pub(crate) grid_items: usize,
+    /// How many items the list shown was given on its last render (rows, or the icon grid's rows
+    /// or slots, plus the tail). Its laid-out height over it is the pitch it really draws at
+    /// (`laid_out_item_height`, #1270, #1449).
+    pub(crate) laid_items: usize,
 }
 
 impl Measured {
@@ -139,7 +139,7 @@ impl Measured {
             grid_cols: 1,
             grid_left: theme::s_8(),
             grid_gap: Pixels::ZERO,
-            grid_items: 0,
+            laid_items: 0,
         }
     }
 }

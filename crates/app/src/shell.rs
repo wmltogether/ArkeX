@@ -49,15 +49,26 @@ pub(crate) struct WallClock {
     pub(crate) minute: u32,
 }
 
+/// The part of a moment [`short_time_text`] asks the system to spell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RegionalPart {
+    /// The time of day.
+    Time,
+    /// The full date.
+    Date,
+    /// The date without its year.
+    MonthDay,
+}
+
 /// [`Shell::format_time_short`] for `then`, seen at `now`: the time only today and yesterday, the
 /// month and day this year, the full date before. `regional` gives the system's own spelling of
-/// `then`'s time and of its full date where it has one (Windows' regional format, #467); without,
-/// 24-hour time and Arke's date.
+/// a part of `then` where it has one (Windows' or macOS' regional format, #467); without, 24-hour
+/// time and Arke's dates.
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) fn short_time_text(
     then: WallClock,
     now: WallClock,
-    regional: impl FnOnce() -> (Option<String>, Option<String>),
+    regional: impl FnOnce(RegionalPart) -> Option<String>,
 ) -> String {
     let day_number = |t: WallClock| {
         arke_core::time::days_from_civil(t.year, i64::from(t.month), i64::from(t.day))
@@ -65,20 +76,136 @@ pub(crate) fn short_time_text(
     let (m, d) = (then.month.to_string(), then.day.to_string());
     let days = day_number(now) - day_number(then);
     if days != 0 && days != 1 && then.year == now.year {
-        return t!("time.this_year", month = m, day = d).into_owned();
+        let own = t!("time.this_year", month = m, day = d).into_owned();
+        // Words say which number is the month. Numbers alone go in the region's order, as the
+        // full dates above and below them do: the language of the interface may have the other
+        // one (#1494).
+        if own.contains(char::is_alphabetic) {
+            return own;
+        }
+        let Some(text) = regional(RegionalPart::MonthDay) else {
+            return own;
+        };
+        // "04.12." but "04.12" in the languages that end it without the dot.
+        return if own.contains('.') && !own.ends_with('.') {
+            text.trim_end_matches('.').to_owned()
+        } else {
+            text
+        };
     }
-    let (clock, date) = regional();
     match days {
         0 | 1 => {
-            let clock = clock.unwrap_or_else(|| format!("{:02}:{:02}", then.hour, then.minute));
+            let clock = regional(RegionalPart::Time)
+                .unwrap_or_else(|| format!("{:02}:{:02}", then.hour, then.minute));
             if days == 0 {
                 t!("time.today", time = clock).into_owned()
             } else {
                 t!("time.yesterday", time = clock).into_owned()
             }
         }
-        _ => date
+        _ => regional(RegionalPart::Date)
             .unwrap_or_else(|| t!("time.date", year = then.year, month = m, day = d).into_owned()),
+    }
+}
+
+/// The month and day of a Windows short date pattern, without the year: `dd.MM.` of `dd.MM.yyyy`,
+/// `MM-dd` of `yyyy-MM-dd`. `None` when the pattern has no day or month number or name, or has
+/// the year between them.
+#[cfg(any(windows, test))]
+pub(crate) fn month_day_pattern(pattern: &str) -> Option<&str> {
+    let (mut day, mut month, mut years) = (None, None, Vec::new());
+    let mut quoted = false;
+    let mut chars = pattern.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        if c == '\'' {
+            quoted = !quoted;
+            continue;
+        }
+        if quoted {
+            continue;
+        }
+        let mut end = start + c.len_utf8();
+        while let Some((at, next)) = chars.next_if(|&(_, next)| next == c) {
+            end = at + next.len_utf8();
+        }
+        match c {
+            // Three or more are the weekday.
+            'd' if end - start <= 2 => day = Some(start..end),
+            'M' => month = Some(start..end),
+            'y' | 'g' => years.push(start),
+            _ => {}
+        }
+    }
+    let (day, month) = (day?, month?);
+    let (start, mut end) = (day.start.min(month.start), day.end.max(month.end));
+    if years.iter().any(|year| (start..end).contains(year)) {
+        return None;
+    }
+    if pattern[end..].starts_with('.') {
+        end += 1;
+    }
+    Some(&pattern[start..end])
+}
+
+#[cfg(test)]
+mod short_time_tests {
+    use super::*;
+
+    const fn at(year: i64, month: u32, day: u32) -> WallClock {
+        WallClock {
+            year,
+            month,
+            day,
+            hour: 9,
+            minute: 5,
+        }
+    }
+
+    #[test]
+    fn a_short_date_pattern_loses_its_year() {
+        for (pattern, want) in [
+            ("dd.MM.yyyy", Some("dd.MM.")),
+            ("d. M. yyyy", Some("d. M.")),
+            ("M/d/yyyy", Some("M/d")),
+            ("dd/MM/yyyy", Some("dd/MM")),
+            ("yyyy-MM-dd", Some("MM-dd")),
+            ("yyyy. MM. dd.", Some("MM. dd.")),
+            ("ddd dd-MMM-yy", Some("dd-MMM")),
+            ("d 'de' MMMM 'de' yyyy", Some("d 'de' MMMM")),
+            ("dd/yyyy/MM", None),
+            ("MM/yyyy", None),
+            ("", None),
+        ] {
+            assert_eq!(month_day_pattern(pattern), want, "{pattern}");
+        }
+    }
+
+    /// Dates of this year are in the region's order, as those of other years are: an English
+    /// interface in the Czech Republic had 12/4 among dates like 09.05.2024 (#1494).
+    #[test]
+    fn this_years_dates_follow_the_region() {
+        let now = at(2026, 12, 13);
+        let czech = |part| {
+            Some(
+                match part {
+                    RegionalPart::Time => "9:05",
+                    RegionalPart::Date => "09.05.2024",
+                    RegionalPart::MonthDay => "04.12.",
+                }
+                .to_owned(),
+            )
+        };
+        rust_i18n::set_locale("en");
+        assert_eq!(short_time_text(at(2026, 12, 4), now, czech), "04.12.");
+        assert_eq!(short_time_text(at(2024, 5, 9), now, czech), "09.05.2024");
+        assert_eq!(short_time_text(now, now, czech), "Today 9:05");
+        assert_eq!(short_time_text(at(2026, 12, 4), now, |_| None), "12/4");
+        // Russian ends it without the dot; Chinese names the month and the day.
+        rust_i18n::set_locale("ru");
+        assert_eq!(short_time_text(at(2026, 12, 4), now, czech), "04.12");
+        rust_i18n::set_locale("zh-TW");
+        assert_eq!(short_time_text(at(2026, 12, 4), now, czech), "12 月 4 日");
+        rust_i18n::set_locale("en");
     }
 }
 

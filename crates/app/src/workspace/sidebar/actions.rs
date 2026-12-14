@@ -95,25 +95,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // "Show hidden items ›" and the way back from it change the open menu, which stays.
-        if let SidebarAction::Layout(layout) = &action
-            && layout.stays_open()
-        {
-            self.open_menu_level(layout, cx);
-            return;
-        }
-        let menu_at = self.menu.as_ref().map(|m| m.position);
+        // Before the action, which may put the keyboard somewhere.
+        self.close_sub_menu(window, cx);
         self.menu = None;
         match action {
-            SidebarAction::MoreOptions(path) => {
-                if !self.services.shell.supports_shell_menu() {
-                    return;
-                }
-                // Where the menu it came from was, as its keys' menu opens in the same place.
-                let at = menu_at.unwrap_or_default();
-                self.active_view()
-                    .update(cx, |e, cx| e.open_drive_menu(path, at, window, cx));
-            }
+            // Its row opens a submenu (`submenu.rs`).
+            SidebarAction::MoreOptions(_) => {}
             SidebarAction::ShelfToHere { .. }
             | SidebarAction::ShelfClear
             | SidebarAction::ShelfRemove(_)
@@ -135,14 +122,9 @@ impl Workspace {
             SidebarAction::RemoveRecent(path) => {
                 self.remove_recent_on_home(&path, cx);
             }
+            // As the file list's menu writes it: in the style set in Settings › Context menu.
             SidebarAction::CopyPath(path) => {
-                let style = SettingsStore::try_global(cx)
-                    .map_or_default(|s| s.read(cx).settings.copy_path_style);
-                let text = style.format_paths([path.as_path()]);
-                let shell = Arc::clone(&self.services.shell);
-                crate::explorer::spawn_thread("copy-path", move || {
-                    let _ = shell.set_clipboard_text(&text);
-                });
+                self.active_view().read(cx).copy_paths(&[(path, true)], cx);
             }
             SidebarAction::CopyItem(path) => {
                 self.active_view()

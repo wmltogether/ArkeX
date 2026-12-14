@@ -279,9 +279,11 @@ pub(crate) struct Previewer {
     pub(super) pdf_cache: PdfCache,
     /// The previewed video's or audio file's details, and the read they came from.
     pub(super) media: Option<(u64, arke_core::media_info::MediaDetails)>,
-    /// The video Quick Look plays (#37), and the sound the next one starts with.
+    /// The video Quick Look plays (#37), its sound, and the change to the sound about to be
+    /// written to the settings.
     pub(super) video: Option<super::video::VideoView>,
     pub(super) sound: super::video::Sound,
+    pub(super) sound_save: Option<gpui::Task<()>>,
     /// The video's fullscreen: asked for, and carried out on the window.
     pub(super) full: super::video::FullScreen,
     /// Height the pane's frame got at the last layout (less than asked for in a short window), so
@@ -326,6 +328,7 @@ impl Previewer {
             media: None,
             video: None,
             sound: super::video::Sound::default(),
+            sound_save: None,
             full: super::video::FullScreen::default(),
             frame_h: Rc::default(),
             split: Rc::default(),

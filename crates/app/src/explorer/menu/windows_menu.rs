@@ -262,7 +262,8 @@ impl ContextMenu {
     }
 
     pub(super) fn sync_pinned(&mut self, pinned: &[String]) {
-        let Some(slot) = self.shell_slot else {
+        // The sidebar's and Home's menus draw their own first level, with no pinned rows.
+        let Some(slot) = self.shell_slot.filter(|_| self.side.is_none()) else {
             return;
         };
         let start = slot - self.pinned_rows;

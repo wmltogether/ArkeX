@@ -2,7 +2,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use arke_platform::posix::{LocalTime, local_time};
 
-use crate::shell::{WallClock, short_time_text};
+use crate::shell::{RegionalPart, WallClock, short_time_text};
 
 /// `time` on the local clock; `None` before 1970 or out of the C library's range.
 fn local(time: SystemTime) -> Option<(LocalTime, i64)> {
@@ -44,17 +44,17 @@ pub(super) fn format_time_with(
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn format_time_short(time: SystemTime) -> String {
-    format_time_short_with(time, |_| (None, None))
+    format_time_short_with(time, |_, _| None)
 }
 
 pub(super) fn format_time_short_with(
     time: SystemTime,
-    regional: impl FnOnce(i64) -> (Option<String>, Option<String>),
+    regional: impl FnOnce(i64, RegionalPart) -> Option<String>,
 ) -> String {
     let (Some((then, then_wall)), Some((now, _))) = (local(time), local(SystemTime::now())) else {
         return String::new();
     };
-    short_time_text(wall(then), wall(now), || regional(then_wall))
+    short_time_text(wall(then), wall(now), |part| regional(then_wall, part))
 }
 
 pub(super) fn local_parts(time: SystemTime) -> Option<[u16; 6]> {
