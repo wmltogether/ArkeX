@@ -151,8 +151,10 @@ pub(crate) use super::port::sys::drive_seeks;
 #[cfg(not(windows))]
 pub(crate) use super::port::sys::{dos_device, fixed_drive_roots, network_drive_roots};
 // Where file systems are mounted, the volumes thumbnails go by where there are no drive letters
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(crate) use super::port::sys::mount_point_of;
 #[cfg(not(windows))]
-pub(crate) use super::port::sys::{mount_point_of, mount_points};
+pub(crate) use super::port::sys::mount_points;
 #[cfg(windows)]
 pub(crate) use super::windows::eject::seeks as drive_seeks;
 #[cfg(windows)]

@@ -1100,6 +1100,16 @@ pub(crate) struct NativeImage {
     pub original_size: Option<(u32, u32)>,
 }
 
+/// How a local path's logical filesystem volume is resolved for move/rename decisions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum VolumeLookup {
+    /// A source item being moved or dragged: resolves parent symlinks without following a
+    /// trailing symlink on the item itself.
+    Source,
+    /// A destination directory receiving items: follows symlinks to the target directory.
+    Destination,
+}
+
 pub(crate) trait Shell: Send + Sync + 'static {
     fn network_capabilities(&self) -> NetworkCapabilities {
         NetworkCapabilities::default()
@@ -1164,6 +1174,29 @@ pub(crate) trait Shell: Send + Sync + 'static {
             .last()
             .filter(|root| root.is_absolute())
             .map(Path::to_path_buf)
+    }
+    /// Logical filesystem volume identity for same-volume move/rename decisions, distinct from
+    /// physical-drive queue keys ([`Self::drive_key`]). Returns `None` when unknown or unused.
+    /// Background thread.
+    fn logical_volume_id(&self, path: &Path, lookup: VolumeLookup) -> Option<String> {
+        let _ = (path, lookup);
+        None
+    }
+    /// Whether moving `source` into `dest` stays on one logical filesystem volume (a fast rename).
+    /// Adapters whose logical volumes cannot be told from path prefixes override this using
+    /// [`Self::logical_volume_id`]. Background thread.
+    fn same_logical_volume(&self, source: &Path, dest: &Path) -> bool {
+        use arke_core::watches::volume_key;
+        match (volume_key(source), volume_key(dest)) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        }
+    }
+    /// Whether drag-and-drop resolves local logical volumes asynchronously off the UI thread
+    /// through [`Self::logical_volume_id`] instead of synchronously from path prefixes or mount
+    /// roots.
+    fn uses_async_logical_volumes(&self) -> bool {
+        false
     }
     /// Whether the file came from the internet and carries the mark Windows warns about
     /// (`Zone.Identifier`). Only looks for the mark; never for a cloud file that is not on this
@@ -1530,6 +1563,10 @@ pub(crate) trait Shell: Send + Sync + 'static {
 
     /// Whether file lists can request thumbnails and custom icons from the media loaders.
     fn supports_file_list_media(&self) -> bool {
+        true
+    }
+    /// Whether file lists may request thumbnails on mounted network locations when opted in.
+    fn supports_network_thumbnails(&self) -> bool {
         true
     }
     /// Whether folder tiles may inspect their children to compose picture previews.

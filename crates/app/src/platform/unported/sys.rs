@@ -349,7 +349,7 @@ pub(crate) fn mount_points() -> Vec<PathBuf> {
 }
 
 /// The mount point `path` is on: not known here, so a drag copies between any two folders.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))] // Ported: `linux/sys.rs`.
 pub(crate) fn mount_point_of(_path: &Path) -> Option<PathBuf> {
     None
 }

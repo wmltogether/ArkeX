@@ -28,6 +28,8 @@ pub(crate) fn follow_drive_removals(cx: &mut App, remotes: Arc<arke_remote::Remo
                 platform::DriveEvent::Leaving(drive) => {
                     cx.update(|cx| {
                         explorer::invalidate_volume(&drive, cx);
+                        #[cfg(target_os = "macos")]
+                        media::MediaStore::invalidate_logical_volumes(cx);
                         workspace::leave_drive_everywhere(&drive, cx);
                     });
                 }

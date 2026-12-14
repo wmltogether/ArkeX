@@ -933,7 +933,7 @@ fn settings_at(cx: &mut VisualTestContext, down: usize) {
 
 fn focus_settings_dropdown(cx: &mut VisualTestContext) {
     cx.simulate_keystrokes("home");
-    for _ in 0..if cfg!(target_os = "macos") { 1 } else { 5 } {
+    for _ in 0..5 {
         cx.simulate_keystrokes("down");
     }
     for _ in 0..40 {
@@ -946,12 +946,7 @@ fn focus_settings_dropdown(cx: &mut VisualTestContext) {
 }
 
 fn dropdown_setting(cx: &mut VisualTestContext) -> String {
-    let settings = settings_now(cx);
-    if cfg!(target_os = "macos") {
-        format!("{:?}", settings.density)
-    } else {
-        format!("{:?}", settings.drag_default)
-    }
+    format!("{:?}", settings_now(cx).drag_default)
 }
 
 /// Up and Down on the categories show each page; Space presses a switch; Enter opens a dropdown,
@@ -1008,16 +1003,8 @@ fn settings_work_from_the_keyboard(cx: &mut TestAppContext) {
 }
 
 /// The supported settings dropdown exercised by the keyboard tests.
-const DROPDOWN: &str = if cfg!(target_os = "macos") {
-    "List density"
-} else {
-    "Dragging files with no key held"
-};
-const DROPDOWN_COMBO: &str = if cfg!(target_os = "macos") {
-    "ComboBox List density"
-} else {
-    "ComboBox Dragging files with no key held"
-};
+const DROPDOWN: &str = "Dragging files with no key held";
+const DROPDOWN_COMBO: &str = "ComboBox Dragging files with no key held";
 
 /// A closed dropdown changes its value with the arrows, Home and End, as a Windows combo box
 /// does, and Alt+Down opens the list (#322).

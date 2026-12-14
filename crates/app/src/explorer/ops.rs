@@ -641,7 +641,11 @@ impl JobEnv {
             FileOp::Copy { sources, .. } | FileOp::Move { sources, .. } => sources,
             _ => &[],
         };
-        self.turn(crate::op_queue::Claim::of_op(op, drives), sources, progress)
+        self.turn(
+            crate::op_queue::Claim::of_op_with(op, drives, &*self.shell),
+            sources,
+            progress,
+        )
     }
 
     /// The physical drives `paths` are on ([`crate::op_queue::drive_keys`]).
@@ -833,7 +837,7 @@ impl JobEnv {
                 Undo::PutBack(items) => items.iter().map(|i| PathBuf::from(&i.now)).collect(),
                 Undo::Remove(_) => Vec::new(),
             };
-            let claim = crate::op_queue::Claim::of_undo(undo, drives);
+            let claim = crate::op_queue::Claim::of_undo_with(undo, drives, &*self.shell);
             let _turn = match self.turn(claim, &sources, progress) {
                 Ok(turn) => turn,
                 Err(outcome) => return Ok(outcome),

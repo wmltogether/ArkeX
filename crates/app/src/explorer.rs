@@ -88,6 +88,7 @@ pub(crate) use sizes::FolderSize;
 mod view;
 mod viewopts;
 
+pub(crate) use dnd::refresh_hover_volumes;
 pub(crate) use dnd::{
     Added, DragPreview, DraggedFiles, DraggingOutside, DropPlace, Edges, FileDrag, Look,
     PendingDragOut, PendingDrop, RecycledDrag, RightDrag, ScrollAxis, ShelfDrag, TakesDrops,
@@ -1657,26 +1658,28 @@ impl Explorer {
     }
 
     /// Whether items in `dir` may be read for thumbnails and exe icons: yes on local disks, on
-    /// network
-    /// locations only if the setting is on. Folder sizes ignore this and are never computed on
-    /// network locations.
+    /// network locations only when supported and the setting is on. Folder sizes ignore this and
+    /// are never computed on network locations.
     pub(super) fn media_ok(&self, dir: &Path, cx: &mut Context<Self>) -> bool {
         // Thumbnails and file icons would download every file from the server.
         if !self.services.shell.supports_file_list_media() || arke_core::remote::is_remote(dir) {
             return false;
         }
-        let network = self.display.network_thumbnails;
+        let network =
+            self.display.network_thumbnails && self.services.shell.supports_network_thumbnails();
         self.media.update(cx, |m, _| {
             m.media_allowed(dir) || (network && m.known_remote(dir))
         })
     }
 
-    /// Whether `dir` is a network location left unread because "Thumbnails on network locations"
-    /// is off: its pictures will never get a thumbnail, so a view that leaves a blank tile for a
+    /// Whether `dir` is a network location left unread because network thumbnails are unavailable
+    /// or off: its pictures will never get a thumbnail, so a view that leaves a blank tile for a
     /// picture still to load shows the type's icon and the name instead. Not for a drive that
     /// isn't probed yet (a local disk is one for a moment: its pictures are loading).
     pub(super) fn network_unread(&self, dir: &Path, cx: &mut Context<Self>) -> bool {
-        !self.display.network_thumbnails
+        let network =
+            self.display.network_thumbnails && self.services.shell.supports_network_thumbnails();
+        !network
             && !arke_core::remote::is_remote(dir)
             && self.media.update(cx, |m, _| m.known_remote(dir))
     }

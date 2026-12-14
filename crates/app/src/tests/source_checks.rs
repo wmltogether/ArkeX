@@ -712,6 +712,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "id counter; never drawn",
     ),
     ("explorer/dnd.rs DRAG_ID", "id counter; never drawn"),
+    (
+        "explorer/dnd.rs HOVER_SYNC_TOKEN",
+        "deferred drag-hover sync token counter; never drawn",
+    ),
     ("explorer/dnd/hold.rs NEXT", "id counter; never drawn"),
     ("explorer/menu/archive.rs NEXT", "id counter; never drawn"),
     (
@@ -1952,6 +1956,12 @@ fn test_hooks(source: &str) -> Vec<(usize, String)> {
 /// drawn, or state no view can follow. Everything else changes a store or a global through `cx`,
 /// and the views that draw it follow it (`redraw::follow`).
 const WINDOW_REFRESHES: &[(&str, usize, &str)] = &[
+    (
+        "explorer/dnd.rs",
+        1,
+        "background drag volume classification updates the hovered drop decision (DropHover, \
+         listed in NOT_DRAWN)",
+    ),
     (
         "follow_settings.rs",
         2,

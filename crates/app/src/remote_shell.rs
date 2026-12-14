@@ -1575,6 +1575,9 @@ impl Shell for RemoteShell {
     fn supports_file_list_media(&self) -> bool {
         self.inner.supports_file_list_media()
     }
+    fn supports_network_thumbnails(&self) -> bool {
+        self.inner.supports_network_thumbnails()
+    }
     fn supports_folder_pictures(&self) -> bool {
         self.inner.supports_folder_pictures()
     }
@@ -1856,6 +1859,22 @@ impl Shell for RemoteShell {
             return None;
         }
         self.inner.volume_root(path)
+    }
+    fn logical_volume_id(&self, path: &Path, lookup: crate::shell::VolumeLookup) -> Option<String> {
+        if let Some(url) = remote(path) {
+            return Some(url.origin());
+        }
+        self.inner.logical_volume_id(path, lookup)
+    }
+    fn same_logical_volume(&self, source: &Path, dest: &Path) -> bool {
+        match (remote(source), remote(dest)) {
+            (Some(a), Some(b)) => a.origin() == b.origin(),
+            (Some(_), None) | (None, Some(_)) => false,
+            (None, None) => self.inner.same_logical_volume(source, dest),
+        }
+    }
+    fn uses_async_logical_volumes(&self) -> bool {
+        self.inner.uses_async_logical_volumes()
     }
     fn show_properties(
         &self,

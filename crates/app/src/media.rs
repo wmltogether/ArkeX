@@ -65,6 +65,10 @@ use gpui::{
 };
 use parking_lot::Mutex;
 
+mod drag_volumes;
+
+use drag_volumes::{DragVolumeEvent, DragVolumeResolver};
+
 use crate::disk_turns::DiskTurns;
 use crate::explorer::Services;
 use crate::media_budget::{Decoded, Pins};
@@ -721,6 +725,8 @@ enum MediaEvent {
         points: Vec<PathBuf>,
         epoch: u64,
     },
+    /// Logical filesystem volume classification collected off the UI thread for active drags.
+    DragVolume(DragVolumeEvent),
 }
 
 struct GlobalMedia(Entity<MediaStore>);
@@ -765,6 +771,9 @@ pub(crate) struct MediaStore {
     /// Unix: the mount points are being read.
     #[cfg(not(windows))]
     mounts_pending: bool,
+    /// Gesture-scoped drag/drop logical volume classification (bounded reusable worker,
+    /// independent of `volume_epoch` so gesture resets never strand `LocalDisk` or `Mounts`).
+    drag_volumes: DragVolumeResolver,
     /// Folders whose `desktop.ini` says they are one of Windows' own (#915), by path, as the
     /// latest read of it found. Only folders Windows made hold such a file, six per profile, so
     /// it stays small; it goes with the decoded images ([`MediaStore::drop_decoded`]).
@@ -1608,6 +1617,7 @@ impl MediaStore {
             mount_points: None,
             #[cfg(not(windows))]
             mounts_pending: false,
+            drag_volumes: DragVolumeResolver::new(),
             known: HashMap::new(),
             tx,
             _task: task,
@@ -1697,6 +1707,16 @@ impl MediaStore {
                 self.local_pending.clear();
                 self.turns.set_mount_points(points.clone());
                 self.mount_points = Some(points);
+            }
+            MediaEvent::DragVolume(event) => {
+                if !self.drag_volumes.apply_event(event) {
+                    return;
+                }
+                crate::explorer::refresh_hover_volumes(
+                    cx,
+                    |paths| self.drag_volumes.source_volume_arc(paths),
+                    |path| self.drag_volumes.dest_volume(path),
+                );
             }
         }
         cx.notify();
@@ -1898,6 +1918,75 @@ impl MediaStore {
         }
     }
 
+    pub(crate) fn uses_async_logical_volumes(cx: &App) -> bool {
+        Self::existing(cx)
+            .is_some_and(|store| store.read(cx).services.shell.uses_async_logical_volumes())
+    }
+
+    pub(crate) fn cached_drag_source_volume(paths: &[PathBuf], cx: &App) -> Option<String> {
+        Self::existing(cx).and_then(|store| store.read(cx).drag_volumes.source_volume(paths))
+    }
+
+    pub(crate) fn cached_drag_source_volume_arc(
+        paths: &Arc<Vec<PathBuf>>,
+        cx: &App,
+    ) -> Option<String> {
+        Self::existing(cx).and_then(|store| store.read(cx).drag_volumes.source_volume_arc(paths))
+    }
+
+    pub(crate) fn cached_drag_dest_volume(path: &Path, cx: &App) -> Option<String> {
+        Self::existing(cx).and_then(|store| store.read(cx).drag_volumes.dest_volume(path))
+    }
+
+    pub(crate) fn begin_drag_volumes(paths: Arc<Vec<PathBuf>>, cx: &mut App) {
+        let Some(store) = Self::existing(cx) else {
+            return;
+        };
+        store.update(cx, |store, _| {
+            if store.services.shell.uses_async_logical_volumes() {
+                store
+                    .drag_volumes
+                    .begin_gesture(paths, &store.services.shell, &store.tx);
+            }
+        });
+    }
+
+    pub(crate) fn sync_drag_hover(paths: &Arc<Vec<PathBuf>>, dest: Option<&Path>, cx: &mut App) {
+        let Some(store) = Self::existing(cx) else {
+            return;
+        };
+        store.update(cx, |store, _| {
+            if store.services.shell.uses_async_logical_volumes() {
+                store
+                    .drag_volumes
+                    .sync_hover(paths, dest, &store.services.shell, &store.tx);
+            }
+        });
+    }
+
+    pub(crate) fn end_drag_volumes(cx: &mut App) {
+        if let Some(store) = Self::existing(cx) {
+            store.update(cx, |store, _| {
+                store.drag_volumes.reset();
+            });
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn invalidate_logical_volumes(cx: &mut App) {
+        if let Some(store) = Self::existing(cx) {
+            store.update(cx, |store, cx| {
+                store.drag_volumes.reset();
+                crate::explorer::refresh_hover_volumes(
+                    cx,
+                    |paths| store.drag_volumes.source_volume_arc(paths),
+                    |path| store.drag_volumes.dest_volume(path),
+                );
+                cx.notify();
+            });
+        }
+    }
+
     #[cfg(not(windows))]
     fn begin_mount_refresh(&mut self) -> u64 {
         self.volume_epoch += 1;
@@ -1905,6 +1994,7 @@ impl MediaStore {
         self.local_pending.clear();
         self.mount_points = None;
         self.mounts_pending = true;
+        self.drag_volumes.reset();
         self.volume_epoch
     }
 
@@ -1933,6 +2023,13 @@ impl MediaStore {
         if let Some(store) = Self::existing(cx) {
             store.update(cx, |store, cx| {
                 store.read_mount_points();
+                if store.services.shell.uses_async_logical_volumes() {
+                    crate::explorer::refresh_hover_volumes(
+                        cx,
+                        |paths| store.drag_volumes.source_volume_arc(paths),
+                        |path| store.drag_volumes.dest_volume(path),
+                    );
+                }
                 cx.notify();
             });
         }
@@ -2728,6 +2825,421 @@ mod mount_root_tests {
             store.local_disk.insert(PathBuf::from("/tmp"), false);
             assert!(!store.media_allowed(Path::new("/tmp")));
         });
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn macos_logical_volume_cache_discards_stale_results_and_invalidates_on_mount_change(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::drag_volumes::{DragVolumeEvent, SourceVolumeState};
+        cx.executor().allow_parking();
+
+        let (entered_tx, entered_rx) = flume::unbounded::<PathBuf>();
+        let (release_tx, release_rx) = flume::unbounded::<()>();
+        let version = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let shell = Arc::new(crate::tests::FakeShell::default());
+        {
+            let version = Arc::clone(&version);
+            shell.set_logical_volume_probe(move |path, _| {
+                let _ = entered_tx.send(path.to_path_buf());
+                let _ = release_rx.recv();
+                let current = version.load(std::sync::atomic::Ordering::Acquire);
+                Some(format!("vol-{current}"))
+            });
+        }
+        let store = store(cx, Arc::clone(&shell) as Arc<dyn crate::shell::Shell>);
+        let path = PathBuf::from("/Volumes/External/file.txt");
+        let sources = Arc::new(vec![path.clone()]);
+
+        // Start a gesture and wait until the background worker is inside the probe.
+        let g1 = store.update(cx, |store, _| {
+            assert_eq!(store.drag_volumes.source_volume_arc(&sources), None);
+            store.drag_volumes.begin_gesture(
+                Arc::clone(&sources),
+                &store.services.shell,
+                &store.tx,
+            );
+            store.drag_volumes.generation()
+        });
+        assert_eq!(
+            entered_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap(),
+            path
+        );
+
+        // Mount topology changes while the first gesture's probe is still running.
+        version.store(1, std::sync::atomic::Ordering::Release);
+        store.update(cx, |store, _| {
+            store.begin_mount_refresh();
+        });
+
+        // Release the stale probe and also deliver an explicit stale event; neither may populate.
+        let _ = release_tx.send(());
+        store.update(cx, |store, cx| {
+            store.handle(
+                MediaEvent::DragVolume(DragVolumeEvent::Source {
+                    generation: g1,
+                    state: SourceVolumeState::Same("stale".into()),
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            store.read_with(cx, |store, _| store
+                .drag_volumes
+                .source_volume_arc(&sources)),
+            None,
+            "stale results must not poison the resolver after a mount change"
+        );
+
+        // A fresh gesture after the mount change succeeds with the new volume identity.
+        store.update(cx, |store, _| {
+            store.drag_volumes.begin_gesture(
+                Arc::clone(&sources),
+                &store.services.shell,
+                &store.tx,
+            );
+        });
+        assert_eq!(
+            entered_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap(),
+            path
+        );
+        let _ = release_tx.send(());
+        wait_logical_volume_probes(cx, &store, "fresh probe did not arrive");
+        assert_eq!(
+            store.read_with(cx, |store, _| store
+                .drag_volumes
+                .source_volume_arc(&sources)),
+            Some("vol-1".to_owned())
+        );
+
+        // Another mount departure clears the active gesture identity immediately.
+        store.update(cx, |store, _| {
+            store.drag_volumes.reset();
+        });
+        assert_eq!(
+            store.read_with(cx, |store, _| store
+                .drag_volumes
+                .source_volume_arc(&sources)),
+            None
+        );
+    }
+
+    fn wait_logical_volume_probes(
+        cx: &mut gpui::TestAppContext,
+        store: &gpui::Entity<MediaStore>,
+        what: &str,
+    ) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while store.read_with(cx, |store, _| store.drag_volumes.is_pending()) {
+            cx.run_until_parked();
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn macos_logical_volume_gesture_reset_recovers_failures_and_preserves_local_disk_pending(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::drag_volumes::DragVolumeEvent;
+        use crate::shell::VolumeLookup;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        cx.executor().allow_parking();
+
+        let phase = Arc::new(AtomicUsize::new(0));
+        let shell = Arc::new(crate::tests::FakeShell::default());
+        {
+            let phase = Arc::clone(&phase);
+            shell.set_logical_volume_probe(move |_path, lookup| {
+                match (phase.load(Ordering::Acquire), lookup) {
+                    (_, VolumeLookup::Source) => Some("vol-a".to_owned()),
+                    (0, VolumeLookup::Destination) => None,
+                    (_, VolumeLookup::Destination) => Some("vol-b".to_owned()),
+                }
+            });
+        }
+        let store = store(cx, Arc::clone(&shell) as Arc<dyn crate::shell::Shell>);
+        let link = PathBuf::from("/Users/test/link");
+        let sources = Arc::new(vec![link.clone()]);
+
+        // Gesture 1: Source resolves to vol-a while Destination fails (cached as None).
+        let (g1_gen, g1_seq) = store.update(cx, |store, _| {
+            store.drag_volumes.begin_gesture(
+                Arc::clone(&sources),
+                &store.services.shell,
+                &store.tx,
+            );
+            store
+                .drag_volumes
+                .sync_hover(&sources, Some(&link), &store.services.shell, &store.tx);
+            (
+                store.drag_volumes.generation(),
+                store.drag_volumes.dest_seq(),
+            )
+        });
+        wait_logical_volume_probes(cx, &store, "gesture 1 probes did not finish");
+        store.read_with(cx, |store, _| {
+            assert_eq!(
+                store.drag_volumes.source_volume_arc(&sources).as_deref(),
+                Some("vol-a")
+            );
+            assert_eq!(store.drag_volumes.dest_volume(&link), None);
+        });
+
+        // A pending LocalDisk probe must not be stranded when gesture/logical-volume cache resets.
+        let local_path = PathBuf::from("/Users/test/local");
+        let local_epoch = store.update(cx, |store, _| {
+            store.local_pending.insert(local_path.clone());
+            let epoch = store.volume_epoch;
+            store.drag_volumes.reset();
+            assert_eq!(store.volume_epoch, epoch);
+            epoch
+        });
+        store.update(cx, |store, cx| {
+            store.handle(
+                MediaEvent::LocalDisk {
+                    path: local_path.clone(),
+                    local: true,
+                    epoch: local_epoch,
+                },
+                cx,
+            );
+        });
+        store.read_with(cx, |store, _| {
+            assert_eq!(store.local_disk.get(&local_path), Some(&true));
+            assert!(!store.local_pending.contains(&local_path));
+        });
+
+        // Gesture 2: failed Destination recovers without a mount event, Source/Dest stay distinct,
+        // and late gesture-1 replies are ignored.
+        phase.store(1, Ordering::Release);
+        let stale_dest = |label: &str| {
+            MediaEvent::DragVolume(DragVolumeEvent::Dest {
+                generation: g1_gen,
+                dest_seq: g1_seq,
+                path: link.clone(),
+                volume: Some(label.into()),
+            })
+        };
+        store.update(cx, |store, cx| {
+            store.drag_volumes.begin_gesture(
+                Arc::clone(&sources),
+                &store.services.shell,
+                &store.tx,
+            );
+            store
+                .drag_volumes
+                .sync_hover(&sources, Some(&link), &store.services.shell, &store.tx);
+            store.handle(stale_dest("vol-a"), cx);
+        });
+        wait_logical_volume_probes(cx, &store, "gesture 2 probes did not finish");
+        store.update(cx, |store, cx| store.handle(stale_dest("stale"), cx));
+        store.read_with(cx, |store, _| {
+            assert_eq!(
+                store.drag_volumes.source_volume_arc(&sources).as_deref(),
+                Some("vol-a")
+            );
+            assert_eq!(
+                store.drag_volumes.dest_volume(&link).as_deref(),
+                Some("vol-b")
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn drag_volume_worker_bounds_concurrency_coalesces_hovers_and_drops_stale_dest_replies(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::shell::VolumeLookup;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        cx.executor().allow_parking();
+
+        let (entered_tx, entered_rx) = flume::unbounded::<PathBuf>();
+        let (release_tx, release_rx) = flume::unbounded::<()>();
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let max_in_flight = Arc::new(AtomicUsize::new(0));
+        let dest_calls = Arc::new(parking_lot::Mutex::new(Vec::<PathBuf>::new()));
+        let shell = Arc::new(crate::tests::FakeShell::default());
+        {
+            let in_flight = Arc::clone(&in_flight);
+            let max_in_flight = Arc::clone(&max_in_flight);
+            let dest_calls = Arc::clone(&dest_calls);
+            shell.set_logical_volume_probe(move |path, lookup| {
+                let now = in_flight.fetch_add(1, Ordering::AcqRel) + 1;
+                max_in_flight.fetch_max(now, Ordering::AcqRel);
+                let result = match lookup {
+                    VolumeLookup::Source => Some("vol-src".to_owned()),
+                    VolumeLookup::Destination => {
+                        dest_calls.lock().push(path.to_path_buf());
+                        if path == Path::new("/dest/0") {
+                            let _ = entered_tx.send(path.to_path_buf());
+                            let _ = release_rx.recv();
+                        }
+                        Some(format!("vol-{}", path.file_name()?.to_string_lossy()))
+                    }
+                };
+                in_flight.fetch_sub(1, Ordering::AcqRel);
+                result
+            });
+        }
+        let store = store(cx, Arc::clone(&shell) as Arc<dyn crate::shell::Shell>);
+        let sources = Arc::new(vec![PathBuf::from("/src/item.txt")]);
+
+        // Start gesture, wait for source probe, then block the single worker inside /dest/0.
+        store.update(cx, |store, _| {
+            store.drag_volumes.begin_gesture(
+                Arc::clone(&sources),
+                &store.services.shell,
+                &store.tx,
+            );
+        });
+        wait_logical_volume_probes(cx, &store, "source probe did not finish");
+        store.update(cx, |store, _| {
+            store.drag_volumes.sync_hover(
+                &sources,
+                Some(Path::new("/dest/0")),
+                &store.services.shell,
+                &store.tx,
+            );
+        });
+        assert_eq!(
+            entered_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap(),
+            PathBuf::from("/dest/0")
+        );
+
+        // Hover 20 distinct folders while /dest/0 is blocked; intermediate ones must coalesce.
+        for ix in 1..=20 {
+            let dest = PathBuf::from(format!("/dest/{ix}"));
+            store.update(cx, |store, _| {
+                store.drag_volumes.sync_hover(
+                    &sources,
+                    Some(&dest),
+                    &store.services.shell,
+                    &store.tx,
+                );
+            });
+        }
+        let _ = release_tx.send(());
+        wait_logical_volume_probes(cx, &store, "final coalesced destination did not resolve");
+
+        assert_eq!(max_in_flight.load(Ordering::Acquire), 1);
+        let probed = dest_calls.lock().clone();
+        assert_eq!(
+            probed,
+            [PathBuf::from("/dest/0"), PathBuf::from("/dest/20")]
+        );
+        store.read_with(cx, |store, _| {
+            assert_eq!(store.drag_volumes.dest_volume(Path::new("/dest/0")), None);
+            assert_eq!(
+                store
+                    .drag_volumes
+                    .dest_volume(Path::new("/dest/20"))
+                    .as_deref(),
+                Some("vol-20")
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn drag_volume_large_selection_above_4096_classifies_same_mixed_and_unknown(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::shell::VolumeLookup;
+        cx.executor().allow_parking();
+
+        let shell = Arc::new(crate::tests::FakeShell::default());
+        shell.set_logical_volume_probe(|path, lookup| match lookup {
+            VolumeLookup::Destination => Some("vol-a".to_owned()),
+            VolumeLookup::Source => {
+                if path.starts_with("/other/") {
+                    Some("vol-b".to_owned())
+                } else if path.starts_with("/unknown/") {
+                    None
+                } else {
+                    Some("vol-a".to_owned())
+                }
+            }
+        });
+        let store = store(cx, Arc::clone(&shell) as Arc<dyn crate::shell::Shell>);
+        let dest = PathBuf::from("/target");
+
+        // 5,000 items (> old 2,048 batch cap and > old 4,096 cache capacity) on one volume -> Same.
+        let same_paths: Arc<Vec<PathBuf>> = Arc::new(
+            (0..5_000)
+                .map(|i| PathBuf::from(format!("/vol-a/file-{i}.txt")))
+                .collect(),
+        );
+        store.update(cx, |store, _| {
+            store.drag_volumes.begin_gesture(
+                Arc::clone(&same_paths),
+                &store.services.shell,
+                &store.tx,
+            );
+            store.drag_volumes.sync_hover(
+                &same_paths,
+                Some(&dest),
+                &store.services.shell,
+                &store.tx,
+            );
+        });
+        wait_logical_volume_probes(
+            cx,
+            &store,
+            "5,000-item same-volume selection did not finish",
+        );
+        store.read_with(cx, |store, _| {
+            assert_eq!(
+                store.drag_volumes.source_volume_arc(&same_paths).as_deref(),
+                Some("vol-a")
+            );
+            assert_eq!(
+                store.drag_volumes.dest_volume(&dest).as_deref(),
+                Some("vol-a")
+            );
+        });
+
+        // 5,000 items with the last item on another volume -> Mixed (None -> Copy).
+        let mut mixed = (*same_paths).clone();
+        mixed[4_999] = PathBuf::from("/other/last.txt");
+        let mixed = Arc::new(mixed);
+        store.update(cx, |store, _| {
+            store
+                .drag_volumes
+                .begin_gesture(Arc::clone(&mixed), &store.services.shell, &store.tx);
+        });
+        wait_logical_volume_probes(cx, &store, "5,000-item mixed selection did not finish");
+        assert_eq!(
+            store.read_with(cx, |store, _| store.drag_volumes.source_volume_arc(&mixed)),
+            None
+        );
+
+        // 5,000 items with one unreadable/unknown volume -> Unknown (None -> Copy).
+        let mut unknown = (*same_paths).clone();
+        unknown[4_999] = PathBuf::from("/unknown/last.txt");
+        let unknown = Arc::new(unknown);
+        store.update(cx, |store, _| {
+            store.drag_volumes.begin_gesture(
+                Arc::clone(&unknown),
+                &store.services.shell,
+                &store.tx,
+            );
+        });
+        wait_logical_volume_probes(cx, &store, "5,000-item unknown selection did not finish");
+        assert_eq!(
+            store.read_with(cx, |store, _| store
+                .drag_volumes
+                .source_volume_arc(&unknown)),
+            None
+        );
     }
 
     /// A directory alias cannot inherit locality from its lexical parent mount.

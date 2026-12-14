@@ -205,6 +205,220 @@ fn macos_external_file_drop_is_copied_and_exit_leaves_no_operation(cx: &mut Test
     );
 }
 
+#[cfg(target_os = "macos")]
+fn wait_drag_condition(
+    cx: &mut gpui::VisualTestContext,
+    what: &str,
+    mut ready: impl FnMut(&mut gpui::VisualTestContext) -> bool,
+) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        if ready(cx) {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn drag_over_row(
+    cx: &mut gpui::VisualTestContext,
+    from: gpui::Point<gpui::Pixels>,
+    to: gpui::Point<gpui::Pixels>,
+) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        from + point(px(30.), px(4.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        to + point(px(1.), px(0.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+}
+
+#[cfg(target_os = "macos")]
+fn hover_label(cx: &mut gpui::VisualTestContext) -> Option<crate::explorer::drop_policy::Label> {
+    cx.update(|w, cx| {
+        crate::explorer::hovered_at(w.mouse_position(), cx).and_then(|p| p.decision.label)
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn cached_dest_volume(cx: &mut gpui::VisualTestContext, path: &str) -> Option<String> {
+    cx.update(|_, cx| crate::media::MediaStore::cached_drag_dest_volume(Path::new(path), cx))
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_retargeted_destination_between_drags_reprobes_and_chooses_copy(cx: &mut TestAppContext) {
+    use crate::explorer::drop_policy::Label;
+    use crate::shell::VolumeLookup;
+    use gpui::{Modifiers, MouseButton, point, px};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    cx.executor().allow_parking();
+
+    let fs = FakeFs::new();
+    fs.insert_dir("/source", vec![dir("target"), file("file.txt", 1)]);
+    fs.insert_dir("/source/target", vec![]);
+    let dest_vol = Arc::new(parking_lot::Mutex::new(Some("vol-a".to_owned())));
+    let dest_probes = Arc::new(AtomicUsize::new(0));
+    let shell = Arc::new(FakeShell::default());
+    {
+        let dest_vol = Arc::clone(&dest_vol);
+        let dest_probes = Arc::clone(&dest_probes);
+        shell.set_logical_volume_probe(move |path, lookup| match lookup {
+            VolumeLookup::Source => Some("vol-a".to_owned()),
+            VolumeLookup::Destination => {
+                if path == Path::new("/source/target") {
+                    dest_probes.fetch_add(1, Ordering::AcqRel);
+                }
+                dest_vol.lock().clone()
+            }
+        });
+    }
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), "/source");
+    wait_until(cx, &view, "load", loaded("/source"));
+    cx.run_until_parked();
+    let target = cx.debug_bounds("row-0").expect("target row").center();
+    let source = cx
+        .debug_bounds("name:file.txt")
+        .expect("file name")
+        .center();
+    let drop_at = target + point(px(1.), px(0.));
+
+    // Gesture 1: warm /source/target as vol-a; hover resolves to Move and drop moves.
+    drag_over_row(cx, source, target);
+    wait_drag_condition(cx, "gesture 1 Move", |cx| {
+        hover_label(cx) == Some(Label::Move)
+    });
+    cx.simulate_mouse_up(drop_at, MouseButton::Left, Modifiers::none());
+    wait_shell_in(cx, "gesture 1 move", || shell.ops().len() == 1);
+    assert_eq!(
+        shell.ops()[0],
+        FileOp::Move {
+            sources: vec![PathBuf::from("/source/file.txt")],
+            dest: PathBuf::from("/source/target"),
+        }
+    );
+    assert_eq!(cached_dest_volume(cx, "/source/target"), None);
+
+    // Retarget /source/target to vol-b with no mount notification; gesture 2 must not reuse vol-a.
+    *dest_vol.lock() = Some("vol-b".to_owned());
+    let before = dest_probes.load(Ordering::Acquire);
+    drag_over_row(cx, source, target);
+    assert_ne!(hover_label(cx), Some(Label::Move));
+    wait_drag_condition(cx, "gesture 2 reprobe", |cx| {
+        dest_probes.load(Ordering::Acquire) > before
+            && cached_dest_volume(cx, "/source/target").as_deref() == Some("vol-b")
+    });
+    assert_eq!(hover_label(cx), Some(Label::Copy));
+    cx.simulate_mouse_up(drop_at, MouseButton::Left, Modifiers::none());
+    wait_shell_in(cx, "gesture 2 copy", || shell.ops().len() == 2);
+    assert_eq!(
+        shell.ops()[1],
+        FileOp::Copy {
+            sources: vec![PathBuf::from("/source/file.txt")],
+            dest: PathBuf::from("/source/target"),
+        }
+    );
+
+    // Gesture 3: failed Destination lookup stays Copy, then Gesture 4 recovers to Move.
+    *dest_vol.lock() = None;
+    let before = dest_probes.load(Ordering::Acquire);
+    drag_over_row(cx, source, target);
+    wait_drag_condition(cx, "gesture 3 failed lookup", |_| {
+        dest_probes.load(Ordering::Acquire) > before
+    });
+    assert_eq!(hover_label(cx), Some(Label::Copy));
+    cx.update(crate::explorer::stop_drag);
+    cx.run_until_parked();
+
+    *dest_vol.lock() = Some("vol-a".to_owned());
+    drag_over_row(cx, source, target);
+    wait_drag_condition(cx, "gesture 4 recovery to Move", |cx| {
+        hover_label(cx) == Some(Label::Move)
+    });
+    cx.update(crate::explorer::stop_drag);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_deferred_hover_sync_does_not_restart_probes_after_drag_cancel(cx: &mut TestAppContext) {
+    use crate::explorer::drop_policy::Label;
+    use gpui::{Modifiers, MouseButton, MouseMoveEvent, PlatformInput, point, px};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    cx.executor().allow_parking();
+
+    let fs = FakeFs::new();
+    fs.insert_dir("/source", vec![dir("target"), file("file.txt", 1)]);
+    fs.insert_dir("/source/target", vec![]);
+    let probes = Arc::new(AtomicUsize::new(0));
+    let shell = Arc::new(FakeShell::default());
+    {
+        let probes = Arc::clone(&probes);
+        shell.set_logical_volume_probe(move |_path, _lookup| {
+            probes.fetch_add(1, Ordering::AcqRel);
+            Some("vol-a".to_owned())
+        });
+    }
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), "/source");
+    wait_until(cx, &view, "load", loaded("/source"));
+    cx.run_until_parked();
+    let target = cx.debug_bounds("row-0").expect("target row").center();
+    let source = cx
+        .debug_bounds("name:file.txt")
+        .expect("file name")
+        .center();
+
+    // Start an active drag and wait for initial probes to complete.
+    drag_over_row(cx, source, target);
+    wait_drag_condition(cx, "initial Move", |cx| {
+        hover_label(cx) == Some(Label::Move)
+    });
+    let probes_before = probes.load(Ordering::Acquire);
+
+    // Queue a deferred hover sync on a move and cancel the drag in the same update before
+    // `cx.defer` flushes, while `DropHover` still exists.
+    let moved_pos = target + point(px(2.), px(0.));
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: moved_pos,
+                pressed_button: Some(MouseButton::Left),
+                modifiers: Modifiers::none(),
+            }),
+            cx,
+        );
+        assert!(crate::explorer::drop_hover_for_test(cx));
+        crate::explorer::stop_drag(window, cx);
+    });
+    for _ in 0..10 {
+        cx.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        probes.load(Ordering::Acquire),
+        probes_before,
+        "deferred hover sync must not restart probes after drag cancellation"
+    );
+    assert_eq!(cached_dest_volume(cx, "/source/target"), None);
+
+    // Coalescing stays usable for a subsequent real drag gesture.
+    drag_over_row(cx, source, target);
+    wait_drag_condition(cx, "subsequent drag Move", |cx| {
+        hover_label(cx) == Some(Label::Move)
+    });
+    assert!(probes.load(Ordering::Acquire) > probes_before);
+    cx.update(crate::explorer::stop_drag);
+}
+
 #[cfg(windows)]
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]

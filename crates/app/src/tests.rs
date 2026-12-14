@@ -296,12 +296,22 @@ impl FakeVideoHost {
     }
 }
 
+type LogicalVolumeProbe =
+    Arc<dyn Fn(&Path, crate::shell::VolumeLookup) -> Option<String> + Send + Sync>;
+type DriveKeyLookup = Arc<dyn Fn(&Path) -> String + Send + Sync>;
+
 #[derive(Default)]
 pub(crate) struct FakeShell {
     local_roots: Vec<PathBuf>,
     non_local_roots: Vec<PathBuf>,
     local_disk_probes: Mutex<Vec<PathBuf>>,
     file_list_media: Option<bool>,
+    network_thumbnails: Option<bool>,
+    folder_pictures: Option<bool>,
+    logical_volume_probe: Mutex<Option<LogicalVolumeProbe>>,
+    logical_volume_probes: Mutex<Vec<(PathBuf, crate::shell::VolumeLookup)>>,
+    async_logical_volumes: Option<bool>,
+    drive_key_fn: Mutex<Option<DriveKeyLookup>>,
     disk_tools: Option<bool>,
     permanent_delete: Option<bool>,
     shortcut_creation: Option<bool>,
@@ -661,6 +671,36 @@ impl FakeShell {
 
     fn clipboard(&self) -> Option<ClipboardFiles> {
         self.clipboard.lock().as_ref().map(|(c, _)| c.clone())
+    }
+
+    pub(crate) fn set_logical_volume_probe(
+        &self,
+        probe: impl Fn(&Path, crate::shell::VolumeLookup) -> Option<String> + Send + Sync + 'static,
+    ) {
+        *self.logical_volume_probe.lock() = Some(Arc::new(probe));
+    }
+
+    pub(crate) fn set_drive_key_fn(
+        &self,
+        lookup: impl Fn(&Path) -> String + Send + Sync + 'static,
+    ) {
+        *self.drive_key_fn.lock() = Some(Arc::new(lookup));
+    }
+
+    pub(crate) fn add_volume_root(&self, path: impl Into<PathBuf>, remote: bool) {
+        let path = path.into();
+        let label = path.file_name().map_or_else(
+            || path.to_string_lossy().into_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        self.extra_places.lock().push(Place {
+            label,
+            path,
+            kind: PlaceKind::Drive {
+                remote,
+                space: None,
+            },
+        });
     }
 }
 
@@ -1324,6 +1364,14 @@ impl Shell for FakeShell {
 
     fn supports_file_list_media(&self) -> bool {
         self.file_list_media.unwrap_or(true)
+    }
+
+    fn supports_network_thumbnails(&self) -> bool {
+        self.network_thumbnails.unwrap_or(true)
+    }
+
+    fn supports_folder_pictures(&self) -> bool {
+        self.folder_pictures.unwrap_or(true)
     }
 
     fn is_local_disk(&self, path: &Path) -> bool {
@@ -2006,6 +2054,57 @@ impl Shell for FakeShell {
                     .filter(|root| root.is_absolute())
                     .map(Path::to_path_buf)
             })
+    }
+
+    fn logical_volume_id(&self, path: &Path, lookup: crate::shell::VolumeLookup) -> Option<String> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "logical_volume_id called on the UI thread"
+        );
+        self.logical_volume_probes
+            .lock()
+            .push((path.to_path_buf(), lookup));
+        let probe = self.logical_volume_probe.lock().clone()?;
+        probe(path, lookup)
+    }
+
+    fn same_logical_volume(&self, source: &Path, dest: &Path) -> bool {
+        use arke_core::watches::volume_key;
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "same_logical_volume called on the UI thread"
+        );
+        let has_probe = self.logical_volume_probe.lock().is_some();
+        if has_probe {
+            return match (
+                self.logical_volume_id(source, crate::shell::VolumeLookup::Source),
+                self.logical_volume_id(dest, crate::shell::VolumeLookup::Destination),
+            ) {
+                (Some(a), Some(b)) => a == b,
+                _ => false,
+            };
+        }
+        match (volume_key(source), volume_key(dest)) {
+            (Some(a), Some(b)) => a == b,
+            _ => true,
+        }
+    }
+
+    fn uses_async_logical_volumes(&self) -> bool {
+        self.async_logical_volumes
+            .unwrap_or_else(|| self.logical_volume_probe.lock().is_some())
+    }
+
+    fn drive_key(&self, path: &Path) -> String {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "drive_key called on the UI thread"
+        );
+        let lookup = self.drive_key_fn.lock().clone();
+        if let Some(lookup) = lookup {
+            return lookup(path);
+        }
+        arke_core::watches::volume_key(path).unwrap_or_default()
     }
 
     fn show_properties(&self, paths: &[PathBuf], _: Option<WindowRef>) -> Result<(), ShellError> {

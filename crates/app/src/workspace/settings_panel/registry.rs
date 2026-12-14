@@ -752,7 +752,6 @@ pub(super) static ROWS: &[Row] = &[
         files::thumbnails,
     )
     .words(&["cache"])
-    .hidden_on_macos()
     .holds(on_off!(show_thumbnails)),
     Row::new(
         (P::Browsing, G::Shown, 60),
@@ -1080,7 +1079,6 @@ pub(super) static ROWS: &[Row] = &[
         files::drag_default,
     )
     .words(&["drag", "drop", "move"])
-    .hidden_on_macos()
     .holds(plain!(drag_default, |s| label_of(
         &files::drag_default_options(),
         &s.drag_default
@@ -1101,7 +1099,6 @@ pub(super) static ROWS: &[Row] = &[
         "settings.queue_same_drive",
         files::queue_same_drive,
     )
-    .hidden_on_macos()
     .holds(on_off!(queue_same_drive)),
     Row::new(
         (P::FileOps, G::Copy, 40),
@@ -1736,14 +1733,11 @@ mod tests {
                 "tray-icon",
                 "keep-running",
                 "show-protected",
-                "show-thumbnails",
                 "network-thumbnails",
                 "folder-sizes",
                 "recycle-pinned",
                 "home-recent-files",
-                "drag-default",
                 "fast-copy",
-                "queue-same-drive",
                 "fast-recycle",
                 "search-net-auto",
                 "search-net-places",
@@ -1796,7 +1790,10 @@ mod tests {
             "backup",
             "theme",
             "material",
+            "show-thumbnails",
             "preview",
+            "drag-default",
+            "queue-same-drive",
             "global-search",
             "index-status",
             "context-menu",
@@ -1820,7 +1817,11 @@ mod tests {
             keep_running: !defaults.keep_running,
             show_hidden: !defaults.show_hidden,
             show_protected: !defaults.show_protected,
+            show_thumbnails: !defaults.show_thumbnails,
+            network_thumbnails: !defaults.network_thumbnails,
+            drag_default: crate::explorer::drop_policy::DragDefault::Copy,
             fast_copy: !defaults.fast_copy,
+            queue_same_drive: !defaults.queue_same_drive,
             fast_recycle: !defaults.fast_recycle,
             open_folders_in_arke: !defaults.open_folders_in_arke,
             win_e_opens_arke: !defaults.win_e_opens_arke,
@@ -1833,13 +1834,24 @@ mod tests {
         let keys = |rows: Vec<&'static Row>| rows.iter().map(|r| r.key).collect::<Vec<_>>();
 
         // On macOS, hidden rows are neither offered for Reset all nor for per-page reset.
-        assert_eq!(keys(changed_for(&s, None, true)), ["show-hidden"]);
+        assert_eq!(
+            keys(changed_for(&s, None, true)),
+            [
+                "show-hidden",
+                "show-thumbnails",
+                "drag-default",
+                "queue-same-drive",
+            ]
+        );
         assert!(changed_for(&s, Some(PageId::General), true).is_empty());
         assert_eq!(
             keys(changed_for(&s, Some(PageId::Browsing), true)),
-            ["show-hidden"]
+            ["show-hidden", "show-thumbnails"]
         );
-        assert!(changed_for(&s, Some(PageId::FileOps), true).is_empty());
+        assert_eq!(
+            keys(changed_for(&s, Some(PageId::FileOps), true)),
+            ["drag-default", "queue-same-drive"]
+        );
         assert!(changed_for(&s, Some(PageId::Integration), true).is_empty());
 
         // On Windows, every row remains visible and `Row.windows` still governs Reset all.
@@ -1849,7 +1861,11 @@ mod tests {
                 "tray-icon",
                 "show-hidden",
                 "show-protected",
+                "show-thumbnails",
+                "network-thumbnails",
+                "drag-default",
                 "fast-copy",
+                "queue-same-drive",
                 "fast-recycle",
                 "external-preview",
                 "external-preview-switch",
@@ -1874,7 +1890,15 @@ mod tests {
 
         #[cfg(target_os = "macos")]
         {
-            assert_eq!(keys(changed(&s, None)), ["show-hidden"]);
+            assert_eq!(
+                keys(changed(&s, None)),
+                [
+                    "show-hidden",
+                    "show-thumbnails",
+                    "drag-default",
+                    "queue-same-drive",
+                ]
+            );
             assert!(changed(&s, Some(PageId::General)).is_empty());
             assert!(changed(&s, Some(PageId::Integration)).is_empty());
         }

@@ -225,10 +225,11 @@ impl Explorer {
             .as_ref()
             .map(|r| (Arc::clone(&r.name), (r.input.clone(), r.problem)));
         let single = self.selection.len() <= 1;
-        let unread = self
-            .current_path()
-            .map(Path::to_path_buf)
-            .is_some_and(|dir| self.network_unread(&dir, cx));
+        let unread = !self.display.show_thumbnails
+            || self
+                .current_path()
+                .map(Path::to_path_buf)
+                .is_some_and(|dir| self.network_unread(&dir, cx));
         let now = Instant::now();
         let moves = self.photos.moves.borrow();
         let mut tiles = shown

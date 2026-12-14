@@ -355,14 +355,11 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                         | "settings.tray"
                         | "settings.keep_running"
                         | "settings.show_protected"
-                        | "settings.show_thumbnails"
                         | "settings.network_thumbnails"
                         | "settings.folder_sizes"
                         | "settings.recycle_pinned"
                         | "settings.home_recent_files"
-                        | "settings.drag_default"
                         | "settings.fast_copy"
-                        | "settings.queue_same_drive"
                         | "settings.fast_recycle"
                         | "settings.search_network_auto"
                         | "settings.takeover"
@@ -502,16 +499,12 @@ fn a_category_ends_the_search(cx: &mut TestAppContext) {
     assert_eq!(target(&ws, cx), (2, None), "the Browsing page is shown");
 }
 
-/// Search finds the drag preference on platforms that expose it.
+/// Search finds the drag preference on supported platforms.
 #[gpui::test]
 fn the_drag_default_setting_is_found_when_supported(cx: &mut TestAppContext) {
     let (ws, cx) = settings_window(cx);
     let title = t!("settings.drag_default").into_owned();
     let found = search(cx, &title.to_lowercase());
-    if cfg!(target_os = "macos") {
-        assert!(!found.contains(&(5, title)), "{found:?}");
-        return;
-    }
     assert_eq!(found.first(), Some(&(5, title.clone())), "{found:?}");
     cx.simulate_keystrokes("enter");
     settle(cx);

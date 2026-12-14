@@ -274,6 +274,40 @@ impl Shell for MacShell {
             .map(|volume| volume.mount_point)
     }
 
+    fn logical_volume_id(&self, path: &Path, lookup: crate::shell::VolumeLookup) -> Option<String> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "logical_volume_id must not run on the UI thread"
+        );
+        let query = match lookup {
+            crate::shell::VolumeLookup::Source => {
+                arke_platform::macos::volumes::VolumeQuery::SourceItem
+            }
+            crate::shell::VolumeLookup::Destination => {
+                arke_platform::macos::volumes::VolumeQuery::DestinationDir
+            }
+        };
+        arke_platform::macos::volumes::logical_volume_id(path, query).ok()
+    }
+
+    fn same_logical_volume(&self, source: &Path, dest: &Path) -> bool {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "same_logical_volume must not run on the UI thread"
+        );
+        match (
+            self.logical_volume_id(source, crate::shell::VolumeLookup::Source),
+            self.logical_volume_id(dest, crate::shell::VolumeLookup::Destination),
+        ) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    fn uses_async_logical_volumes(&self) -> bool {
+        true
+    }
+
     fn disk_spaces(&self, roots: &[PathBuf]) -> Vec<(PathBuf, (u64, u64))> {
         roots
             .iter()
@@ -411,6 +445,10 @@ impl Shell for MacShell {
 
     fn supports_file_list_media(&self) -> bool {
         true
+    }
+
+    fn supports_network_thumbnails(&self) -> bool {
+        false
     }
 
     fn supports_folder_pictures(&self) -> bool {
@@ -825,6 +863,8 @@ mod tests {
         let volume = arke_platform::macos::volumes::volume_info(fixture.path()).unwrap();
         assert!(volume.local);
         assert!(shell.supports_file_list_media());
+        assert!(shell.uses_async_logical_volumes());
+        assert!(!shell.supports_network_thumbnails());
         assert!(!shell.supports_folder_pictures());
         assert!(!shell.supports_explorer_folder_sizes());
         assert!(shell.is_local_disk(fixture.path()));
@@ -1145,6 +1185,27 @@ mod tests {
         let temp_key = shell.drive_key(temp.path());
         assert!(root_key.starts_with("disk:disk"), "{root_key}");
         assert_eq!(root_key, temp_key);
+        assert!(!shell.supports_network_thumbnails());
+        assert!(shell.uses_async_logical_volumes());
+        let root_vol = shell
+            .logical_volume_id(Path::new("/"), crate::shell::VolumeLookup::Destination)
+            .expect("root logical volume");
+        let temp_vol = shell
+            .logical_volume_id(temp.path(), crate::shell::VolumeLookup::Destination)
+            .expect("temp logical volume");
+        assert_ne!(
+            root_vol, temp_vol,
+            "same physical disk but distinct logical APFS volumes"
+        );
+        assert_eq!(
+            shell
+                .logical_volume_id(
+                    Path::new("sftp://nas.example/share/file.bin"),
+                    crate::shell::VolumeLookup::Source
+                )
+                .as_deref(),
+            Some("sftp://nas.example")
+        );
         let keys = crate::op_queue::drive_keys(
             &shell,
             [

@@ -362,7 +362,7 @@ pub(crate) struct ListDragStart {
     /// It started in the column view's parent column ([`DraggedFiles::parent_column`]).
     parent_column: bool,
     paths: Arc<Vec<PathBuf>>,
-    /// The volume they are all on, if one ([`common_volume`]).
+    /// The volume they are all on, if resolved synchronously (`!uses_async_logical_volumes`).
     volume: Option<String>,
     /// The paths if they are all folders.
     folders: Option<Vec<PathBuf>>,
@@ -383,12 +383,20 @@ impl ListDragStart {
             folders,
             items,
         } = list.read(cx).dragged(dragged.ix, dragged.parent_column);
+        let paths = Arc::new(paths);
+        cancel_drag_hover_sync(cx);
+        let volume = if crate::media::MediaStore::uses_async_logical_volumes(cx) {
+            crate::media::MediaStore::begin_drag_volumes(Arc::clone(&paths), cx);
+            None
+        } else {
+            common_volume(&paths)
+        };
         let start = Self {
             source: dragged.source.entity_id(),
             ix: dragged.ix,
             parent_column: dragged.parent_column,
-            volume: common_volume(&paths),
-            paths: Arc::new(paths),
+            volume,
+            paths,
             folders,
             items,
         };
@@ -404,6 +412,8 @@ pub(crate) fn end_list_drag(cx: &mut App) {
     if cx.has_global::<RecycledDragStart>() {
         cx.remove_global::<RecycledDragStart>();
     }
+    cancel_drag_hover_sync(cx);
+    crate::media::MediaStore::end_drag_volumes(cx);
 }
 
 /// Whether a list drag that is over still has what it carried recorded.
@@ -421,6 +431,7 @@ pub(crate) struct DraggingOutside;
 impl gpui::Global for DraggingOutside {}
 
 static DRAG_ID: AtomicU64 = AtomicU64::new(0);
+static HOVER_SYNC_TOKEN: AtomicU64 = AtomicU64::new(0);
 
 /// The current drag was started with the right button: dropping asks what to do.
 pub(crate) struct RightDrag;
@@ -838,6 +849,7 @@ pub(crate) struct DropHover {
     /// Cursor position of this report, refreshed on every mouse move.
     at: Point<Pixels>,
     place: Option<HoveredPlace>,
+    sync_token: Option<u64>,
 }
 
 /// A place that answered a drag over it, and its answer.
@@ -852,6 +864,30 @@ pub(crate) struct HoveredPlace {
     /// The folder it shows.
     pub(crate) dest: Option<PathBuf>,
     pub(crate) decision: DropDecision,
+    redecide: Option<HoverDecide>,
+}
+
+#[derive(Clone)]
+struct HoverDecide {
+    source: Source,
+    paths: Arc<Vec<PathBuf>>,
+    folders: Folders,
+    in_temp: bool,
+    allowed: Allowed,
+    target: Target,
+    zone: Zone,
+    dest: Option<HoverDest>,
+    keys: Keys,
+    button: Button,
+}
+
+#[derive(Clone)]
+struct HoverDest {
+    path: PathBuf,
+    kind: DestKind,
+    supports_shortcuts: bool,
+    useful: bool,
+    here: bool,
 }
 
 // Not observed: rewritten on every move of a drag, and GPUI already refreshes the window on every
@@ -864,6 +900,7 @@ pub(crate) fn clear_drop_hover(cx: &mut App) {
     if cx.has_global::<DropHover>() {
         cx.remove_global::<DropHover>();
     }
+    crate::media::MediaStore::end_drag_volumes(cx);
 }
 
 /// The place that reported itself at `at` on the last move (within a pixel or two). `None` over
@@ -907,10 +944,8 @@ fn report<T: 'static>(
     );
     let hover = cx.default_global::<DropHover>();
     if hover.at != pos {
-        *hover = DropHover {
-            at: pos,
-            place: None,
-        };
+        hover.at = pos;
+        hover.place = None;
     }
     if let Some((zone, decision)) = answer
         && e.bounds.contains(&pos)
@@ -931,6 +966,7 @@ fn report<T: 'static>(
                 zone,
                 dest: place.dest.as_deref().map(Path::to_path_buf),
                 decision,
+                redecide: None,
             });
         }
     }
@@ -1001,7 +1037,7 @@ pub(crate) fn volume(path: &Path) -> Option<String> {
     }
     match path.components().next()? {
         Component::Prefix(p) => Some(p.as_os_str().to_string_lossy().to_ascii_lowercase()),
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         Component::RootDir => crate::platform::sys::mount_point_of(path)
             .map(|point| point.to_string_lossy().into_owned()),
         _ => None,
@@ -1015,6 +1051,85 @@ pub(crate) fn common_volume(paths: &[PathBuf]) -> Option<String> {
     rest.iter()
         .all(|p| volume(p).as_deref() == Some(shared.as_str()))
         .then_some(shared)
+}
+
+/// Logical volume common to dragged source items, read without UI-thread filesystem calls.
+fn source_volume(paths: &[PathBuf], cx: &App) -> Option<String> {
+    if crate::media::MediaStore::uses_async_logical_volumes(cx) {
+        crate::media::MediaStore::cached_drag_source_volume(paths, cx)
+    } else {
+        common_volume(paths)
+    }
+}
+
+/// Logical volume common to an `Arc`-backed selection, using O(1) identity matching on the hot path.
+fn source_volume_arc(paths: &Arc<Vec<PathBuf>>, cx: &App) -> Option<String> {
+    if crate::media::MediaStore::uses_async_logical_volumes(cx) {
+        crate::media::MediaStore::cached_drag_source_volume_arc(paths, cx)
+    } else {
+        common_volume(paths)
+    }
+}
+
+/// Logical volume of a drop destination folder, read without UI-thread filesystem calls.
+fn dest_volume(path: &Path, cx: &App) -> Option<String> {
+    if crate::media::MediaStore::uses_async_logical_volumes(cx) {
+        crate::media::MediaStore::cached_drag_dest_volume(path, cx)
+    } else {
+        volume(path)
+    }
+}
+
+/// Re-evaluates the hovered drop decision after background logical-volume metadata arrives or is
+/// invalidated by a mount change, redrawing windows only when the hovered decision changes.
+pub(crate) fn refresh_hover_volumes(
+    cx: &mut App,
+    mut source_volume: impl FnMut(&Arc<Vec<PathBuf>>) -> Option<String>,
+    mut dest_volume: impl FnMut(&Path) -> Option<String>,
+) {
+    let default = drag_default(cx);
+    if !cx.has_global::<DropHover>() {
+        return;
+    }
+    let changed = {
+        let hover = cx.global_mut::<DropHover>();
+        let Some(place) = hover.place.as_mut() else {
+            return;
+        };
+        let Some(input) = place.redecide.as_ref() else {
+            return;
+        };
+        let payload_volume = source_volume(&input.paths);
+        let dest_vol = input.dest.as_ref().and_then(|d| dest_volume(&d.path));
+        let dest = input.dest.as_ref().map(|d| Dest {
+            kind: d.kind,
+            supports_shortcuts: d.supports_shortcuts,
+            volume: dest_vol.as_deref(),
+            useful: d.useful,
+            here: d.here,
+        });
+        let next = policy::decide(&DropInput {
+            source: input.source,
+            payload: Payload {
+                folders: input.folders,
+                in_temp: input.in_temp,
+                volume: payload_volume.as_deref(),
+            },
+            allowed: input.allowed,
+            target: input.target,
+            zone: input.zone,
+            dest,
+            keys: input.keys,
+            button: input.button,
+            drag_default: default,
+        });
+        let changed = place.decision != next;
+        place.decision = next;
+        changed
+    };
+    if changed {
+        cx.refresh_windows();
+    }
 }
 
 /// What kind of place the folder at `path` is, for the drop policy.
@@ -1158,15 +1273,20 @@ impl FileDrag {
             // The shelf doesn't say which of its items are folders: they aren't added to the
             // favorites from it.
             let paths = Arc::clone(&shelf.paths);
-            let volume = common_volume(&paths);
+            let volume = source_volume_arc(&paths, cx);
             (Source::Shelf, paths, volume, Folders::NotAll)
         } else if let Some(start) = dragged.start(cx) {
             let all = start.folders.is_some();
             let paths = Arc::clone(&start.paths);
-            (Source::Files, paths, start.volume.clone(), folders(all))
+            let volume = if crate::media::MediaStore::uses_async_logical_volumes(cx) {
+                source_volume_arc(&paths, cx)
+            } else {
+                start.volume.clone()
+            };
+            (Source::Files, paths, volume, folders(all))
         } else {
             let paths = Arc::new(dragged.paths(cx));
-            let volume = common_volume(&paths);
+            let volume = source_volume_arc(&paths, cx);
             let all = dragged.folders(cx).is_some();
             (Source::Files, paths, volume, folders(all))
         };
@@ -1202,7 +1322,11 @@ impl FileDrag {
                 Folders::NotAll
             },
             in_temp: on_disk && in_temp_folder(list),
-            volume: if on_disk { common_volume(list) } else { None },
+            volume: if on_disk {
+                source_volume(list, cx)
+            } else {
+                None
+            },
             allowed: Allowed {
                 copy: sys::drop_allows(DropEffect::Copy),
                 moves: sys::drop_allows(DropEffect::Move),
@@ -1216,7 +1340,7 @@ impl FileDrag {
     /// What letting go over `place` (in `zone` of it) would do, with the keys and the button of
     /// the drag.
     fn decide(&self, place: &DropPlace, zone: Zone, window: &Window, cx: &App) -> DropDecision {
-        let dest_volume = place.dest.as_deref().and_then(volume);
+        let dest_vol = place.dest.as_deref().and_then(|p| dest_volume(p, cx));
         let dest = place.dest.as_deref().map(|path| {
             let (useful, here) = self.useful(place.target, path);
             Dest {
@@ -1226,7 +1350,7 @@ impl FileDrag {
                     .as_ref()
                     .and_then(|tab| tab.view(cx))
                     .is_some_and(|view| view.read(cx).services.shell.supports_shortcuts()),
-                volume: dest_volume.as_deref(),
+                volume: dest_vol.as_deref(),
                 useful,
                 here,
             }
@@ -1251,6 +1375,46 @@ impl FileDrag {
             button: drag_button(self.source, cx),
             drag_default: drag_default(cx),
         })
+    }
+
+    fn hover_decide(
+        &self,
+        place: &DropPlace,
+        zone: Zone,
+        window: &Window,
+        cx: &App,
+    ) -> HoverDecide {
+        let dest = place.dest.as_deref().map(|path| {
+            let (useful, here) = self.useful(place.target, path);
+            HoverDest {
+                path: path.to_path_buf(),
+                kind: dest_kind(path),
+                supports_shortcuts: place
+                    .tab
+                    .as_ref()
+                    .and_then(|tab| tab.view(cx))
+                    .is_some_and(|view| view.read(cx).services.shell.supports_shortcuts()),
+                useful,
+                here,
+            }
+        });
+        let keys = if cfg!(target_os = "macos") && self.source == Source::External {
+            Keys::default()
+        } else {
+            Keys::from(window.modifiers())
+        };
+        HoverDecide {
+            source: self.source,
+            paths: Arc::clone(&self.paths),
+            folders: self.folders,
+            in_temp: self.in_temp,
+            allowed: self.allowed,
+            target: place.target,
+            zone,
+            dest,
+            keys,
+            button: drag_button(self.source, cx),
+        }
     }
 
     /// Whether the favorites can add what is dragged, as the drop policy says for a place that
@@ -1736,6 +1900,59 @@ fn passed<T: 'static>(
     true
 }
 
+/// Cancels any deferred drag-hover volume synchronization for the ended or replaced gesture while
+/// keeping coalescing immediately usable for a subsequent drag.
+fn cancel_drag_hover_sync(cx: &mut App) {
+    if cx.has_global::<DropHover>() {
+        let hover = cx.global_mut::<DropHover>();
+        hover.sync_token = None;
+        if let Some(place) = hover.place.as_mut() {
+            place.redecide = None;
+        }
+    }
+}
+
+/// Syncs the background drag-volume resolver once all overlapping `on_drag_move` handlers for the
+/// current pointer position have settled on the winning [`DropHover`] place.
+fn schedule_drag_hover_sync(cx: &mut App) {
+    if !cx.has_active_drag() || !cx.has_global::<DropHover>() {
+        return;
+    }
+    let hover = cx.global_mut::<DropHover>();
+    if hover.sync_token.is_some() {
+        return;
+    }
+    let token = HOVER_SYNC_TOKEN.fetch_add(1, Ordering::AcqRel) + 1;
+    hover.sync_token = Some(token);
+    cx.defer(move |cx| {
+        let sync = cx.try_global::<DropHover>().and_then(|hover| {
+            if hover.sync_token != Some(token) {
+                return None;
+            }
+            let place = hover.place.as_ref()?;
+            let redecide = place.redecide.as_ref()?;
+            (redecide.source == Source::Files).then(|| {
+                (
+                    Arc::clone(&redecide.paths),
+                    redecide.dest.as_ref().map(|d| d.path.clone()),
+                )
+            })
+        });
+        if cx.has_global::<DropHover>() {
+            let hover = cx.global_mut::<DropHover>();
+            if hover.sync_token == Some(token) {
+                hover.sync_token = None;
+            }
+        }
+        if !cx.has_active_drag() {
+            return;
+        }
+        if let Some((paths, dest)) = sync {
+            crate::media::MediaStore::sync_drag_hover(&paths, dest.as_deref(), cx);
+        }
+    });
+}
+
 /// A file drag moved over the window: `place` answers for it, and its countdown runs while the
 /// policy says the place springs.
 fn moved<T: 'static>(
@@ -1748,10 +1965,21 @@ fn moved<T: 'static>(
     let Some(drag) = drag else {
         return;
     };
+    let async_volumes =
+        drag.source == Source::Files && crate::media::MediaStore::uses_async_logical_volumes(cx);
     let pos = e.event.position;
     let zone = place.zone_at(e.bounds, pos);
     let decision = drag.decide(place, zone, window, cx);
+    let redecide = async_volumes.then(|| drag.hover_decide(place, zone, window, cx));
     report(place, Some((zone, decision)), e, cx);
+    if let Some(redecide) = redecide
+        && cx.has_global::<DropHover>()
+        && let Some(hovered) = cx.global_mut::<DropHover>().place.as_mut()
+        && hovered.key == place.key
+    {
+        hovered.redecide = Some(redecide);
+        schedule_drag_hover_sync(cx);
+    }
     let Some(tab) = &place.tab else {
         return;
     };
@@ -1822,6 +2050,8 @@ fn finish_drop(cx: &mut App) {
     if cx.has_global::<RightDrag>() {
         cx.remove_global::<RightDrag>();
     }
+    cancel_drag_hover_sync(cx);
+    crate::media::MediaStore::end_drag_volumes(cx);
 }
 
 /// How deep the band along a scrolling area's edge is where a drag scrolls it, in unscaled
@@ -1974,6 +2204,8 @@ fn start_edge_scroll(
 fn end_right_drag(window: &mut Window, cx: &mut App) {
     if cx.has_global::<RightDrag>() {
         cx.remove_global::<RightDrag>();
+        cancel_drag_hover_sync(cx);
+        crate::media::MediaStore::end_drag_volumes(cx);
         cx.stop_active_drag(window);
     }
 }
@@ -1984,6 +2216,8 @@ pub(crate) fn stop_drag(window: &mut Window, cx: &mut App) {
     if cx.has_global::<RightDrag>() {
         cx.remove_global::<RightDrag>();
     }
+    cancel_drag_hover_sync(cx);
+    crate::media::MediaStore::end_drag_volumes(cx);
     cx.stop_active_drag(window);
 }
 

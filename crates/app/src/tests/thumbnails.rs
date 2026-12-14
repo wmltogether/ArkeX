@@ -1478,3 +1478,150 @@ fn a_photos_preview_stands_in_until_the_photo_is_read(cx: &mut TestAppContext) {
         assert!(m.get(&preview).is_none(), "late: not kept");
     });
 }
+
+#[cfg(not(windows))]
+#[gpui::test]
+fn local_show_thumbnails_toggle_controls_requests_and_cached_display_in_icons_and_photos(
+    cx: &mut TestAppContext,
+) {
+    use crate::explorer::ViewMode;
+    let fs = FakeFs::new();
+    fs.insert_dir("/local", vec![file("a.png", 100), file("floor.dwg", 100)]);
+    fs.set_content("/local/a.png", png_bytes(240, 180));
+    let shell = Arc::new(FakeShell::locality_fixture(
+        vec![PathBuf::from("/local")],
+        vec![],
+    ));
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), "/local");
+    wait_until(cx, &view, "load", loaded("/local"));
+    let set_thumbs = |cx: &mut VisualTestContext, on: bool| {
+        cx.update(|_, cx| {
+            crate::settings::SettingsStore::global(cx)
+                .update(cx, |s, cx| s.update(|st| st.show_thumbnails = on, cx));
+        });
+    };
+    let icons_media = |cx: &mut VisualTestContext| {
+        view.update(cx, |v, cx| {
+            let len = v.view().map_or(0, |e| e.len());
+            let entries: Vec<_> = (0..len)
+                .filter_map(|i| v.view().and_then(|e| e.get(i).cloned()))
+                .collect();
+            let media = v.media_for(&entries, 0..len, true, cx);
+            entries
+                .iter()
+                .zip(media)
+                .map(|(e, m)| (e.name.to_string(), m.is_some()))
+                .collect::<Vec<_>>()
+        })
+    };
+
+    // Start with show_thumbnails off in Icons view: type icons still load, thumbnails do not.
+    set_thumbs(cx, false);
+    view.update(cx, |v, cx| v.pick_view_mode(ViewMode::Icons, cx));
+    draw_until(cx, "type icon loads while thumbnails off", |cx| {
+        loaded_media(&view, cx).contains(&(PathBuf::from("*.dwg"), MediaKind::SystemIcon))
+    });
+    draw_frames(cx, 20);
+    assert!(
+        !loaded_media(&view, cx)
+            .iter()
+            .any(|(_, k)| *k == MediaKind::Thumbnail),
+        "no thumbnail requests while show_thumbnails is off"
+    );
+    assert_eq!(
+        icons_media(cx),
+        [("a.png".into(), false), ("floor.dwg".into(), true)]
+    );
+
+    // Turning show_thumbnails on loads and displays thumbnails in Icons and Photos views.
+    set_thumbs(cx, true);
+    draw_until(cx, "thumbnail loads after enabling show_thumbnails", |cx| {
+        loaded_media(&view, cx).contains(&(PathBuf::from("/local/a.png"), MediaKind::Thumbnail))
+    });
+    assert_eq!(
+        icons_media(cx),
+        [("a.png".into(), true), ("floor.dwg".into(), true)]
+    );
+    view.update(cx, |v, cx| v.pick_view_mode(ViewMode::Photos, cx));
+    draw_until(cx, "Photos view shows picture", |cx| {
+        cx.debug_bounds("photo-0-picture").is_some()
+    });
+
+    // Turning show_thumbnails off hides cached thumbnails in Photos and Icons, keeping type icons.
+    set_thumbs(cx, false);
+    draw_until(cx, "Photos view hides cached picture", |cx| {
+        cx.debug_bounds("photo-0-picture").is_none()
+    });
+    view.update(cx, |v, cx| v.pick_view_mode(ViewMode::Icons, cx));
+    draw_frames(cx, 5);
+    assert_eq!(
+        icons_media(cx),
+        [("a.png".into(), false), ("floor.dwg".into(), true)]
+    );
+
+    // Turning show_thumbnails back on shows cached thumbnails again in both views.
+    set_thumbs(cx, true);
+    draw_frames(cx, 5);
+    assert_eq!(
+        icons_media(cx),
+        [("a.png".into(), true), ("floor.dwg".into(), true)]
+    );
+    view.update(cx, |v, cx| v.pick_view_mode(ViewMode::Photos, cx));
+    draw_until(cx, "Photos view restores cached picture", |cx| {
+        cx.debug_bounds("photo-0-picture").is_some()
+    });
+}
+
+#[cfg(not(windows))]
+#[gpui::test]
+fn network_thumbnails_stay_disabled_when_shell_does_not_support_them(cx: &mut TestAppContext) {
+    use crate::explorer::ViewMode;
+    let fs = FakeFs::new();
+    fs.insert_dir("/net", vec![file("remote.png", 100), file("plan.dwg", 100)]);
+    fs.set_content("/net/remote.png", png_bytes(120, 90));
+    fs.insert_dir("/local", vec![file("local.png", 100)]);
+    fs.set_content("/local/local.png", png_bytes(120, 90));
+
+    let mut fake =
+        FakeShell::locality_fixture(vec![PathBuf::from("/local")], vec![PathBuf::from("/net")]);
+    fake.add_volume_root("/local", false);
+    fake.add_volume_root("/net", true);
+    fake.network_thumbnails = Some(false);
+    let shell = Arc::new(fake);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), "/net");
+    wait_until(cx, &view, "load", loaded("/net"));
+
+    // Even with imported/enabled `network_thumbnails = true`, an unsupported shell reads no
+    // thumbnails on the network location while still keeping type icons.
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.show_thumbnails = true;
+                    st.network_thumbnails = true;
+                },
+                cx,
+            );
+        });
+    });
+    view.update(cx, |v, cx| v.pick_view_mode(ViewMode::Icons, cx));
+    draw_until(cx, "type icon still loads on network folder", |cx| {
+        loaded_media(&view, cx).contains(&(PathBuf::from("*.dwg"), MediaKind::SystemIcon))
+    });
+    draw_frames(cx, 25);
+    assert!(
+        !loaded_media(&view, cx)
+            .contains(&(PathBuf::from("/net/remote.png"), MediaKind::Thumbnail)),
+        "network thumbnails must stay blocked when supports_network_thumbnails() is false"
+    );
+
+    // Local folder on the same shell still loads thumbnails normally.
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from("/local"), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "load local", loaded("/local"));
+    view.update(cx, |v, cx| v.pick_view_mode(ViewMode::Icons, cx));
+    draw_until(cx, "local thumbnail loads", |cx| {
+        loaded_media(&view, cx).contains(&(PathBuf::from("/local/local.png"), MediaKind::Thumbnail))
+    });
+}

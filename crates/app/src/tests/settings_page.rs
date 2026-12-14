@@ -1266,7 +1266,6 @@ fn welcome_tip_stays_in_the_corner_with_motion_on(cx: &mut TestAppContext) {
 /// Settings › File operations › Copy and move: the dropdown for a drag with no key held opens on
 /// the current choice, and picking the other one changes the setting (the store writes it to
 /// disk).
-#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn the_drag_default_dropdown_shows_and_changes_the_setting(cx: &mut TestAppContext) {
     use crate::explorer::drop_policy::DragDefault;
@@ -1308,4 +1307,84 @@ fn the_drag_default_dropdown_shows_and_changes_the_setting(cx: &mut TestAppConte
         None,
         "Enter closes the list"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_browsing_queue_and_drag_settings_toggle_reset_and_import_round_trip(
+    cx: &mut TestAppContext,
+) {
+    use crate::explorer::drop_policy::DragDefault;
+    use crate::settings::SettingsStore;
+
+    let dir = tempfile::tempdir().unwrap();
+    let backup = dir.path().join("browsing-controls.json");
+    let fs = FakeFs::new();
+    fs.insert_dir("/o", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (_ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), "/o");
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(4000.)));
+
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+
+    // Browsing: "Show thumbnails" is shown and toggles; network thumbnails & folder sizes stay hidden.
+    settings_category(cx, &t!("settings.page_browsing"));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("network-thumbnails").is_none());
+    assert!(cx.debug_bounds("folder-sizes").is_none());
+    let thumbs_switch = cx
+        .debug_bounds("show-thumbnails")
+        .expect("show-thumbnails switch is shown on macOS");
+    cx.simulate_click(thumbs_switch.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!settings(cx).show_thumbnails);
+
+    // File operations: "One job at a time per drive" and "Dragging files with no key held" are shown.
+    settings_category(cx, &t!("settings.page_file_ops"));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("fast-copy").is_none());
+    assert!(cx.debug_bounds("fast-recycle").is_none());
+    let queue_switch = cx
+        .debug_bounds("queue-same-drive")
+        .expect("queue-same-drive switch is shown on macOS");
+    cx.simulate_click(queue_switch.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(!settings(cx).queue_same_drive);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.drag_default = DragDefault::Copy, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    // Export via pure settings JSON, reset back to defaults, then import via Backup UI.
+    let exported = crate::settings::export_json(&settings(cx)).unwrap();
+    std::fs::write(&backup, exported).unwrap();
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| {
+                    st.show_thumbnails = true;
+                    st.queue_same_drive = true;
+                    st.drag_default = DragDefault::Explorer;
+                },
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    assert!(settings(cx).show_thumbnails);
+    assert!(settings(cx).queue_same_drive);
+    assert_eq!(settings(cx).drag_default, DragDefault::Explorer);
+
+    settings_category(cx, &t!("settings.page_general"));
+    expand_card(cx, &t!("backup.title"));
+    let imported_prefix = before_mark(&t!("backup.imported", name = MARK));
+    browse_to_import(cx, &shell, backup);
+    wait_live_note(cx, "import", &|n| n.starts_with(imported_prefix.as_str()));
+    let after = settings(cx);
+    assert!(!after.show_thumbnails);
+    assert!(!after.queue_same_drive);
+    assert_eq!(after.drag_default, DragDefault::Copy);
 }

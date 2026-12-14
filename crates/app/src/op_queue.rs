@@ -99,12 +99,29 @@ impl Claim {
 
     /// The claim of `op` on `drives` (the drives of its paths): its sources and where they land,
     /// or the items it deletes or makes; how heavy it is by its kind (see the module docs).
+    #[cfg(test)]
     pub(crate) fn of_op(op: &FileOp, drives: Vec<String>) -> Self {
+        Self::of_op_by(op, drives, same_volume)
+    }
+
+    /// [`Self::of_op`], resolving logical volume equality through `shell` off the UI thread so
+    /// cross-volume moves on one physical disk are not misclassified as light same-volume renames.
+    pub(crate) fn of_op_with(op: &FileOp, drives: Vec<String>, shell: &dyn Shell) -> Self {
+        Self::of_op_by(op, drives, |source, dest| {
+            shell.same_logical_volume(source, dest)
+        })
+    }
+
+    fn of_op_by(
+        op: &FileOp,
+        drives: Vec<String>,
+        mut same_vol: impl FnMut(&Path, &Path) -> bool,
+    ) -> Self {
         let (paths, load): (Vec<PathBuf>, Load) = match op {
             FileOp::Copy { sources, dest } => (landing(sources, dest), Load::Sized),
             FileOp::Move { sources, dest } => {
                 let within =
-                    drives.len() <= 1 && sources.iter().all(|source| same_volume(source, dest));
+                    drives.len() <= 1 && sources.iter().all(|source| same_vol(source, dest));
                 let load = if within { Load::Light } else { Load::Sized };
                 (landing(sources, dest), load)
             }
@@ -129,13 +146,27 @@ impl Claim {
 
     /// The claim of `undo` on `drives`: where its items are and where they go back to (light
     /// unless they go back to another volume), or the items it removes (light).
+    #[cfg(test)]
     pub(crate) fn of_undo(undo: &Undo, drives: Vec<String>) -> Self {
+        Self::of_undo_by(undo, drives, same_volume)
+    }
+
+    /// [`Self::of_undo`], resolving logical volume equality through `shell` off the UI thread.
+    pub(crate) fn of_undo_with(undo: &Undo, drives: Vec<String>, shell: &dyn Shell) -> Self {
+        Self::of_undo_by(undo, drives, |source, dest| {
+            shell.same_logical_volume(source, dest)
+        })
+    }
+
+    fn of_undo_by(
+        undo: &Undo,
+        drives: Vec<String>,
+        mut same_vol: impl FnMut(&Path, &Path) -> bool,
+    ) -> Self {
         let (paths, load): (Vec<PathBuf>, Load) = match undo {
             Undo::PutBack(items) => {
                 let within = drives.len() <= 1
-                    && items
-                        .iter()
-                        .all(|i| same_volume(Path::new(&i.now), &i.parent));
+                    && items.iter().all(|i| same_vol(Path::new(&i.now), &i.parent));
                 (
                     items
                         .iter()
@@ -195,6 +226,7 @@ fn landing(sources: &[PathBuf], dest: &Path) -> Vec<PathBuf> {
 
 /// Whether `a` and `b` are on one volume, as far as their paths tell: a move between them is a
 /// rename. Unknown (a Recycle Bin item's parsing name) counts as the same.
+#[cfg(test)]
 fn same_volume(a: &Path, b: &Path) -> bool {
     use arke_core::watches::volume_key;
     match (volume_key(a), volume_key(b)) {
@@ -1015,5 +1047,232 @@ mod tests {
         }
         queue.set_paused(false);
         assert!(started.join().unwrap());
+    }
+
+    #[test]
+    fn unknown_drive_keys_preserve_conservative_grouping_without_blocking_known_drives() {
+        let shell = crate::tests::FakeShell::default();
+        shell.add_volume_root("/unknown-a", false);
+        shell.add_volume_root("/known", false);
+        shell.set_drive_key_fn(|path| {
+            if path.starts_with("/known") {
+                "disk:disk0".to_owned()
+            } else {
+                String::new()
+            }
+        });
+        assert_eq!(
+            drive_keys(&shell, [Path::new("/unknown-a/big.bin")]),
+            [""],
+            "unknown physical drive keeps the shared fallback bucket"
+        );
+        assert_eq!(
+            drive_keys(
+                &shell,
+                [Path::new("/unknown-a/big.bin"), Path::new("/known/out")]
+            ),
+            ["", "disk:disk0"],
+            "mixed unknown and known paths stay distinct so moves do not look single-drive"
+        );
+
+        let state = State {
+            running: vec![runner(
+                1,
+                claim(
+                    &[""],
+                    &["/unknown-a/file1.bin", "/unknown-a/dest/file1.bin"],
+                    Load::Heavy,
+                ),
+            )],
+            waiting: vec![
+                waiter(
+                    2,
+                    claim(
+                        &[""],
+                        &["/unknown-b/file2.bin", "/unknown-b/dest/file2.bin"],
+                        Load::Heavy,
+                    ),
+                ),
+                Waiter {
+                    serialize: false,
+                    ..waiter(
+                        3,
+                        claim(
+                            &[""],
+                            &["/unknown-b/file3.bin", "/unknown-b/dest/file3.bin"],
+                            Load::Heavy,
+                        ),
+                    )
+                },
+                waiter(
+                    4,
+                    claim(
+                        &["disk:disk0"],
+                        &["/known/file4.bin", "/known/dest/file4.bin"],
+                        Load::Heavy,
+                    ),
+                ),
+                Waiter {
+                    serialize: false,
+                    ..waiter(5, claim(&[""], &["/unknown-a/file1.bin"], Load::Heavy))
+                },
+            ],
+            ..State::default()
+        };
+        assert!(
+            !state.may_start(2),
+            "unknown-drive heavy jobs still serialize conservatively when queue is on"
+        );
+        assert!(
+            state.may_start(3),
+            "queue off allows unrelated unknown-drive jobs to run concurrently"
+        );
+        assert!(
+            state.may_start(4),
+            "known physical drives are independent of unknown-drive jobs"
+        );
+        assert!(
+            !state.may_start(5),
+            "item overlap always serializes even when queue is off"
+        );
+    }
+
+    #[test]
+    fn default_shell_preserves_legacy_volume_key_move_and_undo_classification() {
+        let shell = crate::tests::FakeShell::default();
+        assert!(!shell.uses_async_logical_volumes());
+        // POSIX/Recycle Bin paths without Windows drive prefixes keep legacy same-volume fallback
+        // on unaffected targets.
+        let posix_move = FileOp::Move {
+            sources: vec![PathBuf::from("/mnt/a/file.bin")],
+            dest: PathBuf::from("/mnt/b"),
+        };
+        assert_eq!(
+            Claim::of_op_with(&posix_move, vec!["disk0".into()], &shell).load,
+            Load::Light
+        );
+        let put_back = Undo::PutBack(vec![crate::shell::PutBack {
+            now: "::{recycle-id}".into(),
+            parent: PathBuf::from("/restored"),
+            name: "doc.txt".into(),
+        }]);
+        assert_eq!(
+            Claim::of_undo_with(&put_back, vec!["disk0".into()], &shell).load,
+            Load::Light
+        );
+    }
+
+    #[test]
+    fn logical_volume_shell_classifies_cross_volume_move_and_undo_on_one_physical_disk() {
+        let shell = crate::tests::FakeShell::default();
+        shell.set_drive_key_fn(|_| "disk:disk0".to_owned());
+        shell.set_logical_volume_probe(|path, _| {
+            if path.starts_with("/Volumes/PartA") {
+                Some("dev:1:uuid:aaaa".to_owned())
+            } else if path.starts_with("/Volumes/PartB") {
+                Some("dev:2:uuid:bbbb".to_owned())
+            } else {
+                None
+            }
+        });
+
+        let drives = drive_keys(
+            &shell,
+            [
+                Path::new("/Volumes/PartA/big.iso"),
+                Path::new("/Volumes/PartB"),
+            ],
+        );
+        assert_eq!(drives, ["disk:disk0"]);
+
+        let cross_volume = FileOp::Move {
+            sources: vec![PathBuf::from("/Volumes/PartA/big.iso")],
+            dest: PathBuf::from("/Volumes/PartB"),
+        };
+        assert_eq!(
+            Claim::of_op_with(&cross_volume, drives.clone(), &shell).load,
+            Load::Sized,
+            "moving between two logical volumes on one physical disk copies and deletes"
+        );
+
+        let same_volume = FileOp::Move {
+            sources: vec![PathBuf::from("/Volumes/PartA/big.iso")],
+            dest: PathBuf::from("/Volumes/PartA/sub"),
+        };
+        assert_eq!(
+            Claim::of_op_with(&same_volume, drives.clone(), &shell).load,
+            Load::Light,
+            "moving within one logical volume is a fast rename"
+        );
+
+        let unknown_volume = FileOp::Move {
+            sources: vec![PathBuf::from("/Volumes/Unknown/big.iso")],
+            dest: PathBuf::from("/Volumes/PartA/sub"),
+        };
+        assert_eq!(
+            Claim::of_op_with(&unknown_volume, drives.clone(), &shell).load,
+            Load::Sized,
+            "unknown logical volume stays conservative and measures if it would wait"
+        );
+
+        let cross_undo = Undo::PutBack(vec![crate::shell::PutBack {
+            now: "/Volumes/PartA/.Trashes/big.iso".into(),
+            parent: PathBuf::from("/Volumes/PartB"),
+            name: "big.iso".into(),
+        }]);
+        assert_eq!(
+            Claim::of_undo_with(&cross_undo, drives.clone(), &shell).load,
+            Load::Sized,
+            "restoring across logical volumes on one disk is sized"
+        );
+
+        let same_undo = Undo::PutBack(vec![crate::shell::PutBack {
+            now: "/Volumes/PartA/.Trashes/big.iso".into(),
+            parent: PathBuf::from("/Volumes/PartA/dir"),
+            name: "big.iso".into(),
+        }]);
+        assert_eq!(
+            Claim::of_undo_with(&same_undo, drives, &shell).load,
+            Load::Light,
+            "restoring within one logical volume is a fast rename"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_native_shell_classifies_root_vs_data_moves_on_one_disk() {
+        // Real MacShell: `/` and tempdir share a physical disk but are distinct logical volumes.
+        let native = crate::platform::SystemShell;
+        let temp = tempfile::tempdir().unwrap();
+        let src = temp.path().join("sample.bin");
+        let sub = temp.path().join("sub");
+        std::fs::write(&src, b"data").unwrap();
+        std::fs::create_dir(&sub).unwrap();
+        let native_drives = drive_keys(&native, [src.as_path(), Path::new("/")]);
+        assert_eq!(native_drives.len(), 1);
+        assert_eq!(
+            Claim::of_op_with(
+                &FileOp::Move {
+                    sources: vec![src.clone()],
+                    dest: PathBuf::from("/"),
+                },
+                native_drives.clone(),
+                &native,
+            )
+            .load,
+            Load::Sized
+        );
+        assert_eq!(
+            Claim::of_op_with(
+                &FileOp::Move {
+                    sources: vec![src],
+                    dest: sub,
+                },
+                native_drives,
+                &native,
+            )
+            .load,
+            Load::Light
+        );
     }
 }

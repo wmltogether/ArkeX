@@ -1,9 +1,11 @@
 //! Mounted filesystem metadata from Darwin's caller-owned getfsstat and statfs interfaces.
 
 use std::ffi::{CString, OsString};
+use std::fmt::Write as _;
 use std::io;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use crate::DriveEvent;
@@ -20,6 +22,18 @@ pub use size_fs::folder_size_fs;
 const MNT_REMOVABLE: u32 = 0x00000200;
 const MOUNT_TABLE_ATTEMPTS: usize = 8;
 const MOUNT_POLL_INTERVAL: Duration = Duration::from_secs(1);
+const VOLUME_UUID_LENGTH: usize = 16;
+
+/// How a local path's logical filesystem volume is resolved for rename/move decisions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum VolumeQuery {
+    /// A source item being dragged or moved: resolves parent symlinks without following a
+    /// trailing symlink on the item itself (matching POSIX `rename` source semantics).
+    SourceItem,
+    /// A destination directory receiving dropped or moved items: follows symlinks to the
+    /// target directory where new entries will be created.
+    DestinationDir,
+}
 
 /// Properties reported by the mounted filesystem containing a queried path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,6 +153,109 @@ pub fn mount_points() -> io::Result<Vec<PathBuf>> {
 /// Call on a background thread; network filesystem metadata queries can block.
 pub fn volume_info(path: &Path) -> io::Result<VolumeInfo> {
     record_info(&read_volume_record(path)?)
+}
+
+/// Resolves the logical filesystem volume identity of `path` for same-volume move/rename
+/// decisions. Distinct from physical-drive grouping ([`drive_key`]): two APFS volumes on the
+/// same physical SSD return different identities, while paths linked to the same mounted
+/// filesystem (such as APFS firmlinks) return the same identity.
+///
+/// Call on a background thread; filesystem metadata queries can block on network or slow mounts.
+pub fn logical_volume_id(path: &Path, query: VolumeQuery) -> io::Result<String> {
+    validate_local_path(path)?;
+    let (dev, uuid) = match query {
+        VolumeQuery::SourceItem => {
+            let metadata = std::fs::symlink_metadata(path)?;
+            let dev = metadata.dev();
+            let uuid = if metadata.file_type().is_symlink() {
+                let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+                let parent_meta = std::fs::metadata(parent)?;
+                if parent_meta.dev() != dev {
+                    return Err(io::ErrorKind::WouldBlock.into());
+                }
+                volume_uuid(parent, 0)?
+            } else {
+                volume_uuid(path, libc::FSOPT_NOFOLLOW)?
+            };
+            (dev, uuid)
+        }
+        VolumeQuery::DestinationDir => {
+            let metadata = std::fs::metadata(path)?;
+            if !metadata.is_dir() {
+                return Err(io::ErrorKind::NotADirectory.into());
+            }
+            let dev = metadata.dev();
+            let uuid = volume_uuid(path, 0)?;
+            (dev, uuid)
+        }
+    };
+    Ok(format_logical_volume(dev, uuid))
+}
+
+fn validate_local_path(path: &Path) -> io::Result<()> {
+    if !path.is_absolute()
+        || arke_core::remote::is_remote(path)
+        || path.as_os_str().as_bytes().contains(&0)
+        || path.components().any(|part| part == Component::ParentDir)
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(())
+}
+
+fn volume_uuid(path: &Path, options: u32) -> io::Result<Option<[u8; VOLUME_UUID_LENGTH]>> {
+    let c_path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    let mut attributes = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: 0,
+        volattr: libc::ATTR_VOL_INFO | libc::ATTR_VOL_UUID,
+        dirattr: 0,
+        fileattr: 0,
+        forkattr: 0,
+    };
+    let mut buffer = [0u8; 4 + VOLUME_UUID_LENGTH];
+    // SAFETY: `c_path` is a live NUL-terminated string, `attributes` has Darwin's attrlist
+    // layout, and `buffer` is writable for its whole length.
+    let status = unsafe {
+        libc::getattrlist(
+            c_path.as_ptr(),
+            (&raw mut attributes).cast(),
+            buffer.as_mut_ptr().cast(),
+            buffer.len(),
+            options,
+        )
+    };
+    if status != 0 {
+        let error = io::Error::last_os_error();
+        return match error.raw_os_error() {
+            // devfs and some non-native filesystems expose no volume UUID.
+            Some(libc::ENOTSUP | libc::EOPNOTSUPP | libc::EINVAL) => Ok(None),
+            _ => Err(error),
+        };
+    }
+    let mut length = [0u8; 4];
+    length.copy_from_slice(&buffer[..4]);
+    if (u32::from_ne_bytes(length) as usize) < buffer.len() {
+        return Ok(None);
+    }
+    let mut uuid = [0u8; VOLUME_UUID_LENGTH];
+    uuid.copy_from_slice(&buffer[4..4 + VOLUME_UUID_LENGTH]);
+    Ok(Some(uuid))
+}
+
+fn format_logical_volume(dev: u64, uuid: Option<[u8; VOLUME_UUID_LENGTH]>) -> String {
+    match uuid {
+        Some(bytes) => {
+            let mut id = format!("dev:{dev}:uuid:");
+            for byte in bytes {
+                let _ = write!(id, "{byte:02x}");
+            }
+            id
+        }
+        None => format!("dev:{dev}"),
+    }
 }
 
 fn read_volume_record(path: &Path) -> io::Result<libc::statfs> {
@@ -592,5 +709,93 @@ mod tests {
             "the native temporary fixture is on a local filesystem"
         );
         assert!(mount_points().unwrap().contains(&info.mount_point));
+    }
+
+    #[test]
+    fn macos_logical_volume_identity_matches_rename_semantics_and_differs_from_physical_drive() {
+        let fixture = tempfile::tempdir().unwrap();
+        let file = fixture.path().join("note.txt");
+        let dest = fixture.path().join("dest");
+        std::fs::write(&file, b"hello").unwrap();
+        std::fs::create_dir(&dest).unwrap();
+
+        let file_vol = logical_volume_id(&file, VolumeQuery::SourceItem).unwrap();
+        let dest_vol = logical_volume_id(&dest, VolumeQuery::DestinationDir).unwrap();
+        let tmp_vol = logical_volume_id(Path::new("/tmp"), VolumeQuery::DestinationDir).unwrap();
+        assert_eq!(file_vol, dest_vol);
+        assert_eq!(file_vol, tmp_vol, "/tmp resolves to the Data volume");
+
+        // `/` (sealed APFS system volume) and `/tmp` (APFS Data volume) share one physical disk
+        // (`drive_key`), but are distinct logical filesystems for drag/rename.
+        let root_vol = logical_volume_id(Path::new("/"), VolumeQuery::DestinationDir).unwrap();
+        let dev_vol = logical_volume_id(Path::new("/dev"), VolumeQuery::DestinationDir).unwrap();
+        assert_ne!(file_vol, root_vol);
+        assert_ne!(file_vol, dev_vol);
+        assert_ne!(root_vol, dev_vol);
+        assert_eq!(drive_key(Path::new("/")), drive_key(fixture.path()));
+
+        // A source symlink pointing onto another volume (`/dev/null`) still belongs to its own
+        // parent volume because `rename` moves the symlink itself.
+        let link_to_dev_file = fixture.path().join("link-to-dev-null");
+        std::os::unix::fs::symlink("/dev/null", &link_to_dev_file).unwrap();
+        assert_eq!(
+            logical_volume_id(&link_to_dev_file, VolumeQuery::SourceItem).unwrap(),
+            dest_vol
+        );
+
+        // A broken source symlink also belongs to its parent volume.
+        let broken_link = fixture.path().join("broken-link");
+        std::os::unix::fs::symlink("/nonexistent/target", &broken_link).unwrap();
+        assert_eq!(
+            logical_volume_id(&broken_link, VolumeQuery::SourceItem).unwrap(),
+            dest_vol
+        );
+
+        // A symlink to a directory on another volume (`/dev`): as a *source* item it moves on the
+        // link's parent volume, while as a *destination* directory it resolves to `/dev`.
+        let link_to_dev_dir = fixture.path().join("link-to-dev");
+        std::os::unix::fs::symlink("/dev", &link_to_dev_dir).unwrap();
+        assert_eq!(
+            logical_volume_id(&link_to_dev_dir, VolumeQuery::SourceItem).unwrap(),
+            dest_vol
+        );
+        assert_eq!(
+            logical_volume_id(&link_to_dev_dir, VolumeQuery::DestinationDir).unwrap(),
+            dev_vol
+        );
+
+        // An entry accessed *through* that symlinked directory lives on `/dev`, not on `dest_vol`.
+        let entry_inside_dev = link_to_dev_dir.join("null");
+        assert_eq!(
+            logical_volume_id(&entry_inside_dev, VolumeQuery::SourceItem).unwrap(),
+            dev_vol
+        );
+
+        // Files, missing paths, remote URLs, relative paths, and parent traversals are rejected.
+        assert_eq!(
+            logical_volume_id(&file, VolumeQuery::DestinationDir)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotADirectory
+        );
+        assert_eq!(
+            logical_volume_id(&fixture.path().join("missing"), VolumeQuery::SourceItem)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+        for invalid in [
+            Path::new("relative/path"),
+            Path::new("smb://nas/share/file.txt"),
+            Path::new("/tmp/../etc"),
+        ] {
+            assert_eq!(
+                logical_volume_id(invalid, VolumeQuery::SourceItem)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::InvalidInput,
+                "{invalid:?}"
+            );
+        }
     }
 }
