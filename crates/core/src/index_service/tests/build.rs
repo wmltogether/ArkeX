@@ -413,6 +413,60 @@ fn a_rebuild_past_its_memory_budget_keeps_the_index() {
     assert_eq!(found(&svc, "f49999.txt"), [r"C:\Users\me\f49999.txt"]);
 }
 
+/// POSIX/cross-platform coverage of rebuild budget enforcement: a rebuild that hits its budget
+/// (whether from the registered memory reader or `ARKE_INDEX_BUDGET_MB`) keeps the existing
+/// index serving and reschedules.
+#[test]
+#[cfg(unix)]
+fn posix_rebuild_past_memory_budget_keeps_existing_index_and_honors_override() {
+    let home = PathBuf::from("/Users/fixture");
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        &home,
+        (0..50_000)
+            .map(|i| Entry::new(format!("f{i}.txt").as_str(), EntryKind::File, 1, None, 0))
+            .collect(),
+    );
+    let options = IndexOptions {
+        roots: vec![home.clone()],
+        drives: Vec::new(),
+        cache: None,
+        threads: 2,
+        thread_init: Arc::new(|| {}),
+        refresh_after: Duration::from_hours(24),
+        journal: None,
+        can_build: Arc::new(|| true),
+        skip_build_dirs: false,
+        passive: false,
+        excluded: Vec::new(),
+        max_items: None,
+        incremental: false,
+    };
+    let svc = IndexService::start(Arc::clone(&fs) as Arc<dyn Fs>, options, || {});
+    wait("first build", || ready(&svc));
+    let items = svc.shared.index.read().as_ref().map(|i| i.len());
+    fs.add_file(&home, "new.txt", 1);
+    // SAFETY: nextest runs each test in a process of its own; set before starting the rebuild.
+    unsafe { std::env::set_var("ARKE_INDEX_BUDGET_MB", "1") };
+    svc.rebuild();
+    wait("let go and scheduled again", || {
+        !svc.shared.building.load(Ordering::Acquire) && svc.shared.scheduled.lock().is_some()
+    });
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("ARKE_INDEX_BUDGET_MB") };
+    assert_eq!(svc.last_rebuild(), Some(Rebuild::Requested));
+    assert_eq!(
+        svc.shared.index.read().as_ref().map(|i| i.len()),
+        items,
+        "the previous index stays searchable after an over-budget rebuild"
+    );
+    assert!(
+        svc.search("f49999.txt", Clock::default(), 5, false)
+            .iter()
+            .any(|hit| hit.path == home.join("f49999.txt"))
+    );
+}
+
 /// Every rebuild carries its reason (it goes into the log line): first build, too many
 /// changes at once, asked for, settings changed. Too many changes since the build no longer
 /// rebuild: they are folded into the index without walking.

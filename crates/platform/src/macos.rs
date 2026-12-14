@@ -9,7 +9,10 @@ pub mod icons;
 pub mod images;
 pub mod index_service;
 mod launch;
+pub mod media;
 pub mod permissions;
+pub mod regional;
+pub mod system;
 pub mod volumes;
 
 pub use index_service::{
@@ -17,9 +20,10 @@ pub use index_service::{
     set_search_service_enabled,
 };
 pub use launch::{
-    associated_apps, default_application_name, is_application_bundle_path, local_file_url_path,
-    open_file, open_terminal, open_web_url, open_with_application, set_default_application,
-    show_in_finder,
+    OPEN_BATCH_MAX_FILES, associated_apps, default_application_name, default_application_path,
+    is_application_bundle_path, local_file_url_path, open_batch_chunks, open_file, open_terminal,
+    open_web_url, open_with_application, opens_individually, opens_with_current_app,
+    set_default_application, show_in_finder,
 };
 pub use volumes::{VolumeInfo, mount_points, volume_info, watch_drives};
 

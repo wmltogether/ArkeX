@@ -547,12 +547,13 @@ pub(crate) fn drive_keys<'a>(
                 shell
                     .volume_root(path)
                     .map(|root| root.to_string_lossy().into_owned())
-            })
-            .unwrap_or_default();
-        if volumes.contains(&volume) {
-            continue;
+            });
+        if let Some(volume) = volume {
+            if volumes.contains(&volume) {
+                continue;
+            }
+            volumes.push(volume);
         }
-        volumes.push(volume);
         let key = shell.drive_key(path);
         if !keys.contains(&key) {
             keys.push(key);

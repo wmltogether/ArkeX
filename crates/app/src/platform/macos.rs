@@ -2,6 +2,7 @@ use std::path::{Component, Path};
 
 pub(super) mod app_menu;
 mod clipboard;
+pub(crate) mod dock;
 pub(super) mod drag;
 pub(super) mod finder_service;
 pub(super) mod finder_shelf;

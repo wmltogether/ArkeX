@@ -142,7 +142,7 @@ fn system_version() -> String {
     }
     #[cfg(target_os = "macos")]
     {
-        "macOS".to_owned()
+        crate::platform::sys::os_version()
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {

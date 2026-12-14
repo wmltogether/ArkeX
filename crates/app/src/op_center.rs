@@ -753,6 +753,7 @@ impl OpCenter {
         if !changed {
             return;
         }
+        crate::platform::sys::set_dock_progress(wanted);
         for handle in cx
             .windows()
             .into_iter()

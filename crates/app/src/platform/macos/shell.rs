@@ -215,7 +215,40 @@ impl Shell for MacShell {
     }
 
     fn open(&self, path: &Path, _sort: Option<arke_core::SortSpec>) -> Result<(), ShellError> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "open must not run on the UI thread"
+        );
         Ok(arke_platform::macos::open_file(path)?)
+    }
+
+    fn open_many(
+        &self,
+        paths: &[PathBuf],
+        sort: Option<arke_core::SortSpec>,
+    ) -> Vec<(PathBuf, ShellError)> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "open_many must not run on the UI thread"
+        );
+        open_many_with(
+            paths,
+            |path| {
+                (!arke_platform::macos::opens_individually(path))
+                    .then(|| arke_platform::macos::default_application_path(path))
+                    .flatten()
+            },
+            |app, chunk| Ok(arke_platform::macos::open_with_application(app, chunk)?),
+            |path| self.open(path, sort),
+        )
+    }
+
+    fn opens_with_arke(&self, path: &Path) -> bool {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "opens_with_arke must not run on the UI thread"
+        );
+        arke_platform::macos::opens_with_current_app(path)
     }
 
     fn default_app(&self, path: &Path) -> Option<String> {
@@ -287,11 +320,20 @@ impl Shell for MacShell {
     }
 
     fn format_time(&self, time: SystemTime) -> String {
-        super::super::posix::format_time(time)
+        use arke_platform::macos::regional::{DateLength, date_time};
+        super::super::posix::format_time_with(time, |wall| date_time(wall, DateLength::Short))
+    }
+
+    fn format_time_long(&self, time: SystemTime) -> String {
+        use arke_platform::macos::regional::{DateLength, date_time};
+        super::super::posix::format_time_with(time, |wall| date_time(wall, DateLength::Long))
     }
 
     fn format_time_short(&self, time: SystemTime) -> String {
-        super::super::posix::format_time_short(time)
+        use arke_platform::macos::regional::{DateLength, date, time_of_day};
+        super::super::posix::format_time_short_with(time, |wall| {
+            (time_of_day(wall), date(wall, DateLength::Short))
+        })
     }
 
     fn local_parts(&self, time: SystemTime) -> Option<[u16; 6]> {
@@ -453,9 +495,23 @@ impl Shell for MacShell {
         arke_platform::macos::icons::default_app_icon(ext, if px == 0 { 64 } else { px })
     }
 
+    fn media_details(
+        &self,
+        path: &Path,
+    ) -> Result<Option<arke_core::media_info::MediaDetails>, ShellError> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "media_details must not run on the UI thread"
+        );
+        arke_platform::macos::media::media_details(path).map_err(ShellError::from)
+    }
+
     fn drive_key(&self, path: &Path) -> String {
-        self.volume_root(path)
-            .map_or_else(String::new, |root| root.to_string_lossy().into_owned())
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "drive_key must not run on the UI thread"
+        );
+        arke_platform::macos::volumes::drive_key(path).unwrap_or_default()
     }
 
     fn shell_menu(
@@ -493,6 +549,58 @@ impl Shell for MacShell {
     fn decode_ansi(&self, bytes: &[u8]) -> String {
         String::from_utf8_lossy(bytes).into_owned()
     }
+}
+
+fn open_many_with(
+    paths: &[PathBuf],
+    mut handler_for: impl FnMut(&Path) -> Option<PathBuf>,
+    mut open_chunk: impl FnMut(&Path, &[PathBuf]) -> Result<(), ShellError>,
+    mut open_single: impl FnMut(&Path) -> Result<(), ShellError>,
+) -> Vec<(PathBuf, ShellError)> {
+    let handlers: Vec<Option<PathBuf>> = paths.iter().map(|p| handler_for(p)).collect();
+    let handler_of = |path: &Path| {
+        paths
+            .iter()
+            .position(|p| p == path)
+            .and_then(|i| handlers[i].clone())
+    };
+    let groups = crate::shell::open_groups(paths, &handler_of);
+    let mut failed = Vec::new();
+    for group in groups {
+        if let [single] = group.as_slice() {
+            if let Err(error) = open_single(single) {
+                failed.push((single.clone(), error));
+            }
+            continue;
+        }
+        let Some(app) = group.first().and_then(|first| handler_of(first)) else {
+            for path in &group {
+                if let Err(error) = open_single(path) {
+                    failed.push((path.clone(), error));
+                }
+            }
+            continue;
+        };
+        // Open chunk-by-chunk so completed chunks are preserved and only a failing chunk's
+        // unresolved items are retried individually.
+        for chunk in arke_platform::macos::open_batch_chunks(&group) {
+            if let [single] = chunk {
+                if let Err(error) = open_single(single) {
+                    failed.push((single.clone(), error));
+                }
+                continue;
+            }
+            if let Err(error) = open_chunk(&app, chunk) {
+                log::debug!("macOS batched open chunk failed, retrying unresolved items: {error}");
+                for path in chunk {
+                    if let Err(error) = open_single(path) {
+                        failed.push((path.clone(), error));
+                    }
+                }
+            }
+        }
+    }
+    failed
 }
 
 #[cfg(test)]
@@ -829,5 +937,210 @@ mod tests {
             ),
             Err(ShellError::NotOnRemote)
         ));
+    }
+
+    #[test]
+    fn mac_shell_formats_regional_dates_and_preserves_language_and_unsupported_capabilities() {
+        use arke_core::{Entry, EntryKind};
+        const CLOUD_PLACEHOLDER_ATTR: u32 = 0x40_0000;
+
+        let shell: &dyn Shell = &MacShell;
+        let sample = UNIX_EPOCH + Duration::from_secs(1_797_253_569);
+        assert!(!shell.format_time(sample).is_empty());
+        assert!(!shell.format_time_long(sample).is_empty());
+        assert!(!shell.format_time_short(sample).is_empty());
+        assert_eq!(shell.format_time(UNIX_EPOCH - Duration::from_secs(1)), "");
+        assert_eq!(
+            shell.format_time_long(UNIX_EPOCH - Duration::from_secs(1)),
+            ""
+        );
+        assert_eq!(
+            shell.format_time_short(UNIX_EPOCH - Duration::from_secs(1)),
+            ""
+        );
+
+        // Explicit language settings stay honored independently of macOS preferred languages.
+        // SAFETY: nextest isolates each test in its own process.
+        unsafe { std::env::remove_var("ARKE_LANG") };
+        assert_eq!(crate::settings::Language::Th.locale(), "th");
+        assert_eq!(crate::settings::Language::En.locale(), "en");
+        assert_eq!(
+            crate::settings::Language::System.locale(),
+            crate::platform::sys::ui_locale()
+        );
+
+        // Windows-only capabilities and non-hydrating placeholder boundaries remain intact.
+        assert!(!shell.supports_shell_menu());
+        assert!(!shell.supports_virtual_file_paste());
+        assert!(!shell.is_drive_locked(Path::new("/")));
+        assert!(!crate::platform::sys::cloud_files_available());
+        assert!(crate::platform::sys::report_drives().is_empty());
+        assert!(crate::platform::sys::report_security().antivirus.is_none());
+        assert!(crate::platform::sys::ui_activity().is_none());
+
+        let placeholder = Entry::new(
+            "remote-photo.jpg",
+            EntryKind::File,
+            4096,
+            None,
+            CLOUD_PLACEHOLDER_ATTR,
+        );
+        assert!(placeholder.is_cloud_placeholder());
+        assert!(!shell.supports_native_thumbnail(&placeholder));
+        assert!(
+            shell
+                .cloud_thumbnail(Path::new("/tmp/remote-photo.jpg"), 128)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn mac_shell_batches_sibling_files_by_handler_and_falls_back_on_batch_error() {
+        let player = PathBuf::from("/Applications/Player.app");
+        let editor = PathBuf::from("/Applications/Editor.app");
+        let a1 = PathBuf::from("/tmp/videos/01.mp4");
+        let a2 = PathBuf::from("/tmp/videos/02.mp4");
+        let other_dir = PathBuf::from("/tmp/other/03.mp4");
+        let note = PathBuf::from("/tmp/videos/readme.txt");
+        let app = PathBuf::from("/tmp/videos/Tool.app");
+
+        let mut batches: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+        let mut singles: Vec<PathBuf> = Vec::new();
+        let failed = open_many_with(
+            &[
+                a1.clone(),
+                note.clone(),
+                a2.clone(),
+                other_dir.clone(),
+                app.clone(),
+            ],
+            |p| match p.extension().and_then(|e| e.to_str()) {
+                Some("mp4") => Some(player.clone()),
+                Some("txt") => Some(editor.clone()),
+                _ => None,
+            },
+            |app, group| {
+                batches.push((app.to_path_buf(), group.to_vec()));
+                Ok(())
+            },
+            |path| {
+                singles.push(path.to_path_buf());
+                Ok(())
+            },
+        );
+        assert!(failed.is_empty());
+        assert_eq!(
+            batches,
+            vec![(player.clone(), vec![a1.clone(), a2.clone()])]
+        );
+        assert_eq!(singles, vec![note, other_dir, app]);
+
+        // When a batched call fails, each item retries individually so per-file errors surface.
+        let mut retried = Vec::new();
+        let failed = open_many_with(
+            &[a1.clone(), a2.clone()],
+            |_| Some(player.clone()),
+            |_, _| Err(ShellError::from(std::io::Error::other("batch rejected"))),
+            |path| {
+                retried.push(path.to_path_buf());
+                if path == a2 {
+                    Err(ShellError::from(std::io::Error::from(
+                        std::io::ErrorKind::NotFound,
+                    )))
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert_eq!(retried, vec![a1, a2.clone()]);
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].0, a2);
+    }
+
+    #[test]
+    fn mac_shell_partial_chunk_failure_does_not_reopen_completed_chunks() {
+        // When chunk 1 (256 files) succeeds and chunk 2 (44 files) fails, chunk 1 items are never
+        // reopened and only chunk 2 items are retried individually.
+        let player = PathBuf::from("/Applications/Player.app");
+        let chunk_size = arke_platform::macos::OPEN_BATCH_MAX_FILES;
+        let total = chunk_size + 44;
+        let files: Vec<PathBuf> = (0..total)
+            .map(|i| PathBuf::from(format!("/tmp/clips/clip-{i:04}.mp4")))
+            .collect();
+        let bad = files[chunk_size + 14].clone();
+        let mut batch_attempts = std::collections::HashMap::<PathBuf, usize>::new();
+        let mut single_attempts = std::collections::HashMap::<PathBuf, usize>::new();
+        let mut chunk_index = 0usize;
+        let failed = open_many_with(
+            &files,
+            |_| Some(player.clone()),
+            |_, chunk| {
+                for path in chunk {
+                    *batch_attempts.entry(path.clone()).or_default() += 1;
+                }
+                chunk_index += 1;
+                if chunk_index == 2 {
+                    Err(ShellError::from(std::io::Error::other(
+                        "second chunk rejected",
+                    )))
+                } else {
+                    Ok(())
+                }
+            },
+            |path| {
+                *single_attempts.entry(path.to_path_buf()).or_default() += 1;
+                if path == bad {
+                    Err(ShellError::from(std::io::Error::from(
+                        std::io::ErrorKind::NotFound,
+                    )))
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        assert_eq!(chunk_index, 2);
+        for (i, path) in files.iter().enumerate() {
+            assert_eq!(batch_attempts.get(path).copied(), Some(1), "item {i}");
+            let expected_single = usize::from(i >= chunk_size);
+            assert_eq!(
+                single_attempts.get(path).copied().unwrap_or(0),
+                expected_single,
+                "item {i} should only retry if its chunk failed"
+            );
+        }
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].0, bad);
+    }
+
+    #[test]
+    fn mac_shell_drive_keys_and_media_details_work_through_remote_shell() {
+        let shell = crate::remote_shell::RemoteShell::new(
+            Arc::new(MacShell),
+            crate::remote_shell::test_remotes(),
+        );
+        let temp = tempfile::tempdir().unwrap();
+        let root_key = shell.drive_key(Path::new("/"));
+        let temp_key = shell.drive_key(temp.path());
+        assert!(root_key.starts_with("disk:disk"), "{root_key}");
+        assert_eq!(root_key, temp_key);
+        let keys = crate::op_queue::drive_keys(
+            &shell,
+            [
+                temp.path().join("missing-dest.bin").as_path(),
+                Path::new("sftp://nas.example/share/file.bin"),
+            ],
+        );
+        assert_eq!(keys, vec![temp_key, "sftp://nas.example".to_owned()]);
+
+        let plain = temp.path().join("plain.txt");
+        std::fs::write(&plain, b"not media").unwrap();
+        assert_eq!(shell.media_details(&plain).unwrap(), None);
+        assert_eq!(
+            shell
+                .media_details(Path::new("sftp://nas.example/clip.mp4"))
+                .unwrap(),
+            None
+        );
     }
 }

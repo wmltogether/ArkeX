@@ -48,10 +48,20 @@ pub(crate) fn is_language(lower: &str, code: &str) -> bool {
 }
 
 /// [`locale_for`], but `None` for a language Arke has no locale for (it would read as English).
-#[cfg(any(windows, target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 pub(crate) fn display_locale_for(name: &str) -> Option<&'static str> {
     let locale = locale_for(name);
     (locale != "en" || is_language(&name.to_ascii_lowercase(), "en")).then_some(locale)
+}
+
+/// The locale for the first of `preferred` (most preferred first) that Arke has a locale for:
+/// a system that lets the user order languages shows its programs in the first one they have.
+/// A language Arke lacks is skipped, but English ends the search: it is a translation too.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn first_display_locale<'a>(
+    preferred: impl IntoIterator<Item = &'a str>,
+) -> Option<&'static str> {
+    preferred.into_iter().find_map(display_locale_for)
 }
 
 /// Locale text is laid out in for UI language `ui` on a system whose user locale is `system`
@@ -78,7 +88,21 @@ pub fn text_locale(ui: &str, system: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{display_locale_for, locale_for, text_locale};
+    use super::{display_locale_for, first_display_locale, locale_for, text_locale};
+
+    /// The first preferred language Arke has wins, Thai included; one it lacks is skipped.
+    #[test]
+    fn the_first_translated_preferred_language_is_the_display_language() {
+        assert_eq!(first_display_locale(["th-TH", "en-US"]), Some("th"));
+        assert_eq!(first_display_locale(["it-IT", "th-TH", "en"]), Some("th"));
+        assert_eq!(first_display_locale(["en-US", "th-TH"]), Some("en"));
+        assert_eq!(first_display_locale(["zh-Hant-TW", "en"]), Some("zh-TW"));
+        assert_eq!(first_display_locale(["zh-Hans-CN"]), Some("zh-CN"));
+        assert_eq!(first_display_locale(["zh-Hant-HK"]), Some("zh-TW"));
+        assert_eq!(first_display_locale(["pt-PT"]), Some("pt-BR"));
+        assert_eq!(first_display_locale(["it-IT", "nl"]), None);
+        assert_eq!(first_display_locale([]), None);
+    }
 
     #[test]
     fn display_language_without_a_translation_is_none() {

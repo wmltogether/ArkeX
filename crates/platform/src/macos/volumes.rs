@@ -9,9 +9,11 @@ use std::time::Duration;
 use crate::DriveEvent;
 
 mod desktop;
+mod disk;
 mod size_fs;
 
 pub use desktop::{DesktopVolume, desktop_volume, desktop_volumes, eject_drive, is_ejectable};
+pub use disk::{drive_key, drive_seeks};
 pub use size_fs::folder_size_fs;
 
 // sys/mount.h exposes this flag, but libc 0.2.191 does not export it.

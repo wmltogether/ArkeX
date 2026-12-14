@@ -18,6 +18,10 @@ doctest = false
 name = "arkex"
 path = "src/main.rs"
 
+[[test]]
+name = "macos_dock"
+harness = false
+
 [dependencies]
 arke-core.workspace = true
 arke-notes.workspace = true
@@ -73,12 +77,16 @@ features = [
     "objc2-uniform-type-identifiers",
     "NSAccessibility",
     "NSApplication",
+    "NSControl",
+    "NSDockTile",
     "NSGlassEffectView",
     "NSGraphics",
+    "NSImageView",
     "NSMenu",
     "NSMenuItem",
     "NSOpenPanel",
     "NSPasteboard",
+    "NSProgressIndicator",
     "NSSavePanel",
     "NSView",
     "NSWindow",

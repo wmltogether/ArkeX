@@ -99,7 +99,7 @@ pub(crate) fn window_ref(window: &gpui::Window) -> Option<WindowRef> {
 /// `paths` split into the groups that are opened by one call (#747): files in the same folder
 /// with the same `key` (what decides the program they open with: the file type's handler). A
 /// file with no key opens alone. Groups, and the files in them, keep the order of `paths`. Pure.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 pub(crate) fn open_groups<K: Eq>(
     paths: &[PathBuf],
     mut key: impl FnMut(&Path) -> Option<K>,

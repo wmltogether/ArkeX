@@ -997,6 +997,74 @@ fn a_rebuild_budget_follows_free_memory_and_the_index_it_replaces() {
     assert_eq!(budget(2 * GB, 400 << 20), GB);
     // Free memory unknown: no limit.
     assert_eq!(budget(0, 400 << 20), 0);
+    // Pure override arithmetic is independent of process environment variables.
+    assert_eq!(
+        super::super::build_budget_with_override(Some(20 * GB), 0, None),
+        10 * GB
+    );
+    assert_eq!(
+        super::super::build_budget_with_override(None, 400 << 20, None),
+        0
+    );
+    assert_eq!(
+        super::super::build_budget_with_override(Some(20 * GB), 0, Some(3)),
+        3 << 20
+    );
+    assert_eq!(
+        super::super::build_budget_with_override(None, 400 << 20, Some(0)),
+        0
+    );
+}
+
+#[test]
+fn build_budget_for_respects_isolated_env_override() {
+    const CHILD_CASE_ENV: &str = "ARKE_INDEX_BUDGET_TEST_CASE";
+    const GB: usize = 1 << 30;
+
+    if let Ok(case) = std::env::var(CHILD_CASE_ENV) {
+        match case.as_str() {
+            "unset" => {
+                assert_eq!(super::super::build_budget_for(Some(20 * GB), 0), 10 * GB);
+                assert_eq!(super::super::build_budget_for(None, 400 << 20), 0);
+            }
+            "override-3" => {
+                assert_eq!(super::super::build_budget_for(Some(20 * GB), 0), 3 << 20);
+                assert_eq!(super::super::build_budget_for(None, 400 << 20), 3 << 20);
+            }
+            "invalid" => {
+                assert_eq!(super::super::build_budget_for(Some(20 * GB), 0), 10 * GB);
+            }
+            other => panic!("unexpected child test case: {other}"),
+        }
+        return;
+    }
+
+    let exe = std::env::current_exe().expect("current test executable");
+    for (case, env_value) in [
+        ("unset", None),
+        ("override-3", Some("3")),
+        ("invalid", Some("not-a-number")),
+    ] {
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.args([
+            "--exact",
+            "index::tests::build::build_budget_for_respects_isolated_env_override",
+            "--nocapture",
+        ])
+        .env(CHILD_CASE_ENV, case)
+        .env_remove("ARKE_INDEX_BUDGET_MB");
+        if let Some(value) = env_value {
+            cmd.env("ARKE_INDEX_BUDGET_MB", value);
+        }
+        let output = cmd.output().expect("spawn budget env child");
+        assert!(
+            output.status.success(),
+            "case={case} failed: status={:?}\nstdout={}\nstderr={}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+        );
+    }
 }
 
 /// #1329: roots on a hard disk get a lane of their own, one per physical disk (two partitions of

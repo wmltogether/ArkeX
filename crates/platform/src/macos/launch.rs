@@ -192,9 +192,9 @@ fn recommended_application(path: &Path) -> bool {
         && path.is_dir()
 }
 
-/// The display name of the default application for an existing local item.
+/// The path of the default application bundle for an existing local item.
 /// Call on a background thread.
-pub fn default_application_name(path: &Path) -> Option<String> {
+pub fn default_application_path(path: &Path) -> Option<PathBuf> {
     if !path.is_absolute() {
         return None;
     }
@@ -202,13 +202,98 @@ pub fn default_application_name(path: &Path) -> Option<String> {
     autoreleasepool(|_| {
         let url = NSURL::from_file_path(path)?;
         let application = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url)?;
-        let application_path = application.path()?;
+        application.to_file_path()
+    })
+}
+
+/// The display name of the default application for an existing local item.
+/// Call on a background thread.
+pub fn default_application_name(path: &Path) -> Option<String> {
+    let application_path = default_application_path(path)?;
+    autoreleasepool(|_| {
+        let path_str = NSString::from_str(&application_path.to_string_lossy());
         Some(
             NSFileManager::defaultManager()
-                .displayNameAtPath(&application_path)
+                .displayNameAtPath(&path_str)
                 .to_string(),
         )
     })
+}
+
+/// Whether opening `path` launches an item by itself (an application, installer, script, web
+/// shortcut, or executable binary) rather than handing it to a document viewer: these open
+/// individually instead of being batched into one `open_many` call.
+pub fn opens_individually(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    if !path.is_absolute() || is_application_bundle_path(path) {
+        return true;
+    }
+    if let Some(ext) = path.extension().and_then(|ext| ext.to_str()) {
+        return [
+            "url",
+            "webloc",
+            "inetloc",
+            "command",
+            "tool",
+            "pkg",
+            "mpkg",
+            "dmg",
+            "workflow",
+            "action",
+            "scpt",
+            "scptd",
+            "applescript",
+            "sh",
+            "zsh",
+            "bash",
+            "osa",
+            "prefpane",
+            "saver",
+            "plugin",
+            "qlgenerator",
+            "mdimporter",
+        ]
+        .iter()
+        .any(|item| ext.eq_ignore_ascii_case(item));
+    }
+    // Extensionless regular files with an execute bit run on their own.
+    path.symlink_metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+
+/// Whether `path`'s default handler is this running ArkeX application bundle.
+/// Call on a background thread.
+pub fn opens_with_current_app(path: &Path) -> bool {
+    let Some(own_bundle) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| enclosing_app_bundle(&exe))
+    else {
+        return false;
+    };
+    let Some(handler) = default_application_path(path) else {
+        return false;
+    };
+    same_bundle_path(&own_bundle, &handler)
+}
+
+fn enclosing_app_bundle(exe: &Path) -> Option<PathBuf> {
+    let macos_dir = exe.parent()?;
+    if macos_dir.file_name()?.to_str() != Some("MacOS") {
+        return None;
+    }
+    let contents = macos_dir.parent()?;
+    if contents.file_name()?.to_str() != Some("Contents") {
+        return None;
+    }
+    let bundle = contents.parent()?;
+    is_application_bundle_path(bundle).then(|| bundle.to_path_buf())
+}
+
+fn same_bundle_path(left: &Path, right: &Path) -> bool {
+    let left = std::fs::canonicalize(left).unwrap_or_else(|_| left.to_path_buf());
+    let right = std::fs::canonicalize(right).unwrap_or_else(|_| right.to_path_buf());
+    left == right
 }
 
 /// Changes the default application for files of this existing local file's content type.
@@ -286,6 +371,33 @@ fn wait_for_association(
         )
         .into()),
     }
+}
+
+/// Maximum files per batched `/usr/bin/open` invocation.
+pub const OPEN_BATCH_MAX_FILES: usize = 256;
+/// Maximum combined path bytes per batched `/usr/bin/open` invocation (well under `ARG_MAX`).
+const OPEN_BATCH_MAX_BYTES: usize = 128 * 1024;
+
+/// Splits `files` into command-line-safe chunks preserving order so callers can preserve partial
+/// completion across chunks instead of retrying already-opened batches.
+pub fn open_batch_chunks(files: &[PathBuf]) -> Vec<&[PathBuf]> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while start < files.len() {
+        let mut end = start;
+        let mut bytes = 0usize;
+        while end < files.len() && end - start < OPEN_BATCH_MAX_FILES {
+            let item_bytes = files[end].as_os_str().len().saturating_add(1);
+            if end > start && bytes.saturating_add(item_bytes) > OPEN_BATCH_MAX_BYTES {
+                break;
+            }
+            bytes = bytes.saturating_add(item_bytes);
+            end += 1;
+        }
+        chunks.push(&files[start..end]);
+        start = end;
+    }
+    chunks
 }
 
 /// Opens local files with a particular application bundle without setting a default handler.
@@ -827,5 +939,70 @@ mod tests {
             let url = NSURL::URLWithString(&NSString::from_str(&oversized)).unwrap();
             assert_eq!(decode_local_file_url(&url), None);
         });
+    }
+
+    #[test]
+    fn batched_opening_separates_self_running_items_and_chunks_large_batches() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let root = tempfile::tempdir().unwrap();
+        let doc = root.path().join("notes.txt");
+        std::fs::write(&doc, b"hello").unwrap();
+        assert!(!opens_individually(&doc));
+        assert_eq!(default_application_path(Path::new("relative.txt")), None);
+        assert_eq!(
+            default_application_path(&root.path().join("missing.txt")),
+            None
+        );
+
+        let tool = root.path().join("runme");
+        std::fs::write(&tool, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(opens_individually(&tool));
+
+        let plain_no_ext = root.path().join("README");
+        std::fs::write(&plain_no_ext, b"text").unwrap();
+        std::fs::set_permissions(&plain_no_ext, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(!opens_individually(&plain_no_ext));
+
+        for individual in [
+            "/Applications/Editor.app",
+            "/tmp/link.url",
+            "/tmp/link.webloc",
+            "/tmp/script.command",
+            "/tmp/installer.pkg",
+            "/tmp/disk.dmg",
+            "/tmp/run.sh",
+            "relative/notes.txt",
+        ] {
+            assert!(opens_individually(Path::new(individual)), "{individual}");
+        }
+
+        assert_eq!(
+            enclosing_app_bundle(Path::new("/Applications/ArkeX.app/Contents/MacOS/arkex")),
+            Some(PathBuf::from("/Applications/ArkeX.app"))
+        );
+        assert_eq!(
+            enclosing_app_bundle(Path::new("/usr/local/bin/arkex")),
+            None
+        );
+
+        let many: Vec<PathBuf> = (0..(OPEN_BATCH_MAX_FILES + 5))
+            .map(|i| root.path().join(format!("clip-{i:04}.mp4")))
+            .collect();
+        let chunks = open_batch_chunks(&many);
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].len(), OPEN_BATCH_MAX_FILES);
+        assert_eq!(chunks[1].len(), 5);
+    }
+
+    #[test]
+    fn default_application_path_resolves_a_visible_bundle_for_a_text_file() {
+        let root = tempfile::tempdir().unwrap();
+        let doc = root.path().join("notes.txt");
+        std::fs::write(&doc, b"hello").unwrap();
+        let default_app = default_application_path(&doc).expect("text file has a default app");
+        assert!(is_application_bundle_path(&default_app), "{default_app:?}");
+        assert!(default_application_name(&doc).is_some());
     }
 }

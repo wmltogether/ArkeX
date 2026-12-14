@@ -517,6 +517,8 @@ impl GlobalSearch {
                 })
                 .flatten();
             let cache = cache_dir.map(|dir| dir.join(net_cache_name(&root, target.as_deref())));
+            #[cfg(target_os = "macos")]
+            arke_core::index::set_available_memory_reader(crate::platform::sys::available_memory);
             let options = IndexOptions {
                 roots: vec![root],
                 // A share: what is behind it is the server's, and each listing waits on the
@@ -1119,6 +1121,8 @@ pub(crate) fn local_index_options(
     } else {
         cache
     };
+    #[cfg(target_os = "macos")]
+    arke_core::index::set_available_memory_reader(crate::platform::sys::available_memory);
     IndexOptions {
         roots,
         drives,

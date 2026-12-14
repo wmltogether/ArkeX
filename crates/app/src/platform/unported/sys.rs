@@ -10,7 +10,9 @@ use std::process::{Command, ExitCode};
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use std::sync::Arc;
 #[cfg(not(target_os = "linux"))]
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use arke_core::journal::{Cursor, Journal, JournalCallback};
@@ -138,19 +140,19 @@ impl Portable for SystemPortable {
 
 /// The UI language: `ARKE_LANG` when set, as on Windows, else English (the system's language
 /// isn't read here).
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))] // Ported: `linux/sys.rs`, `macos/sys.rs`.
 pub(crate) fn ui_locale() -> String {
     std::env::var("ARKE_LANG").unwrap_or_else(|_| "en".to_owned())
 }
 
 /// The user's locale name: a neutral default, the system's isn't read here.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))] // Ported: `linux/sys.rs`, `macos/sys.rs`.
 pub(crate) fn user_locale_name() -> String {
     "en-US".to_owned()
 }
 
 /// The language the system shows its own texts in: not known here.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))] // Ported: `linux/sys.rs`, `macos/sys.rs`.
 pub(crate) fn system_display_locale() -> Option<&'static str> {
     None
 }
@@ -272,14 +274,14 @@ pub(crate) fn ui_activity() -> Option<crate::ui_stall::UiSample> {
 // ─── Process and system
 
 /// Whether background work may run now: nothing here says otherwise.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))] // Ported: `linux/sys.rs`, `macos/sys.rs`.
 pub(crate) fn background_work_ok() -> bool {
     true
 }
 
 /// The current time, for date filters in global search. The local time zone isn't read here,
 /// so times are UTC.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))] // Ported: `linux/sys.rs`, `macos/sys.rs`.
 pub(crate) fn clock() -> arke_core::index_query::Clock {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -288,7 +290,7 @@ pub(crate) fn clock() -> arke_core::index_query::Clock {
 }
 
 /// Lowers this thread's I/O priority: left as it is here.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))] // Ported: `linux/sys.rs`, `macos/sys.rs`.
 pub(crate) fn lower_io_priority() {}
 
 /// Runs `exe` as administrator and waits for it: not supported here.
@@ -318,7 +320,7 @@ pub(crate) fn shutting_down() -> bool {
 // ─── Drives: no drive letters here, and nothing is known about the disks
 
 /// Whether the drive at `root` is a spinning disk: not known here, so not.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))] // Ported: `linux/sys.rs`, `macos/sys.rs`.
 pub(crate) fn drive_seeks(_root: &Path) -> bool {
     false
 }
@@ -509,6 +511,7 @@ pub(crate) fn cloud_files_available() -> bool {
 // ─── Arke's process: how it starts and ends, priority, consoles and crashes
 
 /// What the system needs before Arke's process ends: nothing here.
+#[cfg(not(target_os = "macos"))] // Ported: `macos/sys.rs`.
 pub(crate) fn before_quit() {}
 
 /// Sums the Recycle Bin ahead of the first delete: no fast Recycle Bin here.
@@ -579,13 +582,13 @@ pub(crate) fn attach_parent_console() -> bool {
 pub(crate) fn end_with_arke(_child: &Child) {}
 
 /// This process's memory use: not read here.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))] // Ported: `linux/sys.rs`, `macos/sys.rs`.
 pub(crate) fn memory_use() -> Option<(u64, u64, u64, u64)> {
     None
 }
 
-/// A crash about to end the process, as the Windows layer reports it (Linux's makes one from what
-/// its signal handler reads, without the stack).
+/// A crash about to end the process, as the Windows layer reports it (Linux and macOS make one
+/// from what their signal handlers read, without the stack).
 pub(crate) struct Crash<'a> {
     pub(crate) code: u32,
     pub(crate) address: usize,
@@ -597,8 +600,11 @@ pub(crate) struct Crash<'a> {
 impl Crash<'_> {
     /// A crash with no more known of it than its code, address and module.
     #[cfg_attr(
-        not(target_os = "linux"),
-        expect(dead_code, reason = "only Linux reports crashes without Windows")
+        not(any(target_os = "linux", target_os = "macos")),
+        expect(
+            dead_code,
+            reason = "only Linux and macOS construct Crash without Windows"
+        )
     )]
     pub(crate) const fn new(code: u32, address: usize, module: String) -> Self {
         Self {
@@ -624,7 +630,7 @@ impl Crash<'_> {
 }
 
 /// Calls `handler` when a crash is about to end the process: not hooked here.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))] // Ported: `linux/sys.rs`, `macos/sys.rs`.
 pub(crate) fn on_crash(_handler: fn(&Crash<'_>)) {}
 
 /// Whether the process `pid` still runs: not told here, so it counts as running and nothing of

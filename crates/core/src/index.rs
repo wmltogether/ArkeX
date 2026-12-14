@@ -581,19 +581,45 @@ impl BuildProgress {
 /// Least memory budget a rebuild gets when it replaces an index ([`build_budget`]).
 const REBUILD_BUDGET_MIN: usize = 2 << 30;
 
+/// Optional platform-provided reader for currently available physical memory (bytes), registered
+/// by the platform integration layer so raw OS memory APIs stay in their owning adapters.
+static AVAILABLE_MEMORY: std::sync::OnceLock<fn() -> Option<usize>> = std::sync::OnceLock::new();
+
+/// Registers the platform's available-memory reader for automatic [`build_budget`] sizing.
+/// Subsequent calls are ignored.
+pub fn set_available_memory_reader(reader: fn() -> Option<usize>) {
+    let _ = AVAILABLE_MEMORY.set(reader);
+}
+
 /// The memory a build may use, asked once as it starts: half of what the system has free (in
 /// memory, and to commit with the page file), so other programs keep the rest; and for a rebuild,
 /// at most 8 times what the index it replaces holds (`replaced`, bytes), though 2 GB at least: a
 /// drive doesn't grow eightfold between two builds. 0 (no limit) where memory can't be read.
 pub fn build_budget(replaced: usize) -> usize {
-    // For trying the limit out: the budget in MB.
-    if let Some(mb) = std::env::var("ARKE_INDEX_BUDGET_MB")
+    build_budget_for(free_memory(), replaced)
+}
+
+/// [`build_budget`] using an explicit available-memory reading (bytes), while still honoring
+/// `ARKE_INDEX_BUDGET_MB` when set.
+pub fn build_budget_for(available: Option<usize>, replaced: usize) -> usize {
+    let override_mb = std::env::var("ARKE_INDEX_BUDGET_MB")
         .ok()
-        .and_then(|v| v.parse::<usize>().ok())
-    {
-        return mb << 20;
+        .and_then(|v| v.parse::<usize>().ok());
+    build_budget_with_override(available, replaced, override_mb)
+}
+
+/// Pure [`build_budget`] arithmetic given an optional available-memory reading (bytes) and an
+/// optional `ARKE_INDEX_BUDGET_MB` override (megabytes).
+fn build_budget_with_override(
+    available: Option<usize>,
+    replaced: usize,
+    override_mb: Option<usize>,
+) -> usize {
+    // For trying the limit out: the budget in MB.
+    if let Some(mb) = override_mb {
+        return mb.saturating_mul(1 << 20);
     }
-    budget_from(free_memory(), replaced)
+    budget_from(available.unwrap_or(0), replaced)
 }
 
 /// [`build_budget`] with `free` bytes free.
@@ -609,9 +635,12 @@ fn budget_from(free: usize, replaced: usize) -> usize {
     }
 }
 
-/// Memory free now: the smaller of free physical memory and what can still be committed. 0 where
-/// it can't be read.
-fn free_memory() -> usize {
+/// Memory free now, from the registered platform adapter (or Windows' `GlobalMemoryStatusEx`
+/// directly). `None` where it can't be read.
+fn free_memory() -> Option<usize> {
+    if let Some(reader) = AVAILABLE_MEMORY.get() {
+        return reader();
+    }
     #[cfg(windows)]
     {
         use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -622,10 +651,10 @@ fn free_memory() -> usize {
         // SAFETY: dwLength is set and the struct outlives the call.
         if unsafe { GlobalMemoryStatusEx(&raw mut status) }.is_ok() {
             let free = status.ullAvailPhys.min(status.ullAvailPageFile);
-            return usize::try_from(free).unwrap_or(usize::MAX);
+            return Some(usize::try_from(free).unwrap_or(usize::MAX));
         }
     }
-    0
+    None
 }
 
 /// Receives the items of [`Index::items_under`] one at a time: the path relative to the folder

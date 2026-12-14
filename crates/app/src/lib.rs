@@ -192,10 +192,19 @@ use arke_core::takeover::Target;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) const INDEXD_ARG: &str = "--indexd";
 
+/// Verifies the native macOS Dock progress overlay lifecycle on OS thread 0.
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub fn verify_dock_overlay_for_test() {
+    platform::verify_dock_overlay_for_test();
+}
+
 /// Runs Arke with this process's command line: what `arkex.exe` does (its `main` only calls
 /// this). Returns the process's exit code.
 pub fn run() -> std::process::ExitCode {
     text_input::set_edit_labels(edit_label);
+    #[cfg(target_os = "macos")]
+    arke_core::index::set_available_memory_reader(platform::sys::available_memory);
     let args = text_args();
     // Started by the system's permission prompt (Linux's `pkexec`), the program is only the
     // helper that runs an operation as administrator, before anything else is read or started.

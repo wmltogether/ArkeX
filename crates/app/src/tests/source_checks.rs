@@ -904,6 +904,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "the crash handler, set once at start; never drawn",
     ),
     (
+        "platform/macos/sys.rs HANDLER",
+        "the crash handler, set once at start; never drawn",
+    ),
+    (
         "platform/linux/sys.rs POINTS",
         "the mount table a drag compares volumes by, read again every two seconds; never drawn",
     ),
@@ -922,6 +926,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "platform/linux/takeover.rs OWN_NAME",
         "the channel to the thread that holds the bus name; set once, never drawn",
+    ),
+    (
+        "platform/macos/dock.rs OVERLAY",
+        "main-thread NSDockTile progress overlay cache and redraw timer; never drawn by GPUI",
     ),
     (
         "platform/windows.rs IDENTITY",
@@ -1671,6 +1679,11 @@ const MOVE_LATER_AT_MOST: usize = 0;
 /// Every `*_for_test` function outside test files, keyed `crate/path name`, with why the test
 /// can't use the window instead.
 const TEST_HOOKS: &[(&str, &str)] = &[
+    ("app/lib.rs verify_dock_overlay_for_test", MOTION),
+    (
+        "app/platform/macos/dock.rs verify_dock_overlay_for_test",
+        MOTION,
+    ),
     (
         "app/platform/windows/machine_class.rs set_for_test",
         SETS_UP,

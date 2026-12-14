@@ -1577,3 +1577,143 @@ mod svg_guard_tests {
         assert!(ok(b"<svg><g/></svg>"));
     }
 }
+
+#[cfg(test)]
+mod media_details_cache_tests {
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::SystemTime;
+
+    use arke_core::media_info::MediaDetails;
+    use arke_core::{Entry, EntryKind, SortSpec};
+
+    use super::media_details_of;
+    use crate::shell::{
+        ClipboardFiles, FileOp, OpOutcome, OpProgress, Place, SettledOp, Shell, ShellError,
+        ShellMenu, Undo, WindowRef,
+    };
+
+    struct FlakyMediaShell {
+        calls: AtomicUsize,
+        fail_first: bool,
+        success: Option<MediaDetails>,
+    }
+
+    impl Shell for FlakyMediaShell {
+        fn load_places(&self) -> Vec<Place> {
+            unreachable!()
+        }
+        fn open(&self, _: &Path, _: Option<SortSpec>) -> Result<(), ShellError> {
+            unreachable!()
+        }
+        fn expand_env(&self, _: &str) -> String {
+            unreachable!()
+        }
+        fn format_time(&self, _: SystemTime) -> String {
+            unreachable!()
+        }
+        fn file_op(&self, _: &FileOp, _: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
+            unreachable!()
+        }
+        fn file_op_settled(
+            &self,
+            _: &SettledOp,
+            _: Option<WindowRef>,
+            _: &Arc<OpProgress>,
+        ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
+            unreachable!()
+        }
+        fn set_clipboard_files(&self, _: &ClipboardFiles) -> Result<u32, ShellError> {
+            unreachable!()
+        }
+        fn clipboard_files(&self) -> Result<Option<(ClipboardFiles, u32)>, ShellError> {
+            unreachable!()
+        }
+        fn clear_clipboard_if(&self, _: u32) {}
+        fn clipboard_seq(&self) -> u32 {
+            0
+        }
+        fn clipboard_has_files(&self) -> bool {
+            false
+        }
+        fn is_local_disk(&self, _: &Path) -> bool {
+            true
+        }
+        fn is_fixed_disk(&self, _: &Path) -> bool {
+            true
+        }
+        fn file_icon(&self, _: &Path, _: u32) -> Option<arke_core::thumbs::Thumbnail> {
+            None
+        }
+        fn shell_menu(&self, _: &[PathBuf], _: bool, _: bool) -> Result<ShellMenu, ShellError> {
+            unreachable!()
+        }
+        fn invoke_shell_menu(
+            &self,
+            _: u64,
+            _: u32,
+            _: (i32, i32),
+            _: Option<WindowRef>,
+        ) -> Result<(), ShellError> {
+            unreachable!()
+        }
+        fn release_shell_menu(&self, _: u64) {}
+        fn set_clipboard_text(&self, _: &str) -> Result<(), ShellError> {
+            unreachable!()
+        }
+        fn reveal_in_explorer(&self, _: &Path, _: bool) -> Result<(), ShellError> {
+            unreachable!()
+        }
+        fn decode_ansi(&self, _: &[u8]) -> String {
+            unreachable!()
+        }
+
+        fn media_details(&self, _path: &Path) -> Result<Option<MediaDetails>, ShellError> {
+            let n = self.calls.fetch_add(1, Ordering::Relaxed);
+            if self.fail_first && n == 0 {
+                return Err(ShellError::Io(std::io::Error::from(
+                    std::io::ErrorKind::TimedOut,
+                )));
+            }
+            Ok(self.success)
+        }
+    }
+
+    #[test]
+    fn transient_error_is_not_cached_while_definitive_none_is_cached() {
+        let sample = MediaDetails::from_raw(320, 180, 10_000_000, 500_000, 24_000);
+        let transient_shell = FlakyMediaShell {
+            calls: AtomicUsize::new(0),
+            fail_first: true,
+            success: Some(sample),
+        };
+        let entry = Entry::new("transient-clip.mov", EntryKind::File, 4096, None, 0);
+        let path = Path::new("/media-cache-test/transient-clip.mov");
+
+        assert_eq!(media_details_of(&transient_shell, path, &entry), None);
+        assert_eq!(transient_shell.calls.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            media_details_of(&transient_shell, path, &entry),
+            Some(sample)
+        );
+        assert_eq!(transient_shell.calls.load(Ordering::Relaxed), 2);
+        // Cached after succeeding.
+        assert_eq!(
+            media_details_of(&transient_shell, path, &entry),
+            Some(sample)
+        );
+        assert_eq!(transient_shell.calls.load(Ordering::Relaxed), 2);
+
+        let none_shell = FlakyMediaShell {
+            calls: AtomicUsize::new(0),
+            fail_first: false,
+            success: None,
+        };
+        let empty_meta = Entry::new("definitive-none.mov", EntryKind::File, 4096, None, 0);
+        let none_path = Path::new("/media-cache-test/definitive-none.mov");
+        assert_eq!(media_details_of(&none_shell, none_path, &empty_meta), None);
+        assert_eq!(media_details_of(&none_shell, none_path, &empty_meta), None);
+        assert_eq!(none_shell.calls.load(Ordering::Relaxed), 1);
+    }
+}

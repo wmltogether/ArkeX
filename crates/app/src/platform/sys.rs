@@ -110,6 +110,11 @@ pub(crate) use super::windows::ui_activity;
 pub(crate) use super::unported::sys::set_taskbar_progress;
 #[cfg(windows)]
 pub(crate) use super::windows::taskbar_progress::set as set_taskbar_progress;
+// Application-wide Dock progress on macOS (no-op on platforms with per-window taskbar progress)
+#[cfg(target_os = "macos")]
+pub(crate) use super::port::sys::set_dock_progress;
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn set_dock_progress(_progress: crate::platform::types::TaskbarProgress) {}
 // Arke's identity on the taskbar: the process takes it before its first window, and each window
 // as it opens, so that a pin starts a plain Arke (#589)
 #[cfg(not(windows))]
@@ -121,6 +126,9 @@ pub(crate) use super::windows::{label_app_window, take_taskbar_identity};
 // Whether the system is shutting down, and whether the network connection is metered
 #[cfg(target_os = "linux")]
 pub(crate) use super::port::sys::open_in_explorer;
+/// The macOS version string, for problem reports.
+#[cfg(target_os = "macos")]
+pub(crate) use super::port::sys::os_version;
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) use super::port::sys::run_elevated;
 /// The Windows version, for bug reports; Linux gives its os-release instead (report_page.rs).
@@ -318,6 +326,8 @@ pub(crate) use super::windows::redirection_guard::{
 };
 
 // Arke's processes: priority and memory while waiting in the background, and starting helpers
+#[cfg(target_os = "macos")]
+pub(crate) use super::port::sys::available_memory;
 #[cfg(not(windows))]
 pub(crate) use super::port::sys::{
     Crash, attach_parent_console, memory_use, on_crash, process_running, set_background_priority,
