@@ -84,7 +84,20 @@ impl Workspace {
             .any(|u| u.same_origin(&gone));
         if !still_used {
             let remotes = Arc::clone(&self.services.remotes);
-            crate::explorer::spawn_thread("remote-forget", move || remotes.forget(&gone));
+            let view = self.active_view().clone();
+            let (tx, rx) = flume::bounded(1);
+            crate::explorer::spawn_thread("remote-forget", move || {
+                let _ = tx.send(remotes.forget_with_status(&gone));
+            });
+            cx.spawn(async move |_, cx| {
+                if let Ok(Err(_)) = rx.recv_async().await {
+                    view.update(cx, |v, cx| {
+                        v.notice.text = Some(t!("net.forget_failed").into_owned());
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
         }
     }
 

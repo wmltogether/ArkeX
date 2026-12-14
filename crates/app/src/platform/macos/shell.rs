@@ -107,6 +107,7 @@ impl Shell for MacShell {
     fn network_capabilities(&self) -> crate::shell::NetworkCapabilities {
         crate::shell::NetworkCapabilities {
             webdav: true,
+            remember_passwords: true,
             ..Default::default()
         }
     }

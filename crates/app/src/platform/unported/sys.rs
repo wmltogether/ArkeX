@@ -95,6 +95,8 @@ pub(crate) fn search_service_user() -> Option<String> {
 }
 
 /// Where remembered passwords go: nowhere here, nothing is remembered.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+// Ported: `linux/sys.rs`, `macos/sys.rs`.
 pub(crate) use arke_remote::creds::NoSecrets as SystemSecrets;
 
 /// Phones and other portable devices: none are found here.

@@ -8,6 +8,7 @@ pub(crate) use arke_platform::macos::process_running;
 pub(crate) use arke_platform::macos::regional::{
     system_display_locale, ui_locale, user_locale_name,
 };
+pub(crate) use arke_platform::macos::secrets::Keychain as SystemSecrets;
 pub(crate) use arke_platform::macos::system::{
     available_memory, background_work_ok, lower_io_priority, memory_use, os_version,
 };

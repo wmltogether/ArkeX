@@ -308,13 +308,14 @@ fn macos_webdav_dialog_signs_in_and_lists_the_server(cx: &mut TestAppContext) {
     let remotes = arke_remote::Remotes::new(arke_remote::RemotesConfig {
         known_hosts: None,
         cache_dir: temp.path().to_path_buf(),
-        secrets: Arc::new(crate::platform::sys::SystemSecrets),
+        secrets: Arc::new(arke_remote::creds::NoSecrets),
         transport: crate::platform::sys::webdav_transport().unwrap(),
         portable: Arc::new(arke_remote::mtp::NoDevices),
     });
     let fs = FakeFs::new();
     fs.insert_dir("/p", Vec::new());
     let local = Arc::new(FakeShell {
+        smb_client: crate::platform::SystemShell.supports_smb_client(),
         network_caps: Some(crate::platform::SystemShell.network_capabilities()),
         ..Default::default()
     });
@@ -346,9 +347,14 @@ fn macos_webdav_dialog_signs_in_and_lists_the_server(cx: &mut TestAppContext) {
     let screen = Screen::read(cx);
     assert!(in_dialog(&screen, &t!("net.proto_sftp")).is_some());
     assert!(in_dialog(&screen, &t!("net.proto_dav")).is_some());
+    assert!(in_dialog(&screen, &t!("net.proto_smb_client")).is_some());
     assert!(in_dialog(&screen, &t!("net.proto_smb")).is_none());
-    assert!(in_dialog(&screen, &t!("net.remember")).is_none());
+    assert!(in_dialog(&screen, &t!("net.remember")).is_some());
+    // App-managed SMB stays session-only even when Keychain persistence is enabled.
+    press(cx, &t!("net.proto_smb_client"));
+    assert!(in_dialog(&Screen::read(cx), &t!("net.remember")).is_none());
     press(cx, &t!("net.proto_dav"));
+    assert!(in_dialog(&Screen::read(cx), &t!("net.remember")).is_some());
     type_in(cx, &t!("net.host"), &format!("http://127.0.0.1:{port}/dav"));
     type_in(cx, &t!("net.user_dav"), "u");
     type_in(cx, &t!("net.password"), "p");
@@ -361,6 +367,189 @@ fn macos_webdav_dialog_signs_in_and_lists_the_server(cx: &mut TestAppContext) {
     );
     assert_eq!(view.update(cx, |v, _| names(v)), ["hello.txt"]);
     assert!(ws.update(cx, |ws, _| ws.net_dialog_for_test()).is_none());
+    server.join().unwrap();
+}
+
+#[cfg(target_os = "macos")]
+struct FakeDialogSecrets {
+    saved: parking_lot::Mutex<std::collections::HashMap<String, String>>,
+    save_error: Option<arke_remote::SecretError>,
+}
+
+#[cfg(target_os = "macos")]
+impl arke_remote::creds::SecretStore for FakeDialogSecrets {
+    fn load(&self, url: &arke_core::remote::RemoteUrl) -> Option<String> {
+        self.saved
+            .lock()
+            .get(&arke_remote::creds::target_name(url))
+            .cloned()
+    }
+    fn save(&self, url: &arke_core::remote::RemoteUrl, secret: &str) {
+        let _ = self.save_secret(url, secret);
+    }
+    fn forget(&self, url: &arke_core::remote::RemoteUrl) {
+        self.saved
+            .lock()
+            .remove(&arke_remote::creds::target_name(url));
+    }
+    fn save_secret(
+        &self,
+        url: &arke_core::remote::RemoteUrl,
+        secret: &str,
+    ) -> Result<(), arke_remote::SecretError> {
+        if let Some(err) = self.save_error {
+            return Err(err);
+        }
+        self.saved
+            .lock()
+            .insert(arke_remote::creds::target_name(url), secret.to_owned());
+        Ok(())
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_remember_failure_retains_session_and_shows_notice(cx: &mut TestAppContext) {
+    let (port, server) = macos_dav_server();
+    let temp = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(FakeDialogSecrets {
+        saved: parking_lot::Mutex::default(),
+        save_error: Some(arke_remote::SecretError::Denied),
+    });
+    let remotes = arke_remote::Remotes::new(arke_remote::RemotesConfig {
+        known_hosts: None,
+        cache_dir: temp.path().to_path_buf(),
+        secrets: Arc::clone(&secrets) as Arc<dyn arke_remote::creds::SecretStore>,
+        transport: crate::platform::sys::webdav_transport().unwrap(),
+        portable: Arc::new(arke_remote::mtp::NoDevices),
+    });
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", Vec::new());
+    let local = Arc::new(FakeShell {
+        smb_client: crate::platform::SystemShell.supports_smb_client(),
+        network_caps: Some(crate::platform::SystemShell.network_capabilities()),
+        ..Default::default()
+    });
+    let services = Services {
+        fs: Arc::new(arke_remote::RoutingFs::new(fs, Arc::clone(&remotes))),
+        shell: Arc::new(crate::remote_shell::RemoteShell::new(
+            local,
+            Arc::clone(&remotes),
+        )),
+        remotes,
+    };
+    let (ws, cx) = setup_workspace_services(cx, services, "/p".into());
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "local folder", loaded("/p"));
+    super::screen::connect(cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_net_dialog(
+                crate::net_dialog::NetDialogKind::Map {
+                    letters: Vec::new(),
+                },
+                None,
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    press(cx, &t!("net.proto_dav"));
+    type_in(cx, &t!("net.host"), &format!("http://127.0.0.1:{port}/dav"));
+    type_in(cx, &t!("net.user_dav"), "u");
+    type_in(cx, &t!("net.password"), "p");
+    press(cx, &t!("net.remember"));
+    press(cx, &t!("net.map_ok"));
+    wait_until(
+        cx,
+        &view,
+        "WebDAV listing with retained session",
+        loaded(&format!("http://u@127.0.0.1:{port}/dav")),
+    );
+    assert_eq!(view.update(cx, |v, _| names(v)), ["hello.txt"]);
+    assert_eq!(
+        view.update(cx, |v, _| v.notice.text.clone()).as_deref(),
+        Some(&*t!("net.remember_denied"))
+    );
+    assert!(secrets.saved.lock().is_empty());
+    server.join().unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_remember_saves_credential_without_settings_plaintext(cx: &mut TestAppContext) {
+    let (port, server) = macos_dav_server();
+    let temp = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(FakeDialogSecrets {
+        saved: parking_lot::Mutex::default(),
+        save_error: None,
+    });
+    let remotes = arke_remote::Remotes::new(arke_remote::RemotesConfig {
+        known_hosts: None,
+        cache_dir: temp.path().to_path_buf(),
+        secrets: Arc::clone(&secrets) as Arc<dyn arke_remote::creds::SecretStore>,
+        transport: crate::platform::sys::webdav_transport().unwrap(),
+        portable: Arc::new(arke_remote::mtp::NoDevices),
+    });
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", Vec::new());
+    let local = Arc::new(FakeShell {
+        smb_client: crate::platform::SystemShell.supports_smb_client(),
+        network_caps: Some(crate::platform::SystemShell.network_capabilities()),
+        ..Default::default()
+    });
+    let services = Services {
+        fs: Arc::new(arke_remote::RoutingFs::new(fs, Arc::clone(&remotes))),
+        shell: Arc::new(crate::remote_shell::RemoteShell::new(
+            local,
+            Arc::clone(&remotes),
+        )),
+        remotes,
+    };
+    let (ws, cx) = setup_workspace_services(cx, services, "/p".into());
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "local folder", loaded("/p"));
+    super::screen::connect(cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_net_dialog(
+                crate::net_dialog::NetDialogKind::Map {
+                    letters: Vec::new(),
+                },
+                None,
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    press(cx, &t!("net.proto_dav"));
+    type_in(cx, &t!("net.host"), &format!("http://127.0.0.1:{port}/dav"));
+    type_in(cx, &t!("net.user_dav"), "u");
+    type_in(cx, &t!("net.password"), "p");
+    press(cx, &t!("net.remember"));
+    press(cx, &t!("net.map_ok"));
+    wait_until(
+        cx,
+        &view,
+        "WebDAV listing with saved credential",
+        loaded(&format!("http://u@127.0.0.1:{port}/dav")),
+    );
+    assert_eq!(view.update(cx, |v, _| v.notice.text.clone()), None);
+    let key = format!("ArkeX:http://u@127.0.0.1:{port}");
+    assert_eq!(
+        secrets.saved.lock().get(&key).map(String::as_str),
+        Some("p")
+    );
+    let settings = cx.update(|_, cx| {
+        serde_json::to_string(&crate::settings::SettingsStore::global(cx).read(cx).settings)
+            .unwrap()
+    });
+    assert!(
+        !settings.contains("\"p\""),
+        "password must not be in settings"
+    );
     server.join().unwrap();
 }
 

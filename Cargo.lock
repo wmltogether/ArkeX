@@ -476,6 +476,7 @@ dependencies = [
  "objc2-image-io",
  "objc2-metal 0.3.2",
  "objc2-quick-look-thumbnailing",
+ "objc2-security",
  "objc2-uniform-type-identifiers",
  "parking_lot",
  "quick-xml 0.42.0",

@@ -6,6 +6,21 @@ use arke_core::remote::RemoteUrl;
 #[cfg(windows)]
 use arke_core::wide;
 
+/// Why reading, saving or deleting a remembered secret did not complete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SecretError {
+    /// The user denied access or cancelled the system prompt.
+    Denied,
+    /// The system credential store is locked or cannot show an interactive prompt.
+    Locked,
+    /// The system credential store is unavailable.
+    Unavailable,
+    /// The stored secret data is malformed.
+    Malformed,
+    /// The system credential store rejected the operation.
+    Failed,
+}
+
 /// Where remembered secrets live.
 pub trait SecretStore: Send + Sync + 'static {
     /// The secret saved for this location (scheme, user, host and port).
@@ -14,6 +29,20 @@ pub trait SecretStore: Send + Sync + 'static {
     fn save(&self, url: &RemoteUrl, secret: &str);
     /// Removes a saved secret.
     fn forget(&self, url: &RemoteUrl);
+    /// Reads the saved secret, surfacing store failures explicitly.
+    fn load_secret(&self, url: &RemoteUrl) -> Result<Option<String>, SecretError> {
+        Ok(self.load(url))
+    }
+    /// Saves (replaces) the secret, surfacing persistence failures explicitly.
+    fn save_secret(&self, url: &RemoteUrl, secret: &str) -> Result<(), SecretError> {
+        self.save(url, secret);
+        Ok(())
+    }
+    /// Removes a saved secret, treating missing items as success.
+    fn forget_secret(&self, url: &RemoteUrl) -> Result<(), SecretError> {
+        self.forget(url);
+        Ok(())
+    }
     /// Moves passwords saved by older builds by host alone to the names of the saved
     /// `places` they can only be for ([`owners_of_host_passwords`]). Touches the store: background
     /// thread.
@@ -29,6 +58,9 @@ impl SecretStore for NoSecrets {
     }
     fn save(&self, _: &RemoteUrl, _: &str) {}
     fn forget(&self, _: &RemoteUrl) {}
+    fn save_secret(&self, _: &RemoteUrl, _: &str) -> Result<(), SecretError> {
+        Err(SecretError::Unavailable)
+    }
 }
 
 /// Credential Manager target name: `ArkeX:<scheme>://<user>@<host>:<port>`, so a password is only

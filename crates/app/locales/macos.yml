@@ -819,3 +819,42 @@ macos.settings.copy_path_plain:
   fr: Sans guillemets (/a/b)
   ko: 따옴표 없음 (/a/b)
   th: ไม่ใส่เครื่องหมายอัญประกาศ (/a/b)
+
+macos.net.remember:
+  en: "Remember my credentials (kept by Keychain)"
+  zh-TW: "記住我的認證（由鑰匙圈保存）"
+  zh-CN: "记住我的凭据（由钥匙串保存）"
+  de: Anmeldedaten speichern (im Schlüsselbund verwaltet)
+  es: Recordar mis credenciales (guardadas en el Llavero)
+  pt-BR: Lembrar minhas credenciais (guardadas nas Chaves)
+  ja: 資格情報を記憶する（キーチェーンで保持）
+  ru: "Запомнить мои учетные данные (хранятся в Связке ключей)"
+  fr: "Mémoriser mes identifiants (conservés dans le Trousseau)"
+  ko: "내 자격 증명 기억(키체인에 보관)"
+  th: "จดจำข้อมูลประจำตัวของฉัน (เก็บโดยพวงกุญแจ)"
+
+macos.net.remember_locked:
+  en: "Signed in for this session, but credentials were not saved (Keychain is locked)"
+  zh-TW: "已登入本次工作階段，但未儲存認證（鑰匙圈已鎖定）"
+  zh-CN: "已登录本次会话，但未保存凭据（钥匙串已锁定）"
+  de: "Für diese Sitzung angemeldet, aber Anmeldedaten wurden nicht gespeichert (Schlüsselbund ist gesperrt)"
+  es: "Sesión iniciada solo para esta sesión, pero no se guardaron las credenciales (el Llavero está bloqueado)"
+  pt-BR: "Conectado para esta sessão, mas as credenciais não foram salvas (as Chaves estão bloqueadas)"
+  ja: "このセッションにサインインしましたが、資格情報は保存されませんでした（キーチェーンがロックされています）"
+  ru: "Вход выполнен на этот сеанс, но учетные данные не сохранены (Связка ключей заблокирована)"
+  fr: "Connecté pour cette session, mais les identifiants n'ont pas été enregistrés (le Trousseau est verrouillé)"
+  ko: "이 세션에 로그인했지만 자격 증명을 저장하지 못했습니다(키체인이 잠겨 있음)"
+  th: "ลงชื่อเข้าใช้สำหรับเซสชันนี้แล้ว แต่ไม่ได้บันทึกข้อมูลประจำตัว (พวงกุญแจถูกล็อก)"
+
+macos.net.remember_unavailable:
+  en: "Signed in for this session, but credentials were not saved (Keychain is unavailable)"
+  zh-TW: "已登入本次工作階段，但未儲存認證（鑰匙圈無法使用）"
+  zh-CN: "已登录本次会话，但未保存凭据（钥匙串不可用）"
+  de: "Für diese Sitzung angemeldet, aber Anmeldedaten wurden nicht gespeichert (Schlüsselbund nicht verfügbar)"
+  es: "Sesión iniciada solo para esta sesión, pero no se guardaron las credenciales (el Llavero no está disponible)"
+  pt-BR: "Conectado para esta sessão, mas as credenciais não foram salvas (as Chaves não estão disponíveis)"
+  ja: "このセッションにサインインしましたが、資格情報は保存されませんでした（キーチェーンを利用できません）"
+  ru: "Вход выполнен на этот сеанс, но учетные данные не сохранены (Связка ключей недоступна)"
+  fr: "Connecté pour cette session, mais les identifiants n'ont pas été enregistrés (le Trousseau est indisponible)"
+  ko: "이 세션에 로그인했지만 자격 증명을 저장하지 못했습니다(키체인을 사용할 수 없음)"
+  th: "ลงชื่อเข้าใช้สำหรับเซสชันนี้แล้ว แต่ไม่ได้บันทึกข้อมูลประจำตัว (พวงกุญแจไม่พร้อมใช้งาน)"

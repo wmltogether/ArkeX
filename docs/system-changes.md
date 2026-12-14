@@ -12,6 +12,12 @@ The app bundle is `ArkeX.app` (`com.arkex.app`), with `arkex` as its main execut
 
 macOS records and enforces your choices. Standard file ownership and system protections still apply.
 
+### Keychain credentials
+
+- Passwords for SFTP and WebDAV locations, and passphrases for SFTP private key files, are saved in macOS Keychain (`com.arkex.app.remote`, account `ArkeX:<scheme>://<user>@<host>:<port>`) only when you tick **Remember**. Private key file contents are never copied into Keychain, and app-managed SMB credentials stay session-only.
+- If Keychain access is denied, cancelled, locked or unavailable when saving, ArkeX keeps your verified sign-in active for the current session and notifies you that the credentials were not saved.
+- ArkeX uses standard macOS 13.0+ Keychain Services without weakening item access control lists or modifying your default keychain or search list. Ad hoc signed builds change code identity on rebuild, so macOS may ask for Keychain access again after an ad hoc rebuild; signing with a stable Apple identity (`ARKEX_MACOS_SIGN_IDENTITY` or Developer ID) preserves Keychain access across rebuilds.
+
 ### Optional background index service
 
 Settings › Search › Live updates registers the bundled `com.arkex.app.indexd` LaunchAgent through

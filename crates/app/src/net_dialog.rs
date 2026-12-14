@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use arke_core::remote::{RemoteUrl, Scheme};
-use arke_remote::{HostKey, RemoteError, Remotes};
+use arke_remote::{HostKey, RemoteError, Remotes, SecretError};
 use gpui::{
     App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding,
     SharedString, Subscription, Window, actions, div, prelude::*, svg,
@@ -63,7 +63,13 @@ pub(crate) enum NetDialogEvent {
     /// Connected
     Connected,
     /// Connected to an SFTP or WebDAV server; `save` adds it to the sidebar.
-    RemoteConnected { place: RemotePlace, save: bool },
+    /// `secret_error` is set when saving requested credentials to the OS store failed while
+    /// session authentication still succeeded.
+    RemoteConnected {
+        place: RemotePlace,
+        save: bool,
+        secret_error: Option<SecretError>,
+    },
     /// Canceled or closed
     Closed,
     /// Use the Windows "Map network drive" dialog instead
@@ -543,7 +549,7 @@ impl NetDialog {
                 return;
             }
             remotes.set_key_file(&target, key);
-            let _ = tx.send(remotes.sign_in(&target, secret, remember));
+            let _ = tx.send(remotes.sign_in_with_outcome(&target, secret, remember));
         });
         let save = matches!(self.kind, NetDialogKind::Map { .. });
         cx.spawn(async move |this, cx| {
@@ -554,7 +560,7 @@ impl NetDialog {
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
-                    Ok(entry) => {
+                    Ok(outcome) => {
                         this.clear_password(cx);
                         // Remember the consent only once it led to a working sign-in.
                         if url.scheme == Scheme::Dav && this.remotes.insecure_allowed(&url) {
@@ -572,7 +578,7 @@ impl NetDialog {
                             );
                         }
                         // A file was named: open the folder it's in.
-                        let folder = if entry.is_dir_like() {
+                        let folder = if outcome.entry.is_dir_like() {
                             url.clone()
                         } else {
                             url.parent().unwrap_or_else(|| url.clone())
@@ -584,6 +590,7 @@ impl NetDialog {
                                 other: serde_json::Map::new(),
                             },
                             save,
+                            secret_error: outcome.secret_error,
                         });
                     }
                     Err(RemoteError::HostKeyUnknown(key)) => {

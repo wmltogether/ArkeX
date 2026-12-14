@@ -5,7 +5,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use arke_remote::SecretError;
 use gpui::{AppContext as _, Context, Entity, Subscription, Window};
+use rust_i18n::t;
 
 use super::Workspace;
 use super::events::reopen_path_after_sign_in;
@@ -211,7 +213,11 @@ impl Workspace {
                     });
                 }
             }
-            NetDialogEvent::RemoteConnected { place, save } => {
+            NetDialogEvent::RemoteConnected {
+                place,
+                save,
+                secret_error,
+            } => {
                 let url = place.url.clone();
                 if *save {
                     let place = place.clone();
@@ -239,7 +245,14 @@ impl Workspace {
                     Some((view, path)) => (view, reopen_path_after_sign_in(path, &place.url)),
                     None => (self.active_view().clone(), url),
                 };
-                view.update(cx, |v, cx| v.navigate(path, arke_core::NavKind::New, cx));
+                let notice = secret_error.map(secret_save_notice);
+                view.update(cx, |v, cx| {
+                    v.navigate(path, arke_core::NavKind::New, cx);
+                    if let Some(notice) = notice {
+                        v.notice.text = Some(notice);
+                        cx.notify();
+                    }
+                });
             }
         }
         cx.notify();
@@ -248,5 +261,14 @@ impl Workspace {
     #[cfg(test)]
     pub(crate) fn net_dialog_for_test(&self) -> Option<Entity<NetDialog>> {
         self.dialogs.net.as_ref().map(|slot| slot.dialog.clone())
+    }
+}
+
+fn secret_save_notice(error: SecretError) -> String {
+    match error {
+        SecretError::Denied => t!("net.remember_denied").into_owned(),
+        SecretError::Locked => t!("net.remember_locked").into_owned(),
+        SecretError::Unavailable => t!("net.remember_unavailable").into_owned(),
+        SecretError::Malformed | SecretError::Failed => t!("net.remember_failed").into_owned(),
     }
 }

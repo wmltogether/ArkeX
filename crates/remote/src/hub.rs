@@ -12,7 +12,7 @@ use arke_core::{Entry, EntryKind};
 use parking_lot::Mutex;
 use sha2::Digest as _;
 
-use crate::creds::SecretStore;
+use crate::creds::{SecretError, SecretStore};
 use crate::dav::{DavClient, Transport};
 use crate::error::{HostKey, RemoteError, RemoteResult};
 use crate::known_hosts::KnownHosts;
@@ -45,6 +45,22 @@ impl TransferSink for NoProgress {
         false
     }
     fn add_bytes(&self, _: u64) {}
+}
+
+/// Result of signing in to a remote location, including any credential persistence failure.
+#[derive(Debug)]
+pub struct SignInOutcome {
+    /// Metadata for the verified remote entry.
+    pub entry: Entry,
+    /// Why saving the secret to the system credential store failed, when persistence was requested.
+    /// Session authentication still succeeded and remains active for the current session.
+    pub secret_error: Option<SecretError>,
+}
+
+/// Protocols that may load, save, or delete remembered credentials in [`SecretStore`].
+/// App-managed SMB stays session-only by policy.
+const fn supports_saved_secret(url: &RemoteUrl) -> bool {
+    matches!(url.scheme, Scheme::Sftp | Scheme::Dav | Scheme::Davs)
 }
 
 /// Where Remotes keeps things.
@@ -209,8 +225,23 @@ impl Remotes {
     fn auth(&self, url: &RemoteUrl) -> SshAuth {
         let origin = url.origin();
         let typed = self.session.lock().get(&origin).cloned();
+        let secret = typed.or_else(|| {
+            if !supports_saved_secret(url) {
+                return None;
+            }
+            match self.secrets.load_secret(url) {
+                Ok(secret) => secret,
+                Err(err) => {
+                    log::info!(
+                        "credential store did not return saved credentials for {}: {err:?}",
+                        url.host
+                    );
+                    None
+                }
+            }
+        });
         SshAuth {
-            secret: typed.or_else(|| self.secrets.load(url)),
+            secret,
             key_file: self.key_files.lock().get(&origin).cloned(),
         }
     }
@@ -221,14 +252,26 @@ impl Remotes {
     }
 
     /// Signs in with `secret` (password, or the key file's passphrase), checking it by opening
-    /// `url`. On success the secret is kept for this session, and saved in Credential Manager
-    /// when `remember` is set. On failure nothing changes.
+    /// `url`. On success the secret is kept for this session, and saved in the system credential
+    /// store when `remember` is set for a supported protocol. On failure nothing changes.
     pub fn sign_in(
         &self,
         url: &RemoteUrl,
         secret: Option<String>,
         remember: bool,
     ) -> RemoteResult<Entry> {
+        self.sign_in_with_outcome(url, secret, remember)
+            .map(|outcome| outcome.entry)
+    }
+
+    /// Like [`Self::sign_in`], returning whether requested credential persistence succeeded.
+    /// When persistence fails, the verified session secret stays active for this session.
+    pub fn sign_in_with_outcome(
+        &self,
+        url: &RemoteUrl,
+        secret: Option<String>,
+        remember: bool,
+    ) -> RemoteResult<SignInOutcome> {
         let origin = url.origin();
         let previous = {
             let mut session = self.session.lock();
@@ -238,26 +281,60 @@ impl Remotes {
             }
         };
         self.disconnect(url);
-        let result = self.stat(url);
-        match (&result, &secret) {
-            (Ok(_), Some(secret)) if remember => self.secrets.save(url, secret),
-            (Ok(_), _) => {}
-            (Err(_), _) => {
+        let entry = match self.stat(url) {
+            Ok(entry) => entry,
+            Err(err) => {
                 let mut session = self.session.lock();
                 match previous {
                     Some(p) => session.insert(origin, p),
                     None => session.remove(&origin),
                 };
+                drop(session);
+                return Err(err);
             }
-        }
-        result
+        };
+        let secret_error = match &secret {
+            Some(secret) if remember && supports_saved_secret(url) && url.user.is_some() => {
+                match self.secrets.save_secret(url, secret) {
+                    Ok(()) => None,
+                    Err(err) => {
+                        log::warn!(
+                            "credential store did not save credentials for {}: {err:?}",
+                            url.host
+                        );
+                        Some(err)
+                    }
+                }
+            }
+            _ => None,
+        };
+        Ok(SignInOutcome {
+            entry,
+            secret_error,
+        })
     }
 
     /// Forgets the server: session password, saved password and open connection.
     pub fn forget(&self, url: &RemoteUrl) {
+        let _ = self.forget_with_status(url);
+    }
+
+    /// Like [`Self::forget`], reporting any failure removing the saved credential.
+    pub fn forget_with_status(&self, url: &RemoteUrl) -> Result<(), SecretError> {
         self.session.lock().remove(&url.origin());
-        self.secrets.forget(url);
+        let result = if supports_saved_secret(url) {
+            self.secrets.forget_secret(url)
+        } else {
+            Ok(())
+        };
+        if let Err(err) = result {
+            log::warn!(
+                "credential store did not delete credentials for {}: {err:?}",
+                url.host
+            );
+        }
         self.disconnect(url);
+        result
     }
 
     /// Closes the app-owned connection to the server, if any.
@@ -993,5 +1070,139 @@ mod tests {
         assert!(same_time(Some(t), Some(t + Duration::from_millis(900))));
         assert!(!same_time(Some(t), Some(t + Duration::from_secs(5))));
         assert!(!same_time(Some(t), None));
+    }
+
+    struct FakeSecrets {
+        saved: parking_lot::Mutex<HashMap<String, String>>,
+        load_calls: parking_lot::Mutex<Vec<String>>,
+        save_calls: parking_lot::Mutex<Vec<String>>,
+        forget_calls: parking_lot::Mutex<Vec<String>>,
+        save_error: parking_lot::Mutex<Option<SecretError>>,
+        forget_error: parking_lot::Mutex<Option<SecretError>>,
+    }
+
+    impl FakeSecrets {
+        fn new() -> Self {
+            Self {
+                saved: parking_lot::Mutex::default(),
+                load_calls: parking_lot::Mutex::default(),
+                save_calls: parking_lot::Mutex::default(),
+                forget_calls: parking_lot::Mutex::default(),
+                save_error: parking_lot::Mutex::default(),
+                forget_error: parking_lot::Mutex::default(),
+            }
+        }
+    }
+
+    impl SecretStore for FakeSecrets {
+        fn load(&self, url: &RemoteUrl) -> Option<String> {
+            self.load_secret(url).ok().flatten()
+        }
+        fn save(&self, url: &RemoteUrl, secret: &str) {
+            let _ = self.save_secret(url, secret);
+        }
+        fn forget(&self, url: &RemoteUrl) {
+            let _ = self.forget_secret(url);
+        }
+        fn load_secret(&self, url: &RemoteUrl) -> Result<Option<String>, SecretError> {
+            let key = crate::creds::target_name(url);
+            self.load_calls.lock().push(key.clone());
+            Ok(self.saved.lock().get(&key).cloned())
+        }
+        fn save_secret(&self, url: &RemoteUrl, secret: &str) -> Result<(), SecretError> {
+            let key = crate::creds::target_name(url);
+            self.save_calls.lock().push(key.clone());
+            let save_error = *self.save_error.lock();
+            if let Some(err) = save_error {
+                return Err(err);
+            }
+            self.saved.lock().insert(key, secret.to_owned());
+            Ok(())
+        }
+        fn forget_secret(&self, url: &RemoteUrl) -> Result<(), SecretError> {
+            let key = crate::creds::target_name(url);
+            self.forget_calls.lock().push(key.clone());
+            let forget_error = *self.forget_error.lock();
+            if let Some(err) = forget_error {
+                return Err(err);
+            }
+            self.saved.lock().remove(&key);
+            Ok(())
+        }
+    }
+
+    struct AuthDav {
+        expected_auth: String,
+    }
+
+    impl Transport for AuthDav {
+        fn send(
+            &self,
+            request: crate::dav::Request<'_>,
+            out: &mut dyn std::io::Write,
+            _: crate::dav::Progress<'_>,
+        ) -> RemoteResult<u16> {
+            let auth = request
+                .headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("authorization"))
+                .map(|(_, v)| v.as_str());
+            if auth != Some(self.expected_auth.as_str()) {
+                return Ok(401);
+            }
+            out.write_all(
+                br#"<d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/</d:href>
+                <d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop>
+                <d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"#,
+            )?;
+            Ok(207)
+        }
+    }
+
+    #[test]
+    fn sign_in_persistence_failure_retains_session_auth_and_smb_stays_session_only() {
+        let secrets = Arc::new(FakeSecrets::new());
+        *secrets.save_error.lock() = Some(SecretError::Denied);
+        let cache = tempfile::tempdir().unwrap();
+        let hub = Remotes::new(RemotesConfig {
+            known_hosts: None,
+            cache_dir: cache.path().to_path_buf(),
+            secrets: Arc::clone(&secrets) as Arc<dyn SecretStore>,
+            transport: Arc::new(AuthDav {
+                expected_auth: "Basic dTpwdw==".to_owned(),
+            }),
+            portable: Arc::new(crate::mtp::NoDevices),
+        });
+        let dav = RemoteUrl::parse_input("https://u@nas.example.com/dav").unwrap();
+
+        // Failed login never attempts persistence.
+        assert!(matches!(
+            hub.sign_in_with_outcome(&dav, Some("wrong".into()), true),
+            Err(RemoteError::LoginFailed)
+        ));
+        assert!(secrets.save_calls.lock().is_empty());
+
+        // Valid sign-in with failing credential store keeps session auth active and reports error.
+        let outcome = hub
+            .sign_in_with_outcome(&dav, Some("pw".into()), true)
+            .unwrap();
+        assert_eq!(outcome.secret_error, Some(SecretError::Denied));
+        assert!(hub.stat(&dav).is_ok(), "session auth remains active");
+
+        // Forget clears session auth even when the OS credential store reports an error.
+        *secrets.forget_error.lock() = Some(SecretError::Locked);
+        assert_eq!(hub.forget_with_status(&dav), Err(SecretError::Locked));
+        assert!(matches!(hub.stat(&dav), Err(RemoteError::LoginFailed)));
+
+        // App-managed SMB never reads, writes, or deletes persistent credentials.
+        secrets.load_calls.lock().clear();
+        secrets.save_calls.lock().clear();
+        secrets.forget_calls.lock().clear();
+        let smb = RemoteUrl::parse_input("smb://u@nas.example.com/share").unwrap();
+        assert!(hub.auth(&smb).secret.is_none());
+        assert_eq!(hub.forget_with_status(&smb), Ok(()));
+        assert!(secrets.load_calls.lock().is_empty());
+        assert!(secrets.save_calls.lock().is_empty());
+        assert!(secrets.forget_calls.lock().is_empty());
     }
 }

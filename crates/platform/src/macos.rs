@@ -12,6 +12,7 @@ mod launch;
 pub mod media;
 pub mod permissions;
 pub mod regional;
+pub mod secrets;
 pub mod system;
 pub mod volumes;
 
