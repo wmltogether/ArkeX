@@ -34,6 +34,7 @@ mod compare;
 mod confirm;
 mod conflict_dialog;
 mod conflicts;
+mod copying;
 mod details;
 mod dimensions;
 mod dnd;
@@ -795,6 +796,8 @@ pub(crate) struct PaneInfo {
     pub(crate) preview_host: Option<SharedPreview>,
     /// Dual pane: synchronized browsing is on for this tab.
     pub(crate) synced: bool,
+    /// Dual pane: synchronized browsing can be turned on (a pinned tab has none).
+    pub(crate) syncable: bool,
     /// Dual pane: the folders are being compared.
     pub(crate) comparing: bool,
     /// Dual pane: the sync and compare toggles go in this pane's context bar. They act on the
@@ -813,6 +816,7 @@ impl Default for PaneInfo {
             trailing: false,
             preview_host: None,
             synced: false,
+            syncable: false,
             comparing: false,
             pair_toggles: false,
         }

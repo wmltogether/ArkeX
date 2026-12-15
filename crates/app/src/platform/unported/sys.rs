@@ -234,6 +234,12 @@ pub(crate) fn windows_front_to_back() -> Vec<isize> {
 /// Brings `window` to the foreground: left to the system here.
 pub(crate) fn bring_to_front(_window: WindowRef, _also: Option<u32>) {}
 
+/// Whether the window in front is one of Arke's: GPUI's active window says it here.
+#[cfg(not(target_os = "macos"))]
+pub(crate) const fn owns_foreground() -> bool {
+    true
+}
+
 /// Shows file operations' progress on `window`'s taskbar button: there is no such bar here.
 pub(crate) fn set_taskbar_progress(
     _window: WindowRef,

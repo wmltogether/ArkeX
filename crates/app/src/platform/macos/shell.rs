@@ -1291,6 +1291,7 @@ mod tests {
             shell
                 .cloud_thumbnail(Path::new("/tmp/remote-photo.jpg"), 128)
                 .unwrap()
+                .picture
                 .is_none()
         );
     }

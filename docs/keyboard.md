@@ -6,7 +6,9 @@ Everything in Arke can be reached from the keyboard. This page lists the default
 the part of the window you are in. It is written to be read with a screen reader.
 
 - Every shortcut below can be changed in **Settings › Keyboard shortcuts**. The page also lets you
-  search for a command or a key.
+  search for a command or a key. The commands are a list that is one Tab stop: Up, Down, Home, End,
+  Page Up and Page Down move in it, Enter or Space records a new key, Delete takes the keys away,
+  and Tab goes to the command's own buttons (reset, remove) and then out of the list.
 - **Ctrl+Shift+P** opens the command palette: type part of a command's name and press Enter to run
   it. Each row shows its current key. This also works for commands that have no key by default.
 - Where this guide says "Enter", a screen reader's default action (the key that clicks the item

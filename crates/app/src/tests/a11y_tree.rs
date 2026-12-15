@@ -790,7 +790,7 @@ const KEYED: &[&str] = &[
     "CheckBox",
     "ComboBox",
     "Link",
-    // A row of the keyboard shortcuts list is a stop of its own (#881).
+    // The keyboard shortcuts list's current row is a stop (#881).
     "ListItem",
     "RadioButton",
     "Slider",
@@ -823,9 +823,17 @@ fn settings_controls(tree: &Value) -> std::collections::BTreeSet<String> {
             out.insert(format!("{} {}", role(node), label(node)));
         }
         if let Some(children) = node["children"].as_array() {
+            // A list is one stop (#881): Tab reaches its first item and that item's buttons, the
+            // arrow keys the others.
+            let take = if role(node) == "List" {
+                1
+            } else {
+                children.len()
+            };
             stack.extend(
                 children
                     .iter()
+                    .take(take)
                     .filter_map(|c| c.as_str())
                     .map(|k| &tree["nodes"][k]),
             );

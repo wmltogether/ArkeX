@@ -18,6 +18,7 @@ use rust_i18n::t;
 use super::{ContextMenu, LevelPopup, MenuCommand, MenuEntry, item, placeholder, text_row};
 use crate::assets::Icon;
 use crate::explorer::{Explorer, ExplorerEvent};
+use crate::settings::SettingsStore;
 use crate::shell::Access;
 
 /// The window's menu a submenu belongs to.
@@ -42,6 +43,12 @@ pub(crate) struct SideRow {
     pub(crate) label: SharedString,
     pub(crate) access: Option<Access>,
     pub(crate) icon: Option<Icon>,
+    /// It shows a check.
+    pub(crate) checked: bool,
+    /// A line goes above it: it starts another group than the row above.
+    pub(crate) line_before: bool,
+    /// The key or click shown on its right ("Ctrl+click" for "Open in new tab").
+    pub(crate) shortcut: Option<SharedString>,
 }
 
 /// What a submenu holds.
@@ -101,6 +108,8 @@ impl Explorer {
                     let mut entry = text_row(row.label, None, MenuCommand::Side(ix), true);
                     entry.access = row.access;
                     entry.glyph = row.icon;
+                    entry.checked = row.checked;
+                    entry.shortcut = row.shortcut;
                     MenuEntry::Item(entry)
                 });
                 (Vec::new(), Vec::new(), children.collect())
@@ -136,6 +145,74 @@ impl Explorer {
         }
         if shell {
             self.request_shell_menu(&mut menu);
+        }
+        window.focus(&menu.focus, cx);
+        self.show_menu(menu, window, cx);
+    }
+
+    /// Opens the window's menu of folder `path` with the Windows menu's items in it instead of
+    /// under "More options", as Settings › Context menu or Shift asks for (#885, #1538): `rows`
+    /// are the window's own, which it runs ([`ExplorerEvent::SideMenu`]), and the items follow,
+    /// with the commands pinned from them above, as in the file list's menu. `extended`: Shift
+    /// was held, so Windows' Shift-only commands come too.
+    pub(crate) fn open_whole_side_menu(
+        &mut self,
+        rows: Vec<SideRow>,
+        path: PathBuf,
+        extended: bool,
+        by_key: bool,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.cancel_early_menu();
+        self.release_shell_menu();
+        let mut entries: Vec<MenuEntry> = Vec::with_capacity(rows.len() * 2 + 2);
+        let mut icons = Vec::with_capacity(rows.len());
+        for (ix, row) in rows.into_iter().enumerate() {
+            if row.line_before {
+                entries.push(MenuEntry::Separator);
+            }
+            let shortcut = row.shortcut;
+            let mut entry = text_row(row.label, shortcut, MenuCommand::Side(ix), true);
+            entry.access = row.access;
+            entry.checked = row.checked;
+            icons.push(row.icon);
+            entries.push(MenuEntry::Item(entry));
+        }
+        entries.push(MenuEntry::Separator);
+        let slot = entries.len();
+        entries.push(super::build::more_options());
+        let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), vec![(path, true)]);
+        // The window's own icons for its rows, which `ContextMenu::new` gives by command (a
+        // `Side` row has none), as the window's own menu draws them.
+        for entry in &mut menu.entries {
+            if let MenuEntry::Item(item) = entry
+                && let MenuCommand::Side(ix) = item.command
+            {
+                item.glyph = icons.get(ix).copied().flatten();
+            }
+        }
+        menu.covers = LEFT_OUT.to_vec();
+        menu.by_window = true;
+        menu.extended = extended;
+        menu.shell_slot = Some(slot);
+        let settings = &SettingsStore::global(cx).read(cx).settings;
+        let rows = settings
+            .more_options_rows
+            .get(menu.target_kind())
+            .map_or(0, |n| usize::try_from(*n).unwrap_or(0));
+        let tip = !settings.pin_hint_seen;
+        menu.expand(rows, tip);
+        self.request_shell_menu(&mut menu);
+        if let Some(request) = menu.shell_request {
+            self.request_menu_parts(&mut menu, request, cx);
+        }
+        menu.refresh_inline();
+        if by_key {
+            menu.highlighted = menu.entries.iter().position(MenuEntry::selectable);
+            menu.keyboard = true;
+            menu.cues.pressed();
         }
         window.focus(&menu.focus, cx);
         self.show_menu(menu, window, cx);

@@ -1098,8 +1098,15 @@ impl Explorer {
         )
     }
 
-    /// One segment of the scope row; `at`: the keyboard is on it.
-    fn scope_segment(scope: Scope, on: bool, at: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// One segment of the scope row; `at`: the keyboard is on it; `key`: the shortcut that picks
+    /// it, which a screen reader gets as the segment's key shortcut (#1033).
+    fn scope_segment(
+        scope: Scope,
+        on: bool,
+        at: bool,
+        key: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         div()
             .id(match scope {
                 Scope::Here => "scope-here",
@@ -1108,6 +1115,7 @@ impl Explorer {
             })
             .a11y_lazy(gpui::Role::RadioButton, || scope.label().to_string())
             .aria_toggled(crate::a11y::toggled(on))
+            .when_some(key, gpui::StatefulInteractiveElement::aria_keyshortcuts)
             .when(at, gpui::StatefulInteractiveElement::aria_active_descendant)
             .flex_1()
             .min_w_0()
@@ -1154,15 +1162,22 @@ impl Explorer {
             .into_any_element()
     }
 
+    /// The keys that choose each scope, in the order of [`Scope::ALL`], as set in Settings
+    /// (`None`: cleared).
+    fn scope_keys(cx: &App) -> [Option<String>; 3] {
+        let overrides = crate::settings::SettingsStore::try_global(cx)
+            .map_or_else(Default::default, |s| s.read(cx).settings.shortcuts.clone());
+        ["focus_filter", "focus_search", "focus_computer_search"].map(|id| {
+            crate::commands::find(id)
+                .and_then(|command| crate::commands::shown_key(command, &overrides, cx))
+        })
+    }
+
     /// The keys that choose each scope, under its segment, as they are set in Settings (#1033): a
     /// segment is too narrow to hold its name and "Ctrl+Shift+F" side by side. A scope whose key
     /// was cleared leaves its place empty, so the others stay under their segments.
-    fn scope_keys_row(cx: &App) -> AnyElement {
-        let overrides = crate::settings::SettingsStore::try_global(cx)
-            .map_or_else(Default::default, |s| s.read(cx).settings.shortcuts.clone());
-        let cells = ["focus_filter", "focus_search", "focus_computer_search"].map(|id| {
-            let key = crate::commands::find(id)
-                .and_then(|command| crate::commands::shown_key(command, &overrides, cx));
+    fn scope_keys_row(keys: [Option<String>; 3]) -> AnyElement {
+        let cells = keys.map(|key| {
             div()
                 .flex_1()
                 .min_w_0()
@@ -1193,11 +1208,14 @@ impl Explorer {
         let rows = self.panel_rows(cx);
         // The keyboard position, while the panel has focus and no menu is open.
         let cursor = (keyboard && self.panel.menu.is_none()).then(|| self.panel_at(&rows));
+        let keys = Self::scope_keys(cx);
+        let mut shortcuts = keys.clone().into_iter();
         let segments = Scope::ALL.map(|scope| {
             Self::scope_segment(
                 scope,
                 scope == current,
                 cursor == Some(PanelItem::Scope(scope)),
+                shortcuts.next().flatten(),
                 cx,
             )
         });
@@ -1269,7 +1287,7 @@ impl Explorer {
                             .a11y(gpui::Role::RadioGroup, t!("scope.section"))
                             .children(segments),
                     )
-                    .child(Self::scope_keys_row(cx))
+                    .child(Self::scope_keys_row(keys))
                     .child(status),
             )
             .child(self.render_filter_section(cursor, cx))

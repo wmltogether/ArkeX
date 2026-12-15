@@ -46,6 +46,7 @@ pub mod quick_access;
 pub mod recycle;
 pub mod redirection_guard;
 pub mod registry;
+pub mod share;
 pub mod shell_drop;
 pub mod shell_new;
 pub mod shell_notify;

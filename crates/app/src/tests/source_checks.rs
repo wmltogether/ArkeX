@@ -434,6 +434,30 @@ const WORDS: &[&str] = &[
 /// What a function that draws returns.
 const ELEMENTS: &[&str] = &["Div", "AnyElement", "IntoElement", "Stateful", "Svg"];
 
+/// Arke only ever asks the system through `RemoteShell`, which sends what isn't on a server on to
+/// the system's own `Shell`. A function it leaves out answers with the trait's default there,
+/// silently: no thumbnail was ever asked of OneDrive in 0.13.0 (#1626), while the system's own
+/// answered in every test of it. So it has every one, also those the default would do for.
+#[test]
+fn the_remote_shell_passes_everything_on() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let functions = |file: &str, start: &str| -> std::collections::BTreeSet<String> {
+        let source = std::fs::read_to_string(src.join(file)).unwrap();
+        let body = source.split_once(start).expect(start).1;
+        // Up to the closing brace of the trait or `impl`, the first one at the margin.
+        let body = body.lines().take_while(|line| *line != "}");
+        body.filter_map(|line| line.strip_prefix("    fn "))
+            .filter_map(|rest| rest.split(['(', '<']).next())
+            .map(str::to_owned)
+            .collect()
+    };
+    let all = functions("shell.rs", "pub(crate) trait Shell:");
+    let sent = functions("remote_shell.rs", "impl Shell for RemoteShell {");
+    assert!(all.len() > 100, "found only {} functions", all.len());
+    let missing: Vec<&String> = all.difference(&sent).collect();
+    assert!(missing.is_empty(), "RemoteShell leaves out {missing:?}");
+}
+
 /// Controls come from `arke_ui::components` (`docs/design.md`): a function in the app named like
 /// a control (`...button`, `...toggle`, `...switch`, `...checkbox`, `...card`, `...chip`,
 /// `...menu_row`, `...dialog_button`, `...keycap`, `...segment`) that returns an element draws
@@ -711,6 +735,11 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "explorer/columns.rs NEXT_LISTING",
         "id counter; never drawn",
     ),
+    (
+        "explorer/copying.rs NEWEST",
+        "which copy is on the clipboard, so a later one isn't overwritten; never drawn",
+    ),
+    ("explorer/copying.rs NEXT", "id counter; never drawn"),
     ("explorer/dnd.rs DRAG_ID", "id counter; never drawn"),
     (
         "explorer/dnd.rs HOVER_SYNC_TOKEN",
@@ -821,8 +850,16 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "images and PDFs Windows makes the thumbnail of; the failed load that adds one redraws",
     ),
     (
-        "media.rs CLOUD_NONE",
+        "media/cloud.rs NONE_UNTIL",
         "online-only files with no cloud thumbnail; the failed load that adds one redraws",
+    ),
+    (
+        "media/cloud.rs LONGEST",
+        "the longest wait logged so far; never drawn",
+    ),
+    (
+        "thumb_host.rs CLOUD_STATE",
+        "the host process for online-only files; pictures reach the views through the media store",
     ),
     (
         "media.rs PER_FILE_ICONS",
@@ -1346,6 +1383,11 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "counts open requests that keep coming back (#913); nothing draws from it",
     ),
     (
+        "explorer/copying.rs Copying",
+        "copies on their way to the clipboard and the pastes waiting for them; nothing draws \
+         from it",
+    ),
+    (
         "explorer/dnd.rs RecycledDragStart",
         "Recycle Bin items a drag is starting with, read once when the drag begins and removed \
          when it ends; nothing draws from it",
@@ -1798,6 +1840,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("app/explorer/view/context_bar.rs row_debug_for_test", DRAWN),
     ("app/home.rs card_drag_for_test", MOTION),
     ("app/net_dialog.rs remote_url_for_test", INSIDE),
+    ("app/op_center.rs notified_for_test", OUTSIDE),
     ("app/properties.rs cancel_for_test", INSIDE),
     ("app/properties.rs columns_for_test", DRAWN),
     ("app/properties.rs height_for_test", DRAWN),

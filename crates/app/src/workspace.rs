@@ -199,6 +199,9 @@ struct Pane {
     /// and the mark's place in order ([`requests::next_early_mark`]), until this side moves
     /// elsewhere or a File Explorer window that came anyway used it ([`Workspace::merge_early`]).
     early: Option<(PathBuf, u64)>,
+    /// The side a pinned tab got by being split: the pin is for the folder the tab had, which the
+    /// other side keeps, so this one goes anywhere (#1366). See [`Tab::keeps`].
+    free: bool,
     _subscriptions: [Subscription; 2],
 }
 
@@ -229,6 +232,19 @@ impl Tab {
 
     const fn is_split(&self) -> bool {
         self.panes.len() > 1
+    }
+
+    /// Whether pane `ix` stays on its folder: those of a pinned tab, but for the side it got by
+    /// being split since. With the other side closed, that one is the pinned tab.
+    fn keeps(&self, ix: usize) -> bool {
+        self.pinned && !(self.is_split() && self.panes.get(ix).is_some_and(|pane| pane.free))
+    }
+
+    /// Pinned (or put together) as it is now: every side keeps its folder.
+    fn hold_all(&mut self) {
+        for pane in &mut self.panes {
+            pane.free = false;
+        }
     }
 
     /// A tab with one pane.
@@ -404,6 +420,8 @@ pub(crate) struct Workspace {
     menu: Option<sidebar::SidebarMenu>,
     /// The submenu open beside one of its rows.
     sub_menu: Option<sidebar::SubMenu>,
+    /// A folder's menu that a pane's menu draws whole, with the Windows menu's items in it.
+    whole_menu: Option<sidebar::WholeMenu>,
     /// Where the keyboard was when that menu took it, given back once it closes (#795), and the
     /// menu's own focus, which the keyboard may still be on then.
     menu_return: Option<(gpui::FocusHandle, gpui::FocusHandle)>,
@@ -664,6 +682,7 @@ impl Workspace {
             sidebar,
             menu: None,
             sub_menu: None,
+            whole_menu: None,
             menu_return: None,
             split_cue: (None, crate::motion::Cue::default()),
             dropdown_window: Rc::default(),
@@ -796,6 +815,7 @@ impl Workspace {
             view,
             last: None,
             early: None,
+            free: false,
             _subscriptions: [events, observe],
         }
     }

@@ -49,7 +49,7 @@ impl Workspace {
                 } else {
                     self.tree_menu(path, *depth, cx)
                 };
-                self.open_sidebar_menu(*position, menu, cx);
+                self.open_folder_menu(*position, menu, false, window, cx);
             }
         }
     }

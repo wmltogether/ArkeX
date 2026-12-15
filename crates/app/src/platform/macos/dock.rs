@@ -15,7 +15,7 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSImage, NSImageScaling, NSImageView,
-    NSProgressIndicator, NSProgressIndicatorStyle, NSView,
+    NSProgressIndicator, NSProgressIndicatorStyle, NSRequestUserAttentionType, NSView,
 };
 use objc2_foundation::{NSPoint, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSTimer};
 
@@ -221,6 +221,39 @@ pub(crate) fn set_dock_progress(progress: TaskbarProgress) {
     });
 }
 
+/// Checks native visibility as well as activation, so minimizing the last window counts as away.
+pub(crate) fn owns_foreground() -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    // SAFETY: AppKit owns NSApp on the main thread; do not initialize it in CLI processes.
+    if unsafe { NSApp.is_null() } {
+        return false;
+    }
+    let app = NSApplication::sharedApplication(mtm);
+    app.isActive()
+        && app
+            .keyWindow()
+            .is_some_and(|window| window.isVisible() && !window.isMiniaturized())
+}
+
+/// Uses informational Dock attention for completed background operations. The title and detail
+/// stay in the operation center; this avoids notification-center registration or permission
+/// prompts while the user is working in another application.
+pub(crate) fn notify_completion(_title: &str, _detail: &str) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    // SAFETY: AppKit owns NSApp on the main thread; headless helpers have no Dock to notify.
+    if unsafe { NSApp.is_null() } {
+        return;
+    }
+    let app = NSApplication::sharedApplication(mtm);
+    if app.activationPolicy() == NSApplicationActivationPolicy::Regular && !owns_foreground() {
+        let _ = app.requestUserAttention(NSRequestUserAttentionType::InformationalRequest);
+    }
+}
+
 /// Position of the progress bar along the lower edge of the Dock tile.
 fn bar_rect(tile: NSSize) -> NSRect {
     let inset_x = (tile.width * 0.08).round();
@@ -246,6 +279,12 @@ pub(crate) fn verify_dock_overlay_for_test() {
 
     let mtm = MainThreadMarker::new()
         .expect("macos_dock integration test must run on the macOS main thread");
+    // SAFETY: this harness runs on the main thread without constructing NSApplication.
+    assert!(unsafe { NSApp.is_null() });
+    assert!(!owns_foreground());
+    notify_completion("Fixture completed", "Fixture details");
+    // SAFETY: completion feedback must not bootstrap an application in a CLI/test process.
+    assert!(unsafe { NSApp.is_null() });
     autoreleasepool(|_| {
         let mut slot = None;
         let tile = NSSize::new(128.0, 128.0);
@@ -394,5 +433,7 @@ mod tests {
         set_dock_progress(TaskbarProgress::Indeterminate);
         set_dock_progress(TaskbarProgress::Paused(15));
         set_dock_progress(TaskbarProgress::Off);
+        assert!(!owns_foreground());
+        notify_completion("Fixture completed", "Fixture details");
     }
 }

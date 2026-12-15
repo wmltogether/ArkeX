@@ -150,7 +150,8 @@ fn let_space_go<T: 'static>(
 /// Space and Enter press the button the keyboard is on, never one it isn't on (#564): Enter on
 /// the press, like a default button, Space on the release, like a button in Windows. Taken
 /// before the button sees the key (the capture phase), so the button doesn't press itself too,
-/// and kept from the list behind (Quick Look). Another key lets a held Space go.
+/// and kept from the list behind (Quick Look). Another key lets a held Space go. Shift makes no
+/// difference: after Shift+Delete it is often still down (#1609).
 fn confirm_key_down<T: 'static>(
     this: &mut T,
     (keys, press): ConfirmOf<T>,
@@ -161,7 +162,11 @@ fn confirm_key_down<T: 'static>(
     let Some(confirm) = keys(this) else {
         return;
     };
-    let plain = !event.keystroke.modifiers.modified();
+    let held = gpui::Modifiers {
+        shift: false,
+        ..event.keystroke.modifiers
+    };
+    let plain = !held.modified();
     match event.keystroke.key.as_str() {
         "space" if plain => {
             cx.stop_propagation();

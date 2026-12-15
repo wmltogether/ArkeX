@@ -1478,20 +1478,7 @@ impl Explorer {
             paths: targets.into_iter().map(|(p, _)| p).collect(),
             cut,
         };
-        let count = files.paths.len();
-        let shell = Arc::clone(&self.services.shell);
-        let tx = self.events_tx.clone();
-        spawn_thread("clipboard", move || {
-            let result = shell.set_clipboard_files(&files);
-            let _ = tx.send(AppEvent::ClipboardSet {
-                result,
-                cut,
-                count,
-                parent,
-                names,
-            });
-        });
-        cx.notify();
+        self.set_clipboard(files, parent, names, cx);
     }
 
     /// Puts `paths` on the clipboard to be copied, as Ctrl+C does for the selection: "Copy" in a
@@ -1506,21 +1493,7 @@ impl Explorer {
             .filter_map(|p| p.file_name())
             .map(|n| Arc::from(n.to_string_lossy().as_ref()))
             .collect();
-        let count = paths.len();
-        let files = ClipboardFiles { paths, cut: false };
-        let shell = Arc::clone(&self.services.shell);
-        let tx = self.events_tx.clone();
-        spawn_thread("clipboard", move || {
-            let result = shell.set_clipboard_files(&files);
-            let _ = tx.send(AppEvent::ClipboardSet {
-                result,
-                cut: false,
-                count,
-                parent,
-                names,
-            });
-        });
-        cx.notify();
+        self.set_clipboard(ClipboardFiles { paths, cut: false }, parent, names, cx);
     }
 
     pub(super) fn handle_clipboard_set(
@@ -1606,6 +1579,9 @@ impl Explorer {
     /// Pastes the clipboard's files (or a picture or text, as a new file) into `dest`: the folder
     /// shown, or one of its folders from that folder's menu (#1087).
     pub(crate) fn paste_into(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
+        if Self::paste_after_copying(&dest, cx) {
+            return;
+        }
         // Items cut on the Recycle Bin page, still what the clipboard holds: moved out of the
         // bin into this folder, which restores them here (#739). A server's folder takes none.
         let cut = cx
@@ -1988,6 +1964,11 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // With a context menu open its keys are the menu's: Delete does nothing, as in File
+        // Explorer; the menu's own D and its Delete button still delete (#845).
+        if self.context_menu.open.is_some() {
+            return;
+        }
         self.delete(true, window, cx);
     }
 
@@ -1997,6 +1978,9 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.context_menu.open.is_some() {
+            return;
+        }
         self.delete(false, window, cx);
     }
 

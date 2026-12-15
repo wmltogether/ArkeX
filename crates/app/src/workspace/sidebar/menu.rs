@@ -186,7 +186,7 @@ pub(super) fn menu_access(items: &[SidebarRow]) -> Vec<Option<Access>> {
 }
 
 /// A line goes above row `ix`: it starts another group than the row above.
-fn line_before(items: &[SidebarRow], ix: usize) -> bool {
+pub(super) fn line_before(items: &[SidebarRow], ix: usize) -> bool {
     ix.checked_sub(1)
         .and_then(|above| items.get(above))
         .zip(items.get(ix))
@@ -257,7 +257,7 @@ const fn menu_group(action: &SidebarAction) -> u8 {
 }
 
 /// Whether a row shows a check: a setting the row turns off, which is on.
-const fn menu_checked(action: &SidebarAction) -> bool {
+pub(super) const fn menu_checked(action: &SidebarAction) -> bool {
     matches!(
         action,
         SidebarAction::ToggleFollow(true) | SidebarAction::FavoritesAsList(true)
@@ -435,7 +435,13 @@ impl Workspace {
                 },
                 SidebarAction::MoveToList(place.clone()),
             ));
-        } else if in_list && top && settings.tiles(places).len() < FAVORITES_MAX {
+        // Not from Home's card of one in the list: the others' cards would go, as the list would
+        // no longer be all there is.
+        } else if in_list
+            && top
+            && at != MenuFor::HomeFavorite
+            && settings.tiles(places).len() < FAVORITES_MAX
+        {
             items.push(row(
                 t!("sidebar.move_to_tiles"),
                 SidebarAction::MoveToTiles(place.clone()),
@@ -616,6 +622,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let tabs = self.tab_ids();
+        // A whole menu drawn by a pane before this one is gone: its rows are not this one's.
+        self.whole_menu = None;
         // As a Windows menu: the underlines come with the first key, unless it is set to show
         // them always or the menu was opened from the keyboard (`show_menu_cues`).
         let mut cues = Cues::default();
@@ -992,7 +1000,7 @@ impl Workspace {
     /// The key or click shown on the right of a menu row, as the file list's menu shows its
     /// keys: Ctrl+click for "Open in new tab" (nothing else tells it), and the tab and window
     /// keys as they are set in Settings.
-    fn menu_shortcut(&self, action: &SidebarAction, cx: &App) -> Option<SharedString> {
+    pub(super) fn menu_shortcut(&self, action: &SidebarAction, cx: &App) -> Option<SharedString> {
         use SidebarAction as A;
         let store = SettingsStore::try_global(cx);
         let key = |id: &str| {

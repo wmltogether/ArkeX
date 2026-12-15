@@ -1571,6 +1571,27 @@ impl Settings {
         }
     }
 
+    /// The favorites Home shows as cards: the tiles. With every favorite shown as a list
+    /// ([`Self::favorites_in_list`]) there are none, so the folders that would be the tiles: how
+    /// the sidebar shows them doesn't change Home (#1602).
+    pub(crate) fn home_favorites(&self, places: &[crate::shell::Place]) -> Vec<PathBuf> {
+        if !self.favorites_in_list() {
+            return self.tiles(places);
+        }
+        let folders = self.pinned.iter().filter(|p| !self.is_favorite_file(p));
+        folders.take(FAVORITES_MAX).cloned().collect()
+    }
+
+    /// Where a favorite moved to place `to` of [`Self::home_favorites`] goes.
+    pub(crate) fn home_slot(&self, to: usize) -> PinSlot {
+        if !self.favorites_in_list() {
+            return PinSlot::Tile(to);
+        }
+        let mut folders =
+            (0..self.pinned.len()).filter(|&ix| !self.is_favorite_file(&self.pinned[ix]));
+        PinSlot::List(folders.nth(to).unwrap_or(self.pinned.len()))
+    }
+
     /// Whether the folder is pinned, on the tiles or in the list.
     pub(crate) fn is_pinned(&self, path: &Path, places: &[crate::shell::Place]) -> bool {
         self.pinned.iter().any(|p| p == path) || self.tiles(places).iter().any(|p| p == path)

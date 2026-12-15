@@ -72,11 +72,12 @@ impl Workspace {
         &mut self,
         path: &Path,
         position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let depth = usize::from(path.parent().is_some());
         let items = self.folder_menu(path, sidebar::MenuFor::Tree { depth }, cx);
-        self.open_sidebar_menu(position, items, cx);
+        self.open_folder_menu(position, items, false, window, cx);
     }
 
     /// A pane arrived at a folder: the timeline, Recent, remembered places.
@@ -253,7 +254,7 @@ impl Workspace {
             ExplorerEvent::ToggleSync => self.toggle_sync(tab_ix, cx),
             ExplorerEvent::RenamePlace(path) => self.rename_shown_place(path, window, cx),
             ExplorerEvent::FolderMenu { path, position } => {
-                self.show_folder_menu(path, *position, cx);
+                self.show_folder_menu(path, *position, window, cx);
             }
             ExplorerEvent::ToggleCompare => self.toggle_compare(tab_ix, cx),
             ExplorerEvent::SelectDifferences => self.select_differences(tab_ix, cx),
@@ -276,7 +277,7 @@ impl Workspace {
             ExplorerEvent::HistoryMenu { back, position } => {
                 self.open_history_menu(source, *back, *position, cx);
             }
-            ExplorerEvent::SideMenu(row) => self.run_sub_menu_row(*row, window, cx),
+            ExplorerEvent::SideMenu(row) => self.run_side_menu_row(source, *row, window, cx),
             ExplorerEvent::ImportSettings(path) => {
                 self.import_settings_from_menu(path.clone(), window, cx);
             }

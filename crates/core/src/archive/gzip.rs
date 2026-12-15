@@ -7,7 +7,7 @@ use flate2::bufread::MultiGzDecoder;
 
 use super::{
     ArchiveError, ArchiveItem, ArchiveListing, CountingReader, ExtractOptions, ExtractProgress,
-    ExtractSummary, Places, Written, cancelled, folder_name_for, sanitize_component,
+    ExtractSummary, Places, Written, cancelled, dates, folder_name_for, sanitize_component,
     write_new_file,
 };
 
@@ -64,6 +64,9 @@ pub(super) fn extract(
     let compressed = CountingReader::new(file);
     let read = compressed.read_counter();
     let decoder = MultiGzDecoder::new(BufReader::new(compressed));
+    let modified = decoder
+        .header()
+        .and_then(|header| dates::from_unix(i64::from(header.mtime()), 0));
     let mut progress = ExtractProgress {
         total,
         ..ExtractProgress::default()
@@ -73,6 +76,7 @@ pub(super) fn extract(
         &dest.join(relative),
         decoder,
         None,
+        modified,
         &mut |_| {
             progress.done = read.load(Ordering::Relaxed).min(total);
             (opts.progress)(progress);

@@ -8,7 +8,8 @@
 //! - Personal details are taken out first (`arke_core::scrub`): the profile folder becomes
 //!   `%USERPROFILE%`, the account and computer names `<user>` and `<pc>`, servers `<server>`, and
 //!   by default the names of files and folders `***`. The card shows the exact text that is copied
-//!   or saved; saving it as a file is the way to edit it before sending.
+//!   or saved; saving it as a file is the way to edit it before sending. Of one too long to paste
+//!   on GitHub, the copy leaves out the oldest log lines, and the card says so.
 //! - The URL only carries environment and settings (GitHub limits URL length). The full report goes
 //!   to the clipboard for the user to paste.
 //! - Log reading, file writes and clipboard access run on background threads.
@@ -30,8 +31,12 @@ use crate::theme;
 mod diagnostics;
 
 /// Most bytes of recent log to include (a few minutes of a busy session; the issue URL keeps
-/// fewer, see `issue_url`). The log files hold 512 KB each.
+/// fewer, see `issue_url`, and so may the clipboard, [`to_paste`]). The log files hold 512 KB each.
 const LOG_BYTES: usize = 128 * 1024;
+
+/// Most characters of a report copied to be pasted (#1584). GitHub turns away an issue of more than
+/// 65,536; the rest is for the form's other fields and what the reporter writes.
+const MAX_PASTE: usize = 55_000;
 
 /// Where a report can also be sent, for people without a GitHub account.
 const SUPPORT_EMAIL: Option<&str> = option_env!("ARKEX_SUPPORT_EMAIL");
@@ -48,6 +53,8 @@ pub(crate) struct ReportDraft {
     include_log: bool,
     /// `None` before the card was first opened.
     text: Option<String>,
+    /// How many characters it has: past [`MAX_PASTE`] the copy is shorter than the text.
+    length: usize,
     /// Bumped by every refresh so an older preparation can't overwrite a newer one.
     generation: u64,
     loading: bool,
@@ -59,9 +66,18 @@ impl Default for ReportDraft {
             mask_names: true,
             include_log: true,
             text: None,
+            length: 0,
             generation: 0,
             loading: false,
         }
+    }
+}
+
+impl ReportDraft {
+    fn ready(&mut self, text: String) {
+        self.length = text.chars().count();
+        self.text = Some(text);
+        self.loading = false;
     }
 }
 
@@ -281,6 +297,81 @@ fn compose(s: &Settings, with_log: bool, with_registry: bool, mask_names: bool) 
     out
 }
 
+/// Where the log's lines begin in a report's `lines`: past its heading, an empty line and the
+/// fence. The end when there is no log.
+fn log_start(lines: &[&str]) -> usize {
+    let heading = format!("## {}", t!("report.log"));
+    let at = lines.iter().position(|line| *line == heading);
+    at.map_or(lines.len(), |at| (at + 3).min(lines.len()))
+}
+
+/// A log line kept however old it is: a crash, or the panic before it.
+fn says_crash(line: &str) -> bool {
+    line.starts_with("[crash]") || line.contains("] panic (thread ")
+}
+
+/// `report` (already scrubbed) with no more than `max` characters, for the clipboard: the oldest
+/// log lines go, whole, but for those that tell of a crash, with a "…" where some are missing.
+/// What comes before the log stays as it is.
+fn to_paste(report: &str, max: usize) -> std::borrow::Cow<'_, str> {
+    /// Marks where lines are missing.
+    const GAP: &str = "…";
+    if report.chars().count() <= max {
+        return report.into();
+    }
+    let lines: Vec<&str> = report.lines().collect();
+    // With its line break.
+    let size = |line: &str| line.chars().count() + 1;
+    let start = log_start(&lines);
+    // The closing fence, which stays.
+    let end = lines[start..]
+        .iter()
+        .rposition(|line| *line == "```")
+        .map_or(lines.len(), |at| start + at);
+    let fixed: usize = lines[..start]
+        .iter()
+        .chain(&lines[end..])
+        .map(|l| size(l))
+        .sum();
+    let mut room = max.saturating_sub(fixed + size(GAP));
+    let mut kept = vec![false; end - start];
+    // The crashes first, the newest before the others, each with the gap that may follow it.
+    for (at, line) in lines[start..end].iter().enumerate().rev() {
+        let needs = size(line) + size(GAP);
+        if says_crash(line) && needs <= room {
+            room -= needs;
+            kept[at] = true;
+        }
+    }
+    for (at, line) in lines[start..end].iter().enumerate().rev() {
+        if kept[at] {
+            continue;
+        }
+        if size(line) > room {
+            break;
+        }
+        room -= size(line);
+        kept[at] = true;
+    }
+    let mut out = String::with_capacity(report.len().min(max * 2));
+    let mut put = |line: &str| {
+        out.push_str(line);
+        out.push('\n');
+    };
+    lines[..start].iter().for_each(|line| put(line));
+    let mut in_gap = false;
+    for (line, kept) in lines[start..end].iter().zip(kept) {
+        if kept {
+            put(line);
+        } else if !in_gap {
+            put(GAP);
+        }
+        in_gap = !kept;
+    }
+    lines[end..].iter().for_each(|line| put(line));
+    out.into()
+}
+
 /// Everything but letters, digits and `-_.~` is escaped in a URL query value.
 const QUERY_VALUE: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
     .remove(b'-')
@@ -320,11 +411,7 @@ pub(super) fn issue_url(repo: &str, report: &str) -> String {
     // Drop the oldest log lines (right after the log heading and its fence) until it fits; the
     // newest stay.
     let lines: Vec<&str> = report.lines().collect();
-    let heading = format!("## {}", t!("report.log"));
-    let log_start = lines
-        .iter()
-        .position(|l| *l == heading)
-        .map_or(lines.len(), |i| i + 3);
+    let log_start = log_start(&lines);
     // A long log (it can hold 128 KB) starts past the lines that can't fit even unencoded, so
     // the loop below doesn't encode the whole report again for every five lines.
     let mut budget = MAX_URL;
@@ -377,8 +464,7 @@ fn refresh_draft(cx: &mut App) {
             cx.update(|cx| {
                 let mut d = draft(cx);
                 if d.generation == generation {
-                    d.text = Some(text);
-                    d.loading = false;
+                    d.ready(text);
                     cx.set_global(d);
                 }
             });
@@ -418,8 +504,8 @@ impl Workspace {
         }
     }
 
-    /// Copies the full report to the clipboard, then, with `repo`, opens a new issue there filled
-    /// in with it ([`issue_url`]).
+    /// Copies the report to the clipboard, as long as can be pasted on GitHub ([`to_paste`]), then,
+    /// with `repo`, opens a new issue there filled in with it ([`issue_url`]).
     fn copy_report(&mut self, repo: Option<&'static str>, cx: &mut Context<Self>) {
         let settings = SettingsStore::global(cx).read(cx).settings.clone();
         let shell = Arc::clone(&self.active_view().read(cx).services.shell);
@@ -427,6 +513,7 @@ impl Workspace {
         let (tx, rx) = flume::bounded::<(Result<String, ReportError>, Option<String>)>(1);
         crate::explorer::spawn_thread("report-copy", move || {
             let text = shown.unwrap_or_else(|| prepare(&settings, with_log, mask));
+            let text = to_paste(&text, MAX_PASTE);
             let result = shell
                 .set_clipboard_text(&text)
                 .map(|()| t!("report.copied").into_owned())
@@ -657,6 +744,12 @@ pub(super) fn report_card(
         .clone()
         .filter(|_| !d.loading)
         .unwrap_or_else(|| t!("report.preview_loading").into_owned());
+    // Of a long report, the copy is shorter than what is shown and saved.
+    let what = if d.length > MAX_PASTE && !d.loading {
+        t!("report.what_cut")
+    } else {
+        t!("report.what")
+    };
     let body = div()
         .flex()
         .flex_col()
@@ -665,7 +758,7 @@ pub(super) fn report_card(
             div()
                 .text_size(theme::fs_12())
                 .text_color(theme::text_subtle())
-                .child(t!("report.what").to_string()),
+                .child(what.into_owned()),
         )
         .child(options)
         .child(crate::scrollbar::nested(
@@ -726,8 +819,7 @@ impl Workspace {
         let mut d = draft(cx);
         // Newer than any preparation still running.
         d.generation += 1;
-        d.text = Some(text);
-        d.loading = false;
+        d.ready(text);
         cx.set_global(d);
     }
 }
@@ -748,7 +840,9 @@ pub(super) fn check_row(
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_URL, compose, encode, installed_from, issue_url, log_tail};
+    use super::{
+        MAX_PASTE, MAX_URL, compose, encode, installed_from, issue_url, log_tail, to_paste,
+    };
     use crate::update::PackageManager;
     use rust_i18n::t;
 
@@ -831,6 +925,59 @@ mod tests {
         let url = issue_url("me/arke", &report);
         assert!(url.len() <= MAX_URL, "{}", url.len());
         assert!(url.contains(&encode("line number 2999 ")));
+    }
+
+    fn report_of(log: &[String]) -> String {
+        format!(
+            "## Environment\n\n- Arke: x\n\n## {}\n\n```\n{}\n```\n",
+            t!("report.log"),
+            log.join("\n")
+        )
+    }
+
+    /// What is copied fits a GitHub issue (#1584): counted in characters, not bytes, whole lines
+    /// cut from the oldest on, the sections before the log and any crash kept.
+    #[test]
+    fn a_copied_report_fits_a_github_issue() {
+        let mut lines: Vec<String> = (0..3000)
+            .map(|i| format!(r"[2026-12-15T00:00:00Z INFO  arke] 第 {i} 行 C:\使用者\文件\報告"))
+            .collect();
+        lines[40] = "[crash] exception 0xC0000005 at 0x1 in module arke.exe+0x1".into();
+        lines[41] = "[crash] called from arke.exe+0x2".into();
+        let report = report_of(&lines);
+        let copied = to_paste(&report, MAX_PASTE);
+        let length = copied.chars().count();
+        assert!(length <= MAX_PASTE, "{length}");
+        // Filled up to a line's length, though it is more bytes than that.
+        assert!(
+            length > MAX_PASTE - 60 && copied.len() > MAX_PASTE,
+            "{length}"
+        );
+        let log = format!("```\n…\n{}\n{}\n…\n[2026", lines[40], lines[41]);
+        assert!(copied.contains(&log), "{}", &copied[..400]);
+        assert!(copied.starts_with("## Environment\n\n- Arke: x\n\n"));
+        assert!(copied.ends_with(&format!("{}\n```\n", lines[2999])));
+        let whole = copied.lines().filter(|l| l.starts_with("[2026"));
+        assert!(
+            whole
+                .into_iter()
+                .all(|l| lines.iter().any(|line| line == l))
+        );
+
+        // One that fits is copied as it is shown and saved.
+        let short = report_of(&lines[..100]);
+        assert_eq!(to_paste(&short, MAX_PASTE), short);
+    }
+
+    /// Crashes over and over don't make it too long either: the newest of them stay.
+    #[test]
+    fn many_crashes_are_cut_too() {
+        let lines: Vec<String> = (0..2000)
+            .map(|i| format!("[crash] exception {i} in module arke.exe, called from far away"))
+            .collect();
+        let copied = to_paste(&report_of(&lines), MAX_PASTE).into_owned();
+        assert!(copied.chars().count() <= MAX_PASTE);
+        assert!(copied.contains("exception 1999 ") && !copied.contains("exception 0 "));
     }
 
     /// A long log is cut from the oldest lines: the report's sections and the newest lines stay.

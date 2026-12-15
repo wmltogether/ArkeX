@@ -1,7 +1,6 @@
 [package]
 name = "genicon"
 description = "Renders the ArkeX logo SVGs for application icons and UI marks"
-version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

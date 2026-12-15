@@ -114,3 +114,13 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub(super) fn archive_entry_is_encrypted(arg1: *mut archive_entry) -> ::std::os::raw::c_int;
 }
+
+unsafe extern "C" {
+    pub(super) fn archive_entry_mtime_is_set(arg1: *mut archive_entry) -> ::std::os::raw::c_int;
+}
+unsafe extern "C" {
+    pub(super) fn archive_entry_mtime(arg1: *mut archive_entry) -> la_int64_t;
+}
+unsafe extern "C" {
+    pub(super) fn archive_entry_mtime_nsec(arg1: *mut archive_entry) -> ::std::os::raw::c_long;
+}

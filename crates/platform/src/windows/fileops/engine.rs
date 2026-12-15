@@ -616,13 +616,14 @@ pub(super) fn run(
         }
         FileOp::Delete { paths, recycle } => {
             if *recycle {
-                flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE;
-                if elevate {
-                    // With no window of the engine's own (FOF_NO_UI), an item that can't go to
-                    // the Recycle Bin after all would be deleted for good without a word; this
-                    // makes the engine warn first instead (#586).
-                    flags |= FOF_WANTNUKEWARNING;
-                }
+                // An item too big for its drive's bin is asked about first, as File Explorer
+                // asks ("too big to recycle, delete permanently?"). Without it the engine, told
+                // to show no errors, stops on each such item with "An unknown error has
+                // occurred" and Try Again, which never helps: on drives the fast Recycle Bin
+                // doesn't take, such as Google Drive's (#1132). Elevated, with no window of the
+                // engine's own (FOF_NO_UI), it would even be deleted for good without a word
+                // (#586).
+                flags |= FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_WANTNUKEWARNING;
             } else {
                 // Arke has already confirmed the permanent delete.
                 flags |= FOF_NOCONFIRMATION;

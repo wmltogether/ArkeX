@@ -46,7 +46,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
-          docs='^(README[^/]*\.md|CONTRIBUTING\.md|SECURITY\.md|\.github/assets/.*|\.github/ISSUE_TEMPLATE/.*|\.github/comment-guard(\.test)?\.mjs|\.github/workflows/comment-guard\.yml)$'
+          docs='^(README[^/]*\.md|docs/.*\.md|CONTRIBUTING\.md|SECURITY\.md|\.github/assets/.*|\.github/ISSUE_TEMPLATE/.*|\.github/comment-guard(\.test)?\.mjs|\.github/workflows/comment-guard\.yml)$'
           if [ "$EVENT" != pull_request ] || git diff --name-only "$BASE...$HEAD" | grep -qvE "$docs"; then
             echo code=true >> "$GITHUB_OUTPUT"
           else

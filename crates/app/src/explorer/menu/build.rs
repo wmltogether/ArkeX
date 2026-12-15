@@ -255,10 +255,6 @@ impl Explorer {
 
     /// The menu for the selected items (or the folder background), with its Windows menu and
     /// pinned commands' sources asked for.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the menu's steps in order: rows, the Windows menu's slot, its prefetch"
-    )]
     fn make_context_menu(
         &mut self,
         position: Point<Pixels>,
@@ -318,11 +314,9 @@ impl Explorer {
             entries =
                 crate::menu_order::arrange(entries, ranks, order_slot, || MenuEntry::Separator);
         }
-        // Shift asks for the Windows menu (#885): "More options" stays even where it was hidden.
-        let hidden: Vec<String> = hidden
-            .into_iter()
-            .filter(|key| !extended || key.as_str() != "more_options")
-            .collect();
+        // Shift asks for the whole menu (#885), as File Explorer shows more with it: what the
+        // settings turned off comes back, "More options" included.
+        let hidden: Vec<String> = if extended { Vec::new() } else { hidden };
         let entries = hide_entries(entries, &hidden);
         let on_server = targets.first().map_or_else(
             || self.on_remote(),
@@ -495,7 +489,7 @@ impl Explorer {
     fn dual_toggle_items(&self, cx: &gpui::App) -> Vec<MenuEntry> {
         use MenuCommand as C;
         let mut items = vec![MenuEntry::Separator];
-        if !self.locked {
+        if self.pane.syncable {
             items.push(checked_with_hint(
                 cx,
                 lab("sync", t!("compare.sync_tip")),
@@ -584,8 +578,9 @@ impl Explorer {
             children,
             shell: false,
             lazy: None,
-            // No entry of its own in Settings › Context menu: it goes with View.
-            key: None,
+            // No entry of its own in Settings › Context menu: it is shown or hidden with View,
+            // whose switch covers "Sort by" (#1372).
+            key: Some("view"),
             pin: None,
         }
     }
@@ -1423,7 +1418,7 @@ fn add_cloud_items(entries: &mut Vec<MenuEntry>, kept: bool) {
     entries.splice(at..at, [keep, free, MenuEntry::Separator]);
 }
 
-fn more_options() -> MenuEntry {
+pub(super) fn more_options() -> MenuEntry {
     let label = t!("menu.more_options");
     let access = own_access("more", &label, None);
     MenuEntry::Submenu {

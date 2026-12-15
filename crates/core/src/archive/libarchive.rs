@@ -6,7 +6,7 @@
 
 use super::{
     ArchiveError, ArchiveItem, ArchiveKind, ArchiveListing, ExtractOptions, ExtractProgress,
-    ExtractSummary, LibarchiveError, Places, Verified, cancelled, display_name, rar_sums,
+    ExtractSummary, LibarchiveError, Places, Verified, cancelled, dates, display_name, rar_sums,
     rar_volumes, write_new_file,
 };
 use std::ffi::{CStr, c_int};
@@ -57,6 +57,7 @@ struct Header {
     size: u64,
     kind: EntryType,
     encrypted: bool,
+    modified: Option<std::time::SystemTime>,
 }
 
 /// An open `struct archive`, freed on drop.
@@ -270,11 +271,21 @@ impl<'a> Reader<'a> {
         let size = unsafe { ffi::archive_entry_size(entry) };
         // SAFETY: as above.
         let encrypted = unsafe { ffi::archive_entry_is_encrypted(entry) } != 0;
+        // SAFETY: as above.
+        let dated = unsafe { ffi::archive_entry_mtime_is_set(entry) } != 0;
+        // SAFETY: as above.
+        let secs = unsafe { ffi::archive_entry_mtime(entry) };
+        // SAFETY: as above.
+        let nanos = unsafe { ffi::archive_entry_mtime_nsec(entry) };
+        let modified = dated
+            .then(|| dates::from_unix(secs, u32::try_from(nanos).unwrap_or(0)))
+            .flatten();
         Header {
             name,
             size: u64::try_from(size).unwrap_or(0),
             kind,
             encrypted,
+            modified,
         }
     }
 
@@ -377,6 +388,7 @@ pub(super) fn extract(
                     path: target.clone(),
                     source,
                 })?;
+                places.date_folder(rel, header.modified);
                 summary.dirs += 1;
             }
             EntryType::File => {
@@ -388,12 +400,15 @@ pub(super) fn extract(
                     progress.done = position.load(Ordering::Relaxed).min(total);
                     (opts.progress)(progress);
                 };
+                let modified = header.modified;
                 match &known {
                     Some(known) => {
                         let file = Verified::new(&mut reader, known);
-                        write_new_file(&target, file, None, &mut on_bytes, opts)
+                        write_new_file(&target, file, None, modified, &mut on_bytes, opts)
                     }
-                    None => write_new_file(&target, &mut reader, None, &mut on_bytes, opts),
+                    None => {
+                        write_new_file(&target, &mut reader, None, modified, &mut on_bytes, opts)
+                    }
                 }?
                 .count(&mut summary);
                 progress.files = summary.files;
@@ -401,6 +416,7 @@ pub(super) fn extract(
             EntryType::Other => summary.skipped_unsafe += 1,
         }
     }
+    places.set_folder_dates();
     summary.cancelled = cancelled(opts);
     if !summary.cancelled {
         // The position stops short of the end (trailing headers are never read).

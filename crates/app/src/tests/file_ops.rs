@@ -293,6 +293,57 @@ fn copy_cut_paste_through_clipboard(cx: &mut TestAppContext) {
     );
 }
 
+/// A paste right after a copy that isn't on the clipboard yet (slow for a server's files) waits
+/// for it, instead of pasting what was copied before.
+#[gpui::test]
+fn a_paste_waits_for_the_copy_before_it(cx: &mut TestAppContext) {
+    let (source, dest) = if cfg!(windows) {
+        (r"C:\a", r"C:\b")
+    } else {
+        ("/copy-source", "/copy-dest")
+    };
+    let fs = FakeFs::new();
+    let names = ["a.txt", "b.txt", "c.txt"];
+    fs.insert_dir(source, names.iter().map(|n| file(n, 1)).collect());
+    fs.insert_dir(dest, vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), source);
+    wait_until(cx, &view, "load", loaded(source));
+
+    cx.simulate_keystrokes("down");
+    cx.simulate_keystrokes(explorer_shortcut("copy"));
+    wait_shell("one on clipboard", || shell.clipboard().is_some());
+
+    let (open, gate) = flume::bounded(0);
+    *shell.clipboard_gate.lock() = Some(gate);
+    cx.simulate_keystrokes(explorer_shortcut("select_all"));
+    cx.simulate_keystrokes(explorer_shortcut("copy"));
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(dest), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "load b", loaded(dest));
+    cx.simulate_keystrokes(explorer_shortcut("paste"));
+    cx.run_until_parked();
+    assert_eq!(
+        view.update(cx, |v, _| v.running.count()),
+        0,
+        "nothing is pasted before the copy is there"
+    );
+    assert!(shell.ops().is_empty());
+
+    open.send(()).unwrap();
+    wait_until(cx, &view, "paste done", |v| {
+        v.running.count() == 0 && !shell.ops().is_empty()
+    });
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Copy {
+            sources: names.iter().map(|n| Path::new(source).join(n)).collect(),
+            dest: PathBuf::from(dest),
+        }]
+    );
+}
+
 /// A folder's menu has Paste while the clipboard has files, and it pastes into that folder, not
 /// the one shown (#1087); without files on the clipboard it has no Paste.
 #[gpui::test]

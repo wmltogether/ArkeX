@@ -574,6 +574,12 @@ fn f2_after_clicking_a_favorite_renames_it(cx: &mut TestAppContext) {
     let tile = cx.debug_bounds("tile-slot-0").expect("the tile");
     cx.simulate_click(tile.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    // F2 renames the favorite of the folder shown: the click has to have been followed by the
+    // folder's load, until then the one shown is still the old one.
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    // As the favorite's path is made (`p`), which joins with `/` off Windows.
+    let folder = p("a").to_string_lossy().into_owned();
+    wait_until(cx, &view, "the favorite's folder", loaded(&folder));
     refresh(cx);
     cx.simulate_keystrokes("f2");
     cx.run_until_parked();
@@ -589,7 +595,6 @@ fn f2_after_clicking_a_favorite_renames_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // An item selected in the list: F2 renames it, not the favorite.
-    let view = ws.update(cx, |ws, _| ws.active_view().clone());
     view.update(cx, |v, cx| {
         v.navigate(PathBuf::from(r"C:\w"), NavKind::New, cx);
     });
@@ -1376,6 +1381,46 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
     assert_eq!(side_menus::drawn(cx), Some(tile));
+}
+
+/// On Home, a favorite's menu has the items of "More options" in it as well when Settings ›
+/// Context menu says so (#885): Arke's rows first, then Windows'.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_home_favorites_menu_has_the_windows_items_in_it(cx: &mut TestAppContext) {
+    let (_ws, cx) = window(cx);
+    change(cx, |st| {
+        st.favorites = Some(vec![p("a")]);
+        st.expand_more_options = true;
+        st.pin_hint_seen = true;
+    });
+    open_home(cx, false);
+    refresh(cx);
+    side_menus::right_click(cx, "home-favorite a");
+    let zip = "Compress with 7-Zip";
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let rows = loop {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        refresh(cx);
+        let rows = side_menus::drawn(cx).expect("a menu opens");
+        if rows.iter().any(|r| r == zip) {
+            break rows;
+        }
+        assert!(std::time::Instant::now() < deadline, "never read: {rows:?}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let at = |label: &str| rows.iter().position(|r| r == label);
+    assert_eq!(at(&t!("menu.more_options")), None, "{rows:?}");
+    let props = at(&t!("menu.properties")).expect("its own rows");
+    assert!(props < at(zip).unwrap_or_default(), "{rows:?}");
+    // With its click on the right, as in the window's own menu.
+    let first = format!(
+        "{} [{}]",
+        t!("sidebar.open_in_new_tab"),
+        t!("menu.ctrl_click")
+    );
+    assert_eq!(rows.first(), Some(&first), "{rows:?}");
 }
 
 /// The tab menu shows its keys on the right, as the file list's menu does, instead of in the

@@ -3715,6 +3715,84 @@ fn a_pinned_split_tab_keeps_both_sides(cx: &mut TestAppContext) {
     assert_eq!(at(&right, cx), Some(p(r"C:\r")));
 }
 
+/// A pinned tab split afterwards: the new side opens on the pinned folder and browses like any
+/// other, also to a folder another tab shows; the first side keeps the pinned folder. Pinned anew,
+/// both keep theirs (#1366).
+#[gpui::test]
+fn the_side_a_pinned_tab_is_split_into_goes_anywhere(cx: &mut TestAppContext) {
+    let (home, videos, downloads) = if cfg!(windows) {
+        (r"C:\home", r"C:\home\videos", r"C:\home\downloads")
+    } else {
+        ("/pin-home", "/pin-home/videos", "/pin-home/downloads")
+    };
+    let fs = FakeFs::new();
+    fs.insert_dir(home, vec![dir("videos"), dir("downloads")]);
+    fs.insert_many(videos, 1);
+    fs.insert_many(downloads, 1);
+    let (ws, cx) = setup_workspace(cx, fs, videos);
+    let left = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &left, "videos", loaded(videos));
+    open_tabs(&ws, cx, &[downloads]);
+    ws.update_in(cx, |ws, window, cx| {
+        ws.toggle_pin(0, cx);
+        ws.activate(0, window, cx);
+    });
+    cx.run_until_parked();
+    left.update(cx, |_, cx| cx.emit(ExplorerEvent::ToggleSplit));
+    cx.run_until_parked();
+    let right = ws.update(cx, |ws, _| ws.active_view().clone());
+    assert_ne!(left.entity_id(), right.entity_id());
+    wait_until(cx, &right, "split", loaded(videos));
+
+    // Step by step: up, then into a folder that the other tab shows.
+    cx.simulate_keystrokes("alt-up");
+    wait_until(cx, &right, "up in place", loaded(home));
+    right.update(cx, |e, cx| {
+        e.navigate(p(downloads), NavKind::New, cx);
+    });
+    wait_until(cx, &right, "in place", loaded(downloads));
+    assert!(right.update(cx, |e, _| e.can_go(true)), "and back");
+    // The sidebar opens in this side too.
+    favorite_tiles(cx, &[home]);
+    click_tile(
+        cx,
+        Path::new(home).file_name().unwrap().to_str().unwrap(),
+        gpui::Modifiers::none(),
+    );
+    wait_until(cx, &right, "from the sidebar", loaded(home));
+    ws.update(cx, |ws, cx| {
+        assert_eq!(
+            all_pane_paths(ws, cx),
+            [vec![p(videos), p(home)], vec![p(downloads)]]
+        );
+        assert_eq!(ws.active, 0);
+    });
+    cx.dispatch_action(ToggleSyncBrowsing);
+    cx.run_until_parked();
+    assert_eq!(
+        ws.update(cx, |ws, cx| synced_tabs(ws, cx)),
+        [false, false],
+        "still no synchronized browsing in a pinned tab"
+    );
+
+    // The first side stays.
+    left.update(cx, |e, cx| e.navigate(p(home), NavKind::New, cx));
+    cx.run_until_parked();
+    assert_eq!(at(&left, cx), Some(p(videos)));
+
+    // Unpinned and pinned again, the pin is for both as they are now.
+    ws.update(cx, |ws, cx| {
+        ws.toggle_pin(0, cx);
+        ws.toggle_pin(0, cx);
+    });
+    cx.run_until_parked();
+    right.update(cx, |e, cx| {
+        e.navigate(p(videos), NavKind::New, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(at(&right, cx), Some(p(home)));
+}
+
 /// A pinned tab dragged into a split with another tab stays pinned, in its place: closing the
 /// other side leaves it as the pinned tab instead of an ordinary one (#1300).
 #[gpui::test]

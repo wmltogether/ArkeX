@@ -91,8 +91,24 @@ impl Explorer {
         &mut self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let side = (self.context_menu.open.as_ref()).is_some_and(|menu| menu.side.is_some());
+        let side = (self.context_menu.open.as_ref())
+            .is_some_and(|menu| menu.side.is_some() || menu.by_window);
         (!side).then(|| self.render_menu_keys(cx)).flatten()
+    }
+
+    /// What an open menu of the window's that this pane draws whole (`open_whole_side_menu`)
+    /// keeps in the window, drawn by the window: this pane may be under a page.
+    pub(crate) fn render_window_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.context_menu
+            .open
+            .as_ref()
+            .filter(|menu| menu.by_window)?;
+        self.render_menu_keys(cx)
+    }
+
+    /// Whether a menu of the window's that this pane draws whole is open.
+    pub(crate) fn window_menu_open(&self) -> bool {
+        (self.context_menu.open.as_ref()).is_some_and(|menu| menu.by_window)
     }
 
     /// The open menu's element in its window: its keys, focus and rows for a screen reader.

@@ -1087,6 +1087,26 @@ pub struct PdfRender {
     pub image: arke_core::thumbs::Thumbnail,
 }
 
+/// What there is of an online-only cloud file's thumbnail.
+#[derive(Clone, Debug, Default)]
+pub struct CloudThumb {
+    /// The picture; a smaller one than asked for if it is still `pending`.
+    pub picture: Option<arke_core::thumbs::Thumbnail>,
+    /// The sync client is getting it from its server: there may be one when asked again.
+    pub pending: bool,
+    /// Why there is none (or not yet), for the log.
+    pub why: Option<String>,
+}
+
+impl From<Option<arke_core::thumbs::Thumbnail>> for CloudThumb {
+    fn from(picture: Option<arke_core::thumbs::Thumbnail>) -> Self {
+        Self {
+            picture,
+            ..Self::default()
+        }
+    }
+}
+
 /// What the app's `Shell::cloud_scan` found for a folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CloudScan {

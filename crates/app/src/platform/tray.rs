@@ -10,6 +10,14 @@ pub(crate) use super::port::tray::{remove, set_takeover, set_update, set_visible
 #[cfg(windows)]
 pub(crate) use super::windows::tray::{remove, set_takeover, set_update, set_visible};
 
+// A notification of the system's (a title and a line of text), shown from the icon
+#[cfg(target_os = "macos")]
+pub(crate) use super::macos::dock::notify_completion as notify;
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(crate) use super::unported::tray::notify;
+#[cfg(windows)]
+pub(crate) use super::windows::tray::notify;
+
 #[cfg(not(windows))]
 pub(crate) use super::port::tray::install;
 
@@ -35,7 +43,7 @@ pub(crate) const fn available() -> bool {
 /// thread.
 #[cfg(windows)]
 pub(crate) fn install() -> Option<flume::Receiver<TrayCommand>> {
-    super::windows::tray::install(labels)
+    super::windows::tray::install(labels, !crate::update::installed_by_setup())
 }
 
 /// The menu's words in the current language; `update` is the version of an update found.

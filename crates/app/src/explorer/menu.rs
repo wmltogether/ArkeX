@@ -856,6 +856,12 @@ pub(crate) struct ContextMenu {
     /// A submenu of the sidebar's or Home's own menu, whose first level is drawn there
     /// (`side.rs`).
     side: Option<SideMenu>,
+    /// Arke commands the menu has rows for under other names (the window's own rows, which run
+    /// there): Windows' rows for them are left out, as for the ones in `entries`.
+    covers: Vec<MenuCommand>,
+    /// A menu of the window's, drawn whole here (`side.rs`): the window keeps its keys, since
+    /// this pane may be under a page.
+    by_window: bool,
 }
 
 /// A pane's context menu through its life: made on a right press, shown on the release, and
@@ -954,6 +960,8 @@ impl ContextMenu {
             hover_task: None,
             pointer_moved: false,
             side: None,
+            covers: Vec::new(),
+            by_window: false,
         }
     }
 

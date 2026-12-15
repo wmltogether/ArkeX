@@ -30,9 +30,9 @@ pub(crate) use crate::platform::types::AssocApp;
 #[cfg(test)]
 pub(crate) use crate::platform::types::Holder;
 pub(crate) use crate::platform::types::{
-    Access, ClipboardData, ClipboardFiles, CloudScan, DragImage, DragImageRequest, DragOffers,
-    FileDetails, FileOp, FolderVisit, Found, ItemFailure, Landing, NetConnect, OpOutcome,
-    OpProgress, OsError, PdfRender, PickRequest, Placed, PosixPermissions,
+    Access, ClipboardData, ClipboardFiles, CloudScan, CloudThumb, DragImage, DragImageRequest,
+    DragOffers, FileDetails, FileOp, FolderVisit, Found, ItemFailure, Landing, NetConnect,
+    OpOutcome, OpProgress, OsError, PdfRender, PickRequest, Placed, PosixPermissions,
     PosixPermissionsUnsupported, PutBack, RecycleIds, RecycledItem, Seen, SettledOp, ShellMenu,
     ShellMenuEntry, TypeApp, Undo, VolumeInfo, WindowRef, tidy_separators,
 };
@@ -1109,6 +1109,9 @@ pub(crate) enum VolumeLookup {
     /// A destination directory receiving items: follows symlinks to the target directory.
     Destination,
 }
+/// The verb of "Share" in the Windows menu. It only works in the process whose window the menu is
+/// in, so it isn't run in the menu host ([`Shell::share`]).
+pub(crate) const SHARE_VERB: &str = "Windows.ModernShare";
 
 pub(crate) trait Shell: Send + Sync + 'static {
     fn network_capabilities(&self) -> NetworkCapabilities {
@@ -1686,14 +1689,11 @@ pub(crate) trait Shell: Send + Sync + 'static {
 
     /// The thumbnail of an online-only cloud file (#1317), fitted within `max_side`, without
     /// downloading it: what the system's thumbnail cache holds, or what a sync client known to
-    /// make thumbnails from its server (OneDrive) gives. Background thread. `Ok(None)`: none.
-    fn cloud_thumbnail(
-        &self,
-        path: &Path,
-        max_side: u32,
-    ) -> Result<Option<arke_core::thumbs::Thumbnail>, ShellError> {
+    /// make thumbnails from its server (OneDrive) gives, which may say it is still getting one.
+    /// Background thread. `Err`: none could be asked for, as for [`Self::video_thumbnail`].
+    fn cloud_thumbnail(&self, path: &Path, max_side: u32) -> Result<CloudThumb, ShellError> {
         let _ = (path, max_side);
-        Ok(None)
+        Ok(CloudThumb::default())
     }
 
     /// The small picture a phone has of one of its photos or videos (#1009), undecoded. Background
@@ -1775,6 +1775,18 @@ pub(crate) trait Shell: Send + Sync + 'static {
         client_point: (i32, i32),
         owner: Option<WindowRef>,
     ) -> Result<(), ShellError>;
+    /// Opens the system's share panel over `owner` for `files`, called `title` there, as
+    /// [`SHARE_VERB`] in the Windows menu does for a window of File Explorer's. Returns at once.
+    /// UI thread.
+    fn share(
+        &self,
+        files: Vec<PathBuf>,
+        title: &str,
+        owner: Option<WindowRef>,
+    ) -> Result<(), ShellError> {
+        let _ = (files, title, owner);
+        Err(ShellError::Unsupported)
+    }
     /// Releases the menu object when the menu closes without a choice. Fire and forget; UI thread safe.
     fn release_shell_menu(&self, session: u64);
     /// Fills and reads a submenu of menu `session` that was empty when the menu was read

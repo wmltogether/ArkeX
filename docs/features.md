@@ -170,7 +170,8 @@ used. Feedback in [issues](https://github.com/wmltogether/ArkeX/issues) is welco
   indexing and the search service run at low priority in Windows' efficiency mode, and with only the
   tray icon left Arke frees its caches.
 - File operations show their progress on Arke's taskbar button, yellow while one waits for your
-  answer.
+  answer. One that took more than 10 seconds ends with a Windows notification while you are in
+  another program.
 - Taskbar jump list, safe USB eject, system tray, settings backup. x64 and ARM64 builds, both tested
   on real hardware.
 

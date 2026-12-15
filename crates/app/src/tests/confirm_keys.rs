@@ -6,15 +6,23 @@
 use super::dialog_keys::release;
 use super::*;
 
+fn folder_path() -> &'static str {
+    if cfg!(windows) {
+        r"C:\d"
+    } else {
+        "/confirm-fixture"
+    }
+}
+
 /// A folder of `a.txt` and `b.txt`, the cursor on `a.txt`.
 fn folder(cx: &mut TestAppContext) -> (Entity<Explorer>, Arc<FakeShell>, &mut VisualTestContext) {
     let fs = FakeFs::new();
-    let dir_path = Path::new(r"C:\d");
+    let dir_path = Path::new(folder_path());
     fs.insert_dir(dir_path, vec![file("a.txt", 1), file("b.txt", 1)]);
     let shell = Arc::new(FakeShell::default());
     apply_to_fake_fs(&fs, &shell);
-    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\d");
-    wait_until(cx, &view, "load", loaded(r"C:\d"));
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), folder_path());
+    wait_until(cx, &view, "load", loaded(folder_path()));
     wait_watcher(&fs, dir_path);
     (view, shell, cx)
 }
@@ -52,7 +60,7 @@ fn purged_a(view: &Entity<Explorer>, shell: &FakeShell, cx: &mut VisualTestConte
     assert_eq!(
         shell.ops(),
         [FileOp::Delete {
-            paths: vec![PathBuf::from(r"C:\d\a.txt")],
+            paths: vec![Path::new(folder_path()).join("a.txt")],
             recycle: false,
         }]
     );
@@ -73,6 +81,26 @@ fn it_opens_on_the_confirm_button_and_space_confirms(cx: &mut TestAppContext) {
     assert_eq!(on(&view, cx), Some("confirm-ok"));
     space(cx);
     purged_a(&view, &shell, cx);
+}
+
+/// Shift of Shift+Delete still held when Enter comes (#1609).
+#[gpui::test]
+fn enter_confirms_while_shift_is_held(cx: &mut TestAppContext) {
+    let (view, shell, cx) = folder(cx);
+    ask_purge(&view, cx);
+    cx.simulate_keystrokes("shift-enter");
+    purged_a(&view, &shell, cx);
+}
+
+/// ... but not with Ctrl or Alt, which make another command of it.
+#[gpui::test]
+fn enter_with_ctrl_or_alt_presses_nothing(cx: &mut TestAppContext) {
+    let (view, shell, cx) = folder(cx);
+    ask_purge(&view, cx);
+    cx.simulate_keystrokes("ctrl-enter alt-enter ctrl-shift-enter");
+    cx.run_until_parked();
+    assert!(view.update(cx, |v, _| v.confirm_title().is_some()));
+    assert!(shell.ops().is_empty());
 }
 
 /// The key combination that deleted for real: Explorer cancels here.

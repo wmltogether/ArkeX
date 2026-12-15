@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use gpui::{AnyElement, Bounds, Context, Entity, Pixels, Window};
 
-use super::menu::{menu_access, menu_glyph};
+use super::menu::{line_before, menu_access, menu_checked, menu_glyph};
 use super::{SidebarAction, SidebarRow, row};
 use crate::explorer::{Explorer, SideMenu, SideRow, SideRows};
 use crate::settings::SettingsStore;
@@ -48,6 +48,35 @@ pub(in crate::workspace) struct SubMenu {
     entered: Rc<Cell<bool>>,
     /// [`SideMenu::back`].
     back: Rc<Cell<bool>>,
+}
+
+/// The window's menu rows `rows` as the file list's menu draws them, with the key or click
+/// `shortcut` gives each on its right; `lines`: with the lines that part their groups.
+fn side_rows(
+    rows: &[SidebarRow],
+    lines: bool,
+    shortcut: impl Fn(&SidebarAction) -> Option<gpui::SharedString>,
+) -> Vec<SideRow> {
+    let access = menu_access(rows);
+    rows.iter()
+        .zip(access)
+        .enumerate()
+        .map(|(ix, ((label, action), access))| SideRow {
+            label: label.clone(),
+            access,
+            icon: menu_glyph(action),
+            checked: menu_checked(action),
+            line_before: lines && line_before(rows, ix),
+            shortcut: shortcut(action),
+        })
+        .collect()
+}
+
+/// The window's menu that the file list's menu draws whole: a folder's with the Windows menu's
+/// items in it (`open_folder_menu`). The pane that draws it, and what its rows do.
+pub(in crate::workspace) struct WholeMenu {
+    view: Entity<Explorer>,
+    actions: Vec<SidebarAction>,
 }
 
 /// Whether a row opens a submenu (it has a chevron).
@@ -161,17 +190,8 @@ impl Workspace {
             }
             SidebarAction::Layout(layout) if layout.opens_list() => {
                 let rows = self.listed_rows(layout, cx);
-                let access = menu_access(&rows);
-                let shown = rows
-                    .iter()
-                    .zip(access)
-                    .map(|((label, action), access)| SideRow {
-                        label: label.clone(),
-                        access,
-                        icon: menu_glyph(action),
-                    });
                 (
-                    SideRows::Own(shown.collect()),
+                    SideRows::Own(side_rows(&rows, false, |_| None)),
                     rows.into_iter().map(|(_, action)| action).collect(),
                 )
             }
@@ -235,6 +255,88 @@ impl Workspace {
     pub(super) fn render_sub_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let view = self.sub_menu.as_ref()?.view.clone();
         view.update(cx, crate::explorer::Explorer::render_side_menu)
+    }
+
+    /// Opens `items`, a folder's menu, at `position`: with the Windows menu's items in it instead
+    /// of under "More options" when Settings › Context menu says so or Shift is held, as the file
+    /// list's menu (#885, #1538), else as the window's own menu. `by_key`: opened from the
+    /// keyboard (where Shift is part of Shift+F10, not a request for the whole menu).
+    pub(in crate::workspace) fn open_folder_menu(
+        &mut self,
+        position: gpui::Point<Pixels>,
+        items: Vec<SidebarRow>,
+        by_key: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shift = !by_key && window.modifiers().shift;
+        let expand = shift
+            || SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .expand_more_options;
+        let windows = items.iter().find_map(|(_, action)| match action {
+            SidebarAction::MoreOptions(path) => Some(path.clone()),
+            _ => None,
+        });
+        let Some(path) = windows.filter(|_| expand) else {
+            self.open_sidebar_menu(position, items, cx);
+            if by_key {
+                self.show_menu_cues();
+            }
+            return;
+        };
+        let rows: Vec<SidebarRow> = items
+            .into_iter()
+            .filter(|(_, action)| !matches!(action, SidebarAction::MoreOptions(_)))
+            .collect();
+        let shown = side_rows(&rows, true, |action| self.menu_shortcut(action, cx));
+        self.close_sub_menu(window, cx);
+        self.menu = None;
+        let view = self.active_view().clone();
+        view.update(cx, |view, cx| {
+            view.open_whole_side_menu(shown, path, shift, by_key, position, window, cx);
+        });
+        self.whole_menu = Some(WholeMenu {
+            view,
+            actions: rows.into_iter().map(|(_, action)| action).collect(),
+        });
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// What a folder's menu drawn whole by a pane keeps in the window: its keys and what a screen
+    /// reader is told. Forgotten once it closed.
+    pub(in crate::workspace) fn render_whole_menu(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let view = self.whole_menu.as_ref()?.view.clone();
+        if !view.read(cx).window_menu_open() {
+            self.whole_menu = None;
+            return None;
+        }
+        view.update(cx, Explorer::render_window_menu)
+    }
+
+    /// Row `ix` of a menu of the window's (its submenu, or the whole menu the file list's menu
+    /// draws) was picked in `view`'s menu.
+    pub(in crate::workspace) fn run_side_menu_row(
+        &mut self,
+        view: &Entity<Explorer>,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let whole = self.whole_menu.take_if(|whole| whole.view == *view);
+        match whole {
+            Some(whole) => {
+                if let Some(action) = whole.actions.get(ix).cloned() {
+                    self.run_sidebar_action(action, window, cx);
+                }
+            }
+            None => self.run_sub_menu_row(ix, window, cx),
+        }
     }
 
     /// Row `ix` of the open submenu was picked.

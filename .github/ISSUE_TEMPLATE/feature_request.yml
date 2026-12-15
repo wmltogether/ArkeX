@@ -41,3 +41,5 @@ body:
           required: true
         - label: If it was already suggested, I added my situation there instead of opening a new issue. / 如果已经有人提过，我在原 issue 下补充而不是新开一个。
           required: true
+        - label: This issue has only one request. I'll open another one for anything else. / 这里只写了一个建议，其他的我会另外开 issue。
+          required: true

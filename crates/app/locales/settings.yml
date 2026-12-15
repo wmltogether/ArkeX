@@ -977,6 +977,18 @@ report.what:
   fr: "Voici exactement ce qui est copié ou enregistré. Le nom de votre compte, votre dossier de profil et les noms de serveurs sont remplacés ; enregistrez-le dans un fichier pour le modifier avant de l'envoyer."
   ko: "복사하거나 저장하는 내용은 정확히 이 내용입니다. 계정 이름, 프로필 폴더, 서버 이름은 바뀌어 들어갑니다. 보내기 전에 수정하려면 파일로 저장하세요."
   th: "ระบบจะคัดลอกหรือบันทึกเนื้อหานี้ตามที่เห็นเท่านั้น ชื่อบัญชี โฟลเดอร์โปรไฟล์ และชื่อเซิร์ฟเวอร์ของคุณจะถูกแทนที่ บันทึกเป็นไฟล์เพื่อแก้ไขก่อนส่งได้"
+report.what_cut:
+  en: "Exactly this is saved. It is longer than a GitHub issue can be, so copying leaves out the oldest log lines. Your account name, profile folder and server names are replaced; save it as a file to edit it before sending."
+  zh-TW: "存成檔案的就是下面這些內容。它超過 GitHub 的長度上限，所以複製時會省略最舊的記錄。帳戶名稱、個人資料夾和伺服器名稱都已替換；想先修改的話可以存成檔案再編輯。"
+  zh-CN: "保存为文件的就是下面这些内容。它超过 GitHub 的长度上限，所以复制时会省略最旧的日志。账户名、个人文件夹和服务器名称都已替换；想先修改的话可以保存为文件再编辑。"
+  de: Genau dies wird gespeichert. Es ist länger, als ein GitHub-Issue sein darf, daher lässt das Kopieren die ältesten Protokollzeilen weg. Ihr Kontoname, Profilordner und Servernamen werden ersetzt; speichern Sie es als Datei, um es vor dem Senden zu bearbeiten.
+  es: Se guarda exactamente esto. Es más largo de lo que admite una incidencia de GitHub, así que al copiar se omiten las líneas más antiguas del registro. Su nombre de cuenta, carpeta de perfil y nombres de servidor se reemplazan; guárdelo como archivo para editarlo antes de enviarlo.
+  pt-BR: É exatamente isto que é salvo. É mais longo do que uma issue do GitHub permite, por isso a cópia omite as linhas mais antigas do log. Seu nome de conta, pasta de perfil e nomes de servidores são substituídos; salve como arquivo para editar antes de enviar.
+  ja: 保存される内容は、この内容そのままです。GitHub の Issue に書ける長さを超えているため、コピーでは最も古いログの行が省かれます。アカウント名、プロファイル フォルダー、サーバー名は置き換えられます。送信前に編集するには、ファイルとして保存してください。
+  ru: "Сохраняется именно это. Текст длиннее, чем допускает GitHub, поэтому при копировании самые старые строки журнала опускаются. Имя вашей учетной записи, папка профиля и имена серверов заменены; сохраните отчет в файл, чтобы изменить его перед отправкой."
+  fr: "Voici exactement ce qui est enregistré. C'est plus long que ce qu'accepte GitHub : la copie omet donc les lignes les plus anciennes du journal. Le nom de votre compte, votre dossier de profil et les noms de serveurs sont remplacés ; enregistrez-le dans un fichier pour le modifier avant de l'envoyer."
+  ko: "저장하는 내용은 정확히 이 내용입니다. GitHub 이슈에 쓸 수 있는 길이를 넘어서 복사할 때는 가장 오래된 로그 줄이 빠집니다. 계정 이름, 프로필 폴더, 서버 이름은 바뀌어 들어갑니다. 보내기 전에 수정하려면 파일로 저장하세요."
+  th: "ระบบจะบันทึกเนื้อหานี้ตามที่เห็นเท่านั้น เนื้อหายาวเกินกว่าที่ GitHub รับได้ การคัดลอกจึงตัดบรรทัดบันทึกที่เก่าที่สุดออก ชื่อบัญชี โฟลเดอร์โปรไฟล์ และชื่อเซิร์ฟเวอร์ของคุณจะถูกแทนที่ บันทึกเป็นไฟล์เพื่อแก้ไขก่อนส่งได้"
 report.github:
   en: Report a problem on GitHub
   zh-TW: 在 GitHub 回報問題
