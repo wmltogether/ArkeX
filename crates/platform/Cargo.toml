@@ -197,6 +197,7 @@ objc2-security = { version = "0.3.2", default-features = false, features = [
 tempfile.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGDataProvider"] }
 objc2-security = { version = "0.3.2", default-features = false, features = ["SecKeychain"] }
 
 # Tests that list a process's threads (the menu host's leftover threads)

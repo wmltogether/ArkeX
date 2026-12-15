@@ -1292,7 +1292,11 @@ fn video_loader(
     // and a broken file stays broken). A changed file has a new key. Not when the host couldn't
     // be asked at all: that's not the file's doing.
     let failed: Arc<parking_lot::Mutex<HashSet<ThumbKey>>> = Arc::default();
-    Loader::new(name, workers, move |key: &MediaKey| {
+    Loader::with_cancellation(name, workers, move |key: &MediaKey, cancelled| {
+        if cancelled() {
+            let _ = tx.send(MediaEvent::Unavailable(key.clone()));
+            return;
+        }
         let thumb_key = key.thumb_key();
         let thumb = if failed.lock().contains(&thumb_key) {
             None
@@ -1306,23 +1310,35 @@ fn video_loader(
             let mut unavailable = false;
             let cloud = key.kind == MediaKind::Cloud;
             let made = thumb_cache().load(&thumb_key, || {
+                if cancelled() {
+                    unavailable = true;
+                    return None;
+                }
                 // Elsewhere a thumbnailer of the desktop's reads the file here: on a disk that
                 // seeks, in its turn, as the pictures are read.
                 #[cfg(not(windows))]
                 let turn = turns.turn(&key.path);
                 #[cfg(not(windows))]
                 let _turn = turn.as_ref().map(|turn| turn.lock());
+                if cancelled() {
+                    unavailable = true;
+                    return None;
+                }
                 let asked = if cloud {
                     shell.cloud_thumbnail(&key.path, key.px.max(1))
                 } else {
-                    shell.video_thumbnail(&key.path, key.px.max(1))
+                    shell.video_thumbnail_cancellable(&key.path, key.px.max(1), cancelled)
                 };
+                if cancelled() {
+                    unavailable = true;
+                    return None;
+                }
                 asked.unwrap_or_else(|_| {
                     unavailable = true;
                     None
                 })
             });
-            if unavailable {
+            if unavailable || cancelled() {
                 let _ = tx.send(MediaEvent::Unavailable(key.clone()));
                 return;
             }
@@ -3364,5 +3380,95 @@ mod shell_fallback_tests {
     fn an_archive_waits_for_a_registered_provider() {
         // No lookup has answered yet in a test, so no provider is known.
         assert_eq!(route("comic.zip", 1000, 0, true), None);
+    }
+
+    #[test]
+    fn video_loader_forwards_cancellation_without_poisoning_negative_cache() {
+        use std::path::PathBuf;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::time::{Duration, Instant};
+
+        use super::{DiskTurns, MediaEvent, MediaKey, MediaKind, video_loader};
+
+        let (entered_tx, entered_rx) = flume::bounded(1);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed_cancel = Arc::new(AtomicBool::new(false));
+        let shell = Arc::new(crate::tests::FakeShell::default());
+        {
+            let calls = Arc::clone(&calls);
+            let observed_cancel = Arc::clone(&observed_cancel);
+            *shell.video_thumb_hook.lock() = Some(Arc::new(move |_path, _max_side, cancelled| {
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let _ = entered_tx.send(());
+                    let deadline = Instant::now() + Duration::from_secs(2);
+                    while Instant::now() < deadline {
+                        if cancelled() {
+                            observed_cancel.store(true, Ordering::SeqCst);
+                            return Err(
+                                std::io::Error::from(std::io::ErrorKind::Interrupted).into()
+                            );
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    return Ok(None);
+                }
+                Ok(Some(arke_core::thumbs::Thumbnail {
+                    width: 2,
+                    height: 2,
+                    rgba: vec![255; 16],
+                }))
+            }));
+        }
+        let services = crate::explorer::Services {
+            fs: arke_core::fake::FakeFs::new(),
+            shell,
+            remotes: crate::remote_shell::test_remotes(),
+        };
+        let (tx, rx) = flume::unbounded();
+        let turns = Arc::new(DiskTurns::new(|_| false));
+        let loader = video_loader("test-video-cancel", 1, &services, &tx, &turns);
+        let key = MediaKey {
+            path: PathBuf::from("/tmp/cancel-video-test.mp4"),
+            modified: None,
+            size: 1234,
+            kind: MediaKind::Video,
+            px: 128,
+        };
+
+        loader.set_wanted(vec![key.clone()]);
+        entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("worker entered");
+        loader.set_wanted(Vec::new());
+
+        match rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("unavailable event")
+        {
+            MediaEvent::Unavailable(got) => assert_eq!(got, key),
+            other => panic!(
+                "expected Unavailable on cancel, got {:?}",
+                std::mem::discriminant(&other)
+            ),
+        }
+        assert!(observed_cancel.load(Ordering::SeqCst));
+        loader.acknowledge(&key);
+
+        // Re-requesting the same key must succeed (negative cache not poisoned by cancel).
+        loader.set_wanted(vec![key.clone()]);
+        match rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("loaded event")
+        {
+            MediaEvent::Loaded(got, Some(thumb)) => {
+                assert_eq!(got, key);
+                assert_eq!((thumb.width, thumb.height), (2, 2));
+            }
+            other => panic!(
+                "expected Loaded(Some) after retry, got {:?}",
+                std::mem::discriminant(&other)
+            ),
+        }
     }
 }

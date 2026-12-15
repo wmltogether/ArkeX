@@ -1658,9 +1658,9 @@ pub(crate) trait Shell: Send + Sync + 'static {
         None
     }
 
-    /// Windows' thumbnail of a video (a frame), fitted within `max_side`, made in a separate
-    /// process. Background thread; may take seconds. `Ok(None)`: the file has none. `Err`: none
-    /// could be asked for (the process can't start), which says nothing about the file.
+    /// A native video frame fitted within `max_side`. Background thread; may take seconds.
+    /// `Ok(None)`: no supported frame. `Err`: an I/O, cancellation or transient decoder failure,
+    /// which must not be cached as a file without a preview.
     fn video_thumbnail(
         &self,
         path: &Path,
@@ -1668,6 +1668,20 @@ pub(crate) trait Shell: Send + Sync + 'static {
     ) -> Result<Option<arke_core::thumbs::Thumbnail>, ShellError> {
         let _ = (path, max_side);
         Ok(None)
+    }
+
+    /// Cancellable variant of [`Shell::video_thumbnail`]. Returns `Err(ShellError::Io(Interrupted))`
+    /// if cancelled so callers do not cache cancellation as permanent absence.
+    fn video_thumbnail_cancellable(
+        &self,
+        path: &Path,
+        max_side: u32,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<arke_core::thumbs::Thumbnail>, ShellError> {
+        if cancelled() {
+            return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
+        }
+        self.video_thumbnail(path, max_side)
     }
 
     /// The thumbnail of an online-only cloud file (#1317), fitted within `max_side`, without

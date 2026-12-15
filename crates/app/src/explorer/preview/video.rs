@@ -213,9 +213,9 @@ fn ring(handles: Vec<u64>, width: u32, height: u32) -> crate::platform::SharedTe
     let id = NEXT_RING.fetch_add(1, Ordering::Relaxed);
     let handles: Arc<[u64]> = Arc::from(handles);
     let current = Arc::new(AtomicUsize::new(0));
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     return crate::platform::SharedTexture::new(id, handles, current, width, height);
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     crate::platform::SharedTexture {
         id,
         handles,
@@ -234,7 +234,7 @@ fn picture(texture: &crate::platform::SharedTexture) -> AnyElement {
         .left_0()
         .size_full()
         .into_any_element();
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some(frames) = texture.frames() {
         return gpui::surface(frames)
             .absolute()

@@ -163,3 +163,6 @@ pub(in crate::platform) fn format_utc_time(time: std::time::SystemTime) -> Strin
         of_day % 3600 / 60
     )
 }
+
+#[cfg(all(target_os = "macos", feature = "macos-video-test-support", not(test)))]
+pub(crate) use macos::video::verify::run as verify_video_for_test;

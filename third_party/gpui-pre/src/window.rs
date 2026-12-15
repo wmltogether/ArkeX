@@ -5685,6 +5685,8 @@ impl Window {
                 bounds: self.snap_bounds(image_bounds),
                 content_mask,
                 image_buffer: buffer.clone(),
+                #[cfg(target_os = "macos")]
+                shared_surface: None,
                 corner_bounds: visible,
                 corner_radii: corner_radii.clamp_radii_for_quad_size(visible_bounds.size)
                     .scale(self.scale_factor()),
@@ -5793,6 +5795,29 @@ impl Window {
             bounds,
             content_mask,
             image_buffer,
+            #[cfg(target_os = "macos")]
+            shared_surface: None,
+            corner_bounds: bounds,
+            corner_radii: Corners::default(),
+            opacity: self.element_opacity(),
+            grayscale: false,
+        });
+    }
+
+    /// Arke: records a native source whose current frame is resolved again at every present.
+    #[cfg(target_os = "macos")]
+    pub fn paint_shared_surface(&mut self, bounds: Bounds<Pixels>, surface: crate::SharedSurface) {
+        let Some(frame) = surface.source.frame() else {
+            return;
+        };
+        self.invalidator.debug_assert_paint();
+        let bounds = self.snap_bounds(bounds);
+        self.next_frame.scene.insert_primitive(crate::PaintSurface {
+            order: 0,
+            bounds,
+            content_mask: self.snapped_content_mask(),
+            image_buffer: frame.retained_buffer(),
+            shared_surface: Some(surface),
             corner_bounds: bounds,
             corner_radii: Corners::default(),
             opacity: self.element_opacity(),

@@ -1172,6 +1172,8 @@ pub struct PaintSurface {
     pub content_mask: ContentMask<ScaledPixels>,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub image_buffer: objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
+    #[cfg(target_os = "macos")]
+    pub shared_surface: Option<crate::SharedSurface>,
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     pub corner_bounds: Bounds<ScaledPixels>,
     #[cfg(any(target_os = "macos", target_os = "ios"))]

@@ -100,6 +100,10 @@ impl MacShell {
 }
 
 impl Shell for MacShell {
+    fn open_video(&self, path: &Path, max: (u32, u32)) -> Option<crate::video_host::VideoSession> {
+        super::video::open(path, max)
+    }
+
     fn supports_smb_client(&self) -> bool {
         true
     }
@@ -642,6 +646,28 @@ impl Shell for MacShell {
 
     fn app_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
         arke_platform::macos::icons::default_app_icon(ext, if px == 0 { 64 } else { px })
+    }
+
+    fn video_thumbnail(
+        &self,
+        path: &Path,
+        max_side: u32,
+    ) -> Result<Option<arke_core::thumbs::Thumbnail>, ShellError> {
+        self.video_thumbnail_cancellable(path, max_side, &|| false)
+    }
+
+    fn video_thumbnail_cancellable(
+        &self,
+        path: &Path,
+        max_side: u32,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<arke_core::thumbs::Thumbnail>, ShellError> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "video_thumbnail must not run on the UI thread"
+        );
+        arke_platform::macos::media::video_thumbnail_cancellable(path, max_side, cancelled)
+            .map_err(ShellError::from)
     }
 
     fn media_details(

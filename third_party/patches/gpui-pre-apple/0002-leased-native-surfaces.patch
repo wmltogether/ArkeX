@@ -1,0 +1,135 @@
+Arke: pin dynamic macOS IOSurface frames until Metal command-buffer completion.
+
+diff --git a/src/metal_renderer.rs b/src/metal_renderer.rs
+index 72bcb800446c7b9c75907881003571043d190824..6a7b59d9b1c7f4a7623a16e5ec27dff451f0e433 100644
+--- a/src/metal_renderer.rs
++++ b/src/metal_renderer.rs
+@@ -155,6 +155,13 @@ pub struct MetalRenderer {
+     headless_render_target: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
+ }
+
++#[derive(Default)]
++struct SurfaceResources {
++    textures: Vec<CFRetained<CVMetalTexture>>,
++    #[cfg(target_os = "macos")]
++    frames: Vec<std::sync::Arc<gpui::NativeSurfaceFrame>>,
++}
++
+ impl MetalRenderer {
+     /// Creates a new MetalRenderer with a CAMetalLayer for window-based rendering.
+     pub fn new(
+@@ -605,20 +612,20 @@ impl MetalRenderer {
+                 scene.surfaces.len(),
+             )
+         })?;
+-        let mut surface_textures = Vec::new();
++        let mut surface_resources = SurfaceResources::default();
+         let command_buffer = self.draw_primitives_to_texture(
+             scene,
+             &instance_bindings,
+             texture,
+             viewport_size,
+-            &mut surface_textures,
++            &mut surface_resources,
+         )?;
+
+         let instance_buffer_pool = self.instance_buffer_pool.clone();
+-        let frame_resources = Cell::new(Some((writer.finish(), surface_textures)));
++        let frame_resources = Cell::new(Some((writer.finish(), surface_resources)));
+         let block = RcBlock::new(
+             move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+-                if let Some((instance_buffer, _surface_textures)) = frame_resources.take() {
++                if let Some((instance_buffer, _surface_resources)) = frame_resources.take() {
+                     instance_buffer_pool.lock().release(instance_buffer);
+                 }
+             },
+@@ -774,7 +781,7 @@ impl MetalRenderer {
+         instance_bindings: &InstanceBindings,
+         texture: &ProtocolObject<dyn MTLTexture>,
+         viewport_size: Size<DevicePixels>,
+-        surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
++        surface_resources: &mut SurfaceResources,
+     ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+         let command_queue = self.command_queue.clone();
+         let command_buffer = command_queue
+@@ -877,7 +884,7 @@ impl MetalRenderer {
+                         range.start,
+                         instance_bindings,
+                         &command_encoder,
+-                        surface_textures,
++                        surface_resources,
+                     ) {
+                         command_encoder.endEncoding();
+                         return Err(error);
+@@ -1252,7 +1259,7 @@ impl MetalRenderer {
+         first_surface: usize,
+         instance_bindings: &InstanceBindings,
+         command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+-        surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
++        surface_resources: &mut SurfaceResources,
+     ) -> Result<()> {
+         if surfaces.is_empty() {
+             return Ok(());
+@@ -1277,6 +1284,19 @@ impl MetalRenderer {
+             );
+         }
+         for (index, surface) in surfaces.iter().enumerate() {
++            #[cfg(target_os = "macos")]
++            let leased_frame = match &surface.shared_surface {
++                Some(source) => match source.source.frame() {
++                    Some(frame) => Some(frame),
++                    None => continue,
++                },
++                None => None,
++            };
++            #[cfg(target_os = "macos")]
++            let image_buffer = leased_frame
++                .as_ref()
++                .map_or(&*surface.image_buffer, |frame| frame.buffer());
++            #[cfg(not(target_os = "macos"))]
+             let image_buffer = &surface.image_buffer;
+             let texture_size = size(
+                 DevicePixels::from(CVPixelBufferGetWidth(image_buffer) as i32),
+@@ -1341,7 +1361,7 @@ impl MetalRenderer {
+                         SurfaceInputIndex::YTexture as usize,
+                     );
+                 }
+-                surface_textures.push(texture);
++                surface_resources.textures.push(texture);
+             } else {
+                 command_encoder.setRenderPipelineState(&self.surfaces_pipeline_state);
+                 let y_texture = plane_texture(
+@@ -1371,7 +1391,14 @@ impl MetalRenderer {
+                         SurfaceInputIndex::CbCrTexture as usize,
+                     );
+                 }
+-                surface_textures.extend([y_texture, cb_cr_texture]);
++                surface_resources
++                    .textures
++                    .extend([y_texture, cb_cr_texture]);
++            }
++
++            #[cfg(target_os = "macos")]
++            if let Some(frame) = leased_frame {
++                surface_resources.frames.push(frame);
+             }
+
+             // SAFETY: This draws one instance within the uploaded scene's surface range.
+@@ -1912,6 +1939,8 @@ mod tests {
+             bounds,
+             content_mask: ContentMask { bounds: mask },
+             image_buffer: buffer,
++            #[cfg(target_os = "macos")]
++            shared_surface: None,
+             corner_bounds: bounds,
+             corner_radii: Corners::all(ScaledPixels(6.)),
+             opacity: 0.5,
+@@ -1977,6 +2006,8 @@ mod tests {
+             bounds,
+             content_mask: ContentMask { bounds },
+             image_buffer: image_buffer.clone(),
++            #[cfg(target_os = "macos")]
++            shared_surface: None,
+             corner_bounds: bounds,
+             corner_radii: Corners::default(),
+             opacity: 1.0,

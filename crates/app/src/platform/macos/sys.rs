@@ -105,3 +105,6 @@ mod tests {
         unsafe { std::env::remove_var("ARKE_INDEX_BUDGET_MB") };
     }
 }
+
+#[cfg(not(test))]
+pub(crate) use super::video::run as run_video_host;

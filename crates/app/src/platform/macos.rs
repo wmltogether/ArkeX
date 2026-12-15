@@ -12,11 +12,13 @@ pub(super) mod picker;
 mod shell;
 pub(crate) mod sys;
 pub(crate) mod update;
+pub(crate) mod video;
 
-pub(crate) use super::unported::{SharedTexture, VirtualDrop};
+pub(crate) use super::unported::VirtualDrop;
 pub(crate) use super::unported::{takeover, tray};
 pub(crate) use clipboard::{FileClipboardRevision, observe_clipboard};
 pub(crate) use shell::MacShell as SystemShell;
+pub(crate) use video::SharedTexture;
 
 fn is_local_path(path: &Path) -> bool {
     path.is_absolute()

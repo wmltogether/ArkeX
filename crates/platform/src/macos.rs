@@ -15,6 +15,7 @@ pub mod recent;
 pub mod regional;
 pub mod secrets;
 pub mod system;
+pub mod video;
 pub mod volumes;
 
 pub use index_service::{

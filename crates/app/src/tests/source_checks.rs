@@ -1179,6 +1179,16 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "the last update request's route, shown after UpdateState::set, which notifies",
     ),
     (
+        "platform/macos/video.rs NEXT_SESSION",
+        "isolated video helper session id counter; never drawn",
+    ),
+    (
+        "platform/macos/video.rs SOURCES",
+        "session-owned native render-source handles, resolved when an Opened report creates a \
+         ring; frame reports request presentation and control reports notify through preview \
+         state; the registry itself is not read to render frames",
+    ),
+    (
         "video_host.rs BLOCKED_UNTIL",
         "video helper process: retry back-off; never drawn",
     ),
@@ -1683,6 +1693,12 @@ const MOVE_LATER_AT_MOST: usize = 0;
 /// Every `*_for_test` function outside test files, keyed `crate/path name`, with why the test
 /// can't use the window instead.
 const TEST_HOOKS: &[(&str, &str)] = &[
+    (
+        "app/lib.rs verify_video_for_test",
+        "opt-in main-thread native harness exercises real decoder processes, kernel Mach \
+         rights and Metal completion with generated fixtures; these OS lifetimes cannot be \
+         observed through the fake GPUI window",
+    ),
     ("app/lib.rs verify_dock_overlay_for_test", MOTION),
     (
         "app/platform/macos/dock.rs verify_dock_overlay_for_test",

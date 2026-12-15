@@ -166,7 +166,9 @@ pub(crate) fn run() {
     arke_video::host::serve::<WindowsPlayer>(IDLE, arke_video::host::stdout());
     #[cfg(test)]
     arke_video::host::serve::<tests::FakePlayer>(IDLE, arke_video::host::stdout());
-    #[cfg(all(not(windows), not(test)))]
+    #[cfg(all(target_os = "macos", not(test)))]
+    crate::platform::sys::run_video_host();
+    #[cfg(all(not(any(windows, target_os = "macos")), not(test)))]
     log::info!("{HOST_ARG}: videos play in their own program here");
 }
 
@@ -189,7 +191,7 @@ pub(crate) struct VideoSession {
 impl VideoSession {
     /// A session whose commands and reports are the given channel ends; `release` closes a
     /// handle. The real host's is made by [`open`]; tests make their own.
-    #[cfg(any(windows, target_os = "linux", test))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
     pub(crate) fn new(
         id: u64,
         commands: flume::Sender<Command>,

@@ -8,7 +8,7 @@
 
 use std::io;
 use std::os::fd::AsRawFd as _;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -21,11 +21,15 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{Encode, Encoding, RefEncode, msg_send};
 use objc2_core_foundation::{CGAffineTransform, CGSize};
 use objc2_foundation::{
-    NSArray, NSDictionary, NSError, NSNumber, NSString, NSURL,
+    NSArray, NSDictionary, NSError, NSNumber, NSString, NSURL, NSURLBookmarkResolutionOptions,
     NSURLUbiquitousItemDownloadingStatusKey, NSURLUbiquitousItemDownloadingStatusNotDownloaded,
 };
 
 use crate::error::PlatformError;
+
+mod thumbnail;
+
+pub use thumbnail::{video_thumbnail, video_thumbnail_cancellable};
 
 /// Overall wall-clock budget covering AVFoundation asset/track key loading and any audio fallback.
 const MEDIA_LOAD_TIMEOUT: Duration = Duration::from_secs(5);
@@ -33,8 +37,13 @@ const MEDIA_LOAD_TIMEOUT: Duration = Duration::from_secs(5);
 /// Cap on bytes read from the fallback audio probe subprocess.
 const AFINFO_MAX_BYTES: usize = 64 * 1024;
 
-/// `AVKeyValueStatusLoaded` from `AVAsynchronousKeyValueLoading.h`.
+/// `AVKeyValueStatusLoaded` / `Failed` / `Cancelled` from `AVAsynchronousKeyValueLoading.h`.
 const AV_KEY_VALUE_STATUS_LOADED: isize = 2;
+const AV_KEY_VALUE_STATUS_FAILED: isize = 3;
+const AV_KEY_VALUE_STATUS_CANCELLED: isize = 4;
+
+/// Poll interval for cancellable AVFoundation async waits.
+const KEY_CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 const K_CM_TIME_FLAGS_VALID: u32 = 1 << 0;
 const K_CM_TIME_FLAGS_POSITIVE_INFINITY: u32 = 1 << 2;
@@ -46,9 +55,10 @@ const K_CM_TIME_IMPLIED_MASK: u32 = K_CM_TIME_FLAGS_POSITIVE_INFINITY
 
 #[link(name = "AVFoundation", kind = "framework")]
 unsafe extern "C" {
-    static AVMediaTypeVideo: &'static NSString;
-    static AVMediaTypeAudio: &'static NSString;
-    static AVURLAssetPreferPreciseDurationAndTimingKey: &'static NSString;
+    pub(super) static AVMediaTypeVideo: &'static NSString;
+    pub(super) static AVMediaTypeAudio: &'static NSString;
+    pub(super) static AVURLAssetPreferPreciseDurationAndTimingKey: &'static NSString;
+    pub(super) static AVURLAssetReferenceRestrictionsKey: &'static NSString;
 }
 
 #[link(name = "CoreMedia", kind = "framework")]
@@ -57,11 +67,11 @@ unsafe extern "C" {}
 /// `CMTime` from `<CoreMedia/CMTime.h>`.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct CMTime {
-    value: i64,
-    timescale: i32,
-    flags: u32,
-    epoch: i64,
+pub(super) struct CMTime {
+    pub(super) value: i64,
+    pub(super) timescale: i32,
+    pub(super) flags: u32,
+    pub(super) epoch: i64,
 }
 
 // SAFETY: `CMTime` matches CoreMedia's C struct layout `{ CMTimeValue; CMTimeScale; CMTimeFlags; CMTimeEpoch; }`.
@@ -78,6 +88,15 @@ unsafe impl RefEncode for CMTime {
 }
 
 impl CMTime {
+    pub(super) const fn zero() -> Self {
+        Self {
+            value: 0,
+            timescale: 600,
+            flags: K_CM_TIME_FLAGS_VALID,
+            epoch: 0,
+        }
+    }
+
     const fn is_numeric(self) -> bool {
         (self.flags & (K_CM_TIME_FLAGS_VALID | K_CM_TIME_IMPLIED_MASK)) == K_CM_TIME_FLAGS_VALID
             && self.timescale > 0
@@ -89,6 +108,13 @@ impl CMTime {
         }
         let ticks = (self.value as u128).saturating_mul(10_000_000) / (self.timescale as u128);
         u64::try_from(ticks).unwrap_or(u64::MAX)
+    }
+
+    pub(super) fn seconds(self) -> Option<f64> {
+        if !self.is_numeric() || self.value < 0 {
+            return None;
+        }
+        Some(self.value as f64 / f64::from(self.timescale))
     }
 }
 
@@ -119,6 +145,134 @@ pub fn media_details(path: &Path) -> Result<Option<MediaDetails>, PlatformError>
     )
 }
 
+fn is_safe_local_path(path: &Path) -> bool {
+    path.is_absolute()
+        && !arke_core::remote::is_remote(path)
+        && !path.as_os_str().as_encoded_bytes().contains(&0)
+        && !path.components().any(|part| part == Component::ParentDir)
+}
+
+fn validate_local_file(
+    resolved: &Path,
+    fs: &dyn Fs,
+    is_local_volume: impl FnOnce(&Path) -> io::Result<bool>,
+    check_cloud_url: impl FnOnce(&Path) -> CloudUrlState,
+) -> Result<bool, PlatformError> {
+    // Revalidate fresh semantic metadata through the owning filesystem adapter (`SF_DATALESS` ->
+    // `Entry::is_cloud_placeholder`) so items evicted since directory listing are never hydrated.
+    let entry = match fs.stat(resolved) {
+        Ok(entry) => entry,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err.into()),
+    };
+    if entry.kind != EntryKind::File || entry.size == 0 || entry.is_cloud_placeholder() {
+        return Ok(false);
+    }
+    // Fail closed if volume locality cannot be verified or the mount is non-local.
+    if !is_local_volume(resolved)? {
+        return Ok(false);
+    }
+    match check_cloud_url(resolved) {
+        CloudUrlState::LocalOrDownloaded => Ok(true),
+        CloudUrlState::Placeholder => Ok(false),
+        CloudUrlState::Unknown => {
+            Err(io::Error::other("cloud placeholder status could not be verified").into())
+        }
+    }
+}
+
+fn classify_alias_error(domain: &str, code: isize) -> Result<Option<PathBuf>, PlatformError> {
+    // Missing, corrupt, invalid, unsupported-scheme, or unmounted-volume alias targets are
+    // definitive non-openable results; permission or transient I/O errors must propagate.
+    const COCOA_DEFINITIVE: &[isize] = &[4, 258, 259, 260, 262];
+    const OSSTATUS_DEFINITIVE: &[isize] = &[-43, -35];
+    match domain {
+        "NSCocoaErrorDomain" if COCOA_DEFINITIVE.contains(&code) => Ok(None),
+        "NSCocoaErrorDomain" if code == 257 => {
+            Err(io::Error::from(io::ErrorKind::PermissionDenied).into())
+        }
+        "NSOSStatusErrorDomain" if OSSTATUS_DEFINITIVE.contains(&code) => Ok(None),
+        _ => Err(io::Error::other(format!("alias resolution failed ({domain}:{code})")).into()),
+    }
+}
+
+fn resolve_alias_target(path: &Path) -> Result<Option<PathBuf>, PlatformError> {
+    autoreleasepool(|_| {
+        let Some(url) = NSURL::from_file_path(path) else {
+            return Ok(None);
+        };
+        let resolved = match NSURL::URLByResolvingAliasFileAtURL_options_error(
+            &url,
+            NSURLBookmarkResolutionOptions::WithoutUI
+                | NSURLBookmarkResolutionOptions::WithoutMounting,
+        ) {
+            Ok(url) => url,
+            Err(err) => return classify_alias_error(&err.domain().to_string(), err.code()),
+        };
+        Ok(super::local_file_url_path(
+            &resolved,
+            4 * libc::PATH_MAX as usize,
+        ))
+    })
+}
+
+/// Validates `path`, resolves any Finder alias without UI or mounting, and revalidates the final
+/// canonical target's regular-file, volume-locality and non-placeholder status.
+fn resolve_guarded_path_with(
+    path: &Path,
+    fs: &dyn Fs,
+    mut is_local_volume: impl FnMut(&Path) -> io::Result<bool>,
+    mut check_cloud_url: impl FnMut(&Path) -> CloudUrlState,
+    resolve_alias: impl FnOnce(&Path) -> Result<Option<PathBuf>, PlatformError>,
+) -> Result<Option<PathBuf>, PlatformError> {
+    if !is_safe_local_path(path) {
+        return Ok(None);
+    }
+    let resolved = match std::fs::canonicalize(path) {
+        Ok(resolved) => resolved,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    if !validate_local_file(&resolved, fs, &mut is_local_volume, &mut check_cloud_url)? {
+        return Ok(None);
+    }
+    let Some(alias_target) = resolve_alias(&resolved)? else {
+        return Ok(None);
+    };
+    if alias_target == resolved {
+        return Ok(Some(resolved));
+    }
+    if !is_safe_local_path(&alias_target) {
+        return Ok(None);
+    }
+    let final_target = match std::fs::canonicalize(&alias_target) {
+        Ok(target) => target,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    if !validate_local_file(
+        &final_target,
+        fs,
+        &mut is_local_volume,
+        &mut check_cloud_url,
+    )? {
+        return Ok(None);
+    }
+    Ok(Some(final_target))
+}
+
+pub(super) fn resolve_guarded_local_media_path(
+    path: &Path,
+) -> Result<Option<PathBuf>, PlatformError> {
+    resolve_guarded_path_with(
+        path,
+        &RealFs,
+        |resolved| super::volumes::volume_info(resolved).map(|info| info.local),
+        check_cloud_url_state,
+        resolve_alias_target,
+    )
+}
+
 /// Core guarded media pipeline, injectable for deterministic non-hydration and timeout tests.
 fn media_details_with(
     path: &Path,
@@ -127,11 +281,7 @@ fn media_details_with(
     check_cloud_url: impl FnOnce(&Path) -> CloudUrlState,
     parse: impl FnOnce(&Path) -> Result<Option<MediaDetails>, PlatformError>,
 ) -> Result<Option<MediaDetails>, PlatformError> {
-    if !path.is_absolute()
-        || arke_core::remote::is_remote(path)
-        || path.as_os_str().as_encoded_bytes().contains(&0)
-        || path.components().any(|part| part == Component::ParentDir)
-    {
+    if !is_safe_local_path(path) {
         return Ok(None);
     }
     let resolved = match std::fs::canonicalize(path) {
@@ -139,26 +289,8 @@ fn media_details_with(
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err.into()),
     };
-    // Revalidate fresh semantic metadata through the owning filesystem adapter (`SF_DATALESS` ->
-    // `Entry::is_cloud_placeholder`) so items evicted since directory listing are never hydrated.
-    let entry = match fs.stat(&resolved) {
-        Ok(entry) => entry,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err.into()),
-    };
-    if entry.kind != EntryKind::File || entry.size == 0 || entry.is_cloud_placeholder() {
+    if !validate_local_file(&resolved, fs, is_local_volume, check_cloud_url)? {
         return Ok(None);
-    }
-    // Fail closed if volume locality cannot be verified or the mount is non-local.
-    if !is_local_volume(&resolved)? {
-        return Ok(None);
-    }
-    match check_cloud_url(&resolved) {
-        CloudUrlState::LocalOrDownloaded => {}
-        CloudUrlState::Placeholder => return Ok(None),
-        CloudUrlState::Unknown => {
-            return Err(io::Error::other("cloud placeholder status could not be verified").into());
-        }
     }
     parse(&resolved)
 }
@@ -220,13 +352,26 @@ fn remaining_budget(deadline: Instant) -> Result<Duration, PlatformError> {
         .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut).into())
 }
 
-fn load_keys_bounded(
+pub(super) fn load_keys_bounded(
     target: &AnyObject,
     asset_for_cancel: &AnyObject,
     keys: &NSArray<NSString>,
     deadline: Instant,
 ) -> Result<(), PlatformError> {
-    let budget = remaining_budget(deadline)?;
+    load_keys_cancellable(target, asset_for_cancel, keys, deadline, &|| false)
+}
+
+fn load_keys_cancellable(
+    target: &AnyObject,
+    asset_for_cancel: &AnyObject,
+    keys: &NSArray<NSString>,
+    deadline: Instant,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), PlatformError> {
+    if cancelled() {
+        return Err(io::Error::from(io::ErrorKind::Interrupted).into());
+    }
+    let _ = remaining_budget(deadline)?;
     let (tx, rx) = flume::bounded::<()>(1);
     let completion = RcBlock::new(move || {
         let _ = tx.try_send(());
@@ -242,18 +387,29 @@ fn load_keys_bounded(
     }
     drop(completion);
 
-    match rx.recv_timeout(budget) {
-        Ok(()) => Ok(()),
-        Err(flume::RecvTimeoutError::Timeout) => {
-            // SAFETY: `cancelLoading` on the parent `AVAsset` cancels pending asset and track loads.
-            unsafe {
-                let _: () = msg_send![asset_for_cancel, cancelLoading];
+    loop {
+        if cancelled() {
+            cancel_asset_loading(asset_for_cancel);
+            return Err(io::Error::from(io::ErrorKind::Interrupted).into());
+        }
+        let Ok(budget) = remaining_budget(deadline) else {
+            cancel_asset_loading(asset_for_cancel);
+            return Err(io::Error::from(io::ErrorKind::TimedOut).into());
+        };
+        match rx.recv_timeout(budget.min(KEY_CANCEL_POLL_INTERVAL)) {
+            Ok(()) => return Ok(()),
+            Err(flume::RecvTimeoutError::Timeout) => {}
+            Err(flume::RecvTimeoutError::Disconnected) => {
+                return Err(io::Error::from(io::ErrorKind::BrokenPipe).into());
             }
-            Err(io::Error::from(io::ErrorKind::TimedOut).into())
         }
-        Err(flume::RecvTimeoutError::Disconnected) => {
-            Err(io::Error::from(io::ErrorKind::BrokenPipe).into())
-        }
+    }
+}
+
+fn cancel_asset_loading(asset_for_cancel: &AnyObject) {
+    // SAFETY: `cancelLoading` on the parent `AVAsset` cancels pending asset and track loads.
+    unsafe {
+        let _: () = msg_send![asset_for_cancel, cancelLoading];
     }
 }
 
@@ -408,18 +564,36 @@ fn read_video_track_details(
     Ok((width, height, frame_rate, video_bitrate))
 }
 
-fn key_loaded(target: &AnyObject, key: &NSString) -> bool {
+#[derive(Debug, PartialEq, Eq)]
+enum KeyLoadStatus {
+    Loaded,
+    Failed { domain: Option<String>, code: isize },
+    Cancelled,
+    Other,
+}
+
+fn key_status(target: &AnyObject, key: &NSString) -> KeyLoadStatus {
     let mut error: *mut NSError = std::ptr::null_mut();
     // SAFETY: `target` conforms to `AVAsynchronousKeyValueLoading` and `error` is a valid out slot.
     let status: isize =
         unsafe { msg_send![target, statusOfValueForKey: key, error: &raw mut error] };
-    if status != AV_KEY_VALUE_STATUS_LOADED {
-        // SAFETY: If populated, `error` is a valid autoreleased `NSError`.
-        if let Some(err) = unsafe { error.as_ref() } {
-            log::debug!("AVFoundation failed loading {key}: {err:?}");
+    match status {
+        AV_KEY_VALUE_STATUS_LOADED => KeyLoadStatus::Loaded,
+        AV_KEY_VALUE_STATUS_CANCELLED => KeyLoadStatus::Cancelled,
+        AV_KEY_VALUE_STATUS_FAILED => {
+            // SAFETY: If populated, `error` is a valid autoreleased `NSError`.
+            let err_ref = unsafe { error.as_ref() };
+            let (domain, code) =
+                err_ref.map_or((None, 0), |e| (Some(e.domain().to_string()), e.code()));
+            log::debug!("AVFoundation key load failed ({domain:?}:{code})");
+            KeyLoadStatus::Failed { domain, code }
         }
+        _ => KeyLoadStatus::Other,
     }
-    status == AV_KEY_VALUE_STATUS_LOADED
+}
+
+pub(super) fn key_loaded(target: &AnyObject, key: &NSString) -> bool {
+    matches!(key_status(target, key), KeyLoadStatus::Loaded)
 }
 
 /// Process-isolated AudioToolbox fallback via `/usr/bin/afinfo`, sharing the same wall-clock

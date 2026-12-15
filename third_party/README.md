@@ -84,6 +84,10 @@ Commit the manifest and patch series together. Both `prepare-apple` and `check` 
   require a Lilex fixture missing from the published package. Run the surface tests in
   isolation with `--features runtime_shaders,test-support,objc2-core-video/CVBase`
   and the patched GPUI core. Keep `font-kit` and `runtime_shaders` enabled for the app.
+- `0002-leased-native-surfaces` resolves a macOS native frame source on each presentation and
+  retains its immutable frame lease together with CoreVideo texture wrappers through Metal
+  command-buffer completion. Closing the source draws nothing, including for a cached scene.
+  Pairs with core patch `0030-leased-native-surfaces`; immutable image behavior stays unchanged.
 - Upgrade together with `gpui-pre` patch `0028-native-bgra-images`. Check
   [Zed #67679](https://github.com/zed-industries/zed/pull/67679) before rebasing.
   Once upstream covers BGRA, verify premultiplied transparency, clipping, grayscale, opacity
@@ -837,6 +841,13 @@ Zed's GPUI (Apache-2.0), unchanged except for:
 - `src/window.rs` the frame callback in `Window::new`: a window that closes itself while drawing
   (a menu once it has faded out) ends that frame there. Upstream went on to schedule the next
   frame for a window that was gone and logged an error each time a menu closed on Wayland.
+
+- macOS leased video surfaces (`0030-leased-native-surfaces`): `SharedSurface`,
+  `NativeSurfaceSource` and `NativeSurfaceFrame` keep dynamic IOSurface frames behind a
+  constructor with an explicit immutability and storage-lease contract. A scene records the
+  source once; `Window::request_present` resolves the latest frame without repainting views.
+  The Apple renderer pins each sampled frame through GPU completion (`0002` above).
+
 
 The test platform, which only builds with the `test-support` feature:
 

@@ -1,0 +1,186 @@
+Arke: resolve leased macOS native frames at presentation time without repainting views.
+
+diff --git a/src/elements/surface.rs b/src/elements/surface.rs
+index c34b39d24499f73e224ce45bd3d45baa19a23c29..92ddc07546452fa1f6db123cbc8ac11c44fcc5d2 100644
+--- a/src/elements/surface.rs
++++ b/src/elements/surface.rs
+@@ -7,12 +7,20 @@ use objc2_core_foundation::CFRetained;
+ #[cfg(any(target_os = "macos", target_os = "ios"))]
+ use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetWidth};
+ use refineable::Refineable;
+-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
++#[cfg(any(
++    target_os = "macos",
++    target_os = "windows",
++    target_os = "linux",
++    target_os = "freebsd"
++))]
+ use std::sync::Arc;
+
+ /// A source of a surface's content.
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub enum SurfaceSource {
++    /// Arke: leased native frames resolved at presentation time.
++    #[cfg(target_os = "macos")]
++    SharedSurface(SharedSurface),
+     /// A CoreVideo image buffer
+     #[cfg(any(target_os = "macos", target_os = "ios"))]
+     Surface(CFRetained<CVPixelBuffer>),
+@@ -31,6 +39,82 @@ impl From<CFRetained<CVPixelBuffer>> for SurfaceSource {
+     }
+ }
+
++/// Arke: a native immutable frame and the ownership token that pins its producer storage.
++#[cfg(target_os = "macos")]
++pub struct NativeSurfaceFrame {
++    buffer: CFRetained<CVPixelBuffer>,
++    _lease: Arc<dyn Send + Sync>,
++}
++
++#[cfg(target_os = "macos")]
++impl NativeSurfaceFrame {
++    /// Pins a native frame until the last presentation using it completes.
++    ///
++    /// # Safety
++    /// The buffer must be immutable. `lease` must prevent its backing storage from being reused
++    /// until dropped, including when the buffer originates in another process.
++    pub unsafe fn new(buffer: CFRetained<CVPixelBuffer>, lease: Arc<dyn Send + Sync>) -> Self {
++        Self {
++            buffer,
++            _lease: lease,
++        }
++    }
++
++    /// The immutable image to import through CoreVideo's Metal texture cache.
++    pub fn buffer(&self) -> &CVPixelBuffer {
++        &self.buffer
++    }
++
++    /// Retains the immutable image for scene metadata; GPU use must also retain the frame lease.
++    pub fn retained_buffer(&self) -> CFRetained<CVPixelBuffer> {
++        self.buffer.clone()
++    }
++}
++
++// SAFETY: The constructor requires immutable storage pinned by a thread-safe lease;
++// CoreFoundation reference counting is thread-safe.
++#[cfg(target_os = "macos")]
++unsafe impl Send for NativeSurfaceFrame {}
++// SAFETY: The same immutable-storage contract permits concurrent reads during presentation.
++#[cfg(target_os = "macos")]
++unsafe impl Sync for NativeSurfaceFrame {}
++
++/// Arke: supplies the current native frame without repainting a view.
++#[cfg(target_os = "macos")]
++pub trait NativeSurfaceSource: Send + Sync {
++    /// Clones the current frame's ownership token. `None` means the source is closed or empty.
++    fn frame(&self) -> Option<Arc<NativeSurfaceFrame>>;
++}
++
++/// Arke: a dynamically resolved native surface. Each GPU submission pins the sampled frame.
++#[cfg(target_os = "macos")]
++#[derive(Clone)]
++pub struct SharedSurface {
++    /// The source read on every presentation, including repeated presentations while paused.
++    pub source: Arc<dyn NativeSurfaceSource>,
++}
++
++#[cfg(target_os = "macos")]
++impl std::fmt::Debug for SharedSurface {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("SharedSurface").finish_non_exhaustive()
++    }
++}
++#[cfg(target_os = "macos")]
++impl PartialEq for SharedSurface {
++    fn eq(&self, other: &Self) -> bool {
++        Arc::ptr_eq(&self.source, &other.source)
++    }
++}
++#[cfg(target_os = "macos")]
++impl Eq for SharedSurface {}
++#[cfg(target_os = "macos")]
++impl From<SharedSurface> for SurfaceSource {
++    fn from(value: SharedSurface) -> Self {
++        Self::SharedSurface(value)
++    }
++}
++
+ /// Arke: a ring of Direct3D 11 textures another process draws into (a video player, say) and
+ /// shares with this one through NT handles, one of which holds the frame to draw.
+ ///
+@@ -285,6 +369,18 @@ impl Element for Surface {
+         _: &mut App,
+     ) {
+         match &self.source {
++            #[cfg(target_os = "macos")]
++            SurfaceSource::SharedSurface(surface) => {
++                let Some(frame) = surface.source.frame() else {
++                    return;
++                };
++                let size = crate::size(
++                    CVPixelBufferGetWidth(frame.buffer()).into(),
++                    CVPixelBufferGetHeight(frame.buffer()).into(),
++                );
++                let bounds = self.object_fit.get_bounds(bounds, size);
++                window.paint_shared_surface(bounds, surface.clone());
++            }
+             #[cfg(any(target_os = "macos", target_os = "ios"))]
+             SurfaceSource::Surface(surface) => {
+                 let size = crate::size(
+diff --git a/src/scene.rs b/src/scene.rs
+index 188f3d58c06036c8d37844478abf9d3cc0284ed9..a15107d21794c9c1daa68374d855ceef10fb4ac9 100644
+--- a/src/scene.rs
++++ b/src/scene.rs
+@@ -1172,6 +1172,8 @@ pub struct PaintSurface {
+     pub content_mask: ContentMask<ScaledPixels>,
+     #[cfg(any(target_os = "macos", target_os = "ios"))]
+     pub image_buffer: objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
++    #[cfg(target_os = "macos")]
++    pub shared_surface: Option<crate::SharedSurface>,
+     #[cfg(any(target_os = "macos", target_os = "ios"))]
+     pub corner_bounds: Bounds<ScaledPixels>,
+     #[cfg(any(target_os = "macos", target_os = "ios"))]
+diff --git a/src/window.rs b/src/window.rs
+index 23abd66ad9ef4bddcc400ca96875d83a6a6bee3e..47f5ef77862922b3c64856c26475cd636f07df1d 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -5685,6 +5685,8 @@ impl Window {
+                 bounds: self.snap_bounds(image_bounds),
+                 content_mask,
+                 image_buffer: buffer.clone(),
++                #[cfg(target_os = "macos")]
++                shared_surface: None,
+                 corner_bounds: visible,
+                 corner_radii: corner_radii.clamp_radii_for_quad_size(visible_bounds.size)
+                     .scale(self.scale_factor()),
+@@ -5793,6 +5795,29 @@ impl Window {
+             bounds,
+             content_mask,
+             image_buffer,
++            #[cfg(target_os = "macos")]
++            shared_surface: None,
++            corner_bounds: bounds,
++            corner_radii: Corners::default(),
++            opacity: self.element_opacity(),
++            grayscale: false,
++        });
++    }
++
++    /// Arke: records a native source whose current frame is resolved again at every present.
++    #[cfg(target_os = "macos")]
++    pub fn paint_shared_surface(&mut self, bounds: Bounds<Pixels>, surface: crate::SharedSurface) {
++        let Some(frame) = surface.source.frame() else {
++            return;
++        };
++        self.invalidator.debug_assert_paint();
++        let bounds = self.snap_bounds(bounds);
++        self.next_frame.scene.insert_primitive(crate::PaintSurface {
++            order: 0,
++            bounds,
++            content_mask: self.snapped_content_mask(),
++            image_buffer: frame.retained_buffer(),
++            shared_surface: Some(surface),
+             corner_bounds: bounds,
+             corner_radii: Corners::default(),
+             opacity: self.element_opacity(),

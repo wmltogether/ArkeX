@@ -7,12 +7,20 @@ use objc2_core_foundation::CFRetained;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetWidth};
 use refineable::Refineable;
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "freebsd"))]
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "linux",
+    target_os = "freebsd"
+))]
 use std::sync::Arc;
 
 /// A source of a surface's content.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SurfaceSource {
+    /// Arke: leased native frames resolved at presentation time.
+    #[cfg(target_os = "macos")]
+    SharedSurface(SharedSurface),
     /// A CoreVideo image buffer
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     Surface(CFRetained<CVPixelBuffer>),
@@ -28,6 +36,82 @@ pub enum SurfaceSource {
 impl From<CFRetained<CVPixelBuffer>> for SurfaceSource {
     fn from(value: CFRetained<CVPixelBuffer>) -> Self {
         SurfaceSource::Surface(value)
+    }
+}
+
+/// Arke: a native immutable frame and the ownership token that pins its producer storage.
+#[cfg(target_os = "macos")]
+pub struct NativeSurfaceFrame {
+    buffer: CFRetained<CVPixelBuffer>,
+    _lease: Arc<dyn Send + Sync>,
+}
+
+#[cfg(target_os = "macos")]
+impl NativeSurfaceFrame {
+    /// Pins a native frame until the last presentation using it completes.
+    ///
+    /// # Safety
+    /// The buffer must be immutable. `lease` must prevent its backing storage from being reused
+    /// until dropped, including when the buffer originates in another process.
+    pub unsafe fn new(buffer: CFRetained<CVPixelBuffer>, lease: Arc<dyn Send + Sync>) -> Self {
+        Self {
+            buffer,
+            _lease: lease,
+        }
+    }
+
+    /// The immutable image to import through CoreVideo's Metal texture cache.
+    pub fn buffer(&self) -> &CVPixelBuffer {
+        &self.buffer
+    }
+
+    /// Retains the immutable image for scene metadata; GPU use must also retain the frame lease.
+    pub fn retained_buffer(&self) -> CFRetained<CVPixelBuffer> {
+        self.buffer.clone()
+    }
+}
+
+// SAFETY: The constructor requires immutable storage pinned by a thread-safe lease;
+// CoreFoundation reference counting is thread-safe.
+#[cfg(target_os = "macos")]
+unsafe impl Send for NativeSurfaceFrame {}
+// SAFETY: The same immutable-storage contract permits concurrent reads during presentation.
+#[cfg(target_os = "macos")]
+unsafe impl Sync for NativeSurfaceFrame {}
+
+/// Arke: supplies the current native frame without repainting a view.
+#[cfg(target_os = "macos")]
+pub trait NativeSurfaceSource: Send + Sync {
+    /// Clones the current frame's ownership token. `None` means the source is closed or empty.
+    fn frame(&self) -> Option<Arc<NativeSurfaceFrame>>;
+}
+
+/// Arke: a dynamically resolved native surface. Each GPU submission pins the sampled frame.
+#[cfg(target_os = "macos")]
+#[derive(Clone)]
+pub struct SharedSurface {
+    /// The source read on every presentation, including repeated presentations while paused.
+    pub source: Arc<dyn NativeSurfaceSource>,
+}
+
+#[cfg(target_os = "macos")]
+impl std::fmt::Debug for SharedSurface {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedSurface").finish_non_exhaustive()
+    }
+}
+#[cfg(target_os = "macos")]
+impl PartialEq for SharedSurface {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.source, &other.source)
+    }
+}
+#[cfg(target_os = "macos")]
+impl Eq for SharedSurface {}
+#[cfg(target_os = "macos")]
+impl From<SharedSurface> for SurfaceSource {
+    fn from(value: SharedSurface) -> Self {
+        Self::SharedSurface(value)
     }
 }
 
@@ -285,6 +369,18 @@ impl Element for Surface {
         _: &mut App,
     ) {
         match &self.source {
+            #[cfg(target_os = "macos")]
+            SurfaceSource::SharedSurface(surface) => {
+                let Some(frame) = surface.source.frame() else {
+                    return;
+                };
+                let size = crate::size(
+                    CVPixelBufferGetWidth(frame.buffer()).into(),
+                    CVPixelBufferGetHeight(frame.buffer()).into(),
+                );
+                let bounds = self.object_fit.get_bounds(bounds, size);
+                window.paint_shared_surface(bounds, surface.clone());
+            }
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             SurfaceSource::Surface(surface) => {
                 let size = crate::size(

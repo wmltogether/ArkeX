@@ -431,3 +431,6 @@ pub(crate) use super::port::sys::{
 pub(crate) use super::windows::dragimage::{
     has_thumbnail_handler, registered_default_icon, registered_type_name,
 };
+
+#[cfg(all(target_os = "macos", not(test)))]
+pub(crate) use super::port::sys::run_video_host;

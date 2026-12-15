@@ -616,6 +616,10 @@ fn load_archive(
 }
 
 /// Read and decode on a background thread.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "preview load takes explicit services, entry context, renderers and cancellation hook"
+)]
 pub(super) fn load(
     fs: &dyn Fs,
     shell: &dyn Shell,
@@ -625,6 +629,7 @@ pub(super) fn load(
     sort: arke_core::SortSpec,
     pdf_target: (u32, u32),
     svg: &gpui::SvgRenderer,
+    cancelled: &dyn Fn() -> bool,
 ) -> PreviewData {
     // A `.ts` recording is a video (D703), told by its first bytes.
     let kind = sniffed_kind(fs, path, entry);
@@ -683,7 +688,7 @@ pub(super) fn load(
         // thumbnail host). The picture's size is not the file's, so no dimensions are shown for
         // it ([`shows_pixel_size`]).
         FileKind::Video | FileKind::Audio if size > 0 && !entry.is_cloud_placeholder() => shell
-            .video_thumbnail(path, IMAGE_SIDE)
+            .video_thumbnail_cancellable(path, IMAGE_SIDE, cancelled)
             .ok()
             .flatten()
             .map_or(PreviewData::Nothing, picture_data),
@@ -992,6 +997,7 @@ impl PreviewPane {
                         sort,
                         pdf_target,
                         &svg,
+                        &cancelled,
                     )
                 });
                 // The pictures a Markdown file shows from its folder (#554) come after its text,

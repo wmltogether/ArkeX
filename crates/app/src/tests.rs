@@ -302,6 +302,15 @@ type LogicalVolumeProbe =
 type DriveKeyLookup = Arc<dyn Fn(&Path) -> String + Send + Sync>;
 type RecentFilesHook = Arc<dyn Fn(usize) -> Vec<crate::home::RecentFile> + Send + Sync>;
 type RemoveRecentHook = Arc<dyn Fn(&Path) -> Result<(), ShellError> + Send + Sync>;
+type VideoThumbHook = Arc<
+    dyn Fn(
+            &Path,
+            u32,
+            &dyn Fn() -> bool,
+        ) -> Result<Option<arke_core::thumbs::Thumbnail>, ShellError>
+        + Send
+        + Sync,
+>;
 
 #[derive(Default)]
 pub(crate) struct FakeShell {
@@ -355,6 +364,8 @@ pub(crate) struct FakeShell {
     app_icon_types: Mutex<Vec<String>>,
     /// Videos asked for a thumbnail; ones named `broken*` have none.
     video_thumbs: Mutex<Vec<PathBuf>>,
+    /// Optional per-test override for `Shell::video_thumbnail_cancellable`.
+    pub(crate) video_thumb_hook: Mutex<Option<VideoThumbHook>>,
     /// Online-only cloud files asked for a thumbnail (#1317); ones named `uncached*` have none.
     pub(crate) cloud_thumbs: Mutex<Vec<PathBuf>>,
     /// Files on a phone whose picture was asked for.
@@ -2383,6 +2394,22 @@ impl Shell for FakeShell {
                 rgba: vec![128; (max_side * (max_side * 9 / 16) * 4) as usize],
             }),
         )
+    }
+
+    fn video_thumbnail_cancellable(
+        &self,
+        path: &Path,
+        max_side: u32,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<arke_core::thumbs::Thumbnail>, ShellError> {
+        let hook = self.video_thumb_hook.lock().clone();
+        if let Some(hook) = hook {
+            return hook(path, max_side, cancelled);
+        }
+        if cancelled() {
+            return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
+        }
+        self.video_thumbnail(path, max_side)
     }
 
     fn cloud_thumbnail(

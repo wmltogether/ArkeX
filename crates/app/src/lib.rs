@@ -199,6 +199,13 @@ pub fn verify_dock_overlay_for_test() {
     platform::verify_dock_overlay_for_test();
 }
 
+/// Verifies the isolated native decoder and Metal presentation using generated fixtures only.
+#[cfg(all(target_os = "macos", feature = "macos-video-test-support", not(test)))]
+#[doc(hidden)]
+pub fn verify_video_for_test() {
+    platform::verify_video_for_test();
+}
+
 /// Runs Arke with this process's command line: what `arkex.exe` does (its `main` only calls
 /// this). Returns the process's exit code.
 pub fn run() -> std::process::ExitCode {

@@ -1663,6 +1663,21 @@ impl Shell for RemoteShell {
         }
         self.inner.video_thumbnail(path, max_side)
     }
+    fn video_thumbnail_cancellable(
+        &self,
+        path: &Path,
+        max_side: u32,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Option<arke_core::thumbs::Thumbnail>, ShellError> {
+        if cancelled() {
+            return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
+        }
+        if remote(path).is_some() {
+            return Ok(None);
+        }
+        self.inner
+            .video_thumbnail_cancellable(path, max_side, cancelled)
+    }
     fn cloud_thumbnail(
         &self,
         path: &Path,
