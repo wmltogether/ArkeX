@@ -300,6 +300,8 @@ impl FakeVideoHost {
 type LogicalVolumeProbe =
     Arc<dyn Fn(&Path, crate::shell::VolumeLookup) -> Option<String> + Send + Sync>;
 type DriveKeyLookup = Arc<dyn Fn(&Path) -> String + Send + Sync>;
+type RecentFilesHook = Arc<dyn Fn(usize) -> Vec<crate::home::RecentFile> + Send + Sync>;
+type RemoveRecentHook = Arc<dyn Fn(&Path) -> Result<(), ShellError> + Send + Sync>;
 
 #[derive(Default)]
 pub(crate) struct FakeShell {
@@ -470,12 +472,16 @@ pub(crate) struct FakeShell {
     cloud_pins: Mutex<Vec<(Vec<PathBuf>, crate::shell::CloudPin)>>,
     /// Create-shortcut requests (sources, destination).
     shortcuts_made: Mutex<Vec<(Vec<PathBuf>, PathBuf)>>,
-    /// Windows' recent files list, newest first, and the limit Arke asked for.
+    /// Recent files list, newest first, and the limit Arke asked for.
     recent: Mutex<Vec<crate::home::RecentFile>>,
     recent_limit: Mutex<Option<usize>>,
+    /// Optional hook to control async completion order of `recent_files` in tests.
+    recent_hook: Mutex<Option<RecentFilesHook>>,
     /// The files taken off the recent list (`remove_recent_file`).
     recent_removed: Mutex<Vec<PathBuf>>,
-    /// Windows' "Show recently used files" is off.
+    /// Optional hook to control async completion order or errors of `remove_recent_file`.
+    recent_remove_hook: Mutex<Option<RemoveRecentHook>>,
+    /// Platform recent-document source is off.
     recent_off: std::sync::atomic::AtomicBool,
     /// What the next file dialogs return (`None` is Cancel), and the requests they got.
     picks: Mutex<Vec<Option<PathBuf>>>,
@@ -2258,6 +2264,10 @@ impl Shell for FakeShell {
             "recent files read on the UI thread"
         );
         *self.recent_limit.lock() = Some(limit);
+        let hook = self.recent_hook.lock().clone();
+        if let Some(hook) = hook {
+            return hook(limit);
+        }
         self.recent.lock().clone()
     }
 
@@ -2266,6 +2276,10 @@ impl Shell for FakeShell {
             !arke_core::fs::is_ui_thread(),
             "recent file removed on the UI thread"
         );
+        let hook = self.recent_remove_hook.lock().clone();
+        if let Some(hook) = hook {
+            hook(path)?;
+        }
         self.recent.lock().retain(|r| r.path != path);
         self.recent_removed.lock().push(path.to_path_buf());
         Ok(())

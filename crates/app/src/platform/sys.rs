@@ -416,6 +416,12 @@ pub(crate) use super::port::sys::update_jump_list;
 #[cfg(windows)]
 pub(crate) use super::windows::update_jump_list;
 
+// App-owned recent documents recording preference (used on macOS; other targets follow OS lists)
+#[cfg(target_os = "macos")]
+pub(crate) use super::port::sys::set_recent_files_recording;
+#[cfg(not(target_os = "macos"))]
+pub(crate) const fn set_recent_files_recording(_enabled: bool) {}
+
 // What the system calls a file type, and the icon it registered for it
 #[cfg(not(windows))]
 pub(crate) use super::port::sys::{

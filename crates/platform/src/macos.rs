@@ -11,6 +11,7 @@ pub mod index_service;
 mod launch;
 pub mod media;
 pub mod permissions;
+pub mod recent;
 pub mod regional;
 pub mod secrets;
 pub mod system;

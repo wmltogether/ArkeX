@@ -172,8 +172,8 @@ use crate::cli::{Args, BenchArg, edit_label, parse_args, text_args};
 use crate::explorer::Services;
 use crate::follow_settings::{
     follow_autostart_setting, follow_drive_removals, follow_jump_list, follow_language_setting,
-    follow_pin_identity, follow_start_menu_setting, follow_takeover_setting, follow_update_route,
-    follow_win_e_hook, start_type_names,
+    follow_pin_identity, follow_recent_files_setting, follow_start_menu_setting,
+    follow_takeover_setting, follow_update_route, follow_win_e_hook, start_type_names,
 };
 #[cfg(any(windows, target_os = "linux"))]
 use crate::instance::Page;
@@ -589,6 +589,7 @@ fn app_main(mut args: Args) {
             cx,
         );
         follow_language_setting(&store, cx);
+        follow_recent_files_setting(&store, bench.is_none(), cx);
         #[cfg(target_os = "macos")]
         platform::init_app_menu(cx);
         follow_update_route(&store, cx);

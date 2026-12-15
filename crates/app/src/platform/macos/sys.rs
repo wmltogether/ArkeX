@@ -70,6 +70,10 @@ pub(crate) fn quit_resident_of(
     crate::instance::Quit::Unsupported
 }
 
+pub(crate) fn set_recent_files_recording(enabled: bool) {
+    arke_platform::macos::recent::set_recording_enabled(enabled);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

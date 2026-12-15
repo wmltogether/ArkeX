@@ -858,3 +858,16 @@ macos.net.remember_unavailable:
   fr: "Connecté pour cette session, mais les identifiants n'ont pas été enregistrés (le Trousseau est indisponible)"
   ko: "이 세션에 로그인했지만 자격 증명을 저장하지 못했습니다(키체인을 사용할 수 없음)"
   th: "ลงชื่อเข้าใช้สำหรับเซสชันนี้แล้ว แต่ไม่ได้บันทึกข้อมูลประจำตัว (พวงกุญแจไม่พร้อมใช้งาน)"
+
+macos.settings.home_recent_files_desc:
+  en: "Files opened in ArkeX. Turning this off hides the list and stops recording new opens without clearing saved history; removing an item leaves the file intact."
+  zh-TW: "顯示在 ArkeX 中開啟的檔案。關閉後會隱藏清單並停止記錄新的開啟項目，但不會清除已儲存的記錄；移除項目不會影響原本的檔案。"
+  zh-CN: "显示在 ArkeX 中打开的文件。关闭后会隐藏列表并停止记录新打开的项目，但不会清除已保存的历史记录；移除项目不会影响原文件。"
+  de: "In ArkeX geöffnete Dateien. Beim Ausschalten wird die Liste ausgeblendet und nichts Neues aufgezeichnet, ohne den gespeicherten Verlauf zu löschen; das Entfernen eines Eintrags lässt die Datei unberührt."
+  es: "Archivos abiertos en ArkeX. Al desactivarlo se oculta la lista y se dejan de registrar nuevas aperturas sin borrar el historial guardado; quitar un elemento deja intacto el archivo."
+  pt-BR: "Arquivos abertos no ArkeX. Desativar oculta a lista e para de registrar novas aberturas sem apagar o histórico salvo; remover um item mantém o arquivo intacto."
+  ja: "ArkeX で開いたファイルを表示します。オフにすると一覧を非表示にして新規記録を停止しますが、保存済みの履歴は消去されません。項目を削除しても元のファイルには影響しません。"
+  ru: "Файлы, открытые в ArkeX. При отключении список скрывается и запись новых открытий останавливается без очистки сохраненной истории; удаление записи не затрагивает сам файл."
+  fr: "Fichiers ouverts dans ArkeX. La désactivation masque la liste et arrête d'enregistrer les nouvelles ouvertures sans effacer l'historique enregistré ; retirer un élément laisse le fichier intact."
+  ko: "ArkeX에서 연 파일입니다. 끄면 목록을 숨기고 새 항목 기록을 중단하지만 저장된 기록은 지우지 않으며, 항목을 제거해도 원본 파일은 그대로 유지됩니다."
+  th: "ไฟล์ที่เปิดใน ArkeX การปิดจะซ่อนรายการและหยุดบันทึกการเปิดใหม่โดยไม่ล้างประวัติที่บันทึกไว้ การลบรายการจะไม่กระทบไฟล์ต้นฉบับ"

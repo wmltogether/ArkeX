@@ -119,13 +119,13 @@ pub(super) fn sidebar_follow(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> An
     )
 }
 
-/// The files recently used, on Home (#710 #1021); Windows' own "show recently used files" still
-/// turns the list off for every program.
+/// Recent files shown on Home (#710 #1021). On Windows and Linux this follows the platform's
+/// recent-document list; on macOS it uses ArkeX's own app-scoped history.
 pub(super) fn home_recent_files(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     card(
         Icon::History,
         t!("settings.home_recent_files"),
-        None,
+        cfg!(target_os = "macos").then(|| t!("macos.settings.home_recent_files_desc")),
         switch("home-recent-files", p.s.home_recent_files, |st| {
             st.home_recent_files = !st.home_recent_files;
         }),

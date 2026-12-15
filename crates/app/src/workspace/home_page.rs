@@ -560,12 +560,8 @@ impl Workspace {
             .collect()
     }
 
-    /// "Remove from recent files" (#696): the row goes at once, the shortcut after it.
-    pub(in crate::workspace) fn remove_recent_on_home(
-        &self,
-        path: &std::path::Path,
-        cx: &mut Context<Self>,
-    ) {
+    /// "Remove from recent files" (#696): the row goes at once, the record after it.
+    pub(crate) fn remove_recent_on_home(&self, path: &std::path::Path, cx: &mut Context<Self>) {
         if let Some(page) = self.home_here() {
             page.view
                 .update(cx, |home, cx| home.remove_recent(path, cx));
@@ -573,10 +569,15 @@ impl Workspace {
     }
 
     /// Reloads on window activation; recent files may have changed.
-    pub(super) fn home_refresh(&self, cx: &mut App) {
+    pub(crate) fn home_refresh(&self, cx: &mut App) {
         for page in &self.pages.homes {
             page.view.update(cx, HomePage::reload);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn home_recent_completions(&self, cx: &App) -> Option<(u64, u64)> {
+        Some(self.home_here()?.view.read(cx).recent_completions())
     }
 
     /// Home's favorite card `path` during a drag: whether it is the one lifted, and where it

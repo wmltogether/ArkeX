@@ -1930,21 +1930,20 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = (sources, dest);
         Err(ShellError::Unsupported)
     }
-    /// Whether File Explorer's "Show recently used files" is on (not `ShowRecent` = 0 and not
-    /// turned off by the "no recent documents history" policy). Home hides its recent files
-    /// when it is off. Reads the registry only. Background thread.
+    /// Whether the platform recent-document source is enabled (for example Windows File
+    /// Explorer's "Show recently used files", Linux's writable XBEL list, or macOS's app-owned
+    /// history backend). Home hides its recent files when it is off. Background thread.
     fn recent_files_enabled(&self) -> bool {
         true
     }
-    /// Recent files from the Windows recent list, newest first, at most `limit`; folders excluded.
-    /// Reads the stored link targets without touching them, so network files do not hang. Background thread.
+    /// Recent documents from the platform recent-document source, newest first, at most `limit`;
+    /// folders excluded. Must not read target contents or hang on network files. Background thread.
     fn recent_files(&self, limit: usize) -> Vec<crate::home::RecentFile> {
         let _ = limit;
         Vec::new()
     }
-    /// Takes `path` off the Windows recent list: deletes its shortcut(s) from the user's Recent
-    /// folder, as File Explorer's "Remove from recent files" does. The file itself is not
-    /// touched. Background thread.
+    /// Removes `path` from the recent-document history without touching the file itself.
+    /// Background thread.
     fn remove_recent_file(&self, path: &Path) -> Result<(), ShellError> {
         let _ = path;
         Err(ShellError::Unsupported)

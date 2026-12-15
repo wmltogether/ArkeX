@@ -431,6 +431,24 @@ pub(crate) fn start_type_names(cx: &mut App) {
     .detach();
 }
 
+/// Keeps platform recent-file recording in step with `Settings::home_recent_files`.
+/// Non-persistent runs (such as benchmarks) keep recording disabled.
+pub(crate) fn follow_recent_files_setting(
+    store: &gpui::Entity<settings::SettingsStore>,
+    persist: bool,
+    cx: &mut App,
+) {
+    let enabled = persist && store.read(cx).settings.home_recent_files;
+    platform::sys::set_recent_files_recording(enabled);
+    if !persist {
+        return;
+    }
+    cx.observe(store, |store, cx| {
+        platform::sys::set_recent_files_recording(store.read(cx).settings.home_recent_files);
+    })
+    .detach();
+}
+
 /// Switches strings and the text locale to `locale`, repainting if either changed.
 fn apply_language(locale: &str, cx: &mut App) {
     // Text is laid out in the UI language's locale, so DirectWrite falls back to fonts of that

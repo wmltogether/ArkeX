@@ -452,12 +452,30 @@ fn card_label(label: CardName) -> AnyElement {
     }
 }
 
+/// State of the Home page's recent-documents section, keeping async reloads generation-safe and
+/// filtering entries whose background removal is still in flight.
+struct RecentState {
+    /// `None` while loading or hidden by Settings.
+    entries: Option<Vec<RecentFile>>,
+    /// The recent-document source is enabled and shown; off hides the recent section.
+    show: bool,
+    /// Last observed value of `Settings::home_recent_files`.
+    setting: bool,
+    /// Monotonic token for async recent-file reloads so stale results are discarded.
+    generation: u64,
+    /// Entries whose background removal is still in flight; filtered from any overlapping refresh.
+    pending_removals: Vec<PathBuf>,
+    /// Number of reload completions processed on the UI thread (including stale/disabled drops).
+    #[cfg(test)]
+    reload_completions: u64,
+    /// Number of background removal completions processed on the UI thread.
+    #[cfg(test)]
+    remove_completions: u64,
+}
+
 pub(crate) struct HomePage {
     shell: Arc<dyn Shell>,
-    /// `None` while loading
-    recent: Option<Vec<RecentFile>>,
-    /// File Explorer's "Show recently used files" is on; off hides the recent section.
-    show_recent: bool,
+    recent: RecentState,
     /// The sidebar's places, shared with the pane they come from (see `Explorer::places`).
     places: Arc<[Place]>,
     /// The sidebar's favorites, in its order with its names (edited there, not here).
@@ -499,9 +517,9 @@ pub(crate) struct HomePage {
     /// The search box in the page's title row (#559).
     search: Entity<SearchBox>,
     _search: gpui::Subscription,
-    /// Redraws when the settings change: the sections shown (favorites, network, the Recycle
-    /// Bin) follow the sidebar's.
-    _redraw: Vec<gpui::Subscription>,
+    /// Observes `SettingsStore` to redraw when visibility changes and react when
+    /// `home_recent_files` is toggled.
+    _settings: gpui::Subscription,
     /// The tab the page covers, which runs drops on the favorite cards and their countdowns.
     drop_tab: Option<crate::spring::Target>,
     /// The favorites' order when a card drag started: the drag reorders them live, and Esc puts
@@ -638,10 +656,22 @@ impl HomePage {
         let page = cx.weak_entity();
         let search = cx.new(|cx| SearchBox::new(page, window, cx));
         let searched = cx.subscribe_in(&search, window, Self::on_search);
+        let settings = SettingsStore::global(cx);
+        let wanted = settings.read(cx).settings.home_recent_files;
+        let settings_sub = cx.observe(&settings, Self::on_settings_changed);
         let mut this = Self {
             shell,
-            recent: None,
-            show_recent: true,
+            recent: RecentState {
+                entries: None,
+                show: wanted,
+                setting: wanted,
+                generation: 0,
+                pending_removals: Vec::new(),
+                #[cfg(test)]
+                reload_completions: 0,
+                #[cfg(test)]
+                remove_completions: 0,
+            },
             places,
             favorites,
             favorite_images: HashMap::new(),
@@ -661,13 +691,33 @@ impl HomePage {
             reveal: Rc::new(Cell::new(false)),
             search,
             _search: searched,
-            _redraw: crate::redraw::follow(crate::redraw::Stores::SETTINGS, cx),
+            _settings: settings_sub,
             drop_tab: None,
             cards_origin: None,
             said: None,
         };
         this.reload(cx);
         this
+    }
+
+    fn on_settings_changed(&mut self, settings: Entity<SettingsStore>, cx: &mut Context<Self>) {
+        let wanted = settings.read(cx).settings.home_recent_files;
+        if wanted != self.recent.setting {
+            self.recent.setting = wanted;
+            if wanted {
+                self.recent.show = true;
+                self.recent.entries = None;
+                self.reload(cx);
+                return;
+            }
+            // Invalidate any in-flight reload and drop cached rows immediately.
+            self.recent.generation = self.recent.generation.wrapping_add(1);
+            self.recent.show = false;
+            self.recent.entries = None;
+            self.selected_recent = None;
+            self.launched_recent = None;
+        }
+        cx.notify();
     }
 
     /// Esc during a card drag: the favorites go back to the order they had when it started.
@@ -716,18 +766,29 @@ impl HomePage {
         }
     }
 
-    /// Reload recent files (when the home page opens or Arke regains focus).
+    /// Reload recent files (when the home page opens, Arke regains focus, or the setting turns on).
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
-        let shell = Arc::clone(&self.shell);
-        // Hidden in Settings (#710 #1021): the list isn't read either.
+        // Hidden in Settings (#710 #1021): the recent-document source isn't read either.
         let wanted = SettingsStore::global(cx)
             .read(cx)
             .settings
             .home_recent_files;
+        self.recent.setting = wanted;
+        self.recent.generation = self.recent.generation.wrapping_add(1);
+        let generation = self.recent.generation;
+        if !wanted {
+            self.recent.show = false;
+            self.recent.entries = None;
+            self.selected_recent = None;
+            self.launched_recent = None;
+            cx.notify();
+            return;
+        }
+        let shell = Arc::clone(&self.shell);
         let (tx, rx) = flume::bounded::<(bool, Vec<RecentFile>)>(1);
         spawn_thread("home-recent", move || {
-            // Off in Windows: the list isn't even read.
-            let enabled = wanted && shell.recent_files_enabled();
+            // When the platform recent-document source is disabled, don't read the list.
+            let enabled = shell.recent_files_enabled();
             let files = if enabled {
                 shell.recent_files(RECENT_MAX)
             } else {
@@ -737,10 +798,27 @@ impl HomePage {
         });
         cx.spawn(async move |this, cx| {
             if let Ok((enabled, mut recent)) = rx.recv_async().await {
-                recent.truncate(RECENT_MAX);
                 let _ = this.update(cx, |this, cx| {
-                    this.show_recent = enabled;
-                    this.recent = Some(recent);
+                    #[cfg(test)]
+                    {
+                        this.recent.reload_completions =
+                            this.recent.reload_completions.wrapping_add(1);
+                    }
+                    if this.recent.generation != generation
+                        || !SettingsStore::global(cx)
+                            .read(cx)
+                            .settings
+                            .home_recent_files
+                    {
+                        return;
+                    }
+                    if !this.recent.pending_removals.is_empty() {
+                        recent
+                            .retain(|r| !this.recent.pending_removals.iter().any(|p| p == &r.path));
+                    }
+                    recent.truncate(RECENT_MAX);
+                    this.recent.show = enabled;
+                    this.recent.entries = Some(recent);
                     cx.notify();
                 });
             }
@@ -748,31 +826,58 @@ impl HomePage {
         .detach();
     }
 
-    /// "Remove from recent files" (#696): the row goes at once, and its shortcut in the Recent
-    /// folder in the background; the list is read again after, to bring in the next file.
+    /// "Remove from recent files" (#696): the row goes at once, and the recent-document record is
+    /// removed in the background without touching the file itself; the list reloads after to bring
+    /// in the next entry.
     pub(crate) fn remove_recent(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if let Some(recent) = &mut self.recent {
+        if let Some(recent) = &mut self.recent.entries {
             recent.retain(|r| r.path != path);
         }
         if self.selected_recent.as_deref() == Some(path) {
             self.selected_recent = None;
         }
+        if self.launched_recent.as_deref() == Some(path) {
+            self.launched_recent = None;
+        }
+        // Invalidate any earlier reload and keep this path filtered from overlapping refreshes
+        // until the background removal finishes.
+        self.recent.generation = self.recent.generation.wrapping_add(1);
+        self.recent.pending_removals.push(path.to_path_buf());
         cx.notify();
         let shell = Arc::clone(&self.shell);
-        let path = path.to_path_buf();
+        let target = path.to_path_buf();
+        let done_path = target.clone();
         let (tx, rx) = flume::bounded::<()>(1);
         spawn_thread("home-recent-remove", move || {
-            if let Err(err) = shell.remove_recent_file(&path) {
-                log::info!(
-                    "cannot remove {} from the recent files: {err}",
-                    path.display()
-                );
+            if let Err(err) = shell.remove_recent_file(&target) {
+                log::info!("cannot remove recent file entry: {err}");
             }
             let _ = tx.send(());
         });
         cx.spawn(async move |this, cx| {
             if rx.recv_async().await.is_ok() {
-                let _ = this.update(cx, Self::reload);
+                let _ = this.update(cx, |this, cx| {
+                    #[cfg(test)]
+                    {
+                        this.recent.remove_completions =
+                            this.recent.remove_completions.wrapping_add(1);
+                    }
+                    if let Some(pos) = this
+                        .recent
+                        .pending_removals
+                        .iter()
+                        .position(|p| p == &done_path)
+                    {
+                        this.recent.pending_removals.remove(pos);
+                    }
+                    if SettingsStore::global(cx)
+                        .read(cx)
+                        .settings
+                        .home_recent_files
+                    {
+                        this.reload(cx);
+                    }
+                });
             }
         })
         .detach();
@@ -786,6 +891,14 @@ impl HomePage {
         if self.shares != shares {
             self.shares = shares.to_vec();
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recent_completions(&self) -> (u64, u64) {
+        (
+            self.recent.reload_completions,
+            self.recent.remove_completions,
+        )
     }
 
     /// The sidebar's favorites changed (reordered, renamed, added, removed).
@@ -909,7 +1022,7 @@ impl HomePage {
                 .child(text)
                 .into_any_element()
         };
-        let Some(recent) = &self.recent else {
+        let Some(recent) = &self.recent.entries else {
             return note(t!("home.loading").into_owned());
         };
         if recent.is_empty() {
@@ -1765,8 +1878,8 @@ impl Render for HomePage {
             self.reveal.set(true);
         }
         self.spots.borrow_mut().clear();
-        // The recent files, unless Windows' own list is off or Settings hides them (#710 #1021).
-        let show_recent = self.show_recent
+        // The recent files, unless the recent-document source is off or Settings hides them (#710 #1021).
+        let show_recent = self.recent.show
             && SettingsStore::global(cx)
                 .read(cx)
                 .settings

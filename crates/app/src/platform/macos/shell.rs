@@ -220,7 +220,11 @@ impl Shell for MacShell {
             !arke_core::fs::is_ui_thread(),
             "open must not run on the UI thread"
         );
-        Ok(arke_platform::macos::open_file(path)?)
+        open_single_with(
+            path,
+            |target| Ok(arke_platform::macos::open_file(target)?),
+            record_opened_paths,
+        )
     }
 
     fn open_many(
@@ -239,7 +243,14 @@ impl Shell for MacShell {
                     .then(|| arke_platform::macos::default_application_path(path))
                     .flatten()
             },
-            |app, chunk| Ok(arke_platform::macos::open_with_application(app, chunk)?),
+            |app, chunk| {
+                run_with_files_with(
+                    app,
+                    chunk,
+                    |bundle, batch| Ok(arke_platform::macos::open_with_application(bundle, batch)?),
+                    record_opened_paths,
+                )
+            },
             |path| self.open(path, sort),
         )
     }
@@ -336,12 +347,59 @@ impl Shell for MacShell {
     }
 
     fn open_with_type_app(&self, path: &Path, id: &str) -> Result<bool, ShellError> {
-        self.run_with_files(Path::new(id), &[path.to_path_buf()])?;
-        Ok(true)
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "open_with_type_app must not run on the UI thread"
+        );
+        open_with_type_app_with(
+            path,
+            id,
+            |bundle, batch| Ok(arke_platform::macos::open_with_application(bundle, batch)?),
+            record_opened_paths,
+        )
     }
 
     fn run_with_files(&self, program: &Path, files: &[PathBuf]) -> Result<(), ShellError> {
-        Ok(arke_platform::macos::open_with_application(program, files)?)
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "run_with_files must not run on the UI thread"
+        );
+        run_with_files_with(
+            program,
+            files,
+            |bundle, batch| Ok(arke_platform::macos::open_with_application(bundle, batch)?),
+            record_opened_paths,
+        )
+    }
+
+    fn recent_files_enabled(&self) -> bool {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "recent_files_enabled must not run on the UI thread"
+        );
+        arke_platform::macos::recent::enabled()
+    }
+
+    fn recent_files(&self, limit: usize) -> Vec<crate::home::RecentFile> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "recent_files must not run on the UI thread"
+        );
+        arke_platform::macos::recent::files(limit)
+            .into_iter()
+            .map(|doc| crate::home::RecentFile {
+                path: doc.path,
+                used: doc.used,
+            })
+            .collect()
+    }
+
+    fn remove_recent_file(&self, path: &Path) -> Result<(), ShellError> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "remove_recent_file must not run on the UI thread"
+        );
+        Ok(arke_platform::macos::recent::remove(path)?)
     }
 
     fn expand_env(&self, input: &str) -> String {
@@ -640,6 +698,110 @@ impl Shell for MacShell {
     fn decode_ansi(&self, bytes: &[u8]) -> String {
         String::from_utf8_lossy(bytes).into_owned()
     }
+}
+
+fn open_single_with(
+    path: &Path,
+    mut launch: impl FnMut(&Path) -> Result<(), ShellError>,
+    mut record: impl FnMut(&[PathBuf]),
+) -> Result<(), ShellError> {
+    launch(path)?;
+    record(&[path.to_path_buf()]);
+    Ok(())
+}
+
+fn run_with_files_with(
+    program: &Path,
+    files: &[PathBuf],
+    mut launch: impl FnMut(&Path, &[PathBuf]) -> Result<(), ShellError>,
+    mut record: impl FnMut(&[PathBuf]),
+) -> Result<(), ShellError> {
+    launch(program, files)?;
+    record(files);
+    Ok(())
+}
+
+fn open_with_type_app_with(
+    path: &Path,
+    id: &str,
+    launch: impl FnMut(&Path, &[PathBuf]) -> Result<(), ShellError>,
+    record: impl FnMut(&[PathBuf]),
+) -> Result<bool, ShellError> {
+    run_with_files_with(Path::new(id), &[path.to_path_buf()], launch, record)?;
+    Ok(true)
+}
+
+fn record_opened_paths(paths: &[PathBuf]) {
+    record_opened_with(
+        paths,
+        &std::env::temp_dir(),
+        arke_platform::macos::recent::record_opened,
+    );
+}
+
+fn record_opened_with(
+    paths: &[PathBuf],
+    temp: &Path,
+    record: impl FnOnce(&[PathBuf]) -> std::io::Result<()>,
+) {
+    debug_assert!(
+        !arke_core::fs::is_ui_thread(),
+        "recent recording must not run on the UI thread"
+    );
+    let mut eligible = Vec::with_capacity(paths.len());
+    for path in paths {
+        if records_as_recent(path, temp) && !eligible.contains(path) {
+            eligible.push(path.clone());
+        }
+    }
+    if eligible.is_empty() {
+        return;
+    }
+    if let Err(err) = record(&eligible) {
+        log::debug!("macOS recent files not updated: {}", err.kind());
+    }
+}
+
+/// Whether opening `path` on macOS records it as a recent document: only existing regular local
+/// UTF-8 files outside ArkeX's own temporary staging, excluding folders, `.app` bundles,
+/// launchers, scripts, installers and executables. Must run off the UI thread.
+fn records_as_recent(path: &Path, temp: &Path) -> bool {
+    if !super::is_local_path(path) || path.to_str().is_none() {
+        return false;
+    }
+    if arke_platform::macos::opens_individually(path) {
+        return false;
+    }
+    if path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("lnk") || ext.eq_ignore_ascii_case("desktop"))
+    {
+        return false;
+    }
+    if in_arke_temp(path, temp) {
+        return false;
+    }
+    std::fs::metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+fn in_arke_temp(path: &Path, temp: &Path) -> bool {
+    let mut roots = vec![temp.join(crate::paths::APP_DIR), temp.join("ArkeX drops")];
+    if let Ok(canon_temp) = std::fs::canonicalize(temp)
+        && canon_temp != temp
+    {
+        roots.push(canon_temp.join(crate::paths::APP_DIR));
+        roots.push(canon_temp.join("ArkeX drops"));
+    }
+    let canonical = path.parent().and_then(|parent| {
+        let name = path.file_name()?;
+        std::fs::canonicalize(parent).ok().map(|dir| dir.join(name))
+    });
+    roots.iter().any(|root| {
+        (path != root && path.starts_with(root))
+            || canonical
+                .as_ref()
+                .is_some_and(|canon| canon != root && canon.starts_with(root))
+    })
 }
 
 fn open_many_with(
@@ -1275,5 +1437,301 @@ mod tests {
                 .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn records_as_recent_filters_folders_bundles_launchers_and_arke_temp() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt as _;
+        use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+        let fixture = tempfile::tempdir().unwrap();
+        let fake_temp = fixture.path().join("tmp");
+        let docs = fixture.path().join("docs");
+        std::fs::create_dir_all(&fake_temp).unwrap();
+        std::fs::create_dir_all(&docs).unwrap();
+
+        let regular = docs.join("notes.pdf");
+        std::fs::write(&regular, b"%PDF").unwrap();
+        assert!(records_as_recent(&regular, &fake_temp));
+
+        let file_link = docs.join("notes-link.pdf");
+        symlink(&regular, &file_link).unwrap();
+        assert!(records_as_recent(&file_link, &fake_temp));
+
+        // Folders, app bundles, and symlinks to them are excluded.
+        let folder = docs.join("Projects");
+        let bundle = docs.join("Viewer.app");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir(&bundle).unwrap();
+        let folder_link = docs.join("Projects-link");
+        let bundle_link = docs.join("Viewer-link");
+        symlink(&folder, &folder_link).unwrap();
+        symlink(&bundle, &bundle_link).unwrap();
+        for excluded in [&folder, &bundle, &folder_link, &bundle_link] {
+            assert!(!records_as_recent(excluded, &fake_temp), "{excluded:?}");
+        }
+
+        // Launchers, scripts, installers, and extensionless executables are excluded.
+        for name in [
+            "site.url",
+            "link.webloc",
+            "run.command",
+            "install.pkg",
+            "disk.dmg",
+            "script.sh",
+            "shortcut.lnk",
+            "entry.desktop",
+            "fake.app",
+        ] {
+            let item = docs.join(name);
+            std::fs::write(&item, b"x").unwrap();
+            assert!(!records_as_recent(&item, &fake_temp), "{name}");
+        }
+        let bin = docs.join("toolbin");
+        std::fs::write(&bin, b"#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(!records_as_recent(&bin, &fake_temp));
+
+        // ArkeX-owned remote download cache and drag staging ("ArkeX drops") are excluded.
+        let remote_copy = fake_temp
+            .join(crate::paths::APP_DIR)
+            .join("remote")
+            .join("sftp")
+            .join("report.pdf");
+        let drop_copy = fake_temp.join("ArkeX drops").join("1").join("dropped.txt");
+        std::fs::create_dir_all(remote_copy.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(drop_copy.parent().unwrap()).unwrap();
+        std::fs::write(&remote_copy, b"cached").unwrap();
+        std::fs::write(&drop_copy, b"dropped").unwrap();
+        assert!(!records_as_recent(&remote_copy, &fake_temp));
+        assert!(!records_as_recent(&drop_copy, &fake_temp));
+        // Symlinked alias to temp dir (mirrors /var -> /private/var on macOS) is also excluded.
+        let temp_alias = fixture.path().join("tmp-alias");
+        symlink(&fake_temp, &temp_alias).unwrap();
+        let aliased_remote = temp_alias
+            .join(crate::paths::APP_DIR)
+            .join("remote")
+            .join("sftp")
+            .join("report.pdf");
+        assert!(!records_as_recent(&aliased_remote, &fake_temp));
+
+        // Non-existent, relative, remote URI, and non-UTF-8 paths are excluded.
+        for bad in [
+            docs.join("missing.txt"),
+            PathBuf::from("relative.txt"),
+            PathBuf::from("sftp://host/file.txt"),
+            PathBuf::from(OsStr::from_bytes(b"/tmp/non-utf8-\xff.txt")),
+        ] {
+            assert!(!records_as_recent(&bad, &fake_temp), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn mac_shell_single_and_open_with_routes_record_only_successful_opens() {
+        use std::cell::RefCell;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let fake_temp = fixture.path().join("tmp");
+        let docs = fixture.path().join("docs");
+        std::fs::create_dir_all(&fake_temp).unwrap();
+        std::fs::create_dir_all(&docs).unwrap();
+
+        let store =
+            arke_platform::macos::recent::RecentHistory::at(fixture.path().join("recent.json"));
+        let batches: RefCell<Vec<Vec<PathBuf>>> = RefCell::new(Vec::new());
+        let sink = |paths: &[PathBuf]| {
+            record_opened_with(paths, &fake_temp, |eligible| {
+                batches.borrow_mut().push(eligible.to_vec());
+                store.record_many_at(eligible, SystemTime::now())
+            });
+        };
+
+        let (a, b, c) = (docs.join("a.txt"), docs.join("b.txt"), docs.join("c.txt"));
+        for f in [&a, &b, &c] {
+            std::fs::write(f, b"data").unwrap();
+        }
+
+        let err = open_single_with(
+            &a,
+            |_| Err(ShellError::from(std::io::Error::other("launch failed"))),
+            &sink,
+        );
+        assert!(err.is_err());
+        assert!(store.list(10).unwrap().is_empty());
+
+        // History write failure never turns a successful launch into a launch error.
+        let ok = open_single_with(
+            &a,
+            |_| Ok(()),
+            |paths| {
+                record_opened_with(paths, &fake_temp, |_| {
+                    Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                });
+            },
+        );
+        assert!(ok.is_ok());
+
+        open_single_with(&a, |_| Ok(()), &sink).unwrap();
+        assert!(
+            run_with_files_with(
+                Path::new("/Applications/TextEdit.app"),
+                std::slice::from_ref(&b),
+                |_, _| Err(ShellError::from(std::io::Error::other("run failed"))),
+                &sink,
+            )
+            .is_err()
+        );
+        run_with_files_with(
+            Path::new("/Applications/TextEdit.app"),
+            std::slice::from_ref(&b),
+            |_, _| Ok(()),
+            &sink,
+        )
+        .unwrap();
+        assert!(
+            open_with_type_app_with(
+                &c,
+                "/Applications/TextEdit.app",
+                |_, _| Err(ShellError::from(std::io::Error::other("app failed"))),
+                &sink,
+            )
+            .is_err()
+        );
+        assert!(
+            open_with_type_app_with(&c, "/Applications/TextEdit.app", |_, _| Ok(()), &sink)
+                .unwrap()
+        );
+
+        assert_eq!(
+            *batches.borrow(),
+            vec![vec![a.clone()], vec![b.clone()], vec![c.clone()]]
+        );
+        let listed: Vec<PathBuf> = store
+            .list(10)
+            .unwrap()
+            .into_iter()
+            .map(|d| d.path)
+            .collect();
+        assert_eq!(listed, vec![c, b, a]);
+    }
+
+    #[test]
+    fn mac_shell_open_many_records_successful_chunks_and_fallback_without_duplicates() {
+        use std::cell::RefCell;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let fake_temp = fixture.path().join("tmp");
+        let docs = fixture.path().join("docs");
+        std::fs::create_dir_all(&fake_temp).unwrap();
+        std::fs::create_dir_all(&docs).unwrap();
+
+        let store =
+            arke_platform::macos::recent::RecentHistory::at(fixture.path().join("recent.json"));
+        let batches: RefCell<Vec<Vec<PathBuf>>> = RefCell::new(Vec::new());
+        let sink = |paths: &[PathBuf]| {
+            record_opened_with(paths, &fake_temp, |eligible| {
+                batches.borrow_mut().push(eligible.to_vec());
+                store.record_many_at(eligible, SystemTime::now())
+            });
+        };
+
+        let survivor = docs.join("survivor.txt");
+        let bad = docs.join("bad.txt");
+        let dropped = fake_temp.join("ArkeX drops").join("1").join("temp.txt");
+        let folder = docs.join("Sub");
+        std::fs::create_dir_all(dropped.parent().unwrap()).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        for f in [&survivor, &bad, &dropped] {
+            std::fs::write(f, b"data").unwrap();
+        }
+
+        let player = PathBuf::from("/Applications/Viewer.app");
+        let chunk_size = arke_platform::macos::OPEN_BATCH_MAX_FILES;
+        let mut files: Vec<PathBuf> = (0..chunk_size)
+            .map(|i| {
+                let p = docs.join(format!("clip-{i:04}.txt"));
+                std::fs::write(&p, b"clip").unwrap();
+                p
+            })
+            .collect();
+        files.extend([
+            survivor.clone(),
+            bad.clone(),
+            dropped.clone(),
+            folder.clone(),
+        ]);
+        let mut chunk_no = 0usize;
+        let failed = open_many_with(
+            &files,
+            |_| Some(player.clone()),
+            |app, chunk| {
+                chunk_no += 1;
+                run_with_files_with(
+                    app,
+                    chunk,
+                    |_, _| {
+                        if chunk_no == 2 {
+                            Err(ShellError::from(std::io::Error::other("chunk 2 failed")))
+                        } else {
+                            Ok(())
+                        }
+                    },
+                    &sink,
+                )
+            },
+            |path| {
+                open_single_with(
+                    path,
+                    |target| {
+                        if target == bad {
+                            Err(ShellError::from(std::io::Error::other("bad item")))
+                        } else {
+                            Ok(())
+                        }
+                    },
+                    &sink,
+                )
+            },
+        );
+        assert_eq!(chunk_no, 2);
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].0, bad);
+        let batches = batches.borrow();
+        assert_eq!(batches.len(), 2);
+        assert_eq!(batches[0].len(), chunk_size);
+        assert_eq!(batches[1], vec![survivor.clone()]);
+
+        let listed: Vec<PathBuf> = store
+            .list(64)
+            .unwrap()
+            .into_iter()
+            .map(|d| d.path)
+            .collect();
+        assert_eq!(listed[0], survivor);
+        assert!(!listed.contains(&bad));
+        assert!(!listed.contains(&dropped));
+        assert!(!listed.contains(&folder));
+    }
+
+    #[gpui::test]
+    fn follow_recent_files_setting_syncs_recording_preference(cx: &mut gpui::TestAppContext) {
+        let store = cx.update(|cx| crate::settings::SettingsStore::init(None, cx));
+
+        cx.update(|cx| crate::follow_settings::follow_recent_files_setting(&store, false, cx));
+        assert!(!arke_platform::macos::recent::recording_enabled());
+
+        cx.update(|cx| crate::follow_settings::follow_recent_files_setting(&store, true, cx));
+        assert!(arke_platform::macos::recent::recording_enabled());
+
+        cx.update(|cx| {
+            store.update(cx, |s, cx| s.update(|st| st.home_recent_files = false, cx));
+        });
+        assert!(!arke_platform::macos::recent::recording_enabled());
+
+        cx.update(|cx| {
+            store.update(cx, |s, cx| s.update(|st| st.home_recent_files = true, cx));
+        });
+        assert!(arke_platform::macos::recent::recording_enabled());
     }
 }

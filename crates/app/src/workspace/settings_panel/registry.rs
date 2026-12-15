@@ -1069,7 +1069,6 @@ pub(super) static ROWS: &[Row] = &[
         tabs_sidebar::home_recent_files,
     )
     .words(&["home", "recent", "history", "privacy"])
-    .hidden_on_macos()
     .holds(on_off!(home_recent_files)),
     // File operations.
     Row::new(
@@ -1736,7 +1735,6 @@ mod tests {
                 "network-thumbnails",
                 "folder-sizes",
                 "recycle-pinned",
-                "home-recent-files",
                 "fast-copy",
                 "fast-recycle",
                 "search-net-auto",

@@ -358,7 +358,6 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                         | "settings.network_thumbnails"
                         | "settings.folder_sizes"
                         | "settings.recycle_pinned"
-                        | "settings.home_recent_files"
                         | "settings.fast_copy"
                         | "settings.fast_recycle"
                         | "settings.search_network_auto"
