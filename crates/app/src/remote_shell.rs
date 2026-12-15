@@ -1563,6 +1563,9 @@ impl Shell for RemoteShell {
     fn clipboard_seq(&self) -> u32 {
         self.inner.clipboard_seq()
     }
+    fn clipboard_matches_sequence(&self, seq: u32) -> bool {
+        self.inner.clipboard_matches_sequence(seq)
+    }
     fn clipboard_has_files(&self) -> bool {
         self.inner.clipboard_has_files()
     }
@@ -1571,6 +1574,12 @@ impl Shell for RemoteShell {
     }
     fn clipboard_data(&self) -> Result<Option<crate::shell::ClipboardData>, ShellError> {
         self.inner.clipboard_data()
+    }
+    fn clipboard_data_if(
+        &self,
+        seq: u32,
+    ) -> Result<Option<crate::shell::ClipboardData>, ShellError> {
+        self.inner.clipboard_data_if(seq)
     }
     fn supports_file_list_media(&self) -> bool {
         self.inner.supports_file_list_media()
@@ -1760,6 +1769,20 @@ impl Shell for RemoteShell {
             return Err(ShellError::NotOnRemote);
         }
         self.inner.fill_new_file(path, fill)
+    }
+    fn create_filled_file(
+        &self,
+        parent: &Path,
+        name: &str,
+        fill: &crate::shell::NewFill,
+        owner: Option<WindowRef>,
+        progress: &Arc<OpProgress>,
+    ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
+        if remote(parent).is_some() {
+            return (Err(ShellError::NotOnRemote), None);
+        }
+        self.inner
+            .create_filled_file(parent, name, fill, owner, progress)
     }
     fn shell_menu_handlers(
         &self,

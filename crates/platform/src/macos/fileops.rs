@@ -6,16 +6,18 @@ mod copy;
 mod tests;
 mod trash;
 
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::fs::{self, Metadata, OpenOptions};
-use std::io::{self, ErrorKind};
-use std::os::unix::{ffi::OsStrExt as _, fs::MetadataExt as _};
+use std::io::{self, ErrorKind, Write as _};
+use std::os::unix::{ffi::OsStrExt as _, fs::MetadataExt as _, fs::OpenOptionsExt as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 
 use arke_core::failure::FailReason;
 
 use crate::error::PlatformError;
+use crate::shell_new::NewFill;
 use crate::types::{
     FileOp, Found, ItemFailure, Landing, OpOutcome, OpProgress, Placed, PutBack, Seen, SettledOp,
     Undo,
@@ -92,6 +94,93 @@ pub fn perform(op: &SettledOp, progress: &OpProgress) -> (Outcome, Option<Undo>)
         FileOp::Delete { recycle: false, .. } => return (Err(PlatformError::Unsupported), None),
     }
     batch.finish()
+}
+
+/// Atomically creates and fills a new file without overwriting existing entries or following
+/// symlinks at the destination path.
+pub fn create_filled_file(
+    parent: &Path,
+    name: &str,
+    fill: &NewFill,
+    progress: &OpProgress,
+) -> (Outcome, Option<Undo>) {
+    create_filled_file_with(parent, name, fill, progress, rename_exclusive)
+}
+
+fn create_filled_file_with(
+    parent: &Path,
+    name: &str,
+    fill: &NewFill,
+    progress: &OpProgress,
+    publish: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> (Outcome, Option<Undo>) {
+    if matches!(fill, NewFill::Command(_)) {
+        return (Err(PlatformError::Unsupported), None);
+    }
+    let mut batch = Batch::new(progress);
+    let target_hint = parent.join(name);
+    batch.item(&target_hint, || {
+        let target = named(parent, name)?;
+        let bytes = fill_bytes(fill)?;
+        check_cancel(progress)?;
+        let staging = stage_in(parent)?;
+        let staged = staging.path().join("item");
+        let mut handle = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged)?;
+        if !bytes.is_empty() {
+            handle.write_all(&bytes)?;
+            handle.flush()?;
+        }
+        drop(handle);
+        check_cancel(progress)?;
+        publish(&staged, &target)?;
+        Ok(Change::Created(target))
+    });
+    batch.finish()
+}
+
+/// Writes initial content into a newly created empty regular file without following symlinks or
+/// blocking on non-regular files such as FIFOs.
+pub fn fill_new_file(path: &Path, fill: &NewFill) -> Result<(), PlatformError> {
+    check_item(path)?;
+    if matches!(fill, NewFill::Empty) {
+        return Ok(());
+    }
+    if matches!(fill, NewFill::Command(_)) {
+        return Err(PlatformError::Unsupported);
+    }
+    let bytes = fill_bytes(fill)?;
+    // O_NONBLOCK prevents opening a FIFO from hanging waiting for a reader before the regular-file
+    // descriptor check runs.
+    let mut handle = OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let metadata = handle.metadata()?;
+    if !metadata.is_file() {
+        return Err(
+            io::Error::new(ErrorKind::InvalidInput, "destination is not a regular file").into(),
+        );
+    }
+    if metadata.len() != 0 {
+        return Err(
+            io::Error::new(ErrorKind::AlreadyExists, "destination file is not empty").into(),
+        );
+    }
+    handle.write_all(&bytes)?;
+    handle.flush()?;
+    Ok(())
+}
+
+fn fill_bytes(fill: &NewFill) -> io::Result<Cow<'_, [u8]>> {
+    match fill {
+        NewFill::Empty => Ok(Cow::Borrowed(&[])),
+        NewFill::Data(bytes) => Ok(Cow::Borrowed(bytes.as_slice())),
+        NewFill::Template(template) => fs::read(template).map(Cow::Owned),
+        NewFill::Command(_) => Err(ErrorKind::Unsupported.into()),
+    }
 }
 
 /// Recycles items created by an operation or puts moved, renamed and trashed items back.

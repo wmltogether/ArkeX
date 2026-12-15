@@ -1,31 +1,38 @@
-//! Text and local file URLs on the macOS general pasteboard.
+//! Images, plain text, and local file URLs on the macOS general pasteboard.
 
 use std::ffi::CString;
-use std::io;
+use std::io::{self, Cursor};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder as _, ImageFormat, ImageReader, Limits};
 use objc2::runtime::ProtocolObject;
 use objc2::{
     ClassType as _, msg_send,
     rc::{Retained, autoreleasepool},
 };
 use objc2_app_kit::{
-    NSPasteboard, NSPasteboardItem, NSPasteboardTypeFileURL, NSPasteboardTypeString,
-    NSPasteboardWriting,
+    NSPasteboard, NSPasteboardItem, NSPasteboardTypeFileURL, NSPasteboardTypePNG,
+    NSPasteboardTypeString, NSPasteboardTypeTIFF, NSPasteboardWriting,
 };
-use objc2_foundation::{NSArray, NSString, NSURL};
+use objc2_foundation::{NSArray, NSData, NSString, NSURL};
 use parking_lot::Mutex;
 
 use crate::error::PlatformError;
-use crate::types::ClipboardFiles;
+use crate::types::{ClipboardData, ClipboardFiles};
 
 #[cfg(test)]
 mod tests;
 
 const HAS_FILES: u64 = 1 << 32;
+const HAS_DATA: u64 = 1 << 33;
+const MAX_CLIPBOARD_BYTES: usize = arke_core::filetype::MAX_THUMBNAIL_SOURCE as usize;
+const MAX_IMAGE_DIMENSION: u32 = 16_384;
+const MAX_IMAGE_PIXELS: u64 = 64 * 1024 * 1024;
+const MAX_DECODE_ALLOC: u64 = 512 * 1024 * 1024;
 
 static GENERAL: FileClipboard = FileClipboard::new();
 
@@ -89,6 +96,12 @@ impl FileClipboard {
         self.snapshot() & HAS_FILES != 0
     }
 
+    /// Whether the observed pasteboard offers an image or plain text without file URLs.
+    /// Does not ask AppKit for payload data.
+    pub fn has_data(&self) -> bool {
+        self.snapshot() & HAS_DATA != 0
+    }
+
     /// Observes the ownership and advertised formats on a worker. File data is read only on paste.
     pub fn refresh(&self) -> u64 {
         autoreleasepool(|_| {
@@ -108,14 +121,12 @@ impl FileClipboard {
         let mut state = self.state.lock();
         let generation = board.changeCount();
         if state.ownership != Ownership::Consumed(generation) {
-            let has_files = board
-                .types()
-                .is_some_and(|types| types.containsObject(file_type()));
+            let (has_files, has_data) = advertised_kinds(board);
             if board.changeCount() == generation {
                 if state.observed != Some(generation) {
                     state.ownership = Ownership::External;
                 }
-                self.record(&mut state, generation, has_files);
+                self.record(&mut state, generation, has_files, has_data);
             }
         }
         drop(state);
@@ -151,7 +162,7 @@ impl FileClipboard {
         {
             return Err(PlatformError::ClipboardBusy);
         }
-        self.record(&mut state, generation, false);
+        self.record(&mut state, generation, false, true);
         drop(state);
         Ok(())
     }
@@ -180,7 +191,7 @@ impl FileClipboard {
             generation,
             cut: files.cut,
         };
-        self.record(&mut state, generation, true);
+        self.record(&mut state, generation, true, false);
         drop(state);
         Ok(generation as u32)
     }
@@ -239,6 +250,65 @@ impl FileClipboard {
         Ok(Some((ClipboardFiles { paths, cut }, generation as u32)))
     }
 
+    /// Reads image or plain-text data when no file URLs are advertised. Background thread only.
+    pub fn read_data(&self) -> Result<Option<ClipboardData>, PlatformError> {
+        autoreleasepool(|_| {
+            let board = general_board()?;
+            self.read_data_on(&board, None)
+        })
+    }
+
+    /// Reads image or plain-text data only when the pasteboard still matches `sequence`.
+    pub fn read_data_for_sequence(
+        &self,
+        sequence: u32,
+    ) -> Result<Option<ClipboardData>, PlatformError> {
+        autoreleasepool(|_| {
+            let board = general_board()?;
+            self.read_data_on(&board, Some(sequence))
+        })
+    }
+
+    fn read_data_on(
+        &self,
+        board: &NSPasteboard,
+        expected: Option<u32>,
+    ) -> Result<Option<ClipboardData>, PlatformError> {
+        self.read_data_with(board, expected, decode_payload)
+    }
+
+    fn read_data_with(
+        &self,
+        board: &NSPasteboard,
+        expected: Option<u32>,
+        decode: impl FnOnce(RawPayload) -> Result<Option<ClipboardData>, PlatformError>,
+    ) -> Result<Option<ClipboardData>, PlatformError> {
+        let generation = {
+            let state = self.state.lock();
+            let generation = board.changeCount();
+            if expected.is_some_and(|seq| generation as u32 != seq) {
+                return Err(PlatformError::ClipboardBusy);
+            }
+            if state.ownership == Ownership::Consumed(generation) {
+                return Ok(None);
+            }
+            drop(state);
+            generation
+        };
+        let Some(payload) = read_raw_payload(board, generation)? else {
+            return Ok(None);
+        };
+        let decoded = decode(payload)?;
+        let state = self.state.lock();
+        let still_valid =
+            board.changeCount() == generation && state.ownership != Ownership::Consumed(generation);
+        drop(state);
+        if !still_valid {
+            return Err(PlatformError::ClipboardBusy);
+        }
+        Ok(decoded)
+    }
+
     /// Completes a cut without risking removal of a newer pasteboard owner.
     pub fn consume_cut(&self, sequence: u32) {
         autoreleasepool(|_| {
@@ -255,15 +325,22 @@ impl FileClipboard {
             && matches!(state.ownership, Ownership::Written { generation: written, .. } if written == generation)
         {
             state.ownership = Ownership::Consumed(generation);
-            self.record(&mut state, generation, false);
+            self.record(&mut state, generation, false, false);
         }
         drop(state);
     }
 
-    fn record(&self, state: &mut State, generation: isize, has_files: bool) {
+    fn record(&self, state: &mut State, generation: isize, has_files: bool, has_data: bool) {
         state.observed = Some(generation);
-        let status = if has_files {
-            HAS_FILES | u64::from(generation as u32)
+        let flags = if has_files {
+            HAS_FILES
+        } else if has_data {
+            HAS_DATA
+        } else {
+            0
+        };
+        let status = if flags != 0 {
+            flags | u64::from(generation as u32)
         } else {
             0
         };
@@ -286,6 +363,108 @@ fn file_type() -> &'static NSString {
 fn text_type() -> &'static NSString {
     // SAFETY: AppKit exports this immutable, process-lifetime type identifier.
     unsafe { NSPasteboardTypeString }
+}
+
+fn png_type() -> &'static NSString {
+    // SAFETY: AppKit exports this immutable, process-lifetime type identifier.
+    unsafe { NSPasteboardTypePNG }
+}
+
+fn tiff_type() -> &'static NSString {
+    // SAFETY: AppKit exports this immutable, process-lifetime type identifier.
+    unsafe { NSPasteboardTypeTIFF }
+}
+
+fn advertised_kinds(board: &NSPasteboard) -> (bool, bool) {
+    let Some(types) = board.types() else {
+        return (false, false);
+    };
+    let has_files = types.containsObject(file_type());
+    let has_data = !has_files
+        && (types.containsObject(png_type())
+            || types.containsObject(tiff_type())
+            || types.containsObject(text_type()));
+    (has_files, has_data)
+}
+
+enum RawPayload {
+    Png(Vec<u8>),
+    Tiff(Vec<u8>),
+    Utf8Text(Vec<u8>),
+    Text(String),
+}
+
+fn check_same_generation(board: &NSPasteboard, generation: isize) -> Result<(), PlatformError> {
+    if board.changeCount() == generation {
+        Ok(())
+    } else {
+        Err(PlatformError::ClipboardBusy)
+    }
+}
+
+fn read_bounded_data(
+    board: &NSPasteboard,
+    kind: &NSString,
+    generation: isize,
+) -> Result<Option<Vec<u8>>, PlatformError> {
+    let data: Option<Retained<NSData>> = board.dataForType(kind);
+    check_same_generation(board, generation)?;
+    let Some(data) = data else {
+        return Ok(None);
+    };
+    if data.len() > MAX_CLIPBOARD_BYTES {
+        return Err(invalid_data(
+            "clipboard payload exceeds the maximum supported size",
+        ));
+    }
+    Ok(Some(data.to_vec()))
+}
+
+fn read_raw_payload(
+    board: &NSPasteboard,
+    generation: isize,
+) -> Result<Option<RawPayload>, PlatformError> {
+    let Some(types) = board.types() else {
+        check_same_generation(board, generation)?;
+        return Ok(None);
+    };
+    check_same_generation(board, generation)?;
+    if types.containsObject(file_type()) {
+        return Ok(None);
+    }
+    let has_png = types.containsObject(png_type());
+    let has_tiff = types.containsObject(tiff_type());
+    if has_png && let Some(bytes) = read_bounded_data(board, png_type(), generation)? {
+        return Ok(Some(RawPayload::Png(bytes)));
+    }
+    if has_tiff && let Some(bytes) = read_bounded_data(board, tiff_type(), generation)? {
+        return Ok(Some(RawPayload::Tiff(bytes)));
+    }
+    if has_png || has_tiff {
+        return Err(PlatformError::ClipboardBusy);
+    }
+    if types.containsObject(text_type()) {
+        if let Some(bytes) = read_bounded_data(board, text_type(), generation)? {
+            return Ok(Some(RawPayload::Utf8Text(bytes)));
+        }
+        let Some(text) = board.stringForType(text_type()) else {
+            return Err(PlatformError::ClipboardBusy);
+        };
+        check_same_generation(board, generation)?;
+        if text.length() > MAX_CLIPBOARD_BYTES || text.len() > MAX_CLIPBOARD_BYTES {
+            return Err(invalid_data(
+                "clipboard text exceeds the maximum supported size",
+            ));
+        }
+        let text = text.to_string();
+        if text.len() > MAX_CLIPBOARD_BYTES {
+            return Err(invalid_data(
+                "clipboard text exceeds the maximum supported size",
+            ));
+        }
+        return Ok(Some(RawPayload::Text(text)));
+    }
+    Ok(None)
 }
 
 fn file_item(
@@ -335,4 +514,119 @@ fn invalid_url() -> PlatformError {
         "invalid local file URL on the pasteboard",
     )
     .into()
+}
+
+fn invalid_data(message: &'static str) -> PlatformError {
+    io::Error::new(io::ErrorKind::InvalidData, message).into()
+}
+
+fn decode_payload(payload: RawPayload) -> Result<Option<ClipboardData>, PlatformError> {
+    match payload {
+        RawPayload::Png(bytes) => Ok(Some(ClipboardData::Png(validate_png(bytes)?))),
+        RawPayload::Tiff(bytes) => Ok(Some(ClipboardData::Png(tiff_to_png(&bytes)?))),
+        RawPayload::Utf8Text(bytes) => {
+            if bytes.is_empty() {
+                return Ok(None);
+            }
+            if bytes.len() > MAX_CLIPBOARD_BYTES {
+                return Err(invalid_data(
+                    "clipboard text exceeds the maximum supported size",
+                ));
+            }
+            let text = String::from_utf8(bytes)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            Ok(Some(ClipboardData::Text(text)))
+        }
+        RawPayload::Text(text) => Ok((!text.is_empty()).then_some(ClipboardData::Text(text))),
+    }
+}
+
+fn validate_png(bytes: Vec<u8>) -> Result<Vec<u8>, PlatformError> {
+    if bytes.is_empty() {
+        return Err(invalid_data("empty PNG data on the pasteboard"));
+    }
+    if bytes.len() > MAX_CLIPBOARD_BYTES {
+        return Err(invalid_data(
+            "clipboard image exceeds the maximum supported size",
+        ));
+    }
+    let _ = decode_bounded_image(&bytes, ImageFormat::Png)?;
+    Ok(bytes)
+}
+
+fn tiff_to_png(bytes: &[u8]) -> Result<Vec<u8>, PlatformError> {
+    if bytes.is_empty() {
+        return Err(invalid_data("empty TIFF data on the pasteboard"));
+    }
+    if bytes.len() > MAX_CLIPBOARD_BYTES {
+        return Err(invalid_data(
+            "clipboard image exceeds the maximum supported size",
+        ));
+    }
+    let image = decode_bounded_image(bytes, ImageFormat::Tiff)?;
+    encode_png(&image)
+}
+
+fn decode_bounded_image(bytes: &[u8], format: ImageFormat) -> Result<DynamicImage, PlatformError> {
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC);
+    reader.limits(limits);
+    let mut decoder = reader
+        .into_decoder()
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let (width, height) = decoder.dimensions();
+    let pixels = u64::from(width).checked_mul(u64::from(height));
+    let rgba_bytes = pixels.and_then(|count| count.checked_mul(4));
+    if width == 0
+        || height == 0
+        || width > MAX_IMAGE_DIMENSION
+        || height > MAX_IMAGE_DIMENSION
+        || pixels.is_none_or(|count| count > MAX_IMAGE_PIXELS)
+        || rgba_bytes.is_none_or(|size| size > MAX_DECODE_ALLOC)
+        || decoder.total_bytes() > MAX_DECODE_ALLOC
+    {
+        return Err(invalid_data(
+            "clipboard image dimensions exceed the decode limit",
+        ));
+    }
+    let orientation = decoder
+        .orientation()
+        .ok()
+        .filter(|value| *value != Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    if let Some(orientation) = orientation {
+        image.apply_orientation(orientation);
+    }
+    Ok(image)
+}
+
+fn encode_png(image: &DynamicImage) -> Result<Vec<u8>, PlatformError> {
+    let mut png = Vec::new();
+    let result = match image {
+        DynamicImage::ImageRgb8(_)
+        | DynamicImage::ImageRgba8(_)
+        | DynamicImage::ImageLuma8(_)
+        | DynamicImage::ImageLumaA8(_)
+        | DynamicImage::ImageRgb16(_)
+        | DynamicImage::ImageRgba16(_)
+        | DynamicImage::ImageLuma16(_)
+        | DynamicImage::ImageLumaA16(_) => {
+            image.write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+        }
+        other if other.color().has_alpha() => DynamicImage::ImageRgba8(other.to_rgba8())
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png),
+        other => DynamicImage::ImageRgb8(other.to_rgb8())
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png),
+    };
+    result.map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    if png.len() > MAX_CLIPBOARD_BYTES {
+        return Err(invalid_data(
+            "encoded clipboard image exceeds the maximum supported size",
+        ));
+    }
+    Ok(png)
 }

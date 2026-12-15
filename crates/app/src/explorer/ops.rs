@@ -514,6 +514,71 @@ pub(crate) struct JobEnv {
     external_copy: Option<crate::external::Command>,
 }
 
+fn is_name_taken(error: &ShellError) -> bool {
+    match error {
+        ShellError::Io(err) => err.kind() == std::io::ErrorKind::AlreadyExists,
+        ShellError::Items { failed } => {
+            !failed.is_empty()
+                && failed
+                    .iter()
+                    .all(|item| item.reason == arke_core::failure::FailReason::NameTaken)
+        }
+        _ => false,
+    }
+}
+
+fn publish_pasted_data(
+    shell: &dyn crate::shell::Shell,
+    env: &JobEnv,
+    dest: &Path,
+    word: &str,
+    expected_seq: u32,
+    mut existing: HashSet<String>,
+    progress: &Arc<OpProgress>,
+) -> (Option<String>, Result<OpOutcome, ShellError>, Option<Undo>) {
+    if progress.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return (None, Ok(OpOutcome::Cancelled), None);
+    }
+    let payload = match super::paste_data::pasted_payload(shell, word, expected_seq) {
+        Ok(made) => made,
+        Err(error) => return (None, Err(error), None),
+    };
+    if progress.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return (None, Ok(OpOutcome::Cancelled), None);
+    }
+    if let Ok(entries) = env.fs.read_dir(dest) {
+        for entry in entries.flatten() {
+            existing.insert(entry.name.to_lowercase());
+        }
+    }
+    let fill = crate::shell::NewFill::Data(payload.bytes);
+    let mut last = (
+        None,
+        Err(ShellError::Io(std::io::ErrorKind::AlreadyExists.into())),
+        None,
+    );
+    for _ in 0..64 {
+        if progress.cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            return (None, Ok(OpOutcome::Cancelled), None);
+        }
+        if !shell.clipboard_matches_sequence(expected_seq) {
+            return (None, Err(ShellError::ClipboardBusy), None);
+        }
+        let name = super::paste_data::next_file_name(&payload.stem, payload.ext, &existing);
+        let (result, undo) = env.create_filled_file(dest, &name, &fill, progress);
+        if undo.is_none()
+            && let Err(ref error) = result
+            && is_name_taken(error)
+        {
+            existing.insert(name.to_lowercase());
+            last = (Some(name), result, None);
+            continue;
+        }
+        return (Some(name), result, undo);
+    }
+    last
+}
+
 /// Whether `op` would add, rename, move or delete a share itself (`\\server\share`) or put
 /// something straight into a server (`\\server`). A server's shares are only listed: deleting a
 /// share root would delete everything in it. Copying a share somewhere else is fine.
@@ -661,6 +726,29 @@ impl JobEnv {
         // instead of leaving it running forever.
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run_job(op, progress)))
             .unwrap_or_else(|_| (Err(job_crashed()), None, false, None, None))
+    }
+
+    /// Creates a new file with initial contents, catching panics so the job always finishes.
+    fn create_filled_file(
+        &self,
+        parent: &Path,
+        name: &str,
+        fill: &crate::shell::NewFill,
+        progress: &Arc<OpProgress>,
+    ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
+        let op = FileOp::NewFile {
+            parent: parent.to_path_buf(),
+            name: name.to_owned(),
+        };
+        if changes_share_list(&op) {
+            let refused = std::io::Error::other(t!("error.share_list").into_owned());
+            return (Err(refused.into()), None);
+        }
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.shell
+                .create_filled_file(parent, name, fill, self.owner, progress)
+        }))
+        .unwrap_or_else(|_| (Err(job_crashed()), None))
     }
 
     /// A paste of files the clipboard lists that aren't there (#678): the clipboard's data object
@@ -1517,7 +1605,7 @@ impl Explorer {
 
     /// Pastes the clipboard's files (or a picture or text, as a new file) into `dest`: the folder
     /// shown, or one of its folders from that folder's menu (#1087).
-    pub(super) fn paste_into(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
+    pub(crate) fn paste_into(&mut self, dest: PathBuf, cx: &mut Context<Self>) {
         // Items cut on the Recycle Bin page, still what the clipboard holds: moved out of the
         // bin into this folder, which restores them here (#739). A server's folder takes none.
         let cut = cx
@@ -1535,7 +1623,8 @@ impl Explorer {
             && self.services.shell.clipboard_has_data()
             && !arke_core::remote::is_remote(&dest)
         {
-            self.paste_data_as_file(&dest, cx);
+            let expected_seq = self.services.shell.clipboard_seq();
+            self.paste_data_as_file(&dest, expected_seq, cx);
             return;
         }
         let shell = Arc::clone(&self.services.shell);
@@ -1664,20 +1753,22 @@ impl Explorer {
     }
 
     /// Paste with a picture or text on the clipboard and no files (#675): makes a `.png` or a
-    /// UTF-8 `.txt` in the folder shown, named after the date and time, and selects it once it
-    /// is there. Made like any new file, so Ctrl+Z removes it. The clipboard is read and the
-    /// picture encoded on a background thread.
-    fn paste_data_as_file(&mut self, dest: &Path, cx: &mut Context<Self>) {
+    /// UTF-8 `.txt` in `dest`, named after the date and time, and selects it when `dest` is shown.
+    /// Made like any new file, so Ctrl+Z removes it. The clipboard is read and the picture encoded
+    /// on a background thread.
+    fn paste_data_as_file(&mut self, dest: &Path, expected_seq: u32, cx: &mut Context<Self>) {
         let Some(listing) = self.model.as_ref() else {
             return;
         };
-        // Only checks listed items, as for a new text document.
-        let existing: HashSet<String> = listing
-            .entries
-            .iter()
-            .map(|e| e.name.to_lowercase())
-            .collect();
-        let parent = listing.path.clone();
+        let existing: HashSet<String> = if listing.path.as_path() == dest {
+            listing
+                .entries
+                .iter()
+                .map(|e| e.name.to_lowercase())
+                .collect()
+        } else {
+            HashSet::new()
+        };
         let word = t!("ops.pasted_name").into_owned();
         let shell = Arc::clone(&self.services.shell);
         let env = self.job_env(false, cx);
@@ -1688,40 +1779,27 @@ impl Explorer {
         let verb = "op.new_file";
         let (job, progress) = self.track_op(verb, None, false, cx);
         spawn_thread("paste-data", move || {
-            let (name, bytes) = match super::paste_data::pasted_file(&*shell, &word, &existing) {
-                Ok(made) => made,
-                Err(error) => {
-                    deliver(
-                        &tx,
-                        AppEvent::OpFinished {
-                            verb,
-                            result: Err(error),
-                            follow: Box::new(OpFollowUp {
-                                dest: Some(dest),
-                                job,
-                                ..OpFollowUp::default()
-                            }),
-                        },
-                    );
-                    return;
-                }
+            let (name, result, undo) = publish_pasted_data(
+                &*shell,
+                &env,
+                &dest,
+                &word,
+                expected_seq,
+                existing,
+                &progress,
+            );
+            let select = if matches!(result, Ok(OpOutcome::Done)) {
+                name.as_deref()
+                    .map_or_default(|created| vec![Arc::from(created)])
+            } else {
+                Vec::new()
             };
-            let op = FileOp::NewFile {
-                parent,
-                name: name.clone(),
-            };
-            let (result, undo, _, _, lossy) = env.run(&op, &progress);
-            // The new file is empty until its bytes are in; if they can't be written, say so
-            // (the empty file stays, and Ctrl+Z still removes it).
-            let result = match result {
-                Ok(OpOutcome::Done) => shell
-                    .fill_new_file(
-                        &arke_core::path::join(&dest, &name),
-                        &crate::shell::NewFill::Data(bytes),
-                    )
-                    .map(|()| OpOutcome::Done),
-                other => other,
-            };
+            let op = name.map(|created| {
+                Box::new(FileOp::NewFile {
+                    parent: dest.clone(),
+                    name: created,
+                })
+            });
             deliver(
                 &tx,
                 AppEvent::OpFinished {
@@ -1729,11 +1807,10 @@ impl Explorer {
                     result,
                     follow: Box::new(OpFollowUp {
                         dest: Some(dest),
-                        select: vec![Arc::from(name.as_str())],
+                        select,
                         undo,
                         job,
-                        op: Some(Box::new(op)),
-                        lossy,
+                        op,
                         ..OpFollowUp::default()
                     }),
                 },

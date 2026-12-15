@@ -153,6 +153,7 @@ mod tabs_and_panes;
 mod thumbnails;
 
 type OpHook = Box<dyn Fn(&FileOp) + Send + Sync>;
+type ClipboardDataHook = Arc<dyn Fn() -> Result<(), ShellError> + Send + Sync>;
 /// A PDF page render request: path, page, box.
 type PdfRenderCall = (PathBuf, u32, (u32, u32));
 
@@ -331,6 +332,8 @@ pub(crate) struct FakeShell {
     virtual_clipboard: Mutex<Option<FakeClipboardData>>,
     /// A picture or text on the clipboard, read when there are no files (#675).
     data_clipboard: Mutex<Option<crate::shell::ClipboardData>>,
+    /// Hook run on the background thread when `clipboard_data` is read (to test stale/error/cancel).
+    on_clipboard_data: Mutex<Option<ClipboardDataHook>>,
     /// The local time `local_parts` tells (`None`: it can't be told).
     clock: Mutex<Option<[u16; 6]>>,
     seq: AtomicU32,
@@ -1355,6 +1358,10 @@ impl Shell for FakeShell {
             !arke_core::fs::is_ui_thread(),
             "clipboard opened on the UI thread"
         );
+        let hook = self.on_clipboard_data.lock().clone();
+        if let Some(hook) = hook {
+            hook()?;
+        }
         Ok(self.data_clipboard.lock().clone())
     }
 

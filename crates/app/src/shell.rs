@@ -1560,6 +1560,17 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn clipboard_data(&self) -> Result<Option<ClipboardData>, ShellError> {
         Ok(None)
     }
+    /// The picture or text on the clipboard only while it still matches `seq`. Background thread.
+    fn clipboard_data_if(&self, seq: u32) -> Result<Option<ClipboardData>, ShellError> {
+        if !self.clipboard_matches_sequence(seq) {
+            return Err(ShellError::ClipboardBusy);
+        }
+        let data = self.clipboard_data()?;
+        if !self.clipboard_matches_sequence(seq) {
+            return Err(ShellError::ClipboardBusy);
+        }
+        Ok(data)
+    }
 
     /// Whether file lists can request thumbnails and custom icons from the media loaders.
     fn supports_file_list_media(&self) -> bool {
@@ -1824,6 +1835,29 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn fill_new_file(&self, path: &Path, fill: &NewFill) -> Result<(), ShellError> {
         let _ = (path, fill);
         Err(ShellError::Unsupported)
+    }
+    /// Creates a new file in `parent` named `name` with initial `fill` content. Platform adapters
+    /// may stage and publish atomically without leaving an empty file behind. Background thread.
+    fn create_filled_file(
+        &self,
+        parent: &Path,
+        name: &str,
+        fill: &NewFill,
+        owner: Option<WindowRef>,
+        progress: &Arc<OpProgress>,
+    ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
+        let op = SettledOp::unchecked(FileOp::NewFile {
+            parent: parent.to_path_buf(),
+            name: name.to_owned(),
+        });
+        let (result, undo) = self.file_op_settled(&op, owner, progress);
+        let result = match result {
+            Ok(OpOutcome::Done) => self
+                .fill_new_file(&arke_core::path::join(parent, name), fill)
+                .map(|()| OpOutcome::Done),
+            other => other,
+        };
+        (result, undo)
     }
     /// The drag-and-drop handlers of the folder `folder` (`shellex\DragDropHandlers`), whose items
     /// File Explorer adds to the menu of a drop there with the right button. Background thread.

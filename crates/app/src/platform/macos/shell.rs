@@ -444,6 +444,56 @@ impl Shell for MacShell {
         clipboard::general().has_files()
     }
 
+    fn clipboard_has_data(&self) -> bool {
+        clipboard::general().has_data()
+    }
+
+    fn clipboard_data(&self) -> Result<Option<crate::shell::ClipboardData>, ShellError> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "clipboard_data must not run on the UI thread"
+        );
+        clipboard::general().read_data().map_err(ShellError::from)
+    }
+
+    fn clipboard_data_if(
+        &self,
+        seq: u32,
+    ) -> Result<Option<crate::shell::ClipboardData>, ShellError> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "clipboard_data_if must not run on the UI thread"
+        );
+        clipboard::general()
+            .read_data_for_sequence(seq)
+            .map_err(ShellError::from)
+    }
+
+    fn fill_new_file(&self, path: &Path, fill: &crate::shell::NewFill) -> Result<(), ShellError> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "fill_new_file must not run on the UI thread"
+        );
+        arke_platform::macos::fileops::fill_new_file(path, fill).map_err(ShellError::from)
+    }
+
+    fn create_filled_file(
+        &self,
+        parent: &Path,
+        name: &str,
+        fill: &crate::shell::NewFill,
+        _owner: Option<WindowRef>,
+        progress: &Arc<OpProgress>,
+    ) -> (Result<OpOutcome, ShellError>, Option<Undo>) {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "create_filled_file must not run on the UI thread"
+        );
+        let (result, undo) =
+            arke_platform::macos::fileops::create_filled_file(parent, name, fill, progress);
+        (result.map_err(ShellError::from), undo)
+    }
+
     fn supports_file_list_media(&self) -> bool {
         true
     }

@@ -205,3 +205,449 @@ fn undo_removes_the_pasted_file(cx: &mut TestAppContext) {
         )])]
     );
 }
+
+#[cfg(not(windows))]
+fn open_posix_folder(
+    cx: &mut TestAppContext,
+    have: Vec<Entry>,
+    sub_have: Vec<Entry>,
+) -> (Arc<FakeShell>, Entity<Explorer>, &mut VisualTestContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", have);
+    fs.insert_dir("/p/sub", sub_have);
+    fs.insert_dir(
+        "/other",
+        vec![Entry::new("x.txt", EntryKind::File, 1, None, 0)],
+    );
+    let shell = Arc::new(FakeShell::default());
+    *shell.clock.lock() = Some(NOW);
+    apply_to_fake_fs(&fs, &shell);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), "/p");
+    wait_until(cx, &view, "load", loaded("/p"));
+    (shell, view, cx)
+}
+
+#[cfg(not(windows))]
+const fn paste_shortcut() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "cmd-v"
+    } else {
+        "ctrl-v"
+    }
+}
+
+#[cfg(not(windows))]
+const fn undo_shortcut() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    }
+}
+
+#[cfg(not(windows))]
+#[gpui::test]
+fn posix_paste_creates_text_and_png_selects_undoes_and_prefers_files(cx: &mut TestAppContext) {
+    let (shell, view, cx) = open_posix_folder(cx, vec![file("a.txt", 1)], vec![]);
+    let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
+    *shell.data_clipboard.lock() = Some(ClipboardData::Png(png.clone()));
+    assert!(shell.clipboard_can_paste());
+
+    cx.simulate_keystrokes(paste_shortcut());
+    wait_until(cx, &view, "png listed", |v| {
+        names(v).contains(&"Pasted 2026-12-06 153012.png".to_string()) && v.running.count() == 0
+    });
+    assert_eq!(
+        filled(&shell),
+        [(
+            PathBuf::from("/p/Pasted 2026-12-06 153012.png"),
+            NewFill::Data(png)
+        )]
+    );
+    wait_until(cx, &view, "png selected", |v| {
+        selected_names(v) == ["Pasted 2026-12-06 153012.png"]
+    });
+    cx.simulate_keystrokes(undo_shortcut());
+    wait_shell("png undo ran", || !shell.undone.lock().is_empty());
+    assert_eq!(
+        shell.undone.lock().as_slice(),
+        [crate::shell::Undo::Remove(vec![PathBuf::from(
+            "/p/Pasted 2026-12-06 153012.png"
+        )])]
+    );
+
+    let text = "héllo 世界\r\nline2\0end";
+    *shell.data_clipboard.lock() = Some(ClipboardData::Text(text.into()));
+    cx.simulate_keystrokes(paste_shortcut());
+    wait_until(cx, &view, "text listed", |v| {
+        names(v).contains(&"Pasted 2026-12-06 153012.txt".to_string()) && v.running.count() == 0
+    });
+    assert_eq!(
+        filled(&shell).last().unwrap(),
+        &(
+            PathBuf::from("/p/Pasted 2026-12-06 153012.txt"),
+            NewFill::Data(text.as_bytes().to_vec())
+        )
+    );
+
+    // Files take precedence over clipboard data.
+    let fills_before = filled(&shell).len();
+    *shell.clipboard.lock() = Some((
+        ClipboardFiles {
+            paths: vec![PathBuf::from("/other/x.txt")],
+            cut: false,
+        },
+        1,
+    ));
+    cx.simulate_keystrokes(paste_shortcut());
+    wait_until(cx, &view, "file copy ran", |v| {
+        v.running.count() == 0
+            && shell
+                .ops()
+                .iter()
+                .any(|op| matches!(op, FileOp::Copy { .. }))
+    });
+    assert_eq!(filled(&shell).len(), fills_before);
+}
+
+#[cfg(not(windows))]
+#[gpui::test]
+fn posix_folder_menu_paste_writes_into_target_subfolder_with_subfolder_collisions(
+    cx: &mut TestAppContext,
+) {
+    let (shell, view, cx) = open_posix_folder(
+        cx,
+        vec![
+            dir("sub"),
+            file("Pasted 2026-12-06 153012 (2).txt", 1),
+            file("keep.txt", 1),
+        ],
+        vec![file("Pasted 2026-12-06 153012.txt", 1)],
+    );
+    *shell.data_clipboard.lock() = Some(ClipboardData::Text("into sub".into()));
+    view.update(cx, |v, cx| {
+        v.paste_into(PathBuf::from("/p/sub"), cx);
+    });
+    wait_until(cx, &view, "subfolder paste finished", |v| {
+        v.running.count() == 0 && !filled(&shell).is_empty()
+    });
+    assert_eq!(
+        shell.ops(),
+        [FileOp::NewFile {
+            parent: PathBuf::from("/p/sub"),
+            name: "Pasted 2026-12-06 153012 (2).txt".into(),
+        }]
+    );
+    assert_eq!(
+        filled(&shell),
+        [(
+            PathBuf::from("/p/sub/Pasted 2026-12-06 153012 (2).txt"),
+            NewFill::Data(b"into sub".to_vec())
+        )]
+    );
+    assert!(!view.read_with(cx, |v, _| {
+        selected_names(v).contains(&"Pasted 2026-12-06 153012 (2).txt".to_string())
+    }));
+    cx.simulate_keystrokes(undo_shortcut());
+    wait_shell("subfolder undo ran", || !shell.undone.lock().is_empty());
+    assert_eq!(
+        shell.undone.lock().as_slice(),
+        [crate::shell::Undo::Remove(vec![PathBuf::from(
+            "/p/sub/Pasted 2026-12-06 153012 (2).txt"
+        )])]
+    );
+}
+
+#[cfg(not(windows))]
+#[gpui::test]
+fn posix_stale_clipboard_error_cancel_and_remote_restriction(cx: &mut TestAppContext) {
+    let (shell, view, cx) = open_posix_folder(cx, vec![], vec![]);
+    *shell.data_clipboard.lock() = Some(ClipboardData::Text("stale".into()));
+
+    // Clipboard sequence changes during background read -> rejected as ClipboardBusy.
+    let bump_shell = Arc::clone(&shell);
+    *shell.on_clipboard_data.lock() = Some(Arc::new(move || {
+        bump_shell
+            .seq
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }));
+    cx.simulate_keystrokes(paste_shortcut());
+    wait_until(cx, &view, "stale paste rejected", |v| {
+        v.running.count() == 0 && v.error.is_some()
+    });
+    assert!(shell.ops().is_empty());
+    assert!(filled(&shell).is_empty());
+
+    // Malformed/provider error during background read -> error banner, no file created.
+    view.update(cx, |v, _| v.error = None);
+    *shell.on_clipboard_data.lock() = Some(Arc::new(|| {
+        Err(ShellError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "malformed clipboard image",
+        )))
+    }));
+    cx.simulate_keystrokes(paste_shortcut());
+    wait_until(cx, &view, "error paste finished", |v| {
+        v.running.count() == 0 && v.error.is_some()
+    });
+    assert!(shell.ops().is_empty());
+
+    // Cancellation while background clipboard read is in flight -> cancelled, no file created.
+    view.update(cx, |v, _| {
+        v.error = None;
+        v.notice.text = None;
+    });
+    let (entered_tx, entered_rx) = flume::bounded(1);
+    let (release_tx, release_rx) = flume::bounded(1);
+    *shell.on_clipboard_data.lock() = Some(Arc::new(move || {
+        let _ = entered_tx.send(());
+        let _ = release_rx.recv_timeout(std::time::Duration::from_secs(5));
+        Ok(())
+    }));
+    cx.simulate_keystrokes(paste_shortcut());
+    entered_rx
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("worker entered clipboard read");
+    view.update(cx, |v, _| {
+        if let Some((progress, _)) = &v.running.progress {
+            progress.request_cancel();
+        }
+    });
+    let _ = release_tx.send(());
+    wait_until(cx, &view, "cancelled paste finished", |v| {
+        v.running.count() == 0 && v.notice.text.is_some()
+    });
+    assert!(shell.ops().is_empty());
+    assert!(filled(&shell).is_empty());
+
+    // Remote destination rejects data paste even when clipboard_has_data() is true.
+    *shell.on_clipboard_data.lock() = None;
+    view.update(cx, |v, cx| {
+        v.paste_into(PathBuf::from("sftp://host/share"), cx);
+    });
+    wait_until(cx, &view, "remote paste finished", |v| {
+        v.running.count() == 0
+    });
+    assert!(filled(&shell).is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_input_focus_paste_stays_in_path_bar_instead_of_creating_file(cx: &mut TestAppContext) {
+    let (shell, view, cx) = open_posix_folder(cx, vec![], vec![]);
+    *shell.data_clipboard.lock() = Some(ClipboardData::Text("should-not-create-file".into()));
+    cx.dispatch_action(crate::explorer::FocusPathBar);
+    cx.simulate_keystrokes("cmd-v");
+    cx.run_until_parked();
+    assert!(shell.ops().is_empty());
+    assert!(filled(&shell).is_empty());
+    let _ = view;
+}
+
+#[cfg(target_os = "macos")]
+struct NativeTempPasteShell {
+    root: PathBuf,
+    inner: crate::platform::SystemShell,
+    data: Mutex<Option<ClipboardData>>,
+    seq: std::sync::atomic::AtomicU32,
+}
+
+#[cfg(target_os = "macos")]
+impl Shell for NativeTempPasteShell {
+    fn load_places(&self) -> Vec<crate::shell::Place> {
+        Vec::new()
+    }
+    fn open(&self, _: &Path, _: Option<arke_core::SortSpec>) -> Result<(), ShellError> {
+        Err(ShellError::Unsupported)
+    }
+    fn expand_env(&self, input: &str) -> String {
+        input.to_owned()
+    }
+    fn format_time(&self, time: std::time::SystemTime) -> String {
+        self.inner.format_time(time)
+    }
+    fn local_parts(&self, _: std::time::SystemTime) -> Option<[u16; 6]> {
+        Some(NOW)
+    }
+    fn file_op(&self, op: &FileOp, owner: Option<WindowRef>) -> Result<OpOutcome, ShellError> {
+        self.inner.file_op(op, owner)
+    }
+    fn file_op_settled(
+        &self,
+        op: &crate::shell::SettledOp,
+        owner: Option<WindowRef>,
+        progress: &Arc<crate::shell::OpProgress>,
+    ) -> (Result<OpOutcome, ShellError>, Option<crate::shell::Undo>) {
+        self.inner.file_op_settled(op, owner, progress)
+    }
+    fn fill_new_file(&self, path: &Path, fill: &NewFill) -> Result<(), ShellError> {
+        self.inner.fill_new_file(path, fill)
+    }
+    fn create_filled_file(
+        &self,
+        parent: &Path,
+        name: &str,
+        fill: &NewFill,
+        owner: Option<WindowRef>,
+        progress: &Arc<crate::shell::OpProgress>,
+    ) -> (Result<OpOutcome, ShellError>, Option<crate::shell::Undo>) {
+        self.inner
+            .create_filled_file(parent, name, fill, owner, progress)
+    }
+    fn undo(
+        &self,
+        undo: &crate::shell::Undo,
+        _: Option<WindowRef>,
+    ) -> Result<OpOutcome, ShellError> {
+        let crate::shell::Undo::Remove(paths) = undo else {
+            return Err(ShellError::Unsupported);
+        };
+        for path in paths {
+            assert!(
+                path.starts_with(&self.root),
+                "refusing undo outside tempdir"
+            );
+            std::fs::remove_file(path)?;
+        }
+        Ok(OpOutcome::Done)
+    }
+    fn set_clipboard_files(&self, _: &ClipboardFiles) -> Result<u32, ShellError> {
+        Err(ShellError::Unsupported)
+    }
+    fn clipboard_files(&self) -> Result<Option<(ClipboardFiles, u32)>, ShellError> {
+        Ok(None)
+    }
+    fn clear_clipboard_if(&self, _: u32) {}
+    fn clipboard_seq(&self) -> u32 {
+        self.seq.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn clipboard_has_files(&self) -> bool {
+        false
+    }
+    fn clipboard_has_data(&self) -> bool {
+        self.data.lock().is_some()
+    }
+    fn clipboard_data(&self) -> Result<Option<ClipboardData>, ShellError> {
+        assert!(!arke_core::fs::is_ui_thread());
+        Ok(self.data.lock().clone())
+    }
+    fn is_local_disk(&self, _: &Path) -> bool {
+        true
+    }
+    fn is_fixed_disk(&self, _: &Path) -> bool {
+        true
+    }
+    fn file_icon(&self, _: &Path, _: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        None
+    }
+    fn shell_menu(
+        &self,
+        _: &[PathBuf],
+        _: bool,
+        _: bool,
+    ) -> Result<crate::shell::ShellMenu, ShellError> {
+        Err(ShellError::Unsupported)
+    }
+    fn invoke_shell_menu(
+        &self,
+        _: u64,
+        _: u32,
+        _: (i32, i32),
+        _: Option<WindowRef>,
+    ) -> Result<(), ShellError> {
+        Err(ShellError::Unsupported)
+    }
+    fn release_shell_menu(&self, _: u64) {}
+    fn set_clipboard_text(&self, _: &str) -> Result<(), ShellError> {
+        Err(ShellError::Unsupported)
+    }
+    fn reveal_in_explorer(&self, _: &Path, _: bool) -> Result<(), ShellError> {
+        Err(ShellError::Unsupported)
+    }
+    fn decode_ansi(&self, bytes: &[u8]) -> String {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_native_tempdir_paste_creates_files_respects_symlink_collision_and_undoes(
+    cx: &mut TestAppContext,
+) {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let sub = root.join("sub");
+    std::fs::create_dir(&sub).unwrap();
+    let victim = root.join("victim.txt");
+    std::fs::write(&victim, b"keep-victim").unwrap();
+    std::fs::write(root.join("Pasted 2026-12-06 153012.txt"), b"keep-existing").unwrap();
+    symlink(&victim, root.join("Pasted 2026-12-06 153012 (2).txt")).unwrap();
+    std::fs::write(sub.join("Pasted 2026-12-06 153012.png"), b"keep-sub").unwrap();
+
+    let shell = Arc::new(NativeTempPasteShell {
+        root: root.clone(),
+        inner: crate::platform::SystemShell,
+        data: Mutex::new(None),
+        seq: std::sync::atomic::AtomicU32::new(1),
+    });
+    let services = Services {
+        fs: Arc::new(arke_core::RealFs),
+        shell: Arc::clone(&shell) as Arc<dyn Shell>,
+        remotes: crate::remote_shell::test_remotes(),
+    };
+    let (ws, cx) = setup_workspace_services(cx, services, root.clone());
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(
+        cx,
+        &view,
+        "native dir loaded",
+        loaded(root.to_str().unwrap()),
+    );
+
+    let text = "héllo 世界\r\nline2\0end";
+    *shell.data.lock() = Some(ClipboardData::Text(text.into()));
+    cx.simulate_keystrokes("cmd-v");
+    let expected_txt = root.join("Pasted 2026-12-06 153012 (3).txt");
+    wait_until(cx, &view, "native text paste finished", |v| {
+        v.running.count() == 0 && expected_txt.is_file()
+    });
+    assert_eq!(std::fs::read(&expected_txt).unwrap(), text.as_bytes());
+    assert_eq!(std::fs::read(&victim).unwrap(), b"keep-victim");
+    assert_eq!(
+        std::fs::read(root.join("Pasted 2026-12-06 153012.txt")).unwrap(),
+        b"keep-existing"
+    );
+    cx.simulate_keystrokes("cmd-z");
+    wait_until(cx, &view, "native text undo finished", |v| {
+        v.running.count() == 0 && !expected_txt.exists()
+    });
+
+    // Real PNG paste into subfolder through paste_into.
+    let mut png = Vec::new();
+    let img = image::RgbaImage::from_pixel(2, 1, image::Rgba([200, 100, 50, 128]));
+    image::DynamicImage::ImageRgba8(img)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    *shell.data.lock() = Some(ClipboardData::Png(png));
+    shell.seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    view.update(cx, |v, cx| v.paste_into(sub.clone(), cx));
+    let expected_png = sub.join("Pasted 2026-12-06 153012 (2).png");
+    wait_until(cx, &view, "native sub png paste finished", |v| {
+        v.running.count() == 0 && expected_png.is_file()
+    });
+    assert_eq!(
+        std::fs::read(sub.join("Pasted 2026-12-06 153012.png")).unwrap(),
+        b"keep-sub"
+    );
+    let decoded = image::load_from_memory(&std::fs::read(&expected_png).unwrap())
+        .unwrap()
+        .to_rgba8();
+    assert_eq!(decoded.get_pixel(0, 0).0, [200, 100, 50, 128]);
+    cx.simulate_keystrokes("cmd-z");
+    wait_until(cx, &view, "native sub png undo finished", |v| {
+        v.running.count() == 0 && !expected_png.exists()
+    });
+}

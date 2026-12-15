@@ -8,24 +8,35 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::shell::{ClipboardData, Shell, ShellError};
 
-/// The new file the clipboard's picture or text becomes: its name (free among `existing`, the
-/// lowercase names listed in the folder; numbered like a new text document when taken) and its
-/// bytes. `word` is the name's first word ("Pasted"). Reads the clipboard and encodes the
-/// picture: background thread.
-pub(super) fn pasted_file(
+/// Decoded clipboard bytes and base name ready to be published into a target folder.
+pub(super) struct PastedPayload {
+    pub(super) stem: String,
+    pub(super) ext: &'static str,
+    pub(super) bytes: Vec<u8>,
+}
+
+/// Reads the clipboard's picture or text only while it still matches `expected_seq`, and encodes
+/// a bitmap if needed. Background thread.
+pub(super) fn pasted_payload(
     shell: &dyn Shell,
     word: &str,
-    existing: &HashSet<String>,
-) -> Result<(String, Vec<u8>), ShellError> {
-    let data = shell.clipboard_data()?.ok_or(ShellError::ClipboardEmpty)?;
+    expected_seq: u32,
+) -> Result<PastedPayload, ShellError> {
+    let data = shell
+        .clipboard_data_if(expected_seq)?
+        .ok_or(ShellError::ClipboardEmpty)?;
     let (ext, bytes) = match data {
         ClipboardData::Png(png) => ("png", trim_png(png)),
         ClipboardData::Dib(dib) => ("png", png_of_dib(&dib).ok_or(ShellError::ClipboardEmpty)?),
         ClipboardData::Text(text) => ("txt", text.into_bytes()),
     };
     let stem = format!("{word} {}", stamp(shell));
-    let name = arke_core::path::unique_file_name(&stem, ext, |n| existing.contains(n));
-    Ok((name, bytes))
+    Ok(PastedPayload { stem, ext, bytes })
+}
+
+/// Picks the next unused file name among `existing` (lowercase names in the target folder).
+pub(super) fn next_file_name(stem: &str, ext: &str, existing: &HashSet<String>) -> String {
+    arke_core::path::unique_file_name(stem, ext, |n| existing.contains(n))
 }
 
 /// The date and time now, as a file name has it ("2026-12-06 153012"): local time where the

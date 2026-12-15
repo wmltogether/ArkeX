@@ -939,3 +939,158 @@ fn paused_native_file_operations_resume_or_cancel_without_writing() {
         assert_eq!(path.exists(), !cancel);
     }
 }
+
+#[test]
+fn create_filled_file_publishes_atomically_and_refuses_overwrites_and_symlinks() {
+    use std::os::unix::fs::symlink;
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let bytes = b"hello \x00 world\r\n".to_vec();
+    let (result, undo) = create_filled_file(
+        dir,
+        "pasted.txt",
+        &NewFill::Data(bytes.clone()),
+        &OpProgress::default(),
+    );
+    assert_eq!(result.unwrap(), OpOutcome::Done);
+    let created = dir.join("pasted.txt");
+    assert_eq!(fs::read(&created).unwrap(), bytes);
+    assert_eq!(undo, Some(Undo::Remove(vec![created.clone()])));
+
+    // Existing file must not be overwritten.
+    let (dup, dup_undo) = create_filled_file(
+        dir,
+        "pasted.txt",
+        &NewFill::Data(b"overwrite".to_vec()),
+        &OpProgress::default(),
+    );
+    assert!(matches!(
+        dup,
+        Err(PlatformError::Items { ref failed })
+            if failed.len() == 1 && failed[0].reason == FailReason::NameTaken
+    ));
+    assert!(dup_undo.is_none());
+    assert_eq!(fs::read(&created).unwrap(), bytes);
+
+    // Existing symlink (valid or dangling) must not be followed or replaced.
+    let victim = dir.join("victim.txt");
+    fs::write(&victim, b"original").unwrap();
+    let link = dir.join("link.txt");
+    symlink(&victim, &link).unwrap();
+    let (link_res, link_undo) = create_filled_file(
+        dir,
+        "link.txt",
+        &NewFill::Data(b"hijack".to_vec()),
+        &OpProgress::default(),
+    );
+    assert!(matches!(
+        link_res,
+        Err(PlatformError::Items { ref failed })
+            if failed.len() == 1 && failed[0].reason == FailReason::NameTaken
+    ));
+    assert!(link_undo.is_none());
+    assert_eq!(fs::read(&victim).unwrap(), b"original");
+
+    let dangling = dir.join("dangling.txt");
+    symlink(dir.join("nowhere.txt"), &dangling).unwrap();
+    let (dangling_res, dangling_undo) = create_filled_file(
+        dir,
+        "dangling.txt",
+        &NewFill::Data(b"hijack".to_vec()),
+        &OpProgress::default(),
+    );
+    assert!(matches!(
+        dangling_res,
+        Err(PlatformError::Items { ref failed })
+            if failed.len() == 1 && failed[0].reason == FailReason::NameTaken
+    ));
+    assert!(dangling_undo.is_none());
+    assert!(!dir.join("nowhere.txt").exists());
+
+    // Pre-cancelled operation creates nothing and leaves no staging directory behind.
+    let progress = OpProgress::default();
+    progress.request_cancel();
+    let (cancel_res, cancel_undo) = create_filled_file(
+        dir,
+        "cancelled.txt",
+        &NewFill::Data(b"never".to_vec()),
+        &progress,
+    );
+    assert_eq!(cancel_res.unwrap(), OpOutcome::Cancelled);
+    assert!(cancel_undo.is_none());
+    assert!(!dir.join("cancelled.txt").exists());
+    let stray_staging = fs::read_dir(dir).unwrap().flatten().any(|entry| {
+        entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".arkex-fileop-")
+    });
+    assert!(!stray_staging);
+
+    // fill_new_file fills an empty regular file and refuses symlinks or non-empty files.
+    let empty = dir.join("empty.txt");
+    fs::write(&empty, b"").unwrap();
+    fill_new_file(&empty, &NewFill::Data(b"filled".to_vec())).unwrap();
+    assert_eq!(fs::read(&empty).unwrap(), b"filled");
+    assert!(fill_new_file(&empty, &NewFill::Data(b"again".to_vec())).is_err());
+    assert!(fill_new_file(&link, &NewFill::Data(b"via-link".to_vec())).is_err());
+    assert_eq!(fs::read(&victim).unwrap(), b"original");
+}
+
+#[test]
+fn create_filled_file_unsupported_publication_cleans_staging_and_preserves_target() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+
+    let (result, undo) = create_filled_file_with(
+        dir,
+        "unsupported.txt",
+        &NewFill::Data(b"payload".to_vec()),
+        &OpProgress::default(),
+        |staged, _target| {
+            assert_eq!(fs::read(staged).unwrap(), b"payload");
+            Err(io::Error::from_raw_os_error(libc::ENOTSUP))
+        },
+    );
+    assert!(matches!(result, Err(PlatformError::Items { .. })));
+    assert!(undo.is_none());
+    assert!(!dir.join("unsupported.txt").exists());
+    let has_staging = || {
+        fs::read_dir(dir).unwrap().flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".arkex-fileop-")
+        })
+    };
+    assert!(!has_staging());
+
+    let foreign = dir.join("foreign.txt");
+    let (result, undo) = create_filled_file_with(
+        dir,
+        "foreign.txt",
+        &NewFill::Data(b"payload".to_vec()),
+        &OpProgress::default(),
+        |_staged, target| {
+            fs::write(target, b"another-actor").unwrap();
+            Err(io::Error::from_raw_os_error(libc::ENOTSUP))
+        },
+    );
+    assert!(matches!(result, Err(PlatformError::Items { .. })));
+    assert!(undo.is_none());
+    assert_eq!(fs::read(&foreign).unwrap(), b"another-actor");
+    assert!(!has_staging());
+}
+
+#[test]
+fn fill_new_file_rejects_fifo_without_blocking() {
+    let temp = tempfile::tempdir().unwrap();
+    let fifo = temp.path().join("pipe");
+    let raw = native_path(&fifo).unwrap();
+    // SAFETY: `raw` is a live NUL-terminated path inside an owned temporary directory.
+    assert_eq!(unsafe { libc::mkfifo(raw.as_ptr(), 0o600) }, 0);
+    let result = fill_new_file(&fifo, &NewFill::Data(b"should-not-block".to_vec()));
+    assert!(result.is_err());
+    assert!(fs::symlink_metadata(&fifo).is_ok());
+}
