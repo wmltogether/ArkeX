@@ -725,6 +725,31 @@ const CACHE_MAX_AGE: Duration = Duration::from_hours(24);
 /// than [`CACHE_MAX_AGE`] (copies made for the clipboard or a drag out), and downloaded copies
 /// (opened files, previews) not used for as long and not open in a program now. Only touches
 /// the folders Arke makes there. Background thread.
+#[cfg(target_os = "macos")]
+pub(crate) fn prune_cache(dir: &Path, now: SystemTime) {
+    prune_cache_with(dir, now, crate::platform::sys::cache_file_use());
+}
+
+#[cfg(target_os = "macos")]
+fn prune_cache_with(
+    dir: &Path,
+    now: SystemTime,
+    in_use: impl Fn(&crate::platform::sys::CacheEntry<'_>) -> Option<bool>,
+) {
+    let result = crate::platform::sys::prune_remote_cache(
+        dir,
+        is_fetch_folder,
+        |stage, used| is_stale(stage.and_then(staged_time).or(used), now),
+        in_use,
+    );
+    if let Err(error) = result
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        log::debug!("remote cache cleanup incomplete ({:?})", error.kind());
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn prune_cache(dir: &Path, now: SystemTime) {
     let Ok(read) = std::fs::read_dir(dir) else {
         return;
@@ -760,6 +785,7 @@ fn staged_time(name: &str) -> Option<SystemTime> {
     Some(SystemTime::UNIX_EPOCH + Duration::from_millis(millis))
 }
 
+#[cfg(not(target_os = "macos"))]
 fn prune_staged(staged: &Path, now: SystemTime) {
     let Ok(read) = std::fs::read_dir(staged) else {
         return;
@@ -782,6 +808,7 @@ fn prune_staged(staged: &Path, now: SystemTime) {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn prune_fetched(folder: &Path, now: SystemTime) {
     let Ok(read) = std::fs::read_dir(folder) else {
         return;
@@ -813,6 +840,7 @@ fn prune_fetched(folder: &Path, now: SystemTime) {
 }
 
 /// Whether a program has the file open: opening it without sharing then fails.
+#[cfg(not(target_os = "macos"))]
 fn in_use(path: &Path) -> bool {
     crate::platform::sys::file_in_use(path)
 }
@@ -2608,6 +2636,85 @@ pub(crate) mod tests {
             .map(|top| twice.items[top.range.start].rel.as_str())
             .collect();
         assert_eq!(tops, ["DCIM", "DCIM (2)"]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pruning_rejects_a_link_in_either_owned_cache_component_before_probing() {
+        for linked_parent in [true, false] {
+            let temp = tempfile::tempdir().unwrap();
+            let outside = tempfile::tempdir().unwrap();
+            let app = temp.path().join(crate::paths::APP_DIR);
+            let cache = app.join("remote");
+            let real = outside.path().join("remote");
+            let staged = real.join("staged/1-0/export");
+            let fetched = real.join("0123456789abcdef/data");
+            for file in [&staged, &fetched] {
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, b"fixture").unwrap();
+            }
+            if linked_parent {
+                std::os::unix::fs::symlink(outside.path(), &app).unwrap();
+            } else {
+                std::fs::create_dir(&app).unwrap();
+                std::os::unix::fs::symlink(&real, &cache).unwrap();
+            }
+            let calls = std::cell::Cell::new(0);
+            prune_cache_with(&cache, SystemTime::now() + 2 * CACHE_MAX_AGE, |_| {
+                calls.set(calls.get() + 1);
+                Some(false)
+            });
+            assert_eq!(calls.get(), 0);
+            assert!(fetched.exists() && staged.exists());
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pruning_keeps_downloads_and_staged_trees_with_read_only_descriptors() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join(crate::paths::APP_DIR).join("remote");
+        let fetched = cache.join("0123456789abcdef/data");
+        let staged = cache.join("staged/1-0");
+        let nested = staged.join("nested/data");
+        for path in [&fetched, &nested] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"fixture").unwrap();
+        }
+        let sibling = staged.join("sibling");
+        std::fs::write(&sibling, b"fixture").unwrap();
+        let _download = std::fs::File::open(&fetched).unwrap();
+        let _export = std::fs::File::open(&nested).unwrap();
+
+        prune_cache(&cache, SystemTime::now() + 2 * CACHE_MAX_AGE);
+
+        assert!(
+            nested.exists() && sibling.exists(),
+            "the whole staging tree stays"
+        );
+        assert!(fetched.exists(), "the download stays");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn pruning_requires_a_definite_negative_and_skips_directory_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join(crate::paths::APP_DIR).join("remote");
+        let fetched = cache.join("0123456789abcdef/old");
+        let staged = cache.join("staged/1-0/nested/old");
+        let outside = cache.join("unrelated/old");
+        for path in [&fetched, &staged, &outside] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"fixture").unwrap();
+        }
+        std::os::unix::fs::symlink(outside.parent().unwrap(), cache.join("fedcba9876543210"))
+            .unwrap();
+        let now = SystemTime::now() + 2 * CACHE_MAX_AGE;
+        prune_cache_with(&cache, now, |_| None);
+        assert!(staged.exists() && fetched.exists());
+        prune_cache_with(&cache, now, |_| Some(false));
+        assert!(!staged.exists() && !fetched.exists());
+        assert!(outside.exists());
     }
 
     /// Sets all of a file's times to `when`.

@@ -524,7 +524,7 @@ pub(crate) fn run_on_file_op_thread<T: Send>(f: impl FnOnce() -> T + Send) -> io
 }
 
 /// Whether a program has `path` open: not told here, so not.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn file_in_use(_path: &Path) -> bool {
     false
 }
@@ -791,19 +791,19 @@ pub(crate) fn update_jump_list(_pinned: &[PathBuf], _recent: &[PathBuf]) -> Resu
 }
 
 /// The icon the system registered for files of type `ext`: none known here.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/icons.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn registered_default_icon(_ext: &str) -> Option<String> {
     None
 }
 
 /// Whether the system has a thumbnail provider for files of type `ext`: none known here.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/icons.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn has_thumbnail_handler(_ext: &str) -> bool {
     false
 }
 
 /// What the system calls files of type `ext`: none known here, Arke's own names stay.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/icons.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn registered_type_name(_ext: &str) -> Option<String> {
     None
 }

@@ -247,11 +247,13 @@ pub(crate) use super::port::sys::run_on_file_op_thread;
 #[cfg(windows)]
 pub(crate) use super::windows::fileops::run_on_sta as run_on_file_op_thread;
 
-// Whether a program has a file open (opening it without sharing fails)
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) use super::port::sys::file_in_use;
+#[cfg(target_os = "macos")]
+pub(crate) use super::port::sys::{CacheEntry, cache_file_use, prune_remote_cache};
 #[cfg(windows)]
 pub(crate) use super::windows::file_in_use;
+
 // Tests: sets all of a file's times, the creation time included
 #[cfg(all(windows, test))]
 pub(crate) use super::windows::set_file_times;
@@ -443,9 +445,9 @@ pub(crate) const fn set_recent_files_recording(_enabled: bool) {}
 
 // What the system calls a file type, and the icon it registered for it
 #[cfg(not(windows))]
-pub(crate) use super::port::sys::{
-    has_thumbnail_handler, registered_default_icon, registered_type_name,
-};
+pub(crate) use super::port::sys::registered_type_name;
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(crate) use super::port::sys::{has_thumbnail_handler, registered_default_icon};
 #[cfg(windows)]
 pub(crate) use super::windows::dragimage::{
     has_thumbnail_handler, registered_default_icon, registered_type_name,

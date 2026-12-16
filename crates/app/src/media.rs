@@ -8,7 +8,7 @@
 //! - Design files (PSD, PSB, AI) get the thumbnail they carry, on the same threads
 //!   (`arke_core::design`, #365); one without falls back to its type's icon.
 //! - Office documents and types with a thumbnail provider registered in Windows (found out per
-//!   extension in the background, [`start_handler_probe`]) get Windows' thumbnail, made in the
+//!   extension in the background, `start_handler_probe`) get Windows' thumbnail, made in the
 //!   thumbnail host like a video's frame (#777); one Windows makes none for keeps its icon.
 //! - An image or PDF Arke can't make a thumbnail of itself (an unusual TIFF, one too big to
 //!   decode, an encrypted PDF) gets Windows' the same way (#751, #824).
@@ -194,7 +194,7 @@ pub(crate) struct MediaKey {
 }
 
 /// Per extension: whether the registered icon is the file itself (so no type icon exists), as
-/// far as the background lookup ([`start_icon_probe`]) has found out; `false` until it answers.
+/// far as the background lookup (`start_icon_probe`) has found out; `false` until it answers.
 #[derive(Default)]
 struct PerFileIcons {
     known: HashMap<String, bool>,
@@ -208,7 +208,7 @@ static PROBE: OnceLock<flume::Sender<String>> = OnceLock::new();
 type FileVersion = (PathBuf, Option<SystemTime>, u64);
 
 /// Per extension: whether Windows has a thumbnail provider registered for it, as far as the
-/// background lookup ([`start_handler_probe`]) has found out; `false` until it answers.
+/// background lookup (`start_handler_probe`) has found out; `false` until it answers.
 #[derive(Default)]
 struct ThumbnailHandlers {
     known: HashMap<String, bool>,
@@ -238,6 +238,7 @@ fn has_thumbnail_handler(ext: &str) -> bool {
 /// Starts the thread that finds out for each extension asked about whether Windows has a
 /// thumbnail provider for it (`source`; the registry is never read on the UI thread). `changed`
 /// runs after an answer arrived, so views ask for the thumbnails.
+#[cfg(any(test, not(target_os = "macos")))]
 pub(crate) fn start_handler_probe(
     source: impl Fn(&str) -> bool + Send + 'static,
     changed: impl Fn() + Send + 'static,
@@ -338,6 +339,7 @@ fn icon_is_per_file(ext: &str) -> bool {
 /// Starts the thread that reads the `DefaultIcon` registered for each extension asked about
 /// (`source`; the registry is never read on the UI thread). `changed` runs after answers
 /// arrived, so views ask for the right icons.
+#[cfg(any(test, not(target_os = "macos")))]
 pub(crate) fn start_icon_probe(
     source: impl Fn(&str) -> Option<String> + Send + 'static,
     changed: impl Fn() + Send + 'static,

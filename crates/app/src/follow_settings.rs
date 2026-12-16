@@ -416,22 +416,25 @@ pub(crate) fn follow_language_setting(store: &gpui::Entity<settings::SettingsSto
     apply_language(&store.read(cx).settings.language.locale(), cx);
 }
 
-/// Starts looking up Windows' names for file types (all of them, when Arke speaks Windows' language); windows
-/// repaint (and re-sort by type) when names arrive.
+/// Looks up system type names in the background. Windows repaint and re-sort when names arrive.
 pub(crate) fn start_type_names(cx: &mut App) {
     let (tx, rx) = flume::bounded::<()>(1);
-    let notify = tx.clone();
-    let notify_handlers = tx.clone();
+    #[cfg(not(target_os = "macos"))]
+    let (notify, notify_handlers) = (tx.clone(), tx.clone());
     arke_core::format::set_windows_language(platform::sys::system_display_locale());
     arke_core::format::start_type_names(platform::sys::registered_type_name, move || {
         let _ = tx.try_send(());
     });
-    media::start_icon_probe(platform::sys::registered_default_icon, move || {
-        let _ = notify.try_send(());
-    });
-    media::start_handler_probe(platform::sys::has_thumbnail_handler, move || {
-        let _ = notify_handlers.try_send(());
-    });
+    // macOS resolves native icons and thumbnail eligibility through Shell.
+    #[cfg(not(target_os = "macos"))]
+    {
+        media::start_icon_probe(platform::sys::registered_default_icon, move || {
+            let _ = notify.try_send(());
+        });
+        media::start_handler_probe(platform::sys::has_thumbnail_handler, move || {
+            let _ = notify_handlers.try_send(());
+        });
+    }
     cx.spawn(async move |cx| {
         while rx.recv_async().await.is_ok() {
             cx.update(App::refresh_windows);

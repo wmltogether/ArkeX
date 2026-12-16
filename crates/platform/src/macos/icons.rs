@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use arke_core::thumbs::Thumbnail;
-use objc2::rc::autoreleasepool;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2_app_kit::{NSGraphicsContext, NSImage, NSWorkspace};
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
@@ -23,13 +23,30 @@ pub fn file_icon(path: &Path, px: u32) -> Option<Thumbnail> {
     })
 }
 
-/// Looks up a document type icon without opening a file. Call on a background thread.
-pub fn type_icon(extension: &str, px: u32) -> Option<Thumbnail> {
-    if extension.is_empty() || extension.contains(['/', '\\', '\0']) {
+fn content_type(extension: &str) -> Option<Retained<UTType>> {
+    if extension.is_empty() || extension.starts_with('.') || extension.contains(['/', '\\', '\0']) {
         return None;
     }
+    UTType::typeWithFilenameExtension(&NSString::from_str(extension))
+}
+
+/// Localized name of a declared document type, queried by the background type-name worker.
+pub fn registered_type_name(extension: &str) -> Option<String> {
     autoreleasepool(|_| {
-        let content = UTType::typeWithFilenameExtension(&NSString::from_str(extension))?;
+        let content = content_type(extension)?;
+        if content.isDynamic() || !content.isDeclared() {
+            return None;
+        }
+        let description = content.localizedDescription()?.to_string();
+        let name = description.trim();
+        (!name.is_empty()).then(|| name.to_owned())
+    })
+}
+
+/// Looks up a document type icon without opening a file. Call on a background thread.
+pub fn type_icon(extension: &str, px: u32) -> Option<Thumbnail> {
+    autoreleasepool(|_| {
+        let content = content_type(extension)?;
         rasterize(
             &NSWorkspace::sharedWorkspace().iconForContentType(&content),
             px,
@@ -40,11 +57,8 @@ pub fn type_icon(extension: &str, px: u32) -> Option<Thumbnail> {
 /// Looks up the default application's icon for files with `extension` (lowercase, no dot),
 /// without reading any file. Call on a background thread.
 pub fn default_app_icon(extension: &str, px: u32) -> Option<Thumbnail> {
-    if extension.is_empty() || extension.contains(['/', '\\', '\0']) {
-        return None;
-    }
     autoreleasepool(|_| {
-        let content = UTType::typeWithFilenameExtension(&NSString::from_str(extension))?;
+        let content = content_type(extension)?;
         let workspace = NSWorkspace::sharedWorkspace();
         let app_url = workspace.URLForApplicationToOpenContentType(&content)?;
         let app_path = app_url.path()?;

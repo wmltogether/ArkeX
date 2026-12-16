@@ -8,6 +8,8 @@ pub(crate) use super::preferences::{
 pub(crate) use super::virtual_drop::{is_virtual_drop, take_virtual_drop};
 pub(crate) use arke_core::fs::available_space as free_space;
 pub(crate) use arke_platform::http::dav::webdav_transport;
+pub(crate) use arke_platform::macos::icons::registered_type_name;
+pub(crate) use arke_platform::macos::open_files::cache::{CacheEntry, prune_remote_cache};
 pub(crate) use arke_platform::macos::open_files::{is_being_written, written_among};
 pub(crate) use arke_platform::macos::portable::Mtp as SystemPortable;
 pub(crate) use arke_platform::macos::process_running;
@@ -21,6 +23,12 @@ pub(crate) use arke_platform::macos::system::{
 pub(crate) use arke_platform::macos::volumes::watch_drives;
 
 pub(crate) use arke_indexd::macos::client::ServiceJournal as SearchServiceJournal;
+
+/// One descriptor scan per pruning pass, deferred until the first stale candidate.
+pub(crate) fn cache_file_use() -> impl Fn(&CacheEntry<'_>) -> Option<bool> {
+    let files = std::cell::LazyCell::new(arke_platform::macos::open_files::OpenFiles::capture);
+    move |item| item.cleanup_use(&files)
+}
 
 /// Clears any Dock progress overlay before the application exits.
 pub(crate) fn before_quit() {
@@ -95,6 +103,39 @@ pub(crate) fn set_recent_files_recording(enabled: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_type_names_reach_the_background_lookup_and_respect_language_changes() {
+        use arke_core::{Entry, EntryKind, format};
+        let entry = Entry::new("document.pdf", EntryKind::File, 1, None, 0);
+        let native = registered_type_name("pdf").expect("declared type");
+        assert!(!native.trim().is_empty());
+        for invalid in ["", ".pdf", "a/b", "a\\b", "a\0b", "arke-unknown-0314789"] {
+            assert!(registered_type_name(invalid).is_none());
+        }
+        rust_i18n::set_locale("zh-CN");
+        let translated = format::type_label(&entry);
+        rust_i18n::set_locale("en");
+        let fallback = format::type_label(&entry);
+        let unknown = Entry::new("name.arke-unknown-0314789", EntryKind::File, 1, None, 0);
+        let generic = format::type_label(&unknown);
+        format::set_windows_language(Some("en"));
+        let (tx, rx) = flume::bounded(1);
+        format::start_type_names(registered_type_name, move || {
+            let _ = tx.try_send(());
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        assert_eq!(
+            format::type_label(&entry),
+            format::friendly_type_name("pdf", &native).unwrap_or(fallback)
+        );
+        assert_eq!(format::type_label(&unknown), generic);
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        assert_eq!(format::type_label(&unknown), generic);
+        rust_i18n::set_locale("zh-CN");
+        format::language_changed();
+        assert_eq!(format::type_label(&entry), translated);
+    }
 
     #[test]
     fn process_probe_preserves_live_processes_and_rejects_invalid_or_reaped_pids() {

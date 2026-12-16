@@ -177,6 +177,8 @@ tempfile.workspace = true
 arke-core = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Directory-relative remote cache cleanup without following links.
+rustix = { version = "1.1.6", features = ["fs"] }
 # System PTP client with a native USB fallback; no separately installed driver.
 mtp-rs = { version = "=0.43.1", features = ["unstable-raw"] }
 nusb = "0.2.9"
