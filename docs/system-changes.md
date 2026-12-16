@@ -12,6 +12,16 @@ The app bundle is `ArkeX.app` (`com.arkex.app`), with `arkex` as its main execut
 
 macOS records and enforces your choices. Standard file ownership and system protections still apply.
 
+### Android MTP devices
+
+ArkeX uses a public ImageCaptureCore client session to browse and transfer files. If the USB
+fallback cannot claim the interface because macOS camera services hold it, ArkeX temporarily
+terminates only the current user's verified `ptpcamerad` and `mscamerad-xpc` processes, then
+immediately retries once. macOS may restart those processes; no launchd setting or persistent
+helper is installed. This can interrupt a concurrent camera import. No camera process is
+terminated after an ordinary file operation failure. MTP deletion is permanent and uses the
+existing remote-operation confirmation; uploads publish through app-owned temporary names.
+
 ### Keychain credentials
 
 - Passwords for SFTP and WebDAV locations, and passphrases for SFTP private key files, are saved in macOS Keychain (`com.arkex.app.remote`, account `ArkeX:<scheme>://<user>@<host>:<port>`) only when you tick **Remember**. Private key file contents are never copied into Keychain, and app-managed SMB credentials stay session-only.

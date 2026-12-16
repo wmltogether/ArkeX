@@ -30,6 +30,7 @@ struct State {
     /// Whether names match whatever their case ([`Fs::folds_case`]); yes if unset, as the fake
     /// finds items whatever their case, the way Windows does.
     folds_case: Option<bool>,
+    search_listing_only: bool,
 }
 
 /// In-memory [`Fs`] with configurable delays, hangs and manual watch events.
@@ -50,6 +51,11 @@ impl FakeFs {
     /// Windows, or as written, as on Linux.
     pub fn set_folds_case(&self, folds: bool) {
         self.state.lock().folds_case = Some(folds);
+    }
+
+    /// Makes searches use only the listing supplied by the caller.
+    pub fn set_search_listing_only(&self, listing_only: bool) {
+        self.state.lock().search_listing_only = listing_only;
     }
 
     #[track_caller]
@@ -347,6 +353,10 @@ impl Fs for FakeFs {
 
     fn folds_case(&self, _folder: &Path) -> bool {
         self.state.lock().folds_case.unwrap_or(true)
+    }
+
+    fn search_listing_only(&self, _path: &Path) -> bool {
+        self.state.lock().search_listing_only
     }
 
     fn watch(&self, path: &Path, on_event: WatchCallback) -> io::Result<Box<dyn Send>> {

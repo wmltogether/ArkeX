@@ -415,6 +415,74 @@ struct CountingPhone {
     reads: std::sync::atomic::AtomicUsize,
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn dragging_a_portable_item_out_offers_a_deferred_copy_without_downloading(
+    cx: &mut TestAppContext,
+) {
+    use gpui::{Modifiers, MouseButton, point, px};
+    let root = "mtp://phone/Internal";
+    let fs = FakeFs::new();
+    fs.insert_dir(root, vec![file("report.txt", 17)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), root);
+    wait_until(cx, &view, "portable listing", loaded(root));
+    cx.run_until_parked();
+    cx.set_start_external_drag_result(true);
+    let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+    let at = point(bounds.left() + px(70.), bounds.top() + row * 0.5);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        at + point(px(30.), px(0.)),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    cx.update(|_, cx| assert!(cx.has_active_drag()));
+    cx.simulate_mouse_move(
+        point(px(-10.), at.y),
+        Some(MouseButton::Left),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert_eq!(
+        cx.external_drag_files(),
+        [(PathBuf::from("mtp://phone/Internal/report.txt"), false)]
+    );
+    cx.update(|_, cx| assert!(cx.has_platform_owned_drag()));
+}
+
+#[gpui::test]
+fn portable_search_uses_the_visible_listing_and_refreshes_without_entering_children(
+    cx: &mut TestAppContext,
+) {
+    let root = "mtp://phone/Internal";
+    let fs = FakeFs::new();
+    fs.set_search_listing_only(true);
+    fs.insert_dir(root, vec![file("report.txt", 10), dir("sub")]);
+    fs.insert_dir(format!("{root}/sub"), vec![file("report-deep.txt", 10)]);
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::default(), root);
+    wait_until(cx, &view, "portable listing", loaded(root));
+    let reads = fs.read_dir_calls();
+    cx.dispatch_action(FocusSearch);
+    cx.simulate_input("report");
+    wait_until(cx, &view, "top-level search", |v| {
+        final_hits(v) == ["report.txt"]
+    });
+    assert_eq!(fs.read_dir_calls(), reads);
+    fs.add_file(Path::new(root), "report-new.txt", 10);
+    cx.dispatch_action(crate::explorer::Refresh);
+    wait_until(cx, &view, "refreshed search", |v| {
+        let mut hits = final_hits(v);
+        hits.sort();
+        hits == ["report-new.txt", "report.txt"]
+    });
+    assert_eq!(
+        fs.read_dir_calls(),
+        reads + 1,
+        "only the explicit refresh lists the root"
+    );
+}
+
 impl Portable for CountingPhone {
     fn devices(&self) -> arke_remote::RemoteResult<Vec<arke_remote::mtp::Device>> {
         self.devices.devices()

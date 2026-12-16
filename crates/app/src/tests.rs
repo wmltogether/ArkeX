@@ -384,6 +384,7 @@ pub(crate) struct FakeShell {
     cloud_thumbnails: Option<bool>,
     /// Files on a phone whose picture was asked for.
     device_thumbs: Mutex<Vec<PathBuf>>,
+    pub(crate) device_busy_once: std::sync::atomic::AtomicBool,
     /// Files asked for their details; ones named `silent*` have none.
     detail_reads: Mutex<Vec<PathBuf>>,
     /// Videos played in Quick Look (`Shell::open_video`), by the fake host below.
@@ -2511,6 +2512,9 @@ impl Shell for FakeShell {
             "device_thumbnail called on the UI thread"
         );
         self.device_thumbs.lock().push(path.to_path_buf());
+        if self.device_busy_once.swap(false, Ordering::SeqCst) {
+            return Err(arke_remote::RemoteError::DeviceBusy.into());
+        }
         let none = path
             .file_name()
             .is_some_and(|n| n.to_string_lossy().starts_with("none"));

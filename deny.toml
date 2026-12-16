@@ -2,6 +2,8 @@
 # No GPL dependencies (parts of Zed are GPL-3.0 and are only used as reference).
 [graph]
 targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
   "x86_64-pc-windows-msvc",
   "aarch64-pc-windows-msvc",
   "x86_64-unknown-linux-gnu",

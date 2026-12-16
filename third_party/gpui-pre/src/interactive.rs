@@ -727,7 +727,60 @@ impl ExternalPaths {
 pub enum ExternalDragPayload {
     /// Real on-disk paths, handed to the platform as an outbound file drag.
     Files(FileDragPaths),
+    /// Items materialized only after the receiving application accepts the drop.
+    PromisedFiles(std::sync::Arc<[FilePromise]>),
 }
+
+/// A copy-only file or directory offered without reading its contents during drag startup.
+#[derive(Clone)]
+pub struct FilePromise {
+    /// The application's source locator, used only for trusted in-process drag routing.
+    pub source: PathBuf,
+    /// Filename offered to the receiver.
+    pub name: crate::SharedString,
+    /// Whether this item is a directory.
+    pub is_directory: bool,
+    writer: std::sync::Arc<dyn Fn(&std::path::Path) -> std::io::Result<()> + Send + Sync>,
+}
+
+impl FilePromise {
+    /// Constructs an item whose writer runs on the platform's background promise queue.
+    pub fn new(
+        source: PathBuf,
+        name: crate::SharedString,
+        is_directory: bool,
+        writer: impl Fn(&std::path::Path) -> std::io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            source,
+            name,
+            is_directory,
+            writer: std::sync::Arc::new(writer),
+        }
+    }
+    /// Writes into the receiver's chosen destination. It must not replace an existing item.
+    pub fn write_to(&self, destination: &std::path::Path) -> std::io::Result<()> {
+        (self.writer)(destination)
+    }
+}
+
+impl std::fmt::Debug for FilePromise {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FilePromise")
+            .field("name", &self.name)
+            .field("is_directory", &self.is_directory)
+            .finish_non_exhaustive()
+    }
+}
+impl PartialEq for FilePromise {
+    fn eq(&self, other: &Self) -> bool {
+        self.source == other.source
+            && self.name == other.name
+            && self.is_directory == other.is_directory
+            && std::sync::Arc::ptr_eq(&self.writer, &other.writer)
+    }
+}
+impl Eq for FilePromise {}
 
 /// Paths handed to the platform for a native file drag. Directory metadata is
 /// provided by the caller to avoid querying it when the platform drag starts.

@@ -55,6 +55,8 @@ pub(crate) use macos::dock::verify_dock_overlay_for_test;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::drag::file_drag_payload;
 #[cfg(target_os = "macos")]
+pub(crate) use macos::drag::mtp_drag_payload;
+#[cfg(target_os = "macos")]
 pub(crate) use macos::finder_service::init as init_finder_service;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::finder_shelf::{

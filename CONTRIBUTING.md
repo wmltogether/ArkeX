@@ -68,6 +68,38 @@ ictool="$(xcode-select -p)/../Applications/Icon Composer.app/Contents/Executable
 cp target/debug/ArkeX.app/Contents/Resources/ArkeX.icns "$brand/ArkeX.icns"
 ```
 
+### MTP acceptance on macOS
+
+Unlock an Android device and select File Transfer. ArkeX opens a client session through the
+public ImageCaptureCore PTP API. USB is the fallback; after an exclusive-access failure it
+temporarily terminates only the current user's verified `ptpcamerad` and `mscamerad-xpc`
+processes and immediately retries once. It changes no launchd configuration. This recovery
+runs silently; a remaining failure follows ordinary device error handling. Never reset a
+healthy device or replay a timed-out write: the write outcome may be unknown.
+
+The primary transport uses bounded 8 MiB transactions (16 MiB maximum command payload).
+Large uploads and empty files require Android's edit-object extensions; unsupported devices
+return an error before upload. Images alone are eligible for automatic thumbnails or explicit
+previews; copying other file types does not depend on preview support.
+
+Use virtual-device tests for ordinary verification. For an explicitly authorized connected
+device, create a uniquely owned `Download/ArkeX-MTP-Test-<nonce>` directory containing
+`mtp-test.txt`. Prepare local fixtures named `sample.mp4`, `sample.mp3`, `sample.txt`,
+`sample.pdf`, `sample.png`, `sample.tga`, `sample.zip`, `sample.7z`, `large.bin` (over 8 MiB)
+and `empty.txt`, then run:
+
+```sh
+ARKEX_MTP_TEST_FOLDER=ArkeX-MTP-Test-<nonce> \
+ARKEX_MTP_LOCAL_FIXTURES=/absolute/path/to/owned/fixtures \
+cargo run --locked -p arke-platform --example mtp_acceptance --features test-support
+```
+
+The example serves the framework's main-thread run loop, requires ImageCaptureCore rather
+than accepting a USB fallback, round-trips each file byte for byte and deletes only its new
+child tree. Remove the parent fixture separately after verifying ownership. Device-to-device
+copies stage through local storage. Hotplug, multiple devices, files over 4 GiB, Intel and
+the oldest supported macOS need separate physical acceptance.
+
 ### Windows
 
 Install CMake alongside the MSVC build tools.

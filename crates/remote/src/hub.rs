@@ -458,6 +458,14 @@ impl Remotes {
         }
     }
 
+    /// Preview policy supplied by the owning device adapter; no device I/O.
+    pub fn supports_preview(&self, url: &RemoteUrl, entry: &Entry) -> bool {
+        !url.scheme.is_mtp()
+            || self
+                .portable
+                .supports_preview(&url.path, entry.is_dir_like())
+    }
+
     /// Lists a folder. Invalid SMB names fail the listing; older protocols skip non-plain names.
     pub fn list(&self, url: &RemoteUrl) -> RemoteResult<Vec<Entry>> {
         let mut entries = self.list_as_given(url)?;
@@ -533,10 +541,10 @@ impl Remotes {
             });
         }
         if url.scheme.is_mtp() {
-            let mut out = Vec::new();
-            self.portable
-                .read(&url.host, &url.path, &mut out, len, &NoProgress)?;
-            return Ok(out);
+            if !self.portable.supports_preview(&url.path, false) {
+                return Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into());
+            }
+            return self.portable.read_head(&url.host, &url.path, len);
         }
         if url.scheme.is_dav() {
             return self.dav(url).read_head(&url.path, len);
@@ -555,7 +563,7 @@ impl Remotes {
             return self.with_smb(url, |conn| async move { conn.mkdir(&target).await });
         }
         if url.scheme.is_mtp() {
-            return Err(RemoteError::ReadOnly);
+            return self.portable.mkdir(&url.host, &url.path);
         }
         if url.scheme.is_dav() {
             return self.dav(url).mkdir(&url.path);
@@ -573,7 +581,13 @@ impl Remotes {
             return self.upload_file(Path::new(""), url, &mut std::io::empty(), 0, &NoProgress);
         }
         if url.scheme.is_mtp() {
-            return Err(RemoteError::ReadOnly);
+            return self.portable.upload(
+                &url.host,
+                &url.path,
+                &mut std::io::empty(),
+                0,
+                &NoProgress,
+            );
         }
         if self.stat(url).is_ok() {
             return Err(RemoteError::Exists);
@@ -591,7 +605,10 @@ impl Remotes {
             );
         }
         if from.scheme.is_mtp() {
-            return Err(RemoteError::ReadOnly);
+            if !to.scheme.is_mtp() || from.host != to.host {
+                return Err(RemoteError::ReadOnly);
+            }
+            return self.portable.rename(&from.host, &from.path, &to.path);
         }
         if from.scheme.is_dav() {
             let is_dir = self.stat(from)?.is_dir_like();
@@ -611,7 +628,7 @@ impl Remotes {
             smb::item_path(url)?;
         }
         if url.scheme.is_mtp() {
-            return Err(RemoteError::ReadOnly);
+            return self.portable.delete(&url.host, &url.path, sink);
         }
         let entry = self.stat(url)?;
         if url.scheme.is_dav() {
@@ -774,7 +791,9 @@ impl Remotes {
             });
         }
         if url.scheme.is_mtp() {
-            return Err(RemoteError::ReadOnly);
+            return self
+                .portable
+                .upload(&url.host, &url.path, reader, len, sink);
         }
         if url.scheme.is_dav() {
             let mut last = 0u64;
@@ -821,13 +840,16 @@ impl Remotes {
     /// changed (size or time). For previews and for opening in other apps.
     pub fn fetch(&self, url: &RemoteUrl, max: u64) -> RemoteResult<PathBuf> {
         let entry = self.stat(url)?;
+        if !self.supports_preview(url, &entry) {
+            return Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into());
+        }
         if entry.is_dir_like() {
             return Err(RemoteError::Server("not a file".into()));
         }
         if entry.size > max {
             return Err(RemoteError::TooLarge);
         }
-        let cache_key = if url.scheme == Scheme::Smb {
+        let cache_key = if url.scheme == Scheme::Smb || url.scheme.is_mtp() {
             url.clone()
         } else {
             url.parent().unwrap_or_else(|| url.clone())
@@ -1018,7 +1040,7 @@ mod tests {
     }
 
     #[test]
-    fn existing_mtp_cache_layout_is_preserved() {
+    fn mtp_preview_cache_keeps_the_original_filename() {
         use crate::testing_mtp::{FakeDevices, Node};
         let cache = tempfile::tempdir().unwrap();
         let devices = Arc::new(FakeDevices::default());
@@ -1036,8 +1058,46 @@ mod tests {
         });
         let url = RemoteUrl::parse_input("mtp://fixture/report.txt").unwrap();
         let path = hub.fetch(&url, 32).unwrap();
-        assert_eq!(path, cache.path().join("13d5b99b0534930c/report.txt"));
+        assert!(path.starts_with(cache.path()));
+        assert_eq!(path.file_name().unwrap(), "report.txt");
         assert_eq!(std::fs::read(path).unwrap(), b"contents");
+    }
+
+    #[test]
+    fn mtp_preview_cache_separates_names_that_sanitize_to_the_same_local_file() {
+        use crate::testing_mtp::{FakeDevices, Node};
+        let cache = tempfile::tempdir().unwrap();
+        let devices = Arc::new(FakeDevices::default());
+        devices.plug(
+            "fixture",
+            "Fixture",
+            Node::folder([
+                ("a:b.png", Node::file(b"first")),
+                ("a?b.png", Node::file(b"other")),
+            ]),
+        );
+        let hub = Remotes::new(RemotesConfig {
+            known_hosts: None,
+            cache_dir: cache.path().to_path_buf(),
+            secrets: Arc::new(crate::creds::NoSecrets),
+            transport: Arc::new(NoHttp),
+            portable: devices,
+        });
+        let first = hub
+            .fetch(
+                &RemoteUrl::parse_input("mtp://fixture/a:b.png").unwrap(),
+                32,
+            )
+            .unwrap();
+        let other = hub
+            .fetch(
+                &RemoteUrl::parse_input("mtp://fixture/a?b.png").unwrap(),
+                32,
+            )
+            .unwrap();
+        assert_ne!(first, other);
+        assert_eq!(std::fs::read(first).unwrap(), b"first");
+        assert_eq!(std::fs::read(other).unwrap(), b"other");
     }
 
     #[test]

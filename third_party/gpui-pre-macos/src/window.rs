@@ -2393,8 +2393,19 @@ impl PlatformWindow for MacWindow {
     }
 
     fn start_external_drag(&self, payload: &ExternalDragPayload) -> bool {
-        let ExternalDragPayload::Files(paths) = payload;
-        if paths.entries().is_empty() {
+        let entries: Vec<_> = match payload {
+            ExternalDragPayload::Files(paths) => paths.entries().to_vec(),
+            ExternalDragPayload::PromisedFiles(promises) => promises
+                .iter()
+                .map(|promise| {
+                    (
+                        std::path::PathBuf::from(promise.name.as_str()),
+                        promise.is_directory,
+                    )
+                })
+                .collect(),
+        };
+        if entries.is_empty() {
             log::warn!("start_external_drag declined: no paths");
             return false;
         }
@@ -2429,7 +2440,7 @@ impl PlatformWindow for MacWindow {
                 NSSize::new(32., 32.),
             );
 
-            for (path, is_directory) in paths.entries() {
+            for (index, (path, is_directory)) in entries.iter().enumerate() {
                 // Preserve non-UTF-8 paths
                 let Ok(path_bytes) = CString::new(path.as_os_str().as_bytes()) else {
                     log::warn!("start_external_drag skipped path containing an interior nul byte");
@@ -2443,7 +2454,16 @@ impl PlatformWindow for MacWindow {
                     None,
                 );
 
-                let pasteboard_writer = ProtocolObject::<dyn NSPasteboardWriting>::from_ref(&*url);
+                let promised = match payload {
+                    ExternalDragPayload::PromisedFiles(promises) => {
+                        Some(crate::file_promise::provider(&promises[index]))
+                    }
+                    ExternalDragPayload::Files(_) => None,
+                };
+                let pasteboard_writer = promised.as_ref().map_or_else(
+                    || ProtocolObject::<dyn NSPasteboardWriting>::from_ref(&*url),
+                    |provider| ProtocolObject::<dyn NSPasteboardWriting>::from_ref(&**provider),
+                );
                 let item = NSDraggingItem::initWithPasteboardWriter(
                     NSDraggingItem::alloc(),
                     pasteboard_writer,
@@ -2491,6 +2511,12 @@ impl PlatformWindow for MacWindow {
                 return false;
             }
 
+            if let ExternalDragPayload::PromisedFiles(promises) = payload {
+                crate::file_drop::set_promised_source(
+                    native_window,
+                    promises.iter().map(|item| item.source.clone()).collect(),
+                );
+            }
             let session: *mut AnyObject = msg_send![
                 native_view,
                 beginDraggingSessionWithItems: dragging_items,
@@ -2499,6 +2525,9 @@ impl PlatformWindow for MacWindow {
             ];
 
             let started = !session.is_null();
+            if !started {
+                crate::file_drop::clear_promised_source();
+            }
             if started {
                 self.0.lock().synthetic_drag_counter += 1;
             }
@@ -3900,7 +3929,11 @@ extern "C" fn dragging_entered(
     // SAFETY: AppKit supplies a live NSDraggingInfo for the destination callback.
     let pasteboard: Option<Retained<NSPasteboard>> =
         unsafe { msg_send![dragging_info, draggingPasteboard] };
-    let Some(paths) = pasteboard.as_deref().and_then(crate::file_drop::paths) else {
+    // SAFETY: AppKit supplies the dragging source for this live destination callback.
+    let source: *mut AnyObject = unsafe { msg_send![dragging_info, draggingSource] };
+    let Some(paths) = crate::file_drop::promised_source_paths(source)
+        .or_else(|| pasteboard.as_deref().and_then(crate::file_drop::paths))
+    else {
         return NSDragOperation::None;
     };
     let window_state = unsafe { get_window_state(this) };
@@ -3980,6 +4013,7 @@ extern "C" fn dragging_session_ended(
     _: NSPoint,
     operation: NSDragOperation,
 ) {
+    crate::file_drop::clear_promised_source();
     log::debug!("dragging_session_ended operation={}", operation.bits());
     // SAFETY: AppKit invokes this selector on the GPUIWindow instance registered in build_classes,
     // which always has WINDOW_STATE_IVAR initialized to the owning MacWindowState.

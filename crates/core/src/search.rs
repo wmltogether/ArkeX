@@ -401,7 +401,10 @@ impl Coordinator {
                 let stale = a.walk.changed.load(Ordering::Relaxed)
                     && a.query.is_empty()
                     && !query.is_empty();
-                if stale || !a.query.same_filters(&query) {
+                // Listing-only sources have no search watcher; the pane's current list is
+                // authoritative even when the filename query and filters have not changed.
+                let relisted = root_items.is_some() && self.fs.search_listing_only(&a.root);
+                if stale || relisted || !a.query.same_filters(&query) {
                     // Filters decide what the walk adds: walk again.
                     let (root, show_hidden) = (a.root.clone(), a.show_hidden);
                     self.restart(generation, root, show_hidden, query, root_items);
@@ -830,6 +833,9 @@ fn gather(
             return;
         };
         root = dirs;
+    }
+    if fs.search_listing_only(&spec.root) {
+        return;
     }
     let Some(source) = index else {
         if !root.is_empty() {
@@ -1636,6 +1642,46 @@ mod tests {
         // Without a listing the index decides, as before.
         let g = svc.start(PathBuf::from(r"C:\s"), false, "a", Clock::default());
         assert_eq!(sorted(&settle(&rx, g)), ["a.txt", sub_hit.as_str()]);
+    }
+
+    #[test]
+    fn listing_only_search_never_walks_or_uses_indexed_descendants() {
+        let fs = FakeFs::new();
+        fs.set_search_listing_only(true);
+        let root = PathBuf::from("mtp://phone/Internal");
+        fs.insert_dir(root.join("sub"), vec![file("a-deep.txt")]);
+        let source = indexed(
+            root.to_str().unwrap(),
+            vec![
+                ("a-stale.txt", file("a-stale.txt")),
+                ("sub/a-deep.txt", file("a-deep.txt")),
+            ],
+            &[],
+            &Arc::new(AtomicU32::new(0)),
+        );
+        let (sink, rx) = collect();
+        let svc = SearchService::with_index(Arc::clone(&fs) as Arc<dyn Fs>, sink, Some(source));
+        let listing: RootListing = Arc::new(vec![file("a.txt"), file("b.png"), dir("sub")]);
+        let g = svc.start_listed(
+            root.clone(),
+            false,
+            Query::parse("a", Clock::default()),
+            Some(listing),
+        );
+        assert_eq!(rels(&settle(&rx, g)), ["a.txt"]);
+        let g = svc.set_query("png", Clock::default());
+        assert_eq!(rels(&settle(&rx, g)), ["b.png"]);
+        let listing: RootListing = Arc::new(vec![file("new.png")]);
+        let g = svc.set_listed(Query::parse("png", Clock::default()), Some(listing));
+        assert_eq!(rels(&settle(&rx, g)), ["new.png"]);
+        let g = svc.start(root.clone(), false, "deep", Clock::default());
+        assert!(
+            settle(&rx, g).hits.is_empty(),
+            "an absent listing never starts a walk"
+        );
+        let g = svc.start(root, false, "content:secret", Clock::default());
+        assert!(settle(&rx, g).hits.is_empty());
+        assert_eq!(fs.read_dir_calls(), 0);
     }
 
     #[cfg(unix)]

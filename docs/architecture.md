@@ -172,6 +172,25 @@ outside the information scroller. Other filesystems use ordinary accounting, and
 native fields remain absent. This capability is independent of Windows Format/Cleanup.
 Native copy optimizations remain in the existing file operation engines and staging lifecycle.
 
+## macOS portable devices
+
+`platform::macos::portable` owns USB discovery, device identity, ImageCaptureCore session
+translation and the native USB fallback. It implements `remote::mtp::Portable`; the shared
+remote hub routes explicit mutations and asks the owning adapter for preview eligibility.
+The app renders cached device lists and rejects results from older scan generations.
+ImageCaptureCore framework state stays on the main thread; blocking protocol calls, uploads,
+downloads and decoding stay on background callers. One serialized client owns bounded
+transactions and staged publication. Existing Windows WPD and Linux GVfs adapters retain their
+mutation defaults. [MTP acceptance](../CONTRIBUTING.md#mtp-acceptance-on-macos) documents limits.
+
+`Fs::search_listing_only` restricts portable-device searches to the pane's existing complete
+listing. Search never enumerates device descendants or reads their content. Local global-index
+scope excludes device URLs; ordinary SFTP, WebDAV and SMB filename traversal is unchanged.
+Native macOS file promises own only the Finder protocol and background file coordination.
+The app supplies cancellable copies through existing remote transfers and publishes complete
+same-volume staging items exclusively. Private source locators are routed only between windows
+of the same process; external applications receive promises rather than fake local file URLs.
+
 ## macOS filename search
 
 `core/index/search/macos.rs` owns Trigram candidate selection for eligible exact filename queries, using the matcher's Unicode forms and the existing pinyin spellings. `IndexService` prepares the cache on its background worker before installing a snapshot. Candidates pass through the existing scorer, node filters, ranking and overlay handling. Broad, fuzzy and unsupported expressions retain the ordinary scan. Candidate state belongs to one immutable name pool and is rebuilt after loading, merging or refreshing; it does not change the persisted index format. The module and cache field compile only on macOS. Windows and Linux retain their existing search implementation.

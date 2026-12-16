@@ -269,6 +269,21 @@ static NO_PREVIEW: LazyLock<Mutex<HashSet<FileVersion>>> = LazyLock::new(Mutex::
 /// Forgotten past this many, so a long session over many folders doesn't grow it for good.
 const NO_PREVIEW_MAX: usize = 4096;
 
+fn device_thumbnail_retry(error: &crate::shell::ShellError) -> Option<std::time::Duration> {
+    use crate::shell::ShellError;
+    use arke_remote::RemoteError;
+    match error {
+        ShellError::Remote(RemoteError::DeviceBusy) => Some(std::time::Duration::from_millis(250)),
+        ShellError::Remote(
+            RemoteError::DeviceGone
+            | RemoteError::Timeout
+            | RemoteError::Lost
+            | RemoteError::Locked,
+        ) => Some(std::time::Duration::from_secs(2)),
+        _ => None,
+    }
+}
+
 fn has_no_preview(path: &Path, entry: &Entry) -> bool {
     NO_PREVIEW
         .lock()
@@ -1265,6 +1280,37 @@ fn recolored(image: &RenderImage) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }
 
+fn device_loader(
+    shell: Arc<dyn crate::shell::Shell>,
+    tx: flume::Sender<MediaEvent>,
+) -> Loader<MediaKey> {
+    Loader::new("device-thumbnail", 1, move |key: &MediaKey| {
+        let mut retry = None;
+        let thumb = thumb_cache().load(&key.thumb_key(), || {
+            let picture = match shell.device_thumbnail(&key.path) {
+                Ok(picture) => picture,
+                Err(error) => {
+                    retry = device_thumbnail_retry(&error);
+                    if retry.is_none() {
+                        log::info!("no picture from the device: {error}");
+                    }
+                    return None;
+                }
+            };
+            let thumb = picture.and_then(|bytes| decode_thumbnail(&bytes, key.px).ok());
+            if thumb.is_none() {
+                remember_no_preview(key);
+            }
+            thumb
+        });
+        let event = retry.map_or_else(
+            || MediaEvent::Loaded(key.clone(), thumb),
+            |delay| MediaEvent::Later(key.clone(), delay),
+        );
+        let _ = tx.send(event);
+    })
+}
+
 /// The loader of pictures the system's thumbnail providers make in the thumbnail host: videos'
 /// frames and audio's covers ([`MediaKind::Video`]). One at a time: the host makes them one by one
 /// anyway.
@@ -1538,26 +1584,7 @@ impl MediaStore {
                 let _ = tx.send(MediaEvent::Loaded(key.clone(), thumb));
             })
         };
-        let devices = {
-            let shell = Arc::clone(&services.shell);
-            let tx = tx.clone();
-            // One at a time, as a phone answers; what scrolled away is forgotten, so opening
-            // another folder waits for one picture at most.
-            Loader::new("device-thumbnail", 1, move |key: &MediaKey| {
-                let thumb = thumb_cache().load(&key.thumb_key(), || {
-                    let picture = shell
-                        .device_thumbnail(&key.path)
-                        .inspect_err(|e| log::info!("no picture from the device: {e}"))
-                        .ok()?;
-                    let thumb = picture.and_then(|bytes| decode_thumbnail(&bytes, key.px).ok());
-                    if thumb.is_none() {
-                        remember_no_preview(key);
-                    }
-                    thumb
-                });
-                let _ = tx.send(MediaEvent::Loaded(key.clone(), thumb));
-            })
-        };
+        let devices = device_loader(Arc::clone(&services.shell), tx.clone());
         let folder_pictures = {
             let fs = Arc::clone(&services.fs);
             let shell = Arc::clone(&services.shell);
@@ -3368,6 +3395,40 @@ mod shell_fallback_tests {
     use std::path::Path;
 
     const ONLINE_ONLY: u32 = 0x40_0000;
+
+    #[test]
+    fn a_busy_device_thumbnail_is_retried_without_a_negative_cache_entry() {
+        use super::{MediaEvent, device_loader};
+        use std::sync::Arc;
+        use std::sync::atomic::Ordering;
+        use std::time::Duration;
+        let shell = Arc::new(crate::tests::FakeShell::default());
+        shell.device_busy_once.store(true, Ordering::SeqCst);
+        let (tx, rx) = flume::unbounded();
+        let loader = device_loader(shell, tx);
+        let key = MediaKey {
+            path: "mtp://busy-thumbnail/Internal/photo.png".into(),
+            modified: None,
+            size: 2345,
+            kind: MediaKind::Device,
+            px: 96,
+        };
+        loader.set_wanted(vec![key.clone()]);
+        let MediaEvent::Later(_, delay) = rx.recv_timeout(Duration::from_secs(2)).unwrap() else {
+            panic!("A busy device must defer its thumbnail");
+        };
+        std::thread::sleep(delay);
+        assert!(
+            !super::NO_PREVIEW
+                .lock()
+                .contains(&(key.path.clone(), key.modified, key.size))
+        );
+        loader.acknowledge(&key);
+        loader.set_wanted(vec![key.clone()]);
+        assert!(
+            matches!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), MediaEvent::Loaded(got, Some(_)) if got == key)
+        );
+    }
 
     fn route(name: &str, size: u64, attributes: u32, thumbnails: bool) -> Option<MediaKind> {
         let entry = Entry::new(name, EntryKind::File, size, None, attributes);

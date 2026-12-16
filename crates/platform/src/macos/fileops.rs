@@ -25,6 +25,14 @@ use crate::types::{
 
 pub use self::aliases::{alias_target, create_aliases};
 use self::copy::{copy_item, native_path, rename_exclusive};
+
+/// Publishes a completed same-volume staging item without replacing an existing destination.
+pub fn publish_staged_item(
+    staged: &std::path::Path,
+    destination: &std::path::Path,
+) -> std::io::Result<()> {
+    rename_exclusive(staged, destination)
+}
 pub use self::trash::empty_trash;
 use self::trash::trash_item;
 

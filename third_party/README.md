@@ -10,6 +10,19 @@ The Apple renderer keeps a generated Cargo manifest and patches in Git. Its sour
 The lists below describe each change. The changes themselves are also kept as patches against
 the pristine package, so an upgrade re-applies them and a check catches an edit nobody recorded.
 
+## mtp-rs 0.43.1
+
+The macOS portable-device adapter reuses the upstream protocol engine with ImageCaptureCore
+as its primary transport and native USB as a fallback. Only two `unstable-raw` entry points
+are added: opening an existing transport and borrowing the native USB discovery record.
+All session translation, transfer limits and camera-service recovery stay in `arke-platform`.
+No protocol engine changes are carried. Published examples, integration tests and internal
+maintainer/agent notes are omitted; the adapter's virtual-device tests and `mtp_acceptance`
+example verify the integration.
+
+- `0001-src-mtp-device-rs` opens a caller-owned transport through the existing builder/backend.
+- `0002-src-transport-nusb-rs` exposes the native discovery record for USB location matching.
+
 ## Patch files
 
 `third_party/patches/<crate>/` holds, for each crate:
@@ -101,6 +114,17 @@ Commit the manifest and patch series together. Both `prepare-apple` and `check` 
 
 ## gpui-pre-macos 0.3.14
 
+- `0005-promised-file-drags` offers deferred files and directories through
+  `NSFilePromiseProvider`. Its retained delegate writes on a background operation queue with
+  file coordination. Only a matching in-process source can recover private source locators;
+  other applications receive file promises, never remote locators disguised as local URLs.
+- Core patch `0032-promised-file-drags` adds the payload and test-window support. Linux patch
+  `0013-decline-file-promises` declines this payload on Wayland, preserving local URL drags.
+- `cargo test --locked -p arke-app -p gpui-pre-macos --features
+  gpui_platform/test-support --lib retained_delegate` verifies native delegate retention,
+  coordinated fulfillment, completion errors and exclusive creation. Actual Finder drag-session
+  acceptance remains a separate GUI check; writing a provider to an ordinary private pasteboard
+  does not initialize the filename metadata normally supplied by a dragging session.
 - `src/file_drop.rs` and `src/window.rs` accept local `public.file-url` pasteboard items and
   keep a typed fallback for sources that only offer filename lists. External transfers offer
   copy. A drag that returns to its source window can resume the original GPUI drag. AppKit

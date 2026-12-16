@@ -251,6 +251,18 @@ remote.locked:
   fr: "Le téléphone a refusé l'accès. Déverrouillez-le et choisissez Transfert de fichiers dessus"
   ko: "휴대폰이 액세스를 거부했습니다. 잠금을 해제하고 휴대폰에서 '파일 전송'을 선택하세요"
   th: "โทรศัพท์ปฏิเสธการเข้าถึง ปลดล็อกแล้วเลือก \"การถ่ายโอนไฟล์\" บนโทรศัพท์"
+remote.device_busy:
+  en: The device is busy. Close other file transfer or camera apps and try again
+  zh-TW: 裝置忙碌中。請關閉其他檔案傳輸或相機 App 後重試
+  zh-CN: 设备正忙。请关闭其他文件传输或相机 App 后重试
+  de: Das Gerät ist beschäftigt. Schließen Sie andere Dateiübertragungs- oder Kamera-Apps und versuchen Sie es erneut
+  es: El dispositivo está ocupado. Cierra otras aplicaciones de transferencia de archivos o cámara e inténtalo de nuevo
+  pt-BR: O dispositivo está ocupado. Feche outros aplicativos de transferência de arquivos ou câmera e tente novamente
+  ja: デバイスは使用中です。他のファイル転送やカメラのアプリを閉じて再試行してください
+  ru: Устройство занято. Закройте другие приложения для передачи файлов или камеры и повторите попытку
+  fr: L’appareil est occupé. Fermez les autres applications de transfert de fichiers ou d’appareil photo et réessayez
+  ko: 장치가 사용 중입니다. 다른 파일 전송 또는 카메라 앱을 닫고 다시 시도하세요
+  th: อุปกรณ์ไม่ว่าง โปรดปิดแอปถ่ายโอนไฟล์หรือกล้องอื่นแล้วลองอีกครั้ง
 remote.device_gone:
   en: The device was disconnected
   zh-TW: 裝置已中斷連線

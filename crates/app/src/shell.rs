@@ -1626,6 +1626,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
         1
     }
 
+    /// Whether this item may request file content for a preview. Reads cached policy only.
+    fn supports_file_preview(&self, path: &Path, entry: &arke_core::Entry) -> bool {
+        let _ = (path, entry);
+        true
+    }
+
     /// Whether native image previews retain the source pixel dimensions.
     fn native_image_has_original_dimensions(&self) -> bool {
         false

@@ -17,9 +17,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use arke_core::journal::{Cursor, Journal, JournalCallback};
 use arke_core::net::{NetProbe, Reach};
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use arke_remote::RemoteResult;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use arke_remote::mtp::{Device, NoDevices, Object, Portable};
 
 use super::VirtualDrop;
@@ -100,11 +100,11 @@ pub(crate) fn search_service_user() -> Option<String> {
 pub(crate) use arke_remote::creds::NoSecrets as SystemSecrets;
 
 /// Phones and other portable devices: none are found here.
-#[cfg(not(target_os = "linux"))] // Ported: `arke_platform::linux::gvfs_devices`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[derive(Default)]
 pub(crate) struct SystemPortable;
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 impl SystemPortable {
     /// The devices' backend (none are found).
     pub(crate) fn new() -> Self {
@@ -112,7 +112,7 @@ impl SystemPortable {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 impl Portable for SystemPortable {
     fn devices(&self) -> RemoteResult<Vec<Device>> {
         NoDevices.devices()

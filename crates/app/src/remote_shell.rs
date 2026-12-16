@@ -169,6 +169,27 @@ fn download_tree(
     Ok(whole)
 }
 
+/// Fulfills one drag promise into an owned staging path. The native adapter publishes it.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn download_promised_item(
+    remotes: &Remotes,
+    source: &Path,
+    destination: &Path,
+    progress: &OpProgress,
+) -> Result<(), RemoteError> {
+    let source = remote(source).ok_or(RemoteError::NotFound)?;
+    let entry = remotes.stat(&source)?;
+    let sink = Sink(progress);
+    if entry.kind == EntryKind::File {
+        sink.add_total(entry.size);
+    }
+    if download_tree(remotes, &source, &entry, destination, &sink)? {
+        Ok(())
+    } else {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into())
+    }
+}
+
 /// Where the server's `entry` goes in the local folder `dir`: under a Windows name that isn't in
 /// `taken` (lowercase names), which it is added to, and that nothing there has (Windows may hold
 /// two names for one that differ in lowercase).
@@ -539,8 +560,11 @@ impl RemoteItems {
 /// What is said about remote items downloaded for a program they were dropped on, which only
 /// takes files with a path (#1433).
 #[cfg_attr(
-    not(windows),
-    expect(dead_code, reason = "drags of remote items are Windows only (#529)")
+    not(any(windows, target_os = "macos")),
+    expect(
+        dead_code,
+        reason = "native remote drags are available on Windows and macOS"
+    )
 )]
 pub(crate) enum DropCopy {
     /// The download started; the progress can cancel it.
@@ -1190,13 +1214,20 @@ impl RemoteShell {
                     let url = folder.join(&name);
                     let replace = replacing && found.is_some();
                     if is_move && from.can_rename_to(&folder) {
-                        if replace {
-                            swap_in(remotes, &from, &url)?;
+                        let moved = if replace {
+                            swap_in(remotes, &from, &url)
                         } else {
-                            remotes.rename(&from, &url)?;
+                            remotes.rename(&from, &url)
+                        };
+                        match moved {
+                            Ok(()) => {
+                                sink.item_done();
+                                continue;
+                            }
+                            Err(RemoteError::Local(error))
+                                if error.kind() == std::io::ErrorKind::Unsupported => {}
+                            Err(error) => return Err(error.into()),
                         }
-                        sink.item_done();
-                        continue;
                     }
                     // Between servers (or a copy on one server: SFTP has no server-side copy):
                     // through a local staging folder.
@@ -1716,6 +1747,13 @@ impl Shell for RemoteShell {
     }
     fn device_thumbnail(&self, path: &Path) -> Result<Option<Vec<u8>>, ShellError> {
         remote(path).map_or(Ok(None), |url| Ok(self.remotes.thumbnail(&url)?))
+    }
+
+    fn supports_file_preview(&self, path: &Path, entry: &Entry) -> bool {
+        remote(path).map_or_else(
+            || self.inner.supports_file_preview(path, entry),
+            |url| self.remotes.supports_preview(&url, entry),
+        )
     }
     fn media_details(
         &self,
@@ -2246,13 +2284,36 @@ impl Shell for RemoteShell {
 /// The phones connected now, as last read ([`refresh_phones`]). Reading them takes WPD a moment
 /// (the first time, while it starts), so the sidebar never waits for it: it takes this list and
 /// is reloaded once a new one is in.
-static PHONES: parking_lot::Mutex<Vec<arke_remote::mtp::Device>> =
-    parking_lot::Mutex::new(Vec::new());
+static PHONES: parking_lot::Mutex<Phones> = parking_lot::Mutex::new(Phones {
+    generation: 0,
+    devices: Vec::new(),
+});
+
+struct Phones {
+    generation: u64,
+    devices: Vec<arke_remote::mtp::Device>,
+}
+
+impl Phones {
+    fn begin_scan(&mut self) -> u64 {
+        self.generation = self.generation.wrapping_add(1);
+        self.generation
+    }
+
+    fn finish_scan(&mut self, generation: u64, devices: Vec<arke_remote::mtp::Device>) -> bool {
+        if generation != self.generation || self.devices == devices {
+            return false;
+        }
+        self.devices = devices;
+        true
+    }
+}
 
 /// The phones in [`PHONES`] as places under This PC (#292).
 fn phone_places() -> Vec<Place> {
     PHONES
         .lock()
+        .devices
         .iter()
         .map(|device| Place {
             label: device.name.clone(),
@@ -2263,9 +2324,9 @@ fn phone_places() -> Vec<Place> {
 }
 
 /// Reads which phones are connected (in the background) and, when that changed, has every
-/// sidebar list its places again. At startup and whenever Windows says a portable device came
-/// or went.
+/// sidebar list its places again. Called at startup and on native device notifications.
 pub(crate) fn refresh_phones(remotes: Arc<Remotes>, cx: &mut gpui::App) {
+    let generation = PHONES.lock().begin_scan();
     let read = cx
         .background_executor()
         .spawn(async move { remotes.portable_devices() });
@@ -2277,21 +2338,18 @@ pub(crate) fn refresh_phones(remotes: Arc<Remotes>, cx: &mut gpui::App) {
                 return;
             }
         };
-        let changed = {
-            let mut phones = PHONES.lock();
-            let changed = *phones != devices;
-            if changed {
-                log::info!("portable devices: {}", devices.len());
-                *phones = devices;
-            }
-            changed
-        };
+        let count = devices.len();
+        let changed = PHONES.lock().finish_scan(generation, devices);
         if changed {
+            log::info!("portable devices: {count}");
             cx.update(crate::workspace::reload_places_everywhere);
         }
     })
     .detach();
 }
+
+#[cfg(test)]
+mod portable_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -2611,7 +2669,7 @@ pub(crate) mod tests {
     /// A connected phone shows under This PC, opening its `mtp://` location (#292).
     #[test]
     fn phones_are_places_under_this_pc() {
-        *PHONES.lock() = vec![arke_remote::mtp::Device {
+        PHONES.lock().devices = vec![arke_remote::mtp::Device {
             key: "pixel-7-3fa2c1".into(),
             name: "Pixel 7".into(),
         }];
@@ -2621,8 +2679,35 @@ pub(crate) mod tests {
         assert_eq!(places[0].path, PathBuf::from("mtp://pixel-7-3fa2c1"));
         assert_eq!(places[0].kind, crate::shell::PlaceKind::Phone);
         assert!(arke_core::remote::is_remote(&places[0].path));
-        PHONES.lock().clear();
+        PHONES.lock().devices.clear();
         assert!(phone_places().is_empty());
+    }
+
+    #[test]
+    fn a_late_phone_scan_cannot_restore_a_disconnected_device() {
+        let mut phones = Phones {
+            generation: 0,
+            devices: Vec::new(),
+        };
+        let old = phones.begin_scan();
+        let current = phones.begin_scan();
+        assert!(!phones.finish_scan(current, Vec::new()));
+        assert!(!phones.finish_scan(
+            old,
+            vec![arke_remote::mtp::Device {
+                key: "fixture".into(),
+                name: "Fixture".into(),
+            }]
+        ));
+        assert!(phones.devices.is_empty());
+        assert!(phones.finish_scan(
+            current,
+            vec![arke_remote::mtp::Device {
+                key: "replacement".into(),
+                name: "Replacement".into(),
+            }]
+        ));
+        assert_eq!(phones.devices[0].key, "replacement");
     }
 
     #[test]

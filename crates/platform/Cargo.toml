@@ -10,6 +10,10 @@ publish.workspace = true
 [lib]
 doctest = false
 
+[[example]]
+name = "mtp_acceptance"
+required-features = ["test-support"]
+
 [build-dependencies]
 cc = "1"
 
@@ -165,6 +169,13 @@ tempfile.workspace = true
 arke-core = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# System PTP client with a native USB fallback; no separately installed driver.
+mtp-rs = { version = "=0.43.1", features = ["unstable-raw"] }
+nusb = "0.2.9"
+async-trait = "0.1"
+bytes = "1"
+futures-lite = "2"
+futures-timer = "3"
 libc = "0.2"
 block2 = "0.6"
 objc2 = "0.6.5"
@@ -205,6 +216,7 @@ objc2-security = { version = "0.3.2", default-features = false, features = [
 tempfile.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
+mtp-rs = { version = "=0.43.1", features = ["virtual-device"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGDataProvider"] }
 objc2-security = { version = "0.3.2", default-features = false, features = ["SecKeychain"] }
 

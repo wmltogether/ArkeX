@@ -152,6 +152,12 @@ pub trait Fs: Send + Sync + 'static {
         let _ = folder;
         cfg!(windows)
     }
+    /// Nonblocking capability query: search uses only the pane's existing listing, without
+    /// reading descendants or content.
+    fn search_listing_only(&self, path: &Path) -> bool {
+        let _ = path;
+        false
+    }
     /// Watches a directory (non-recursive). Dropping the returned value stops watching.
     fn watch(&self, path: &Path, on_event: WatchCallback) -> io::Result<Box<dyn Send>>;
     /// Like [`Fs::watch`], but a change may say what the item is now ([`Change::Present`]) or

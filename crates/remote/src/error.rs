@@ -81,7 +81,7 @@ pub enum RemoteError {
     /// The user cancelled.
     #[error("{}", t!("remote.cancelled"))]
     Cancelled,
-    /// Phones are read-only in this version (`mtp.rs`).
+    /// The location or its adapter does not support this mutation.
     #[error("{}", t!("remote.read_only"))]
     ReadOnly,
     /// The phone refused access: its screen is locked, or it isn't sharing files.
@@ -90,6 +90,9 @@ pub enum RemoteError {
     /// The device was disconnected.
     #[error("{}", t!("remote.device_gone"))]
     DeviceGone,
+    /// Another application holds the portable device, or the device is busy.
+    #[error("{}", t!("remote.device_busy"))]
+    DeviceBusy,
     /// The server answered with an error of its own.
     #[error("{}", t!("remote.server", reason = .0))]
     Server(String),

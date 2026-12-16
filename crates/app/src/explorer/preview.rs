@@ -569,6 +569,11 @@ impl Explorer {
             self.preview.update(cx, PreviewPane::clear);
             return;
         };
+        if !self.services.shell.supports_file_preview(&path, &entry) {
+            self.close_quick_look(cx);
+            self.preview.update(cx, PreviewPane::clear);
+            return;
+        }
         self.preview.update(cx, |p, cx| p.show(path, entry, cx));
     }
 

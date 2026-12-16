@@ -166,43 +166,45 @@ fn macos_exports_the_original_file_selection_and_clears_it_when_the_drag_ends(
 fn macos_external_file_drop_is_copied_and_exit_leaves_no_operation(cx: &mut TestAppContext) {
     use gpui::{ExternalPaths, FileDropEvent, Modifiers, point, px};
 
-    let fs = FakeFs::new();
-    fs.insert_dir("/destination", vec![]);
-    fs.insert_dir("/source", vec![file("報告 #1.txt", 1)]);
-    let shell = Arc::new(FakeShell::default());
-    let (view, cx) = setup(cx, fs, Arc::clone(&shell), "/destination");
-    wait_until(cx, &view, "load", loaded("/destination"));
-    let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
-    let position = point(bounds.left() + px(180.), bounds.top() + row * 4.);
-    let source = PathBuf::from("/source/報告 #1.txt");
-    let enter = FileDropEvent::Entered {
-        position,
-        paths: ExternalPaths(std::iter::once(source.clone()).collect()),
-    };
+    for destination in ["/destination", "mtp://phone/Internal"] {
+        let fs = FakeFs::new();
+        fs.insert_dir(destination, vec![]);
+        fs.insert_dir("/source", vec![file("報告 #1.txt", 1)]);
+        let shell = Arc::new(FakeShell::default());
+        let (view, cx) = setup(cx, fs, Arc::clone(&shell), destination);
+        wait_until(cx, &view, "load", loaded(destination));
+        let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
+        let position = point(bounds.left() + px(180.), bounds.top() + row * 4.);
+        let source = PathBuf::from("/source/報告 #1.txt");
+        let enter = FileDropEvent::Entered {
+            position,
+            paths: ExternalPaths(std::iter::once(source.clone()).collect()),
+        };
 
-    cx.simulate_event(enter.clone());
-    cx.simulate_event(FileDropEvent::Exited);
-    cx.run_until_parked();
-    cx.update(|_, cx| assert!(!cx.has_active_drag()));
-    assert!(shell.ops().is_empty());
+        cx.simulate_event(enter.clone());
+        cx.simulate_event(FileDropEvent::Exited);
+        cx.run_until_parked();
+        cx.update(|_, cx| assert!(!cx.has_active_drag()));
+        assert!(shell.ops().is_empty());
 
-    cx.simulate_modifiers_change(Modifiers {
-        alt: true,
-        shift: true,
-        ..Modifiers::default()
-    });
-    cx.simulate_event(enter);
-    let position = position + point(px(1.), px(0.));
-    cx.simulate_event(FileDropEvent::Pending { position });
-    cx.simulate_event(FileDropEvent::Submit { position });
-    wait_shell_in(cx, "copy the incoming file", || !shell.ops().is_empty());
-    assert_eq!(
-        shell.ops(),
-        [FileOp::Copy {
-            sources: vec![source],
-            dest: PathBuf::from("/destination"),
-        }]
-    );
+        cx.simulate_modifiers_change(Modifiers {
+            alt: true,
+            shift: true,
+            ..Modifiers::default()
+        });
+        cx.simulate_event(enter);
+        let position = position + point(px(1.), px(0.));
+        cx.simulate_event(FileDropEvent::Pending { position });
+        cx.simulate_event(FileDropEvent::Submit { position });
+        wait_shell_in(cx, "copy the incoming file", || !shell.ops().is_empty());
+        assert_eq!(
+            shell.ops(),
+            [FileOp::Copy {
+                sources: vec![source],
+                dest: PathBuf::from(destination),
+            }]
+        );
+    }
 }
 
 #[cfg(target_os = "macos")]

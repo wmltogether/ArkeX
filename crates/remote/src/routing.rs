@@ -65,6 +65,13 @@ impl Fs for RoutingFs {
         RemoteUrl::from_path(folder).is_none() && self.local.folds_case(folder)
     }
 
+    fn search_listing_only(&self, path: &Path) -> bool {
+        match RemoteUrl::from_path(path) {
+            Some(url) => url.scheme.is_mtp(),
+            None => self.local.search_listing_only(path),
+        }
+    }
+
     /// A server only has its listing; a local folder is walked by the local file system's own
     /// (much cheaper) walk, as it was before the router.
     fn scan_sizes(&self, dir: &Path, each: &mut dyn FnMut(SizeItem)) -> io::Result<()> {
@@ -167,6 +174,25 @@ mod tests {
             portable: Arc::new(crate::mtp::NoDevices),
         });
         RoutingFs::new(local, remotes)
+    }
+
+    #[test]
+    fn only_portable_search_is_restricted_to_the_current_listing() {
+        let local = FakeFs::new();
+        let fs = routing(Arc::clone(&local) as Arc<dyn Fs>);
+        assert!(fs.search_listing_only(Path::new("mtp://phone/Internal")));
+        for path in [
+            "smb://host/share",
+            "sftp://host/dir",
+            "https://host/dav",
+            "/tmp/local",
+        ] {
+            assert!(!fs.search_listing_only(Path::new(path)), "{path}");
+        }
+        local.set_search_listing_only(true);
+        assert!(fs.search_listing_only(Path::new("/tmp/local")));
+        assert!(!fs.search_listing_only(Path::new("sftp://host/dir")));
+        assert_eq!(local.read_dir_calls(), 0);
     }
 
     /// A local file system with a size walk of its own: it lists nothing through `read_dir`, so

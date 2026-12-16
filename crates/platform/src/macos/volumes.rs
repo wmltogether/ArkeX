@@ -110,6 +110,7 @@ fn mount_events(previous: &[MountedVolume], current: &[MountedVolume]) -> Vec<Dr
 /// Darwin can reuse fsid values, so a remove/remount entirely between polls may be unobservable.
 pub fn watch_drives() -> flume::Receiver<DriveEvent> {
     let (sender, receiver) = flume::unbounded();
+    super::portable::watch_devices(sender.clone());
     crate::spawn_thread("macos-mount-watch", move || {
         watch_mounts(
             &sender,

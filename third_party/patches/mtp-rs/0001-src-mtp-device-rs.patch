@@ -1,0 +1,23 @@
+Expose an already-created transport through the unstable-raw builder API; reuse the existing protocol backend.
+
+diff --git a/src/mtp/device.rs b/src/mtp/device.rs
+index 335d68f539696726543e65c6ad949ab4171464a9..7512761ca7c6d887987751461b5a9f8037be14e1 100644
+--- a/src/mtp/device.rs
++++ b/src/mtp/device.rs
+@@ -956,6 +956,16 @@ impl MtpDeviceBuilder {
+         self.reset_usb_device(device_info).await
+     }
+ 
++    /// Open an already-created transport, including one whose session is managed by the OS.
++    /// The transport owns command/session adaptation and must serialize its transactions.
++    #[cfg(feature = "unstable-raw")]
++    pub async fn open_transport(self, transport: Arc<dyn Transport>) -> Result<MtpDevice, Error> {
++        let session = Arc::new(self.open_ptp_session(transport).await?);
++        let device_info = session.get_device_info().await?;
++        let backend = UsbBackend::new(session, device_info, self.usb_options());
++        Ok(MtpDevice { backend: Arc::new(backend) })
++    }
++
+     /// Claim the interface and send the transport reset. Deliberately does NOT
+     /// call [`PtpSession::open`] or `GetDeviceInfo`: claiming is all a wedged
+     /// device can still answer.

@@ -6,15 +6,15 @@
 //! keeps the ids it has seen by path, so a path resolves without listing every folder above it
 //! each time.
 //!
-//! This first version only reads: browsing, copying to the PC, opening a file (downloaded to the
-//! cache first, like any remote file). Nothing on the phone is changed ([`RemoteError::ReadOnly`]),
-//! so a mistake here can't cost anyone their photos.
+//! Mutation methods default to read-only for existing WPD/GVfs backends. Native adapters can
+//! implement uploads, folder creation, rename and permanent deletion. Their preview policy can
+//! restrict automatic file reads independently of explicit copy operations.
 //!
 //! MTP does one thing at a time and is slow; a phone with its screen locked refuses access
 //! ([`RemoteError::Locked`]), and an Android phone shares its files only in "File transfer" mode.
 //! An iPhone shows its photos (DCIM) only, read-only.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::time::SystemTime;
 
 use arke_core::{Entry, EntryKind};
@@ -63,6 +63,11 @@ impl Object {
 
 /// What Arke needs from the devices: the WPD backend, or a fake one in tests.
 pub trait Portable: Send + Sync {
+    /// Whether a file may be downloaded for viewing. The native adapter owns this policy.
+    fn supports_preview(&self, path: &str, is_folder: bool) -> bool {
+        let _ = (path, is_folder);
+        true
+    }
     /// The devices connected now.
     fn devices(&self) -> RemoteResult<Vec<Device>>;
     /// The contents of `path` (`/`-separated; `/` lists the device's storages).
@@ -85,6 +90,44 @@ pub trait Portable: Send + Sync {
         max: u64,
         sink: &dyn TransferSink,
     ) -> RemoteResult<u64>;
+
+    /// Reads only the requested prefix, independently of the complete-file preview budget.
+    fn read_head(&self, device: &str, path: &str, len: u64) -> RemoteResult<Vec<u8>> {
+        let mut bytes = Vec::new();
+        self.read(device, path, &mut bytes, len, &crate::NoProgress)?;
+        Ok(bytes)
+    }
+
+    /// Creates a directory, refusing an existing name. Unported mutation backends stay read-only.
+    fn mkdir(&self, device: &str, path: &str) -> RemoteResult<()> {
+        let _ = (device, path);
+        Err(RemoteError::ReadOnly)
+    }
+
+    /// Uploads exactly `len` bytes, refusing an existing name.
+    fn upload(
+        &self,
+        device: &str,
+        path: &str,
+        input: &mut dyn Read,
+        len: u64,
+        sink: &dyn TransferSink,
+    ) -> RemoteResult<()> {
+        let _ = (device, path, input, len, sink);
+        Err(RemoteError::ReadOnly)
+    }
+
+    /// Deletes a file or directory tree permanently; the application confirms with the user.
+    fn delete(&self, device: &str, path: &str, sink: &dyn TransferSink) -> RemoteResult<()> {
+        let _ = (device, path, sink);
+        Err(RemoteError::ReadOnly)
+    }
+
+    /// Moves an object within one device, without replacing a destination.
+    fn rename(&self, device: &str, from: &str, to: &str) -> RemoteResult<()> {
+        let _ = (device, from, to);
+        Err(RemoteError::ReadOnly)
+    }
 }
 
 /// No devices (other platforms; tests that don't need any).

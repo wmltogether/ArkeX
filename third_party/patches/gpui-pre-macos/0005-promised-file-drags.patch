@@ -1,0 +1,426 @@
+Offer deferred copies with NSFilePromiseProvider and background file coordination. Retain each delegate through fulfillment and route trusted in-process locators without publishing remote URLs as local files.
+
+diff --git a/Cargo.toml b/Cargo.toml
+index 26b9865571f9798ab6f13978e0315a7e30217bd6..a53544f210eb1db2dfac7af03b0638aa3ff00deb 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -166,6 +166,8 @@ features = [
+     "NSPanel",
+     "NSPasteboard",
+     "NSPasteboardItem",
++    "NSFilePromiseProvider",
++    "NSFilePromiseReceiver",
+     "NSResponder",
+     "NSRunningApplication",
+     "NSSavePanel",
+@@ -221,6 +223,8 @@ features = [
+     "NSDictionary",
+     "NSEnumerator",
+     "NSError",
++    "NSFileCoordinator",
++    "NSOperation",
+     "NSGeometry",
+     "NSNull",
+     "NSObjCRuntime",
+diff --git a/src/file_drop.rs b/src/file_drop.rs
+index 613e9996b62a2914eed55c8734ce1aaecdaabf11..f2e27204d8d2e1c56cff6fedecf89492e6027733 100644
+--- a/src/file_drop.rs
++++ b/src/file_drop.rs
+@@ -1,4 +1,5 @@
+ use std::cell::Cell;
++use std::cell::RefCell;
+ use std::ffi::{CStr, OsStr};
+ use std::os::unix::ffi::OsStrExt as _;
+ use std::path::{Component, Path, PathBuf};
+@@ -11,11 +12,33 @@ use objc2::rc::Retained;
+     reason = "Some drag sources still offer only a filename property list"
+ )]
+ use objc2_app_kit::NSFilenamesPboardType;
+-use objc2_app_kit::{NSDragOperation, NSPasteboard, NSPasteboardTypeFileURL};
++use objc2_app_kit::{
++    NSDragOperation, NSFilePromiseReceiver, NSPasteboard, NSPasteboardTypeFileURL,
++};
+ use objc2_foundation::{NSArray, NSString, NSURL};
+ 
+ thread_local! {
+     static HOVER_ACCEPTANCE: Cell<Option<bool>> = const { Cell::new(None) };
++    static PROMISED_SOURCE: RefCell<Option<(usize, ExternalPaths)>> = const { RefCell::new(None) };
++}
++
++pub(crate) fn set_promised_source(source: *mut objc2::runtime::AnyObject, paths: Vec<PathBuf>) {
++    PROMISED_SOURCE.with(|slot| {
++        *slot.borrow_mut() = Some((source as usize, ExternalPaths(paths.into_iter().collect())))
++    });
++}
++pub(crate) fn clear_promised_source() {
++    PROMISED_SOURCE.with(|slot| *slot.borrow_mut() = None);
++}
++pub(crate) fn promised_source_paths(
++    source: *mut objc2::runtime::AnyObject,
++) -> Option<ExternalPaths> {
++    PROMISED_SOURCE.with(|slot| {
++        slot.borrow()
++            .as_ref()
++            .filter(|(known, _)| *known == source as usize)
++            .map(|(_, paths)| paths.clone())
++    })
+ }
+ 
+ /// Reports whether the current external file drag could be dropped at the pointer.
+@@ -51,8 +74,12 @@ pub(crate) fn hover_operation(
+ 
+ #[expect(deprecated, reason = "Keep accepting legacy-only local file drags")]
+ pub(crate) fn types() -> Retained<NSArray<NSString>> {
++    let promised = NSFilePromiseReceiver::readableDraggedTypes();
+     // SAFETY: AppKit exports both immutable process-lifetime type strings.
+-    unsafe { NSArray::from_slice(&[NSPasteboardTypeFileURL, NSFilenamesPboardType]) }
++    let mut types = unsafe { vec![NSPasteboardTypeFileURL, NSFilenamesPboardType] };
++    let promised = promised.to_vec();
++    types.extend(promised.iter().map(|kind| &**kind));
++    NSArray::from_slice(&types)
+ }
+ 
+ pub(crate) fn operation(source_window: bool, allowed: NSDragOperation) -> NSDragOperation {
+@@ -148,6 +175,19 @@ fn local_path(path: &Path) -> bool {
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn promised_locators_are_available_only_to_the_current_in_process_source() {
++        use super::*;
++        let source = std::ptr::without_provenance_mut(1);
++        let other = std::ptr::without_provenance_mut(2);
++        let path = PathBuf::from("mtp://phone/Internal/photo.png");
++        set_promised_source(source, vec![path.clone()]);
++        assert_eq!(promised_source_paths(source).unwrap().paths(), [path]);
++        assert!(promised_source_paths(other).is_none());
++        assert!(promised_source_paths(std::ptr::null_mut()).is_none());
++        clear_promised_source();
++        assert!(promised_source_paths(source).is_none());
++    }
+     use super::*;
+ 
+     #[test]
+diff --git a/src/file_promise.rs b/src/file_promise.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..1fcd810f67de4286a14c7257be2d0b2340e05807
+--- /dev/null
++++ b/src/file_promise.rs
+@@ -0,0 +1,208 @@
++use std::cell::RefCell;
++use std::ffi::{CStr, OsStr};
++use std::io;
++use std::os::unix::ffi::OsStrExt as _;
++use std::panic::{AssertUnwindSafe, catch_unwind};
++use std::path::PathBuf;
++
++use block2::{DynBlock, RcBlock};
++use gpui::FilePromise;
++use objc2::rc::Retained;
++use objc2::runtime::ProtocolObject;
++use objc2::{AnyThread, DeclaredClass, define_class, msg_send};
++use objc2_app_kit::{NSFilePromiseProvider, NSFilePromiseProviderDelegate};
++use objc2_foundation::{
++    NSError, NSFileCoordinator, NSFileCoordinatorWritingOptions, NSObject, NSObjectProtocol,
++    NSOperationQueue, NSString, NSURL,
++};
++
++struct PromiseIvars {
++    promise: FilePromise,
++    queue: Retained<NSOperationQueue>,
++}
++
++define_class!(
++    // SAFETY: NSObject has no subclassing requirements; immutable state is retained by userInfo.
++    #[unsafe(super(NSObject))]
++    #[ivars = PromiseIvars]
++    struct PromiseDelegate;
++
++    unsafe impl NSObjectProtocol for PromiseDelegate {}
++    unsafe impl NSFilePromiseProviderDelegate for PromiseDelegate {
++        #[unsafe(method_id(filePromiseProvider:fileNameForType:))]
++        fn filename(
++            &self,
++            _provider: &NSFilePromiseProvider,
++            _kind: &NSString,
++        ) -> Retained<NSString> {
++            NSString::from_str(&self.ivars().promise.name)
++        }
++
++        #[unsafe(method_id(operationQueueForFilePromiseProvider:))]
++        fn queue(&self, _provider: &NSFilePromiseProvider) -> Retained<NSOperationQueue> {
++            self.ivars().queue.clone()
++        }
++
++        #[unsafe(method(filePromiseProvider:writePromiseToURL:completionHandler:))]
++        fn write(
++            &self,
++            _provider: &NSFilePromiseProvider,
++            url: &NSURL,
++            completed: &DynBlock<dyn Fn(*mut NSError)>,
++        ) {
++            let result = catch_unwind(AssertUnwindSafe(|| {
++                coordinated_write(&self.ivars().promise, url)
++            }))
++            .unwrap_or_else(|_| Err(io::Error::other("File promise worker failed")));
++            let error = result.err().map(|_| {
++                // SAFETY: the immutable domain and absent userInfo satisfy NSError's contract.
++                unsafe {
++                    NSError::errorWithDomain_code_userInfo(
++                        &NSString::from_str("org.gpui.file-promise"),
++                        1,
++                        None,
++                    )
++                }
++            });
++            completed.call((error.as_ref().map_or(std::ptr::null_mut(), |error| {
++                Retained::as_ptr(error).cast_mut()
++            }),));
++        }
++    }
++);
++
++fn coordinated_write(promise: &FilePromise, url: &NSURL) -> io::Result<()> {
++    if !url.isFileURL() {
++        return Err(io::ErrorKind::InvalidInput.into());
++    }
++    let result = RefCell::new(None);
++    let writer = RcBlock::new(|coordinated: std::ptr::NonNull<NSURL>| {
++        // SAFETY: NSFileCoordinator supplies this URL for the duration of the synchronous accessor.
++        let url = unsafe { coordinated.as_ref() };
++        let path = url.fileSystemRepresentation();
++        // SAFETY: Foundation returns a NUL-terminated filesystem representation owned by url.
++        let bytes = unsafe { CStr::from_ptr(path.as_ptr()) }.to_bytes();
++        let path = PathBuf::from(OsStr::from_bytes(bytes));
++        *result.borrow_mut() = Some(promise.write_to(&path));
++    });
++    let coordinator = NSFileCoordinator::initWithFilePresenter(NSFileCoordinator::alloc(), None);
++    let mut error = None;
++    coordinator.coordinateWritingItemAtURL_options_error_byAccessor(
++        url,
++        NSFileCoordinatorWritingOptions::empty(),
++        Some(&mut error),
++        &writer,
++    );
++    drop(writer);
++    result
++        .into_inner()
++        .unwrap_or_else(|| Err(io::Error::other("File coordination failed")))
++}
++
++pub(crate) fn provider(promise: &FilePromise) -> Retained<NSFilePromiseProvider> {
++    let queue = NSOperationQueue::new();
++    queue.setMaxConcurrentOperationCount(1);
++    let allocated = PromiseDelegate::alloc().set_ivars(PromiseIvars {
++        promise: promise.clone(),
++        queue,
++    });
++    // SAFETY: superclass initialization preserves the declared Rust ivars.
++    let delegate: Retained<PromiseDelegate> = unsafe { msg_send![super(allocated), init] };
++    let kind = if promise.is_directory {
++        "public.folder"
++    } else {
++        "public.data"
++    };
++    let provider = NSFilePromiseProvider::initWithFileType_delegate(
++        NSFilePromiseProvider::alloc(),
++        &NSString::from_str(kind),
++        ProtocolObject::from_ref(&*delegate),
++    );
++    // SAFETY: userInfo retains this delegate for exactly the lifetime of the promise provider.
++    unsafe { provider.setUserInfo(Some(&delegate)) };
++    provider
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::sync::{
++        Arc,
++        atomic::{AtomicUsize, Ordering},
++    };
++    use std::time::SystemTime;
++
++    #[test]
++    fn retained_delegate_coordinates_deferred_writes_and_reports_completion_errors() {
++        objc2::rc::autoreleasepool(|_| {
++            let root = std::env::temp_dir().join(format!(
++                "gpui-file-promise-{}-{}",
++                std::process::id(),
++                SystemTime::now()
++                    .duration_since(SystemTime::UNIX_EPOCH)
++                    .unwrap()
++                    .as_nanos()
++            ));
++            std::fs::create_dir(&root).unwrap();
++            struct Cleanup(PathBuf);
++            impl Drop for Cleanup {
++                fn drop(&mut self) {
++                    let _ = std::fs::remove_dir_all(&self.0);
++                }
++            }
++            let _cleanup = Cleanup(root.clone());
++            let writes = Arc::new(AtomicUsize::new(0));
++            let recorded = Arc::clone(&writes);
++            let promise = FilePromise::new(
++                "mtp://fixture/photo.png".into(),
++                "photo.png".into(),
++                false,
++                move |path| {
++                    use std::io::Write as _;
++                    recorded.fetch_add(1, Ordering::SeqCst);
++                    std::fs::OpenOptions::new()
++                        .create_new(true)
++                        .write(true)
++                        .open(path)?
++                        .write_all(b"promised copy")
++                },
++            );
++            let provider = provider(&promise);
++            drop(promise);
++            assert_eq!(
++                writes.load(Ordering::SeqCst),
++                0,
++                "offering the drag reads no file"
++            );
++            let delegate = provider.delegate().unwrap();
++            let destination = NSURL::fileURLWithPath(&NSString::from_str(
++                root.join("photo.png").to_str().unwrap(),
++            ));
++            let (tx, rx) = std::sync::mpsc::channel();
++            let completed = RcBlock::new(move |error: *mut NSError| {
++                tx.send(error.is_null()).unwrap();
++            });
++            delegate.filePromiseProvider_writePromiseToURL_completionHandler(
++                &provider,
++                &destination,
++                &completed,
++            );
++            assert!(rx.try_recv().unwrap());
++            assert_eq!(
++                std::fs::read(root.join("photo.png")).unwrap(),
++                b"promised copy"
++            );
++            delegate.filePromiseProvider_writePromiseToURL_completionHandler(
++                &provider,
++                &destination,
++                &completed,
++            );
++            assert!(!rx.try_recv().unwrap());
++            assert_eq!(
++                std::fs::read(root.join("photo.png")).unwrap(),
++                b"promised copy"
++            );
++            assert_eq!(writes.load(Ordering::SeqCst), 2);
++        });
++    }
++}
+diff --git a/src/gpui_macos.rs b/src/gpui_macos.rs
+index ab9d4075a48f188ce57b210445a5deda05281c14..0a15264f5c7afa1c3eac8aa8f0092ca4cc6536c1 100644
+--- a/src/gpui_macos.rs
++++ b/src/gpui_macos.rs
+@@ -8,6 +8,7 @@ mod display;
+ mod display_link;
+ mod events;
+ mod file_drop;
++mod file_promise;
+ mod keyboard;
+ mod pasteboard;
+ mod system_notifications;
+diff --git a/src/window.rs b/src/window.rs
+index fc530fdfe7305117793156d3113af9d582cf89e9..37cf73681c1e28738dd4c2ba8e18a839a28814c0 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -2393,8 +2393,19 @@ impl PlatformWindow for MacWindow {
+     }
+ 
+     fn start_external_drag(&self, payload: &ExternalDragPayload) -> bool {
+-        let ExternalDragPayload::Files(paths) = payload;
+-        if paths.entries().is_empty() {
++        let entries: Vec<_> = match payload {
++            ExternalDragPayload::Files(paths) => paths.entries().to_vec(),
++            ExternalDragPayload::PromisedFiles(promises) => promises
++                .iter()
++                .map(|promise| {
++                    (
++                        std::path::PathBuf::from(promise.name.as_str()),
++                        promise.is_directory,
++                    )
++                })
++                .collect(),
++        };
++        if entries.is_empty() {
+             log::warn!("start_external_drag declined: no paths");
+             return false;
+         }
+@@ -2429,7 +2440,7 @@ impl PlatformWindow for MacWindow {
+                 NSSize::new(32., 32.),
+             );
+ 
+-            for (path, is_directory) in paths.entries() {
++            for (index, (path, is_directory)) in entries.iter().enumerate() {
+                 // Preserve non-UTF-8 paths
+                 let Ok(path_bytes) = CString::new(path.as_os_str().as_bytes()) else {
+                     log::warn!("start_external_drag skipped path containing an interior nul byte");
+@@ -2443,7 +2454,16 @@ impl PlatformWindow for MacWindow {
+                     None,
+                 );
+ 
+-                let pasteboard_writer = ProtocolObject::<dyn NSPasteboardWriting>::from_ref(&*url);
++                let promised = match payload {
++                    ExternalDragPayload::PromisedFiles(promises) => {
++                        Some(crate::file_promise::provider(&promises[index]))
++                    }
++                    ExternalDragPayload::Files(_) => None,
++                };
++                let pasteboard_writer = promised.as_ref().map_or_else(
++                    || ProtocolObject::<dyn NSPasteboardWriting>::from_ref(&*url),
++                    |provider| ProtocolObject::<dyn NSPasteboardWriting>::from_ref(&**provider),
++                );
+                 let item = NSDraggingItem::initWithPasteboardWriter(
+                     NSDraggingItem::alloc(),
+                     pasteboard_writer,
+@@ -2491,6 +2511,12 @@ impl PlatformWindow for MacWindow {
+                 return false;
+             }
+ 
++            if let ExternalDragPayload::PromisedFiles(promises) = payload {
++                crate::file_drop::set_promised_source(
++                    native_window,
++                    promises.iter().map(|item| item.source.clone()).collect(),
++                );
++            }
+             let session: *mut AnyObject = msg_send![
+                 native_view,
+                 beginDraggingSessionWithItems: dragging_items,
+@@ -2499,6 +2525,9 @@ impl PlatformWindow for MacWindow {
+             ];
+ 
+             let started = !session.is_null();
++            if !started {
++                crate::file_drop::clear_promised_source();
++            }
+             if started {
+                 self.0.lock().synthetic_drag_counter += 1;
+             }
+@@ -3900,7 +3929,11 @@ extern "C" fn dragging_entered(
+     // SAFETY: AppKit supplies a live NSDraggingInfo for the destination callback.
+     let pasteboard: Option<Retained<NSPasteboard>> =
+         unsafe { msg_send![dragging_info, draggingPasteboard] };
+-    let Some(paths) = pasteboard.as_deref().and_then(crate::file_drop::paths) else {
++    // SAFETY: AppKit supplies the dragging source for this live destination callback.
++    let source: *mut AnyObject = unsafe { msg_send![dragging_info, draggingSource] };
++    let Some(paths) = crate::file_drop::promised_source_paths(source)
++        .or_else(|| pasteboard.as_deref().and_then(crate::file_drop::paths))
++    else {
+         return NSDragOperation::None;
+     };
+     let window_state = unsafe { get_window_state(this) };
+@@ -3980,6 +4013,7 @@ extern "C" fn dragging_session_ended(
+     _: NSPoint,
+     operation: NSDragOperation,
+ ) {
++    crate::file_drop::clear_promised_source();
+     log::debug!("dragging_session_ended operation={}", operation.bits());
+     // SAFETY: AppKit invokes this selector on the GPUIWindow instance registered in build_classes,
+     // which always has WINDOW_STATE_IVAR initialized to the owning MacWindowState.

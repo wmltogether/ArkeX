@@ -1967,6 +1967,10 @@ const MOVE_LATER_AT_MOST: usize = 0;
 /// can't use the window instead.
 const TEST_HOOKS: &[(&str, &str)] = &[
     (
+        "platform/macos/portable/image_capture.rs closed_for_test",
+        "injects an invalidated native transport without disconnecting a physical USB device; the first subsequent listing must reopen its session",
+    ),
+    (
         "app/lib.rs verify_video_for_test",
         "opt-in main-thread native harness exercises real decoder processes, kernel Mach \
          rights and Metal completion with generated fixtures; these OS lifetimes cannot be \

@@ -26,6 +26,22 @@ fn main() {
             .warnings_into_errors(true)
             .compile("arkex_open_files");
         println!("cargo:rustc-link-lib=proc");
+        println!("cargo:rerun-if-changed=src/macos/portable/recovery.c");
+        cc::Build::new()
+            .file("src/macos/portable/recovery.c")
+            .flag("-std=c11")
+            .warnings_into_errors(true)
+            .compile("arkex_mtp_recovery");
+        println!("cargo:rerun-if-changed=src/macos/portable/image_capture.m");
+        println!("cargo:rerun-if-changed=src/macos/portable/image_capture.h");
+        cc::Build::new()
+            .file("src/macos/portable/image_capture.m")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .warnings_into_errors(true)
+            .compile("arkex_mtp_image_capture");
+        println!("cargo:rustc-link-lib=framework=Foundation");
+        println!("cargo:rustc-link-lib=framework=ImageCaptureCore");
     }
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
         return;

@@ -1,0 +1,140 @@
+use super::*;
+use arke_remote::mtp::{Device, Object, Portable};
+use std::io::Write;
+
+struct FileDevice {
+    root: PathBuf,
+    fail_upload: bool,
+    uncertain_rename: bool,
+}
+
+impl FileDevice {
+    fn path(&self, path: &str) -> PathBuf {
+        self.root.join(path.trim_start_matches('/'))
+    }
+}
+
+impl Portable for FileDevice {
+    fn devices(&self) -> Result<Vec<Device>, RemoteError> {
+        Ok(Vec::new())
+    }
+    fn list(&self, key: &str, path: &str) -> Result<Vec<Object>, RemoteError> {
+        std::fs::read_dir(self.path(path))?
+            .map(|entry| {
+                let entry = entry?;
+                self.stat(
+                    key,
+                    &format!("{path}/{}", entry.file_name().to_str().unwrap()),
+                )
+            })
+            .collect()
+    }
+    fn stat(&self, _: &str, path: &str) -> Result<Object, RemoteError> {
+        let path = self.path(path);
+        let meta = std::fs::metadata(&path).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                RemoteError::NotFound
+            } else {
+                error.into()
+            }
+        })?;
+        Ok(Object {
+            name: path.file_name().unwrap().to_str().unwrap().into(),
+            is_folder: meta.is_dir(),
+            size: meta.len(),
+            modified: meta.modified().ok(),
+        })
+    }
+    fn read(
+        &self,
+        _: &str,
+        path: &str,
+        out: &mut dyn Write,
+        _: u64,
+        sink: &dyn TransferSink,
+    ) -> Result<u64, RemoteError> {
+        if sink.cancelled() {
+            return Err(RemoteError::Cancelled);
+        }
+        Ok(std::io::copy(
+            &mut std::fs::File::open(self.path(path))?,
+            out,
+        )?)
+    }
+    fn upload(
+        &self,
+        _: &str,
+        path: &str,
+        input: &mut dyn std::io::Read,
+        len: u64,
+        sink: &dyn TransferSink,
+    ) -> Result<(), RemoteError> {
+        if self.fail_upload || sink.cancelled() {
+            return Err(RemoteError::Cancelled);
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(self.path(path))?;
+        assert_eq!(std::io::copy(input, &mut file)?, len);
+        Ok(())
+    }
+    fn delete(&self, _: &str, path: &str, _: &dyn TransferSink) -> Result<(), RemoteError> {
+        Ok(std::fs::remove_file(self.path(path))?)
+    }
+    fn rename(&self, _: &str, _: &str, _: &str) -> Result<(), RemoteError> {
+        if self.uncertain_rename {
+            Err(RemoteError::Lost)
+        } else {
+            Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into())
+        }
+    }
+}
+
+#[test]
+fn keep_both_move_falls_back_only_after_an_unsupported_rename() {
+    for (fail_upload, uncertain_rename) in [(false, false), (true, false), (false, true)] {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().join("device");
+        std::fs::create_dir_all(root.join("Internal/source")).unwrap();
+        std::fs::create_dir(root.join("Internal/dest")).unwrap();
+        let original = root.join("Internal/source/report.txt");
+        std::fs::write(&original, b"original").unwrap();
+        std::fs::write(root.join("Internal/dest/report.txt"), b"existing").unwrap();
+        let remotes = test_remotes_with(
+            Arc::new(FileDevice {
+                root: root.clone(),
+                fail_upload,
+                uncertain_rename,
+            }),
+            fixture.path().join("cache"),
+        );
+        let shell = RemoteShell::new(Arc::new(crate::tests::FakeShell::default()), remotes);
+        let source = PathBuf::from("mtp://fixture/Internal/source/report.txt");
+        let dest = PathBuf::from("mtp://fixture/Internal/dest");
+        let mut op = SettledOp::unchecked(FileOp::Move {
+            sources: vec![source.clone()],
+            dest: dest.clone(),
+        });
+        op.items = vec![Placed {
+            source,
+            folder: dest,
+            landing: Landing::Renamed("report (2).txt".into()),
+        }];
+        let result = shell.transfer(&op, None, &Arc::new(OpProgress::default()));
+        let target = root.join("Internal/dest/report (2).txt");
+        if fail_upload || uncertain_rename {
+            assert!(result.is_err());
+            assert_eq!(std::fs::read(original).unwrap(), b"original");
+            assert!(!target.exists());
+        } else {
+            result.unwrap();
+            assert!(!original.exists());
+            assert_eq!(std::fs::read(target).unwrap(), b"original");
+        }
+        assert_eq!(
+            std::fs::read(root.join("Internal/dest/report.txt")).unwrap(),
+            b"existing"
+        );
+    }
+}

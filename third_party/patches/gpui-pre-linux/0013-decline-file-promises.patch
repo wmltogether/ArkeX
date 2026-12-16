@@ -1,0 +1,17 @@
+Decline deferred file payloads on Wayland until a promise transport is implemented; retain local file URL drag behavior.
+
+diff --git a/src/linux/wayland/client.rs b/src/linux/wayland/client.rs
+index 539c6452de741be80727ac46ca53b643c7bfbf70..404b877f9af9758dfb45fec44cd28a2df7605d21 100644
+--- a/src/linux/wayland/client.rs
++++ b/src/linux/wayland/client.rs
+@@ -768,7 +768,9 @@ impl WaylandClientStatePtr {
+             return false;
+         };
+ 
+-        let ExternalDragPayload::Files(paths) = payload;
++        let ExternalDragPayload::Files(paths) = payload else {
++            return false;
++        };
+         let uri_list = file_uri_list(paths);
+         if uri_list.is_empty() {
+             return false;

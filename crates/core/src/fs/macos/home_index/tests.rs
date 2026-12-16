@@ -86,6 +86,10 @@ fn home_scope_excludes_dot_components_parent_traversal_and_other_roots() {
         ("/Users/test/Documents/../Other", false),
         ("/Users/test-other/note.txt", false),
         ("relative/note.txt", false),
+        ("mtp://phone/Internal/note.txt", false),
+        ("smb://host/share/note.txt", false),
+        ("sftp://host/note.txt", false),
+        ("https://host/dav/note.txt", false),
     ] {
         assert_eq!(
             home_index_contains_lexically(home, Path::new(path)),

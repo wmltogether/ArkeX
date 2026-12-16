@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::cell::RefCell;
 use std::ffi::{CStr, OsStr};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
@@ -11,11 +12,33 @@ use objc2::rc::Retained;
     reason = "Some drag sources still offer only a filename property list"
 )]
 use objc2_app_kit::NSFilenamesPboardType;
-use objc2_app_kit::{NSDragOperation, NSPasteboard, NSPasteboardTypeFileURL};
+use objc2_app_kit::{
+    NSDragOperation, NSFilePromiseReceiver, NSPasteboard, NSPasteboardTypeFileURL,
+};
 use objc2_foundation::{NSArray, NSString, NSURL};
 
 thread_local! {
     static HOVER_ACCEPTANCE: Cell<Option<bool>> = const { Cell::new(None) };
+    static PROMISED_SOURCE: RefCell<Option<(usize, ExternalPaths)>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn set_promised_source(source: *mut objc2::runtime::AnyObject, paths: Vec<PathBuf>) {
+    PROMISED_SOURCE.with(|slot| {
+        *slot.borrow_mut() = Some((source as usize, ExternalPaths(paths.into_iter().collect())))
+    });
+}
+pub(crate) fn clear_promised_source() {
+    PROMISED_SOURCE.with(|slot| *slot.borrow_mut() = None);
+}
+pub(crate) fn promised_source_paths(
+    source: *mut objc2::runtime::AnyObject,
+) -> Option<ExternalPaths> {
+    PROMISED_SOURCE.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .filter(|(known, _)| *known == source as usize)
+            .map(|(_, paths)| paths.clone())
+    })
 }
 
 /// Reports whether the current external file drag could be dropped at the pointer.
@@ -51,8 +74,12 @@ pub(crate) fn hover_operation(
 
 #[expect(deprecated, reason = "Keep accepting legacy-only local file drags")]
 pub(crate) fn types() -> Retained<NSArray<NSString>> {
+    let promised = NSFilePromiseReceiver::readableDraggedTypes();
     // SAFETY: AppKit exports both immutable process-lifetime type strings.
-    unsafe { NSArray::from_slice(&[NSPasteboardTypeFileURL, NSFilenamesPboardType]) }
+    let mut types = unsafe { vec![NSPasteboardTypeFileURL, NSFilenamesPboardType] };
+    let promised = promised.to_vec();
+    types.extend(promised.iter().map(|kind| &**kind));
+    NSArray::from_slice(&types)
 }
 
 pub(crate) fn operation(source_window: bool, allowed: NSDragOperation) -> NSDragOperation {
@@ -148,6 +175,19 @@ fn local_path(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn promised_locators_are_available_only_to_the_current_in_process_source() {
+        use super::*;
+        let source = std::ptr::without_provenance_mut(1);
+        let other = std::ptr::without_provenance_mut(2);
+        let path = PathBuf::from("mtp://phone/Internal/photo.png");
+        set_promised_source(source, vec![path.clone()]);
+        assert_eq!(promised_source_paths(source).unwrap().paths(), [path]);
+        assert!(promised_source_paths(other).is_none());
+        assert!(promised_source_paths(std::ptr::null_mut()).is_none());
+        clear_promised_source();
+        assert!(promised_source_paths(source).is_none());
+    }
     use super::*;
 
     #[test]

@@ -314,6 +314,12 @@ impl Explorer {
                 }
                 self.after_content_change(cx);
                 if complete {
+                    if self.search.mode
+                        && !self.search.global
+                        && self.services.fs.search_listing_only(&path)
+                    {
+                        self.update_search(cx);
+                    }
                     // Mostly pictures and videos: Icons (#916), from this listing.
                     self.folder_view_on_listed(cx);
                 }

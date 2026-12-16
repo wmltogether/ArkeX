@@ -109,7 +109,7 @@ pub fn mostly_media(entries: &[Entry]) -> bool {
 pub fn kind_for_extension(ext: &str) -> FileKind {
     match ext {
         "png" | "jpg" | "jpeg" | "jfif" | "gif" | "bmp" | "webp" | "tif" | "tiff" | "ico"
-        | "cur" | "svg" | "heic" | "heif" | "avif" | "psd" => FileKind::Image,
+        | "tga" | "cur" | "svg" | "heic" | "heif" | "avif" | "psd" => FileKind::Image,
         // Camera raw files (#333), shown by the preview they carry.
         ext if crate::raw::is_raw_extension(ext) => FileKind::Image,
         "mp4" | "mkv" | "mov" | "avi" | "wmv" | "webm" | "flv" | "m4v" | "mpg" | "mpeg" => {
@@ -496,7 +496,7 @@ pub fn can_device_thumbnail(entry: &Entry) -> bool {
 fn is_decodable_image_extension(ext: &str) -> bool {
     matches!(
         ext,
-        "png" | "jpg" | "jpeg" | "jfif" | "gif" | "bmp" | "webp" | "tif" | "tiff"
+        "png" | "jpg" | "jpeg" | "jfif" | "gif" | "bmp" | "webp" | "tif" | "tiff" | "tga"
     )
 }
 
@@ -580,6 +580,17 @@ pub fn can_thumbnail(entry: &Entry) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tga_images_are_eligible_for_bounded_raster_thumbnails() {
+        let entry = file("picture.tga", 4096);
+        assert_eq!(file_kind(&entry), FileKind::Image);
+        assert!(can_thumbnail(&entry));
+        assert!(!can_thumbnail(&file(
+            "picture.tga",
+            MAX_THUMBNAIL_SOURCE + 1
+        )));
+    }
 
     /// A `DefaultIcon` of `%1` (quoted or not) means the file holds its own icon.
     #[test]

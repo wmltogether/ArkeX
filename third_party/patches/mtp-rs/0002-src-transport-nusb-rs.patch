@@ -1,0 +1,19 @@
+Expose the native USB discovery record through unstable-raw so the macOS adapter can match ImageCaptureCore USB location IDs.
+
+diff --git a/src/transport/nusb.rs b/src/transport/nusb.rs
+index 40f63af064bdd36b4dc43bcf33c3e7d33d9debbe..602091e43ace747541f52307bd6915ad0a004151 100644
+--- a/src/transport/nusb.rs
++++ b/src/transport/nusb.rs
+@@ -315,6 +315,12 @@ pub struct UsbDeviceInfo {
+ }
+ 
+ impl UsbDeviceInfo {
++    /// The enumerated native USB identity, for a non-claiming system transport.
++    #[cfg(feature = "unstable-raw")]
++    pub fn native_info(&self) -> &nusb::DeviceInfo {
++        &self.nusb_info
++    }
++
+     /// Open the USB device.
+     pub fn open(&self) -> Result<nusb::Device, nusb::Error> {
+         blocking(self.nusb_info.open())

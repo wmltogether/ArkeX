@@ -122,3 +122,47 @@ Copyright (c) Files Community. Licensed under the MIT License.
 
 No code was copied. They were only read to understand list virtualization and file watching;
 Arke's implementation is independent.
+
+## macOS MTP transport
+
+`mtp-rs` 0.43.1 (MIT / Apache-2.0), `nusb` 0.2.9 (Apache-2.0 / MIT) and their dependencies are used
+only on macOS. Two narrow `unstable-raw` API additions to `mtp-rs` are recorded in
+[third_party/patches/mtp-rs](third_party/patches/mtp-rs). Their license texts are included
+in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+The Objective-C ImageCaptureCore bridge is adapted from James Hilliard's
+[go-mtpfs PR #7](https://github.com/ganeshrvel/go-mtpfs/pull/7), commit `19ba0d9`,
+under its BSD 3-Clause license. ArkeX uses public session options, a separate adapter ABI,
+bounded waits and typed native errors. The original license follows:
+
+```text
+New BSD License
+
+Copyright (c) 2012 Google Inc. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Ivan Krasin nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```

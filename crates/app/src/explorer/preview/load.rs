@@ -681,8 +681,12 @@ pub(super) fn load(
             let Ok(bytes) = fs.read(path, arke_core::filetype::MAX_THUMBNAIL_SOURCE) else {
                 return PreviewData::Nothing;
             };
-            arke_core::thumbs::decode_photo(&bytes, IMAGE_SIDE)
-                .map_or(PreviewData::Nothing, photo_data)
+            let photo = if entry.extension().eq_ignore_ascii_case("tga") {
+                arke_core::thumbs::decode_photo_as(&bytes, IMAGE_SIDE, image::ImageFormat::Tga)
+            } else {
+                arke_core::thumbs::decode_photo(&bytes, IMAGE_SIDE)
+            };
+            photo.map_or(PreviewData::Nothing, photo_data)
         }
         FileKind::Pdf => load_pdf(shell, path, 0, pdf_target),
         // A frame, or an audio file's cover art, as in the icons view (made by Windows in the
@@ -789,6 +793,10 @@ impl PreviewPane {
         entry: Entry,
         cx: &mut Context<Self>,
     ) {
+        if !self.services.shell.supports_file_preview(&path, &entry) {
+            self.clear(cx);
+            return;
+        }
         let pdf_target = self.pdf_target();
         let mut same_item = false;
         if let Some(preview) = self.preview.as_mut().filter(|p| p.path == path) {

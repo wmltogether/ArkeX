@@ -122,7 +122,19 @@ impl DraggedFiles {
         });
         #[cfg(target_os = "macos")]
         let element = element.external_drag_payload(|dragged: &Self, _, cx| {
-            crate::platform::file_drag_payload(dragged.outbound_items(cx), cx)
+            let entries = dragged.outbound_items(cx);
+            if let Some(payload) = crate::platform::file_drag_payload(entries.clone(), cx) {
+                return Some(payload);
+            }
+            let source = dragged.source.upgrade()?;
+            let remotes = Arc::clone(&source.read(cx).services.remotes);
+            let promised = crate::platform::mtp_drag_payload(entries, remotes, cx)?;
+            source.update(cx, |_, cx| {
+                for transfer in promised.transfers {
+                    Explorer::follow_drop_copies(Some((transfer.name, 1)), transfer.events, cx);
+                }
+            });
+            Some(promised.payload)
         });
         element
     }

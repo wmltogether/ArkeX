@@ -1,0 +1,16 @@
+# Paths of the package that Arke's copy leaves out (folders end with /).
+# Written by cargo xtask gpui-patches export.
+examples/
+src/mtp/CLAUDE.md
+src/mtp/DETAILS.md
+src/mtp/backend/CLAUDE.md
+src/mtp/backend/DETAILS.md
+src/mtp/backend/wpd/CLAUDE.md
+src/mtp/backend/wpd/DETAILS.md
+src/ptp/session/CLAUDE.md
+src/ptp/session/DETAILS.md
+src/transport/CLAUDE.md
+src/transport/DETAILS.md
+src/transport/virtual_device/CLAUDE.md
+src/transport/virtual_device/DETAILS.md
+tests/

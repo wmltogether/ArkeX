@@ -205,11 +205,38 @@ pub fn decode_photo_with(
     max_side: u32,
     fallback: Option<u16>,
 ) -> Result<Photo, DecodeError> {
-    let patched = cur_as_ico(bytes);
+    decode_photo_format(bytes, max_side, fallback, None)
+}
+
+/// A format-specific picture without a reliable byte signature (for example TGA), with the
+/// same allocation limits and orientation handling as other user-provided images.
+pub fn decode_photo_as(
+    bytes: &[u8],
+    max_side: u32,
+    format: ImageFormat,
+) -> Result<Photo, DecodeError> {
+    decode_photo_format(bytes, max_side, None, Some(format))
+}
+
+fn decode_photo_format(
+    bytes: &[u8],
+    max_side: u32,
+    fallback: Option<u16>,
+    format: Option<ImageFormat>,
+) -> Result<Photo, DecodeError> {
+    let patched = if format == Some(ImageFormat::Tga) {
+        std::borrow::Cow::Borrowed(bytes)
+    } else {
+        cur_as_ico(bytes)
+    };
     let bytes: &[u8] = &patched;
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|source| DecodeError::Sniff { source })?;
+    let mut reader = if let Some(format) = format {
+        ImageReader::with_format(Cursor::new(bytes), format)
+    } else {
+        ImageReader::new(Cursor::new(bytes))
+            .with_guessed_format()
+            .map_err(|source| DecodeError::Sniff { source })?
+    };
     let format = reader.format();
     let mut limits = Limits::default();
     limits.max_alloc = Some(MAX_DECODE_ALLOC);
@@ -320,7 +347,16 @@ pub fn picture_thumbnail(
             read_whole()?
         }
     };
-    Ok(decode_thumbnail(&bytes, max_side))
+    Ok(
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("tga"))
+        {
+            decode_photo_as(&bytes, max_side, ImageFormat::Tga).map(|photo| photo.image)
+        } else {
+            decode_thumbnail(&bytes, max_side)
+        },
+    )
 }
 
 /// The thumbnail within `max_side` made from the preview a JPEG's EXIF block carries (about 160 px
@@ -936,6 +972,18 @@ mod tests {
         assert_eq!((ico.width, ico.height), (32, 32));
         let cur = decode_thumbnail(&single_png_icon(2, 32), THUMBNAIL_SIZE).unwrap();
         assert_eq!(cur, ico);
+    }
+
+    #[test]
+    fn explicit_tga_preserves_a_header_that_resembles_a_cursor() {
+        let mut bytes = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 40];
+        bytes.extend_from_slice(&[30, 20, 10, 255]);
+        let photo = decode_photo_as(&bytes, 512, ImageFormat::Tga).unwrap();
+        assert_eq!((photo.width, photo.height), (1, 1));
+        assert_eq!(photo.image.rgba, [10, 20, 30, 255]);
+        assert_eq!(&bytes[..4], &[0, 0, 2, 0]);
+        bytes[12..16].fill(255);
+        assert!(decode_photo_as(&bytes, 512, ImageFormat::Tga).is_err());
     }
 
     #[test]
