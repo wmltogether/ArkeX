@@ -85,8 +85,29 @@ fn body(
     ui: &Ui,
     panel: gpui::WeakEntity<SettingsPanel>,
 ) -> AnyElement {
-    // A package manager owns the executable: it handles updates and channels.
+    // A package manager owns the executable; a downloaded package may have no update repository.
     if let Some(manager) = update::package_manager() {
+        let manual = manager.manual_release_package();
+        let message = if manual {
+            t!("update.manual_package", manager = manager.name()).into_owned()
+        } else {
+            t!(
+                "update.managed",
+                manager = manager.name(),
+                command = manager.update_command()
+            )
+            .into_owned()
+        };
+        let release = (manual && !build_info::RELEASES_REPO.is_empty()).then(|| {
+            button(
+                "update-package-release",
+                t!("update.github_releases"),
+                false,
+                |_, _, cx| {
+                    open_url(&build_info::releases_url(build_info::RELEASES_REPO), cx);
+                },
+            )
+        });
         return div()
             .flex()
             .flex_col()
@@ -94,13 +115,8 @@ fn body(
             .child(status_line(
                 Icon::Info,
                 theme::text_muted(),
-                t!(
-                    "update.managed",
-                    manager = manager.name(),
-                    command = manager.update_command()
-                )
-                .into_owned(),
-                None,
+                message,
+                release,
             ))
             .into_any_element();
     }

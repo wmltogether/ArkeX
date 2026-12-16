@@ -276,6 +276,8 @@ pub struct PopupState {
     pub(crate) anchor: Anchor,
     #[cfg(target_os = "macos")]
     native: platform_popup::AnchoredPopup,
+    #[cfg(target_os = "macos")]
+    material_look: Cell<Option<u32>>,
     /// The monitor it is on: where it opened, or where a moved popup is now.
     monitor: Cell<Monitor>,
     /// The panel in its window (logical pixels), once drawn.
@@ -484,6 +486,12 @@ impl PopupState {
             self.opened_up.set(Some(opens_up(&self.anchor, panel)));
         }
         if self.placed.get() == Some(panel) && self.left.get() == left {
+            #[cfg(target_os = "macos")]
+            if self.material_look.replace(Some(crate::theme::look())) != Some(crate::theme::look())
+                && let Some(frame) = self.frame.get()
+            {
+                self.native.place(window, frame, panel, cx);
+            }
             return;
         }
         let scale = self.monitor.get().scale;
@@ -500,7 +508,10 @@ impl PopupState {
         self.frame.set(Some(frame));
         self.left.set(left);
         #[cfg(target_os = "macos")]
-        self.native.place(window, frame, panel, cx);
+        {
+            self.material_look.set(Some(crate::theme::look()));
+            self.native.place(window, frame, panel, cx);
+        }
         #[cfg(any(windows, target_os = "linux"))]
         platform_popup::place(window, frame, panel, cx);
         self.group.refresh(cx);
@@ -672,6 +683,8 @@ pub fn open(
         anchor,
         #[cfg(target_os = "macos")]
         native: platform_popup::AnchoredPopup::new(parent),
+        #[cfg(target_os = "macos")]
+        material_look: Cell::new(None),
         monitor: Cell::new(monitor),
         panel: Cell::new(None),
         placed: Cell::new(None),
@@ -711,6 +724,9 @@ pub fn open(
     let view_state = Rc::clone(&state);
     let handle = cx
         .open_window(options, move |window, cx| {
+            if reads_owner {
+                window.set_borrowed_entity_owner(Some(owner));
+            }
             #[cfg(not(target_os = "macos"))]
             let _ = window;
             #[cfg(target_os = "macos")]
@@ -722,7 +738,6 @@ pub fn open(
                 content,
                 dismiss,
                 main: owner,
-                owner: reads_owner.then_some(owner),
             })
         })
         .inspect_err(|err| log::warn!("could not open a menu window: {err:#}"))
@@ -923,24 +938,58 @@ impl Single {
     }
 }
 
+/// How long a window that belongs to a menu's may hold the activation before the menu closes.
+const FLASH: std::time::Duration = std::time::Duration::from_millis(150);
+
 /// Runs `close` when `window` stops being the active window (a click in another program, on the
 /// taskbar, Alt+Tab) or moves or changes size, as a Windows menu closes then. Keep the
 /// subscriptions while the menu is open.
+///
+/// A window that belongs to `window`, as a context menu extension makes one while the menu fills
+/// in, can take the activation and give it back at once: the menu closed by itself, with Arke in
+/// front all along (#1707). So unless another program's window is in front, it only closes if
+/// `window` isn't back in front after [`FLASH`].
 pub fn close_with_window<T: 'static>(
     window: &mut Window,
     cx: &mut Context<T>,
     close: fn(&mut T, &mut Window, &mut Context<T>),
 ) -> Vec<gpui::Subscription> {
     let opened_at = window.bounds();
+    // Dropped with the subscription: the menu is closed, and another may be open.
+    let menu = Rc::new(());
     vec![
         cx.observe_window_activation(window, move |this, window, cx| {
-            if !window.is_window_active() {
-                close(this, window, cx);
+            if window.is_window_active() {
+                return;
             }
+            let taken_by = platform_popup::in_front();
+            if whose_in_front(window) == InFront::Other {
+                log::info!("menu closes: in front of its window is {taken_by}");
+                close(this, window, cx);
+                return;
+            }
+            let menu = Rc::downgrade(&menu);
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(FLASH).await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    if menu.upgrade().is_none() {
+                        return;
+                    }
+                    if whose_in_front(window) == InFront::This {
+                        log::info!("menu stays: its window was inactive for a moment ({taken_by})");
+                    } else {
+                        log::info!("menu closes: in front of its window stays {taken_by}");
+                        close(this, window, cx);
+                    }
+                });
+            })
+            .detach();
         }),
         // GPUI reports bounds on activation too; only a real move or resize counts.
         cx.observe_window_bounds(window, move |this, window, cx| {
-            if window.bounds() != opened_at {
+            let now = window.bounds();
+            if now != opened_at {
+                log::info!("menu closes: its window moved from {opened_at:?} to {now:?}");
                 close(this, window, cx);
             }
         }),
@@ -956,20 +1005,10 @@ pub struct PopupView {
     dismiss: Dismiss,
     /// The window the popup belongs to, which takes the presses beside the panel.
     main: AnyWindowHandle,
-    /// The window whose views the content reads, drawn again after this popup draws.
-    owner: Option<AnyWindowHandle>,
 }
 
 impl Render for PopupView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // GPUI takes the last window that drew a view for the window it lives in: events it emits
-        // are handled there, and closing that window leaves it with none. Drawing the owner's
-        // window again after this one keeps that window the views' own.
-        if let Some(owner) = self.owner {
-            App::defer(cx, move |cx| {
-                let _ = owner.update(cx, |_, window, _| window.refresh());
-            });
-        }
         // Wayland: where the compositor put it, before the content asks which way it opened.
         #[cfg(target_os = "linux")]
         if let Some(wayland) = &self.state.wayland {
@@ -1094,6 +1133,38 @@ pub fn listener_in<T: 'static, E: ?Sized + 'static>(
     }
 }
 
+/// Whose window is in front, as seen from the window a menu belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InFront {
+    /// That window itself.
+    This,
+    /// One that belongs to it, as the windows of context menu extensions do.
+    Belongs,
+    /// Any other, or none.
+    Other,
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+fn whose_in_front(window: &Window) -> InFront {
+    platform_popup::whose_in_front(window)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static TEST_IN_FRONT: Cell<InFront> = const { Cell::new(InFront::Other) };
+}
+
+/// Tests: whose window is in front (another program's unless set).
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_test_in_front(front: InFront) {
+    TEST_IN_FRONT.set(front);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn whose_in_front(_: &Window) -> InFront {
+    TEST_IN_FRONT.get()
+}
+
 #[cfg(not(any(test, feature = "test-support")))]
 fn monitors() -> Vec<Monitor> {
     platform_popup::monitors()
@@ -1130,7 +1201,100 @@ pub fn open_popups(cx: &App) -> Vec<gpui::WindowHandle<PopupView>> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use gpui::{
+        Context, IntoElement as _, ParentElement as _, Render, Styled as _, Window, div, px,
+    };
+
     use super::{Monitor, ScreenRect, monitor_at, place_at, place_below, place_beside};
+
+    struct PaintCounter(Rc<Cell<usize>>);
+
+    impl Render for PaintCounter {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+            self.0.set(self.0.get() + 1);
+            div().child("owner")
+        }
+    }
+
+    /// Menu-only paints must preserve the borrowed entity's owner without repainting its window.
+    #[gpui::test]
+    fn popup_repaints_preserve_entity_ownership_without_redrawing_the_owner(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let paints = Rc::new(Cell::new(0));
+        let (host, cx) = cx.add_window_view(|_, _| PaintCounter(Rc::clone(&paints)));
+        cx.run_until_parked();
+        let owner = cx.update(|window, _| window.window_handle());
+        let borrowed = host.clone();
+        let popup_paints = Rc::new(Cell::new(0));
+        let popup_counter = Rc::clone(&popup_paints);
+        let result = Rc::new(RefCell::new(None));
+        let opened = Rc::clone(&result);
+        cx.update(|_, cx| {
+            cx.defer(move |cx| {
+                *opened.borrow_mut() = super::open(
+                    owner,
+                    super::Anchor::At(100, 100),
+                    &super::Group::default(),
+                    Rc::new(move |_, _, cx| {
+                        popup_counter.set(popup_counter.get() + 1);
+                        borrowed.update(cx, |_, _| ());
+                        Some(div().w(px(240.)).h(px(300.)).into_any_element())
+                    }),
+                    Rc::new(|_| {}),
+                    true,
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+        let state = result.borrow_mut().take().expect("popup opens");
+        let popup = state.window().unwrap();
+        let before = paints.get();
+        for _ in 0..100 {
+            cx.update(|_, cx| popup.update(cx, |_, window, _| window.refresh()).unwrap());
+            cx.run_until_parked();
+        }
+        assert_eq!(
+            paints.get(),
+            before,
+            "menu hover/animation must not rebuild the file window"
+        );
+        assert_eq!(
+            cx.cx
+                .update(|cx| cx.with_window(host.entity_id(), |window, _| window.window_handle())),
+            Some(owner)
+        );
+        let popup_before = popup_paints.get();
+        host.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(paints.get() > before, "owner changes redraw the owner");
+        assert!(
+            popup_paints.get() > popup_before,
+            "owner changes also redraw its popup"
+        );
+        let before = paints.get();
+        cx.update(|_, cx| {
+            popup
+                .update(cx, |_, window, _| window.remove_window())
+                .unwrap();
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.cx
+                .update(|cx| cx.with_window(host.entity_id(), |window, _| window.window_handle())),
+            Some(owner)
+        );
+        host.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert!(
+            paints.get() > before,
+            "real owner changes still redraw the owner"
+        );
+    }
 
     const WORK: ScreenRect = ScreenRect::new(0, 0, 1920, 1040);
 

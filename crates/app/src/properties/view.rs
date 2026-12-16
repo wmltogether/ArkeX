@@ -467,6 +467,7 @@ impl Render for Properties {
         // not that of the window drawn before it.
         crate::a11y::sync(window);
         crate::redraw::drawing(cx.entity_id());
+        self.sync_rename_keys(window, cx);
         // Screen readers (and the taskbar) name the window by its title: it follows a rename, as
         // the title bar drawn below does.
         let title = window_title(&self.targets);
@@ -645,6 +646,7 @@ impl Render for Properties {
             )
             .child(self.footer(cx))
             .when(self.permission_menu.is_some(), |d| d.child(Self::permission_scrim(window, cx)))
+            .children(self.rename_question(window, cx))
             // Over everything: the edges that resize the window where the system doesn't.
             .children(crate::chrome::resize_frame(window))
     }

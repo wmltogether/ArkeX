@@ -1,0 +1,17 @@
+Search the final possible substring start in non-ASCII names.
+
+diff --git a/src/exact.rs b/src/exact.rs
+index 3cb3ceb2025c5baa193b3c0a4224d0565ea114ad..b57b3962920c3b23c912af74f5775cb98e349c8f 100644
+--- a/src/exact.rs
++++ b/src/exact.rs
+@@ -236,7 +236,9 @@ impl Matcher {
+             .checked_sub(1)
+             .map(|i| haystack[i].char_class(&self.config))
+             .unwrap_or(self.config.initial_char_class);
+-        let end = haystack.len() - needle.len();
++        // The last place the needle can start is `len - needle.len()`, included (Arke: upstream
++        // stopped one short, so a needle at the very end of a non-ASCII haystack was never found).
++        let end = haystack.len() - needle.len() + 1;
+         for (i, &c) in haystack[start..end].iter().enumerate() {
+             let (c, char_class) = c.char_class_and_normalize(&self.config);
+             if c != needle[0] {

@@ -1,3 +1,6 @@
 * text=auto eol=lf
 *.png binary
 *.ico binary
+
+# Patch data preserves upstream whitespace in context and removed lines.
+third_party/patches/** whitespace=-blank-at-eol,-blank-at-eof

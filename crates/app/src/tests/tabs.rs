@@ -1373,6 +1373,59 @@ fn touchpad_swipes_go_back_and_forward(cx: &mut TestAppContext) {
     assert_eq!(at(cx), Some(p(r"C:\b")), "the setting is off");
 }
 
+/// #1635: a precision touchpad's swipe comes through Direct Manipulation as pixels, between a
+/// start and an end: fingers right go back, left go forward, once per gesture. A short one
+/// doesn't count, nor one mostly down the list that drifts sideways.
+#[gpui::test]
+fn precision_touchpad_swipes_go_back_and_forward(cx: &mut TestAppContext) {
+    use gpui::{ScrollDelta, ScrollEvent, TouchPhase, point, px};
+    let fs = FakeFs::new();
+    for dir in [r"C:\a", r"C:\b"] {
+        fs.insert_many(dir, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "a", loaded(r"C:\a"));
+    view.update(cx, |e, cx| e.navigate(p(r"C:\b"), NavKind::New, cx));
+    wait_until(cx, &view, "b", loaded(r"C:\b"));
+    let at = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        view.update(cx, |e, _| e.display_path().map(Path::to_path_buf))
+    };
+    // One gesture: a start, `count` steps of (x, y) pixels, an end, as the ARM test machine's
+    // touchpad sends them (steps of 30 to 70 px).
+    let gesture = |cx: &mut VisualTestContext, x: f32, y: f32, count: usize| {
+        let event = |delta: (f32, f32), touch_phase| ScrollEvent {
+            position: point(px(400.), px(300.)),
+            delta: ScrollDelta::Pixels(point(px(delta.0), px(delta.1))),
+            touch_phase,
+            ..ScrollEvent::default()
+        };
+        cx.simulate_event(event((x, y), TouchPhase::Started));
+        for _ in 1..count {
+            cx.simulate_event(event((x, y), TouchPhase::Moved));
+        }
+        cx.simulate_event(event((0., 0.), TouchPhase::Ended));
+        cx.run_until_parked();
+    };
+    gesture(cx, 30., 0., 2);
+    assert_eq!(at(cx), Some(p(r"C:\b")), "a short swipe doesn't count");
+    gesture(cx, 45., 2., 8);
+    assert_eq!(
+        at(cx),
+        Some(p(r"C:\a")),
+        "fingers right: back, one step only"
+    );
+    gesture(cx, -45., -2., 8);
+    assert_eq!(at(cx), Some(p(r"C:\b")), "fingers left: forward");
+    gesture(cx, 20., 60., 10);
+    assert_eq!(
+        at(cx),
+        Some(p(r"C:\b")),
+        "scrolling down the list while drifting sideways"
+    );
+}
+
 /// Home where the tab starts, as when Arke takes File Explorer's Home over: nothing comes
 /// before it in the history.
 fn start_on_home(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
@@ -4343,45 +4396,46 @@ fn ctrl_middle_click_opens_pages_in_front_tabs(cx: &mut TestAppContext) {
     let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
     let first = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &first, "load", loaded(r"C:\a"));
+    let modifier = cx.update(|_, cx| Modifiers::secondary_key(cx));
     let ctrl_middle = |cx: &mut VisualTestContext, selector: &'static str| {
         cx.run_until_parked();
         let at = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} should be drawn"))
             .center();
-        cx.simulate_mouse_down(at, MouseButton::Middle, Modifiers::control());
-        cx.simulate_mouse_up(at, MouseButton::Middle, Modifiers::control());
+        cx.simulate_mouse_down(at, MouseButton::Middle, modifier);
+        cx.simulate_mouse_up(at, MouseButton::Middle, modifier);
         cx.run_until_parked();
     };
     ctrl_middle(cx, "open-home");
     assert_eq!(
         active(&ws, cx),
         1,
-        "Ctrl+middle click on Home switches to its tab"
+        "Platform modifier+middle click on Home switches to its tab"
     );
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
     ctrl_middle(cx, "open-recycle");
     assert_eq!(
         active(&ws, cx),
         2,
-        "Ctrl+middle click on the Recycle Bin switches to it"
+        "Platform modifier+middle click on the Recycle Bin switches to it"
     );
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
     ctrl_middle(cx, "open-settings");
     assert_eq!(
         active(&ws, cx),
         3,
-        "Ctrl+middle click on Settings switches to it"
+        "Platform modifier+middle click on Settings switches to it"
     );
-    // Settings is open and shown: Ctrl+click on its button doesn't close it.
-    click_drawn_with(cx, "open-settings", Modifiers::control());
+    // Settings is open and shown: Platform modifier+click on its button doesn't close it.
+    click_drawn_with(cx, "open-settings", modifier);
     assert_eq!(
         tab_names(cx).len(),
         4,
-        "Ctrl+click on an open Settings closes nothing"
+        "Platform modifier+click on an open Settings closes nothing"
     );
     assert_eq!(active(&ws, cx), 3);
-    // Ctrl+middle click on a page open in another tab switches to that tab.
+    // Platform modifier+middle click on a page open in another tab switches to that tab.
     ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
     ctrl_middle(cx, "open-settings");
     assert_eq!(active(&ws, cx), 3, "the open Settings comes to the front");

@@ -727,6 +727,7 @@ pub(super) static ROWS: &[Row] = &[
         files::hide_dotfiles,
     )
     .sub()
+    .hidden_on_macos()
     .holds(on_off!(hide_dotfiles)),
     Row::new(
         (P::Browsing, G::Shown, 30),
@@ -1731,6 +1732,7 @@ mod tests {
                 "autostart",
                 "tray-icon",
                 "keep-running",
+                "hide-dotfiles",
                 "show-protected",
                 "network-thumbnails",
                 "folder-sizes",

@@ -235,12 +235,10 @@ pub(super) fn section(
         let texts: Vec<String> = all
             .iter()
             .map(|(_, c)| {
-                // Every key the row shows, so a command is found by its second key too.
-                let keys: Vec<String> = commands::keys_of(c, overrides)
-                    .iter()
-                    .map(|k| commands::display(k, cx))
-                    .collect();
-                format!("{} {}", c.label(), keys.join(" "))
+                // Preserve textual key search when the platform displays Return/arrows as glyphs.
+                let keys = commands::keys_of(c, overrides);
+                let shown: Vec<String> = keys.iter().map(|k| commands::display(k, cx)).collect();
+                format!("{} {} {}", c.label(), shown.join(" "), keys.join(" "))
             })
             .collect();
         arke_core::filter::rank_paths(&texts, &query)

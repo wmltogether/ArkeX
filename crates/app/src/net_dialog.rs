@@ -60,8 +60,9 @@ pub(crate) enum NetDialogKind {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum NetDialogEvent {
-    /// Connected
-    Connected,
+    /// Connected. `not_remembered`: "Remember my credentials" was ticked and Windows refused to
+    /// save them (its error code).
+    Connected { not_remembered: Option<u32> },
     /// Connected to an SFTP or WebDAV server; `save` adds it to the sidebar.
     /// `secret_error` is set when saving requested credentials to the OS store failed while
     /// session authentication still succeeded.
@@ -454,7 +455,9 @@ impl NetDialog {
                 this.busy = false;
                 this.clear_password(cx);
                 match result {
-                    Ok(()) => cx.emit(NetDialogEvent::Connected),
+                    // Connected either way; when Windows wouldn't keep the credentials the window
+                    // that receives this says so after it has closed the dialog.
+                    Ok(not_remembered) => cx.emit(NetDialogEvent::Connected { not_remembered }),
                     Err(why) => {
                         this.error = Some(
                             if why.is_empty() {

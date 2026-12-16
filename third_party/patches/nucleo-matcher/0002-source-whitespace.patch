@@ -1,0 +1,60 @@
+Remove trailing source/package whitespace for clean repository imports.
+
+diff --git a/README.md b/README.md
+index 69d5f3a5ad6f93ee7c77ef5cb58a7705778905ba..c950f9806611974bf8fdeaec6bc873da4e83488c 100644
+--- a/README.md
++++ b/README.md
+@@ -9,7 +9,7 @@
+ 
+ **Compared to `skim`** (and the `fuzzy-matcher` crate) `nucleo` has an even larger performance advantage and is often around **six times faster** (see benchmarks below). Furthermore, the bonus system used by nucleo and fzf is (in my opinion) more consistent/superior. `nucleo` also handles non-ascii text much better. (`skim`s bonus system and even case insensitivity only work for ASCII).
+ 
+-Nucleo also handles Unicode graphemes more correctly. `Fzf` and `skim` both operate on Unicode code points (chars). That means that multi codepoint graphemes can have weird effects (match multiple times, weirdly change the score, ...). `nucleo` will always use the first codepoint of the grapheme for matching instead (and reports grapheme indices, so they can be highlighted correctly). 
++Nucleo also handles Unicode graphemes more correctly. `Fzf` and `skim` both operate on Unicode code points (chars). That means that multi codepoint graphemes can have weird effects (match multiple times, weirdly change the score, ...). `nucleo` will always use the first codepoint of the grapheme for matching instead (and reports grapheme indices, so they can be highlighted correctly).
+ 
+ ## Status
+ 
+@@ -68,7 +68,7 @@ The name also indicates its close relationship with the *helix* editor (sticking
+ 
+ > This is only intended for those interested and will not be relevant to most people. I plan to turn this into a blog post when I have more time
+ 
+-<!-- Nucleo matching algorithm has `O(N-M)` space complexity while ranking/filtering (and not computing indices) compared to the `O(MN)` space complexity of fzf. --> 
++<!-- Nucleo matching algorithm has `O(N-M)` space complexity while ranking/filtering (and not computing indices) compared to the `O(MN)` space complexity of fzf. -->
+ 
+ <!-- Furthermore, `nucleo` also features fully lock-free multithreaded streaming so if used as a library its possible to performantly scale streaming to a practically unlimited number of producer threads (for example running `ignore` or `jwalk` across all cores) without any buffering or other additional logic. -->
+ 
+@@ -79,7 +79,7 @@ Nucleo also never really stores the `m-matrix` instead we only ever store the cu
+ 
+ By comparison `skim` stores the full p and m matrix in that case. `fzf` always allocates a full `mn` matrix (even during matching!).
+ 
+-`nucleo`s' matrix is only width `n-m+1` instead of width `n`. This comes from the observation that the `p` char requires `p-1` chars before it and `m-p` chars after it, so there are always `p-1 + m-p = m+1` chars that can never match the current char. This works especially well with only using a single row because the first relevant char is always at the same position even though it's technically further to the right. This is particularly nice because we precalculate the m-matrix row. The m-matrix is computed from diagonal elements, so the precalculated values stay in the same matrix cell. 
++`nucleo`s' matrix is only width `n-m+1` instead of width `n`. This comes from the observation that the `p` char requires `p-1` chars before it and `m-p` chars after it, so there are always `p-1 + m-p = m+1` chars that can never match the current char. This works especially well with only using a single row because the first relevant char is always at the same position even though it's technically further to the right. This is particularly nice because we precalculate the m-matrix row. The m-matrix is computed from diagonal elements, so the precalculated values stay in the same matrix cell.
+ 
+ Compared to `skim` nucleo does couple simpler (but arguably even more impactful) optimizations:
+ * *Presegment Unicode*: Unicode segmentation is somewhat slow and matcher will filter the same elements quite often so only doing it once is nice. It also prevents a very common source of bugs (mixing of char indices which we use here and utf8 indices) and makes the code a lot simpler as a result. Fzf does the same.
+@@ -89,7 +89,7 @@ Compared to `skim` nucleo does couple simpler (but arguably even more impactful)
+ 
+ 
+ 
+-<!-- There is a misunderstanding in both `skim` and fzf. Basically what they do is give a bonus to each character (like word boundaries). That makes senes and is reasonable, but the problem is that they use the **maximum bonus** when multiple chars match in sequence. That means that the bonus of a character depends on which characters exactly matched around it. But the fundamental assumption of this algorithm (and why it doesn't require backtracking) is that the score of each character is independent of what other chars matched (this is the difference between the affine gap and the generic gap case shown in the paper too). During fuzzing I found many cases where this mechanism leads to a non-optimal match being reported (so the sort order and fuzzy indices would be wrong). In my testing removing this mechanism and slightly tweaking the bonus calculation results in similar match quality but made sure the algorithm always worked correctly (and removed a bunch of weird edges cases). --> 
++<!-- There is a misunderstanding in both `skim` and fzf. Basically what they do is give a bonus to each character (like word boundaries). That makes senes and is reasonable, but the problem is that they use the **maximum bonus** when multiple chars match in sequence. That means that the bonus of a character depends on which characters exactly matched around it. But the fundamental assumption of this algorithm (and why it doesn't require backtracking) is that the score of each character is independent of what other chars matched (this is the difference between the affine gap and the generic gap case shown in the paper too). During fuzzing I found many cases where this mechanism leads to a non-optimal match being reported (so the sort order and fuzzy indices would be wrong). In my testing removing this mechanism and slightly tweaking the bonus calculation results in similar match quality but made sure the algorithm always worked correctly (and removed a bunch of weird edges cases). -->
+   <!-- * [ ] it seems this makes us overemphasize word boundaries for small search strings, this is likely okay as the consecutive bonus wins fairly quickly. Maybe we just do a greedy search for the first 2 chars to reduce visual noise? -->
+ <!-- * [x] substring/prefix/postfix/exact matcher -->
+ <!-- * [ ] case mismatch penalty. This doesn't seem like a good idea to me. `FZF` doesn't do this (only skin), smart case should cover most cases. .would be nice for fully case-insensitive matching without smart case like in autocompletion tough. Realistically there won't be more than 3 items that are identical with different casing tough, so I don't think it matters too much. It is a bit annoying to implement since you can no longer pre-normalize queries(or need two queries) :/ -->
+@@ -111,4 +111,3 @@ Compared to `skim` nucleo does couple simpler (but arguably even more impactful)
+   <!-- * [ ] highlevel API -->
+   <!-- * [~] test substring/exact/prefix/postfix match -->
+   <!-- * [ ] coverage report (fuzzy matcher was at 86%) -->
+-
+diff --git a/src/score.rs b/src/score.rs
+index c934a8ef49891bddd658d6eb1d221392bfa89f49..9102f6f3aebb45dc53f9ca07f6996951f57f0bed 100644
+--- a/src/score.rs
++++ b/src/score.rs
+@@ -7,7 +7,7 @@ pub(crate) const SCORE_MATCH: u16 = 16;
+ pub(crate) const PENALTY_GAP_START: u16 = 3;
+ pub(crate) const PENALTY_GAP_EXTENSION: u16 = 1;
+ /// If the prefer_prefix option is enabled we want to penalize
+-/// the initial gap. The prefix should not be too much  
++/// the initial gap. The prefix should not be too much
+ pub(crate) const PREFIX_BONUS_SCALE: u16 = 2;
+ pub(crate) const MAX_PREFIX_BONUS: u16 = BONUS_BOUNDARY;
+ 

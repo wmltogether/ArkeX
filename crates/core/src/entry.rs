@@ -14,6 +14,7 @@ use posix as platform;
 #[cfg(windows)]
 use windows as platform;
 
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::SystemTime;
 
@@ -72,7 +73,7 @@ pub enum EntryKind {
     File,
     /// Symlink or junction (a Windows reparse point).
     Link {
-        /// The link target is a folder (the reparse point has the directory attribute).
+        /// The link target is a folder (Windows: the reparse point has the directory attribute).
         is_dir: bool,
     },
 }
@@ -88,12 +89,18 @@ static HIDDEN_RULES: AtomicU32 = AtomicU32::new(0);
 
 /// Changes the hiding rules. Returns whether they changed (open folders need a relist).
 pub fn set_hidden_rules(dot_hidden: bool, show_protected: bool) -> bool {
+    let dot_hidden = effective_dotfile_rule(dot_hidden);
     let changed = (DOT_HIDDEN.swap(dot_hidden, Ordering::Relaxed) != dot_hidden)
         | (SHOW_PROTECTED.swap(show_protected, Ordering::Relaxed) != show_protected);
     if changed {
         HIDDEN_RULES.fetch_add(1, Ordering::Relaxed);
     }
     changed
+}
+
+/// Resolves a stored visibility preference against the native dot-name policy.
+pub const fn effective_dotfile_rule(preference: bool) -> bool {
+    platform::dotfile_rule(preference)
 }
 
 /// Current version of the hiding rules.
@@ -133,6 +140,9 @@ pub enum CloudSync {
     /// A plain file the sync client hasn't converted to a placeholder: not synced yet, or held
     /// back by an error (name not allowed, too large, ...).
     NotSynced,
+    /// A folder holding something online-only. Once opened it is a folder like any other by its
+    /// attributes, whatever is in it.
+    OnlineOnly,
 }
 
 /// Cloud state of one item, as shown after its name.
@@ -276,7 +286,7 @@ impl Entry {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let meta = entry.metadata().ok()?;
-        let item = Self::from_metadata(&name, &meta);
+        let item = Self::from_metadata(&name, &meta, || entry.path());
         #[cfg(target_os = "macos")]
         let item = item
             .with_macos_metadata(&entry.path(), &mut macos::SystemPaths::default())
@@ -307,13 +317,18 @@ impl Entry {
         Ok(self)
     }
 
-    /// Builds from metadata read without following links (`symlink_metadata`).
-    pub(crate) fn from_metadata(name: &str, meta: &std::fs::Metadata) -> Self {
+    /// Builds from metadata read without following links (`symlink_metadata`). `path` gives the
+    /// item's whole path; only a link's is asked for.
+    pub(crate) fn from_metadata(
+        name: &str,
+        meta: &std::fs::Metadata,
+        path: impl FnOnce() -> PathBuf,
+    ) -> Self {
         let attributes = attributes_of(meta);
         let ft = meta.file_type();
         let kind = if ft.is_symlink() {
             EntryKind::Link {
-                is_dir: is_dir_link(meta),
+                is_dir: is_dir_link(meta, path),
             }
         } else if ft.is_dir() {
             EntryKind::Dir
@@ -409,7 +424,7 @@ impl Entry {
         if self.has_hidden_attribute() && self.is_system() && !show_protected {
             return true;
         }
-        !show_hidden && (self.has_hidden_attribute() || (dot_hidden && self.name.starts_with('.')))
+        !show_hidden && self.counts_as_hidden(&self.name, dot_hidden)
     }
 
     /// Metadata excluded from listings even when hidden items are shown.
@@ -418,6 +433,19 @@ impl Entry {
         return self.system_path_hidden || is_macos_metadata(&self.name);
         #[cfg(not(target_os = "macos"))]
         is_macos_metadata(&self.name)
+    }
+
+    /// Whether this name is hidden under the current visibility preference.
+    fn counts_as_hidden(&self, name: &str, dot_hidden: bool) -> bool {
+        self.has_hidden_attribute() || (effective_dotfile_rule(dot_hidden) && name.starts_with('.'))
+    }
+
+    /// A shown hidden entry is dimmed, including dot names in nested tree paths.
+    pub fn dimmed(&self) -> bool {
+        self.counts_as_hidden(
+            crate::tree::leaf(&self.name),
+            DOT_HIDDEN.load(Ordering::Relaxed),
+        )
     }
 
     /// Has the System attribute.
@@ -479,6 +507,7 @@ impl Entry {
         Some(match sync {
             Some(CloudSync::Syncing) => CloudStatus::Syncing,
             Some(CloudSync::NotSynced) => CloudStatus::NotSynced,
+            Some(CloudSync::OnlineOnly) => CloudStatus::OnlineOnly,
             None if self.is_cloud_pinned() => CloudStatus::Pinned,
             None => CloudStatus::Local,
         })
@@ -623,13 +652,15 @@ fn attributes_of(_meta: &std::fs::Metadata) -> u32 {
 }
 
 #[cfg(windows)]
-fn is_dir_link(meta: &std::fs::Metadata) -> bool {
+fn is_dir_link(meta: &std::fs::Metadata, _path: impl FnOnce() -> PathBuf) -> bool {
     windows::is_dir_link(meta)
 }
 
+/// A symlink doesn't say what it points at, so the target is asked: a second stat, for links
+/// only. One that leads nowhere (or can't be followed) is no folder.
 #[cfg(not(windows))]
-fn is_dir_link(_meta: &std::fs::Metadata) -> bool {
-    false
+fn is_dir_link(_meta: &std::fs::Metadata, path: impl FnOnce() -> PathBuf) -> bool {
+    std::fs::metadata(path()).is_ok_and(|target| target.is_dir())
 }
 
 #[cfg(test)]
@@ -765,6 +796,42 @@ mod tests {
         );
     }
 
+    /// A symlink to a folder is a folder, listed or stat'ed, as on Windows (#1703); one to a file,
+    /// or to nothing, is not.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_to_a_folder_is_a_folder() {
+        use crate::filetype::{FileKind, file_kind};
+        use crate::fs::{Fs, RealFs};
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::create_dir(at("real")).unwrap();
+        std::fs::write(at("notes.txt"), b"x").unwrap();
+        symlink(at("real"), at("to-folder")).unwrap();
+        symlink("to-folder", at("to-link")).unwrap();
+        symlink("notes.txt", at("to-file")).unwrap();
+        symlink("gone", at("to-nothing")).unwrap();
+        let listed: Vec<Entry> = RealFs
+            .read_dir(dir.path())
+            .unwrap()
+            .collect::<std::io::Result<_>>()
+            .unwrap();
+        for (name, is_dir) in [
+            ("to-folder", true),
+            ("to-link", true),
+            ("to-file", false),
+            ("to-nothing", false),
+        ] {
+            let in_list = listed.iter().find(|e| &*e.name == name).unwrap();
+            let alone = RealFs.stat(&at(name)).unwrap();
+            for entry in [in_list, &alone] {
+                assert_eq!(entry.kind, EntryKind::Link { is_dir }, "{name}");
+                assert_eq!(file_kind(entry) == FileKind::Folder, is_dir, "{name}");
+            }
+        }
+    }
+
     #[test]
     fn attribute_letters_follow_explorer_order() {
         assert_eq!(attribute_letters(0), "");
@@ -790,11 +857,14 @@ mod tests {
         let system_only = Entry::new("s.dll", EntryKind::File, 1, None, FILE_ATTRIBUTE_SYSTEM);
         let dot = Entry::new(".git", EntryKind::Dir, 0, None, 0);
         // Args: (show hidden, dot counts as hidden, show protected).
-        // Default: only items with the Hidden attribute are hidden.
+        // Native dot-name policy also applies to legacy preferences that were false.
         assert!(!plain.concealed_with(false, false, false));
         assert!(hidden.concealed_with(false, false, false));
         assert!(protected.concealed_with(false, false, false));
-        assert!(!dot.concealed_with(false, false, false));
+        assert_eq!(
+            dot.concealed_with(false, false, false),
+            cfg!(target_os = "macos")
+        );
         // System without Hidden is not a protected system file.
         assert!(!system_only.concealed_with(false, false, false));
         // Show hidden: plain hidden items appear, protected system files stay hidden.
@@ -807,6 +877,18 @@ mod tests {
         assert!(dot.concealed_with(false, true, false));
         assert!(!dot.concealed_with(true, true, false));
         assert!(!plain.concealed_with(false, true, false));
+        for name in [".git", ".vscode"] {
+            let entry = Entry::new(name, EntryKind::Dir, 0, None, 0);
+            for preference in [false, true] {
+                assert_eq!(
+                    entry.concealed_with(false, preference, false),
+                    effective_dotfile_rule(preference)
+                );
+                assert!(!entry.concealed_with(true, preference, false));
+            }
+        }
+        let lookalike = Entry::new("project.git", EntryKind::Dir, 0, None, 0);
+        assert!(!lookalike.concealed_with(false, true, false));
     }
 
     #[test]
@@ -850,7 +932,10 @@ mod tests {
             let entry = RealFs.stat(&path).unwrap();
             assert!(!entry.always_concealed());
             assert_eq!(entry.is_hidden(), cfg!(unix));
-            assert!(!entry.concealed_with(false, false, true));
+            assert_eq!(
+                entry.concealed_with(false, false, true),
+                cfg!(target_os = "macos")
+            );
             assert!(!entry.concealed_with(true, false, true));
         }
         assert_eq!(RealFs.read_dir(dir.path()).unwrap().count(), 6);

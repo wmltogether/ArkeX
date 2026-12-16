@@ -588,7 +588,7 @@ impl Sidebar {
             .on_mouse_down(
                 MouseButton::Middle,
                 self.on_window(|this, e: &MouseDownEvent, window, cx| {
-                    this.open_page_in_background(super::super::pages::PageKind::Recycle, e.modifiers.control, window, cx);
+                    this.open_page_in_background(super::super::pages::PageKind::Recycle, e.modifiers.secondary(cx), window, cx);
                 }),
             )
             .on_mouse_down(

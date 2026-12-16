@@ -13,3 +13,12 @@ pub(crate) const fn monitors() -> Vec<Monitor> {
 }
 
 pub(crate) const fn pass_mouse_through(_: &Window) {}
+
+#[cfg(not(any(test, feature = "test-support")))]
+pub(crate) const fn whose_in_front(_: &Window) -> crate::popup::InFront {
+    crate::popup::InFront::Other
+}
+
+pub(crate) const fn in_front() -> &'static str {
+    "unknown"
+}

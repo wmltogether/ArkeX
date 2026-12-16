@@ -871,3 +871,16 @@ macos.settings.home_recent_files_desc:
   fr: "Fichiers ouverts dans ArkeX. La désactivation masque la liste et arrête d'enregistrer les nouvelles ouvertures sans effacer l'historique enregistré ; retirer un élément laisse le fichier intact."
   ko: "ArkeX에서 연 파일입니다. 끄면 목록을 숨기고 새 항목 기록을 중단하지만 저장된 기록은 지우지 않으며, 항목을 제거해도 원본 파일은 그대로 유지됩니다."
   th: "ไฟล์ที่เปิดใน ArkeX การปิดจะซ่อนรายการและหยุดบันทึกการเปิดใหม่โดยไม่ล้างประวัติที่บันทึกไว้ การลบรายการจะไม่กระทบไฟล์ต้นฉบับ"
+
+macos.menu.ctrl_click:
+  en: ⌘click
+  zh-TW: ⌘按一下
+  zh-CN: ⌘单击
+  de: ⌘Klick
+  es: ⌘clic
+  pt-BR: ⌘clique
+  ja: ⌘クリック
+  ru: ⌘щелчок
+  fr: ⌘clic
+  ko: ⌘클릭
+  th: ⌘คลิก

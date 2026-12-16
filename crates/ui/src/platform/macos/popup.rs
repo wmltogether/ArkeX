@@ -112,6 +112,10 @@ impl AnchoredPopup {
                 showing,
             );
             let _ = handle.update(cx, |_, window, _| {
+                if attach {
+                    // Style changes can restore the panel background after GPUI initialized it.
+                    window.set_background_appearance(gpui::WindowBackgroundAppearance::Transparent);
+                }
                 super::material::apply_popup_material(
                     window,
                     NSRect::new(
@@ -140,4 +144,36 @@ pub(crate) fn pass_mouse_through(window: &Window) {
     if let Some(panel) = panel(window) {
         panel.setIgnoresMouseEvents(true);
     }
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+pub(crate) fn whose_in_front(window: &Window) -> crate::popup::InFront {
+    use crate::popup::InFront;
+    let Some(main) = MainThreadMarker::new() else {
+        return InFront::Other;
+    };
+    let app = objc2_app_kit::NSApplication::sharedApplication(main);
+    if !app.isActive() {
+        return InFront::Other;
+    }
+    let Some(target) = view(window).and_then(NSView::window) else {
+        return InFront::Other;
+    };
+    let Some(mut front) = app.keyWindow().or_else(|| app.mainWindow()) else {
+        return InFront::Other;
+    };
+    if front == target {
+        return InFront::This;
+    }
+    while let Some(parent) = front.parentWindow() {
+        if parent == target {
+            return InFront::Belongs;
+        }
+        front = parent;
+    }
+    InFront::Other
+}
+
+pub(crate) const fn in_front() -> &'static str {
+    "AppKit activation changed"
 }

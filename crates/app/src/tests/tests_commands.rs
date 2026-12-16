@@ -147,6 +147,25 @@ fn every_command_is_named_in_every_language() {
     }
 }
 
+/// #1627: a web page's address in the "Go to folder" box opens in the browser too.
+#[gpui::test]
+fn a_web_address_in_the_palette_opens_in_the_browser(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    let tabs = ws.read_with(cx, |ws, _| ws.tab_views().count());
+    cx.simulate_keystrokes("ctrl-t");
+    cx.run_until_parked();
+    cx.simulate_input("https://example.com/a?b=1");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let opened = cx.update(|_, cx| crate::workspace::update_page::opened_urls_for_test(cx));
+    assert_eq!(opened, ["https://example.com/a?b=1"]);
+    ws.read_with(cx, |ws, _| {
+        assert!(ws.palette.open.is_none());
+        assert_eq!(ws.tab_views().count(), tabs, "no tab for it");
+    });
+}
+
 #[gpui::test]
 fn ctrl_shift_p_searches_commands_and_enter_runs_one(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
@@ -1633,4 +1652,77 @@ fn focus_shortcuts_overrides_unbind_collision_and_hints(cx: &mut TestAppContext)
         Some(default_path_hint)
     );
     assert_eq!(magnifier_shortcut(cx).as_deref(), Some(default_search_hint));
+}
+
+#[gpui::test]
+fn new_tab_menu_hint_tracks_the_native_binding_and_overrides(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let child = root.path().join("folder");
+    let fs = FakeFs::new();
+    fs.insert_dir(root.path(), vec![dir("folder")]);
+    fs.insert_dir(&child, Vec::new());
+    let (ws, cx) = setup_workspace(cx, fs, root.path().to_str().unwrap());
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(root.path().to_str().unwrap()));
+    right_click(&view, cx, Some(0));
+    let shown = view.update(cx, |view, _| {
+        view.context_menu
+            .open
+            .as_ref()
+            .unwrap()
+            .looks()
+            .into_iter()
+            .find(|(label, _, _)| *label == t!("menu.open_in_new_tab"))
+            .and_then(|(_, _, key)| key)
+    });
+    let expected = cx.update(|_, cx| crate::commands::hint("open_in_new_tab", cx));
+    assert_eq!(shown.as_deref(), expected.as_deref());
+    if cfg!(target_os = "macos") {
+        assert_eq!(shown.as_deref(), Some("⌘↩"));
+    }
+    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-enter"
+    } else {
+        "ctrl-enter"
+    });
+    cx.run_until_parked();
+    assert_eq!(tab_names(cx).len(), 2);
+    let active = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(
+        cx,
+        &active,
+        "new tab opens selected folder",
+        loaded(child.to_str().unwrap()),
+    );
+    set_shortcuts(cx, |keys| {
+        keys.insert(
+            "open_in_new_tab".to_owned(),
+            vec!["alt-shift-enter".to_owned()],
+        );
+    });
+    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    right_click(&view, cx, Some(0));
+    let shown = view.update(cx, |view, _| {
+        view.context_menu
+            .open
+            .as_ref()
+            .unwrap()
+            .looks()
+            .into_iter()
+            .find(|(label, _, _)| *label == t!("menu.open_in_new_tab"))
+            .and_then(|(_, _, key)| key)
+    });
+    let expected = cx.update(|_, cx| crate::commands::hint("open_in_new_tab", cx));
+    assert_eq!(shown.as_deref(), expected.as_deref());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("alt-shift-enter");
+    cx.run_until_parked();
+    assert_eq!(tab_names(cx).len(), 2, "one tab per folder remains enabled");
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active),
+        1,
+        "custom binding activates the folder tab"
+    );
 }

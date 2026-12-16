@@ -211,7 +211,7 @@ fn visible(path: &Path, allow_symlink: bool, boundary: &Boundary) -> io::Result<
     {
         return Ok(false);
     }
-    let entry = Entry::from_metadata("", &metadata);
+    let entry = Entry::from_metadata("", &metadata, || path.to_path_buf());
     if excluded_directory(path, &entry, boundary)? {
         return Ok(false);
     }

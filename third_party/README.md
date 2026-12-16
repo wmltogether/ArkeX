@@ -20,6 +20,11 @@ the pristine package, so an upgrade re-applies them and a check catches an edit 
   folders), applied before the patches so they don't carry deleted files.
 - `version.txt`: the package version the patches apply to.
 
+Patch files preserve upstream whitespace, including empty context lines and removed trailing
+spaces. `.gitattributes` disables end-of-line/EOF whitespace warnings only for these serialized
+patch records. Vendored source remains subject to ordinary whitespace checks; replay validation
+continues to compare every maintained file.
+
 `cargo xtask gpui-patches` (`tools/xtask/src/gpui_patches.rs`) keeps them and the copies in step.
 It downloads the pristine package once from crates.io, checks its SHA-256 against the crates.io
 index and caches it in `target/gpui-upstream/`. Line endings are compared as LF, and the files
@@ -33,7 +38,7 @@ index and caches it in `target/gpui-upstream/`. Line endings are compared as LF,
 | `apply <version> [--force]` | Builds the pristine `<version>` plus the patches in `target/gpui-upstream/work/`, reports each patch as applied, merged (3-way), already upstream or conflicting, and only then swaps the copy in (the old one goes to `target/gpui-upstream/backup/`). With a conflict it replaces nothing, unless `--force` puts the result with its conflict markers in place. |
 
 Use `--crate gpui-pre`, `--crate gpui-pre-apple`, `--crate gpui-pre-macos`, `--crate gpui-pre-windows`,
-`--crate gpui-pre-linux` or `--crate gpui-pre-wgpu` to select one crate. Use `--root <dir>`
+`--crate gpui-pre-linux`, `--crate gpui-pre-wgpu` or `--crate nucleo-matcher` to select one crate. Use `--root <dir>`
 to work on the `third_party` folder in `<dir>`.
 
 To change GPUI:
@@ -691,7 +696,30 @@ except for:
   both. Not kept by `cargo xtask gpui-patches`: compare the copy with the crates.io package of
   the same version by hand.
 
+## nucleo-matcher 0.3.1
+
+The matcher of nucleo (MPL-2.0), unchanged except for:
+
+- `src/exact.rs` `Matcher::substring_match_non_ascii`: the search for a substring in a haystack
+  with a non-ASCII char stopped one place short, so a substring that ends the haystack was never
+  found: `.png` didn't match `4_🌷_x.png`, and `72_娜维娅！_x.png` was listed under "similar results"
+  (only the names with pinyin or ASCII readings were saved by their spellings). The last place the
+  substring can start is now searched too. Offer it upstream; drop this copy once a release has
+  it. `0001-exact-unicode-suffix` records this one-line behavior change. (#1648)
+- The published manifest is kept intact. Only the maintainer's `generate_case_fold_table.sh`
+  and `fuzz.sh` scripts are omitted in `removed.txt`; generated lookup tables are unchanged.
+- `0002-source-whitespace` removes trailing whitespace in the published README and score source.
+  It changes no matcher behavior. Both patches are replayed and checked by
+  `cargo xtask gpui-patches check`, just like the GPUI series.
+
 ## gpui-pre 0.3.14
+
+- `0031-borrowed-popup-entities` adds an opt-in owner to transient windows. Entities already
+  displayed by the owner keep that window association while the popup reads them; unique popup
+  entities keep their own association and notifications still invalidate both windows. This
+  removes the full owner-window redraw previously scheduled after every menu frame. The UI
+  regression verifies 100 popup-only frames produce zero owner paints, correct routing after
+  popup closure, and normal redraws for actual owner changes.
 
 - `0028-native-bgra-images` accepts immutable, completed Core Video buffers through
   `RenderImage` and routes them through `PaintSurface` on Apple platforms. Ordinary images
@@ -744,6 +772,11 @@ Zed's GPUI (Apache-2.0), unchanged except for:
   long Arabic and a long Hebrew name in a medium icon's tile fill both lines, stay inside it,
   start on the first line and end with the ellipsis at the left). Worth offering upstream.
   (#277)
+- `src/text_system/line_wrapper.rs` `trim_before_affix` (used by `truncate_line` and
+  `truncate_wrapped_line`): a text cut at its end drops the spaces and punctuation before the
+  affix (`foo-bar` is not `foo-…`), but not when that is all that is left: `-Attack` cut right
+  after its dash is `-…`, not a lone `…`. Test: `a_name_cut_after_its_dash_keeps_the_dash`
+  (arke-app). Worth offering upstream. (#1345)
 - `Cargo.toml` `image` features: only `bmp`, `gif`, `jpeg`, `png`, `rayon`, `tiff` and `webp`.
   Upstream also enables `dds`, `exr`, `ff`, `hdr`, `ico`, `pnm`, `qoi` and `tga`, which compiled
   decoders (`exr` and `qoi` with their own crates) that Arke never reaches: its thumbnails,

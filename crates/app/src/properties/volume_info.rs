@@ -19,7 +19,8 @@ impl Properties {
             .child(self.volume_header(volume, cx));
         if let Some(volume) = volume {
             if let Some(space) = volume.details.space {
-                overview = overview.child(storage(space));
+                overview =
+                    overview.child(storage(space, t!(used_key(&volume.details)).into_owned()));
             }
             let rows = facts(volume);
             let mut table = Card::new();
@@ -183,8 +184,20 @@ fn capacity(total: u64, details: &Details) -> AnyElement {
         .into_any_element()
 }
 
-fn storage(space: SpaceUsage) -> AnyElement {
-    let mut segments = vec![(t!("props.used").into_owned(), space.used(), theme::signal())];
+fn used_key(details: &Details) -> &'static str {
+    if details.space.is_some_and(|space| space.other().is_some()) {
+        if details.snapshot.is_some() {
+            "disk.snapshot_used"
+        } else {
+            "disk.volume_used"
+        }
+    } else {
+        "props.used"
+    }
+}
+
+fn storage(space: SpaceUsage, used: String) -> AnyElement {
+    let mut segments = vec![(used, space.used(), theme::signal())];
     if let Some(other) = space.other() {
         segments.push((
             t!("disk.other_space").into_owned(),
@@ -280,7 +293,10 @@ fn facts(volume: &Volume) -> Vec<(String, String)> {
     }
     if let Some(space) = details.space {
         rows.push((t!("props.free").into_owned(), format_size(space.free())));
-        rows.push((t!("props.used").into_owned(), format_size(space.used())));
+        rows.push((
+            t!(used_key(details)).into_owned(),
+            format_size(space.used()),
+        ));
     }
     for (key, value) in [
         ("disk.encryption", details.encrypted),

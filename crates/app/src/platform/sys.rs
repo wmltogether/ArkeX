@@ -286,6 +286,19 @@ pub(crate) use super::unported::sys::{report_drives, report_security};
 pub(crate) use arke_platform::windows::diagnostics::{
     drives as report_drives, security as report_security,
 };
+// More of what a problem report says about the PC: the full Windows version, the libraries in
+// Arke's process that Microsoft didn't publish, and the monitors' and Arke's window's scaling
+#[cfg(not(windows))]
+pub(crate) use super::unported::sys::{report_display, report_edition, report_modules};
+#[cfg(windows)]
+pub(crate) use arke_platform::windows::system_report::{
+    display as report_display, edition as report_edition, foreign_modules as report_modules,
+};
+// What a drive letter is (`GetDriveTypeW`'s number), for the log's account of a failed operation
+#[cfg(not(windows))]
+pub(crate) use super::unported::sys::drive_type;
+#[cfg(windows)]
+pub(crate) use arke_platform::windows::diagnostics::drive_type_of as drive_type;
 
 // Tests: a temp folder whose path is longer than `MAX_PATH`, and the profile folder's label.
 #[cfg(all(windows, test))]
@@ -440,3 +453,9 @@ pub(crate) use super::windows::dragimage::{
 
 #[cfg(all(target_os = "macos", not(test)))]
 pub(crate) use super::port::sys::run_video_host;
+
+// External file transfers wait for the owning platform to observe their writers.
+#[cfg(not(windows))]
+pub(crate) use super::port::sys::{is_being_written, is_locked, written_among};
+#[cfg(windows)]
+pub(crate) use super::windows::{is_being_written, is_locked, written_among};

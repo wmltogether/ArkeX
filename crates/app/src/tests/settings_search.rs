@@ -355,6 +355,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                         | "settings.tray"
                         | "settings.keep_running"
                         | "settings.show_protected"
+                        | "settings.hide_dotfiles"
                         | "settings.network_thumbnails"
                         | "settings.folder_sizes"
                         | "settings.recycle_pinned"

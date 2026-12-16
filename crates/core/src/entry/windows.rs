@@ -1,6 +1,10 @@
 use super::Entry;
 use std::os::windows::fs::MetadataExt as _;
 
+pub(super) const fn dotfile_rule(preference: bool) -> bool {
+    preference
+}
+
 pub(super) fn is_hidden(entry: &Entry) -> bool {
     entry.has_hidden_attribute()
 }

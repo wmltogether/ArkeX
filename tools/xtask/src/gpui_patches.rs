@@ -59,13 +59,14 @@ use sha2::{Digest, Sha256};
 
 const APPLE: &str = "gpui-pre-apple";
 
-const CRATES: [&str; 6] = [
+const CRATES: [&str; 7] = [
     "gpui-pre",
     APPLE,
     "gpui-pre-macos",
     "gpui-pre-windows",
     "gpui-pre-linux",
     "gpui-pre-wgpu",
+    "nucleo-matcher",
 ];
 
 /// Files `cargo package` writes into every package; they are not part of the source.

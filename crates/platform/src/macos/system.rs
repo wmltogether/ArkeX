@@ -16,6 +16,11 @@ const IOPOL_THROTTLE: c_int = 3;
 /// Defer background index rebuilds when available physical memory falls below 256 MiB.
 const BACKGROUND_MEMORY_FLOOR: usize = 256 << 20;
 
+/// Plays the user's system alert sound without overriding system sound preferences.
+pub fn beep() {
+    objc2_app_kit::NSBeep();
+}
+
 unsafe extern "C" {
     static mach_task_self_: libc::mach_port_t;
     fn mach_host_self() -> libc::mach_port_t;

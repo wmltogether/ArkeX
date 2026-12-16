@@ -242,6 +242,7 @@ impl WelcomePage {
             .items()
             .iter()
             .copied()
+            .filter(|item| item.applicable())
             .filter(|item| !(self.tabs_picked && matches!(item, Item::Tabs(_))))
             .collect()
     }

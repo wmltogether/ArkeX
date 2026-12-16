@@ -1490,6 +1490,7 @@ impl App {
     pub(crate) fn record_entities_accessed(
         &mut self,
         window_handle: AnyWindowHandle,
+        borrowed_owner: Option<WindowId>,
         invalidator: WindowInvalidator,
         entities: &FxHashSet<EntityId>,
     ) {
@@ -1507,8 +1508,13 @@ impl App {
                 .entry(*entity)
                 .or_default()
                 .insert(window_handle.id, invalidator.clone());
+            let owner = borrowed_owner.filter(|owner| {
+                self.tracked_entities
+                    .get(owner)
+                    .is_some_and(|tracked| tracked.contains(entity))
+            });
             self.current_window_by_entity
-                .insert(*entity, window_handle.id);
+                .insert(*entity, owner.unwrap_or(window_handle.id));
         }
         tracked_entities.clear();
         tracked_entities.extend(entities.iter().copied());

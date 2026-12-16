@@ -22,7 +22,7 @@ use crate::shell::Access;
 use crate::theme::{self, UiFont as _};
 
 /// A row's text with its access key underlined, when the underlines are shown. The CJK form
-/// writes the key after the text, as `(O)`, which is there whether underlined or not.
+/// writes the key after the text as `(O)`, subject to the platform's mouse-menu convention.
 pub(crate) fn access_text(label: SharedString, access: Option<Access>, cues: Cues) -> AnyElement {
     let Some(access) = access else {
         return label.into_any_element();
@@ -51,13 +51,13 @@ pub(crate) fn access_text(label: SharedString, access: Option<Access>, cues: Cue
 /// Whether a row keeps its plain words, without its key: outside Windows, a key that isn't a
 /// letter of a Western label (File Explorer's X after "Show in File Manager") trails it as `(X)`
 /// only once the keys are shown, so a menu opened with the mouse keeps the plain words, as no
-/// file manager there writes keys after them. Chinese, Japanese and Korean write every key that
-/// way and keep it.
+/// file manager there writes keys after them. macOS also hides trailing CJK keys until requested;
+/// other targets retain their CJK convention.
 fn hides_trailing_key(access: Access, cues: Cues, locale: &str) -> bool {
     cfg!(not(windows))
         && access.at.is_none()
         && !cues.shown()
-        && !super::access::writes_key_after(locale)
+        && (cfg!(target_os = "macos") || !super::access::writes_key_after(locale))
 }
 
 /// [`button_key`] drawn as a small muted letter beside the top of the icon button's icon, like a
@@ -82,11 +82,72 @@ fn key_badge(key: char, enabled: bool, command: MenuCommand) -> AnyElement {
         .into_any_element()
 }
 
+/// Keep every localized action label inside its hit target with equal side padding.
+fn actions_min_width(menu: &ContextMenu, level: usize, window: &Window) -> Pixels {
+    let entries = menu.level(level);
+    let labels = || {
+        entries
+            .iter()
+            .filter_map(|entry| match entry {
+                MenuEntry::Actions(items) => Some(items.iter().map(|item| &item.label)),
+                _ => None,
+            })
+            .flatten()
+    };
+    let look = theme::look();
+    let mut geometry = menu.geometry.borrow_mut();
+    if let Some(cached) = geometry.action_widths.get(&level)
+        && cached.look == look
+        && cached.labels.iter().eq(labels())
+    {
+        return cached.width;
+    }
+    let width = entries
+        .iter()
+        .filter_map(|entry| {
+            let MenuEntry::Actions(items) = entry else {
+                return None;
+            };
+            let labels = items
+                .iter()
+                .map(|item| {
+                    let run = gpui::TextRun {
+                        len: item.label.len(),
+                        font: theme::ui_font_at(gpui::FontWeight::NORMAL),
+                        color: gpui::Hsla::default(),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    window
+                        .text_system()
+                        .shape_line(item.label.clone(), theme::fs_12(), &[run], None)
+                        .width
+                        .max(theme::icon())
+                        + theme::s_12() * 2.
+                })
+                .sum::<Pixels>();
+            Some(labels + theme::s_8() * items.len().saturating_sub(1) as f32 + theme::s_4() * 2.)
+        })
+        .max()
+        .unwrap_or_default();
+    geometry.action_widths.insert(
+        level,
+        super::ActionWidth {
+            look,
+            labels: labels().cloned().collect(),
+            width,
+        },
+    );
+    width
+}
+
 impl Explorer {
     /// While a menu is open, what stays in its own window: its keys and focus, and closing on a
     /// press anywhere in the window. Its levels are drawn in windows of their own
-    /// (`render_menu_popup`), opened from here as levels open. A submenu of the sidebar's or
-    /// Home's menu is drawn by the window instead (`render_side_menu`).
+    /// (`render_menu_popup`), opened from here as levels open. The menu of a place outside the
+    /// list, and a submenu of one of the window's own menus, are drawn by the window instead
+    /// (`render_window_menu`, `render_side_menu`).
     pub(in crate::explorer) fn render_context_menu(
         &mut self,
         cx: &mut Context<Self>,
@@ -96,8 +157,8 @@ impl Explorer {
         (!side).then(|| self.render_menu_keys(cx)).flatten()
     }
 
-    /// What an open menu of the window's that this pane draws whole (`open_whole_side_menu`)
-    /// keeps in the window, drawn by the window: this pane may be under a page.
+    /// What the open menu of a place outside the list (`open_place_menu`) keeps in the window,
+    /// drawn by the window: this pane may be under a page.
     pub(crate) fn render_window_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.context_menu
             .open
@@ -106,7 +167,7 @@ impl Explorer {
         self.render_menu_keys(cx)
     }
 
-    /// Whether a menu of the window's that this pane draws whole is open.
+    /// Whether the menu of a place outside the list is open here.
     pub(crate) fn window_menu_open(&self) -> bool {
         (self.context_menu.open.as_ref()).is_some_and(|menu| menu.by_window)
     }
@@ -134,7 +195,8 @@ impl Explorer {
                 .on_action(cx.listener(Self::menu_confirm))
                 .on_action(cx.listener(Self::menu_dismiss))
                 .on_key_down(cx.listener(Self::menu_key))
-                .on_mouse_down_out(cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                .on_mouse_down_out(cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    log::info!("menu closes: {:?} button pressed in its window", e.button);
                     this.close_menu(window, cx);
                 }))
                 .into_any_element(),
@@ -183,6 +245,7 @@ impl Explorer {
             let dismiss: crate::popup::Dismiss = {
                 let this = this.clone();
                 Rc::new(move |cx| {
+                    log::info!("menu closes: a press beside its panel");
                     let _ = owner.update(cx, |_, window, cx| {
                         this.update(cx, |this, cx| this.close_menu(window, cx))
                     });
@@ -288,7 +351,7 @@ impl Explorer {
             .join(".");
         if let Some(menu) = self.context_menu.open.as_ref().filter(shows) {
             // Fades in; replays when switching submenus.
-            let panel = Self::render_menu_panel(menu, level, &pinned, max_h, cx);
+            let panel = Self::render_menu_panel(menu, level, &pinned, max_h, window, cx);
             return Some(
                 panel
                     .with_animation(
@@ -307,7 +370,7 @@ impl Explorer {
             .filter(shows)?;
         // Dismissed: presses already go to what is below while it fades.
         crate::popup::pass_mouse_through(window);
-        let panel = Self::render_menu_panel(ghost, level, &pinned, max_h, cx);
+        let panel = Self::render_menu_panel(ghost, level, &pinned, max_h, window, cx);
         Some(crate::motion::leave(
             panel,
             ElementId::Name(format!("menu-{serial}-{id}-leave").into()),
@@ -323,9 +386,11 @@ impl Explorer {
         level: usize,
         pinned: &[String],
         max_h: Pixels,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let entries = menu.level(level);
+        let actions_width = actions_min_width(menu, level, window);
         // "More options" showing its one-time line: it doesn't come back.
         if level == 1
             && menu.pin_hint
@@ -378,11 +443,12 @@ impl Explorer {
         // buttons above or below them stay in view. One that fits lays out as a plain stack.
         div()
             .id(("context-menu", level))
+            .debug_selector(move || format!("context-menu-{level}"))
             .role(gpui::Role::Menu)
             .when(level == 0, |d| d.aria_label(t!("a11y.context_menu")))
             .occlude()
-            .min_w(crate::theme::scaled_px(240.))
-            .max_w(crate::theme::scaled_px(420.))
+            .min_w(crate::theme::scaled_px(240.).max(actions_width))
+            .max_w(crate::theme::scaled_px(420.).max(actions_width))
             .max_h(max_h)
             .flex()
             .flex_col()
@@ -423,8 +489,8 @@ impl Explorer {
     }
 
     /// The row of icon buttons, at the top or the bottom of the level (#671): icon above label,
-    /// equal widths. Resting on one closes a submenu left open by the row beside it, as resting
-    /// on any row without a submenu does (#549).
+    /// label-sized widths with shared padding. Resting on one closes an adjacent submenu,
+    /// as resting on any row without a submenu does (#549).
     fn render_action_row(
         menu: &ContextMenu,
         level: usize,
@@ -435,7 +501,7 @@ impl Explorer {
         div()
             .mx(theme::s_4())
             .flex()
-            .gap(theme::s_2())
+            .gap(theme::s_8())
             .children(items.iter().enumerate().map(|(ix, item)| {
                 let command = item.command;
                 let enabled = item.enabled;
@@ -443,7 +509,9 @@ impl Explorer {
                     .id(("menu-action", ix))
                     .debug_selector(move || format!("menu-action-{command:?}"))
                     .a11y_menu_item(item.label.clone(), enabled, false, lit == Some(ix))
-                    .flex_1()
+                    .flex_auto()
+                    .px(theme::s_12())
+                    .whitespace_nowrap()
                     .py(theme::s_6())
                     .flex()
                     .flex_col()
@@ -454,7 +522,7 @@ impl Explorer {
                     .when(enabled, |d| {
                         d.cursor_pointer()
                             .text_color(theme::text_muted())
-                            .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
+                            .hover(|s| s.bg(theme::menu_hover()).text_color(theme::text()))
                             .on_click(crate::popup::listener_in(
                                 menu.owner,
                                 cx,
@@ -470,7 +538,7 @@ impl Explorer {
                     .when(!enabled, |d| d.text_color(theme::text_disabled()))
                     // The keyboard's highlight, as on a row.
                     .when(lit == Some(ix), |d| {
-                        d.bg(theme::wash_strong()).text_color(theme::text())
+                        d.bg(theme::menu_selected()).text_color(theme::text())
                     })
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         if *hovered {
@@ -599,11 +667,15 @@ impl Explorer {
             } else {
                 t!("menu.pin_command")
             }))
-            .child(svg().path(Icon::Pin.path()).size(theme::icon_sm()).text_color(if on {
-                theme::signal()
-            } else {
-                theme::text_muted()
-            }))
+            .child(svg().path(Icon::Pin.path()).size(theme::icon_sm())
+                .text_color(if highlighted {
+                    theme::text_muted()
+                } else if on {
+                    theme::signal()
+                } else {
+                    theme::text_muted()
+                })
+                .group_hover(group, |style| style.text_color(theme::text_muted())))
             // Handled here so the row doesn't run its command or close the menu.
             .on_mouse_down(
                 gpui::MouseButton::Left,
@@ -670,6 +742,9 @@ impl Explorer {
         }) = RowParts::of(entry)
         else {
             return div()
+                // A screen reader tells the groups apart by the line, as the eye does.
+                .id(("menu-line", level * LEVEL_STRIDE + ix))
+                .role(gpui::Role::Splitter)
                 .h(px(1.))
                 .my(theme::s_4())
                 .mx(theme::s_8())
@@ -679,7 +754,6 @@ impl Explorer {
         let key = level * LEVEL_STRIDE + ix;
         let geometry = Rc::clone(&menu.geometry);
         let popups = menu.group.clone();
-        let mark = marks.then(|| row_mark(icon, glyph, checked));
         // Chevrons point left when this level's submenu opens to the left, and in a level that
         // itself opened to the left.
         let chevron_left = menu
@@ -688,6 +762,7 @@ impl Explorer {
             .or_else(|| menu.popups.get(level))
             .is_some_and(|p| p.state.opens_left());
         let group: SharedString = format!("menu-row-{key}").into();
+        let mark = marks.then(|| row_mark(icon, glyph, checked, enabled));
         // The first time the items are expanded, the pin of the first row flashes once.
         let flash = (level == 0 && menu.pin_flash && menu.flash_row(pinned) == Some(ix))
             .then_some(menu.serial);
@@ -749,8 +824,8 @@ impl Explorer {
             .when(danger, |d| d.text_color(theme::danger()))
             .when(enabled, |d| {
                 d.cursor_pointer()
-                    .when(highlighted, |d| d.bg(theme::wash_strong()))
-                    .hover(|s| s.bg(theme::wash()))
+                    .when(highlighted, |d| d.bg(theme::menu_selected()).text_color(theme::text()))
+                    .hover(|s| s.bg(theme::menu_hover()).text_color(theme::text()))
                     .on_click(crate::popup::listener_in(
                         menu.owner,
                         cx,
@@ -795,7 +870,7 @@ impl Explorer {
                     .flex_none()
                     .pl(theme::s_16())
                     .text_size(theme::fs_12())
-                    .text_color(theme::text_subtle())
+                    .text_color(if enabled { theme::menu_shortcut() } else { theme::text_disabled() })
                     .child(s)
             }))
             .children(pin_button)
@@ -969,7 +1044,23 @@ impl RowParts {
 
 /// Icon or check mark on the left of a row. If any row in a level has one, the whole level reserves
 /// the space.
-fn row_mark(icon: Option<MenuIcon>, glyph: Option<Icon>, checked: bool) -> gpui::Div {
+fn row_mark(
+    icon: Option<MenuIcon>,
+    glyph: Option<Icon>,
+    checked: bool,
+    enabled: bool,
+) -> gpui::Div {
+    let foreground = if enabled {
+        theme::text_muted()
+    } else {
+        theme::text_disabled()
+    };
+    let mark = |glyph: Icon| {
+        svg()
+            .path(glyph.path())
+            .size(theme::icon())
+            .text_color(foreground)
+    };
     div()
         .size(theme::icon())
         .flex_none()
@@ -977,29 +1068,17 @@ fn row_mark(icon: Option<MenuIcon>, glyph: Option<Icon>, checked: bool) -> gpui:
         .items_center()
         .justify_center()
         .children(icon.map(|icon| img(icon.shown()).size(theme::icon())))
-        .children(glyph.filter(|_| !checked).map(|glyph| {
-            svg()
-                .path(glyph.path())
-                .size(theme::icon())
-                .text_color(theme::text_muted())
-        }))
-        .when(checked, |d| {
-            d.child(
-                svg()
-                    .path(Icon::Check.path())
-                    .size(theme::icon())
-                    .text_color(theme::text_muted()),
-            )
-        })
+        .children(glyph.filter(|_| !checked).map(mark))
+        .when(checked, |d| d.child(mark(Icon::Check)))
 }
 
 /// Chevron at the right of submenu rows; points left when the submenu opens to the left.
-pub(crate) fn submenu_chevron(left: bool) -> impl IntoElement {
+pub(crate) fn submenu_chevron(left: bool) -> gpui::Svg {
     svg()
         .path(Icon::ChevronRight.path())
         .size(theme::icon())
         .flex_none()
-        .text_color(theme::text_subtle())
+        .text_color(theme::menu_shortcut())
         .when(left, |svg| {
             svg.with_transformation(gpui::Transformation::rotate(gpui::radians(
                 std::f32::consts::PI,
@@ -1045,7 +1124,10 @@ mod tests {
         let keyboard = Cues::opened(true, false);
         assert_eq!(hides_trailing_key(after, mouse, "en"), cfg!(not(windows)));
         assert!(!hides_trailing_key(after, keyboard, "en"));
-        assert!(!hides_trailing_key(after, mouse, "zh-TW"));
+        assert_eq!(
+            hides_trailing_key(after, mouse, "zh-TW"),
+            cfg!(target_os = "macos")
+        );
         assert!(!hides_trailing_key(inside, mouse, "en"));
     }
 }

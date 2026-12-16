@@ -1593,3 +1593,16 @@ welcome.tip:
   fr: "Vous pouvez rouvrir la page de bienvenue dans Paramètres › À propos et mises à jour."
   ko: "시작 페이지는 설정 › 정보 및 업데이트에서 다시 열 수 있습니다."
   th: "คุณเปิดหน้าต้อนรับอีกครั้งได้ใน การตั้งค่า › เกี่ยวกับและการอัปเดต"
+
+update.manual_package:
+  en: "Download a new release package and install it with %{manager}; this package does not add an update repository."
+  zh-TW: "從發佈頁下載新版套件並使用 %{manager} 安裝；此套件不會新增更新軟體庫。"
+  zh-CN: "从发布页下载新版软件包并使用 %{manager} 安装；此软件包不会添加更新仓库。"
+  de: "Laden Sie ein neues Veröffentlichungspaket herunter und installieren Sie es mit %{manager}; dieses Paket fügt kein Update-Repository hinzu."
+  es: "Descargue el nuevo paquete de la versión e instálelo con %{manager}; este paquete no añade un repositorio de actualizaciones."
+  pt-BR: "Baixe um novo pacote da versão e instale com %{manager}; este pacote não adiciona um repositório de atualizações."
+  ja: "リリースページから新しいパッケージをダウンロードし、%{manager} でインストールしてください。このパッケージは更新リポジトリを追加しません。"
+  ru: "Скачайте новый пакет выпуска и установите его через %{manager}; этот пакет не добавляет репозиторий обновлений."
+  fr: "Téléchargez le nouveau paquet publié et installez-le avec %{manager} ; ce paquet n’ajoute aucun dépôt de mises à jour."
+  ko: "새 릴리스 패키지를 다운로드하여 %{manager}로 설치하세요. 이 패키지는 업데이트 저장소를 추가하지 않습니다."
+  th: "ดาวน์โหลดแพ็กเกจรุ่นใหม่แล้วติดตั้งด้วย %{manager} แพ็กเกจนี้ไม่ได้เพิ่มคลังอัปเดต"

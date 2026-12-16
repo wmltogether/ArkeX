@@ -100,6 +100,10 @@ impl MacShell {
 }
 
 impl Shell for MacShell {
+    fn beep(&self) {
+        arke_platform::macos::system::beep();
+    }
+
     fn supports_native_disk_tools(&self) -> bool {
         true
     }

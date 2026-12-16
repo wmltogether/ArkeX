@@ -6,9 +6,10 @@ use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAccessibilityHighContrastAqua,
     NSAppearanceNameAccessibilityHighContrastDarkAqua, NSAppearanceNameAqua,
-    NSAppearanceNameDarkAqua, NSAutoresizingMaskOptions, NSGlassEffectView, NSGlassEffectViewStyle,
-    NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
-    NSVisualEffectView, NSWindowOrderingMode, NSWorkspace,
+    NSAppearanceNameDarkAqua, NSAppearanceNameVibrantDark, NSAppearanceNameVibrantLight,
+    NSAutoresizingMaskOptions, NSGlassEffectView, NSGlassEffectViewStyle, NSView,
+    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
+    NSWindowOrderingMode, NSWorkspace,
 };
 use objc2_foundation::NSRect;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -53,13 +54,45 @@ pub(crate) fn apply_popup_material(window: &Window, bounds: NSRect) {
     let Some(parent) = (unsafe { renderer.superview() }) else {
         return;
     };
+    let glass = has_liquid_glass()
+        .then(|| {
+            parent
+                .subviews()
+                .iter()
+                .find_map(|view| view.downcast::<NSGlassEffectView>().ok())
+        })
+        .flatten();
     let effect = parent
         .subviews()
         .iter()
         .find_map(|view| view.downcast::<NSVisualEffectView>().ok());
     if !theme::native_menus_visible() {
+        if let Some(glass) = glass {
+            glass.removeFromSuperview();
+        }
         if let Some(effect) = effect {
             effect.removeFromSuperview();
+        }
+        return;
+    }
+    if has_liquid_glass() {
+        if let Some(effect) = effect {
+            effect.removeFromSuperview();
+        }
+        let glass = glass.unwrap_or_else(|| {
+            let glass = NSGlassEffectView::initWithFrame(NSGlassEffectView::alloc(main), bounds);
+            glass.setStyle(NSGlassEffectViewStyle::Clear);
+            glass.setCornerRadius(f64::from(f32::from(theme::r_12())));
+            parent.addSubview_positioned_relativeTo(
+                &glass,
+                NSWindowOrderingMode::Below,
+                Some(renderer),
+            );
+            glass
+        });
+        apply_appearance(&glass, false);
+        if glass.frame() != bounds {
+            glass.setFrame(bounds);
         }
         return;
     }
@@ -81,7 +114,7 @@ pub(crate) fn apply_popup_material(window: &Window, bounds: NSRect) {
         );
         effect
     });
-    apply_appearance(&effect);
+    apply_appearance(&effect, true);
     if effect.frame() != bounds {
         effect.setFrame(bounds);
     }
@@ -97,11 +130,13 @@ fn renderer(window: &Window) -> Option<&NSView> {
     Some(unsafe { handle.ns_view.cast::<NSView>().as_ref() })
 }
 
-fn apply_appearance(view: &NSView) {
+fn apply_appearance(view: &NSView, popup: bool) {
     let contrast = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast();
     // SAFETY: These built-in appearance names exist on every supported macOS version.
     let name = unsafe {
         match (theme::is_dark(), contrast) {
+            (false, false) if popup => NSAppearanceNameVibrantLight,
+            (true, false) if popup => NSAppearanceNameVibrantDark,
             (false, false) => NSAppearanceNameAqua,
             (true, false) => NSAppearanceNameDarkAqua,
             (false, true) => NSAppearanceNameAccessibilityHighContrastAqua,
@@ -157,7 +192,7 @@ fn apply_glass(window: &Window, enabled: bool) {
         );
         glass
     });
-    apply_appearance(&glass);
+    apply_appearance(&glass, false);
     if glass.frame() != frame {
         glass.setFrame(frame);
     }

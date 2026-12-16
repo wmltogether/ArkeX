@@ -10,6 +10,10 @@ pub(super) fn is_hidden(entry: &super::Entry) -> bool {
     entry.always_concealed() || super::posix::is_hidden(entry)
 }
 
+pub(super) const fn dotfile_rule(_: bool) -> bool {
+    true
+}
+
 pub(super) fn is_package(path: &Path) -> Option<bool> {
     use objc2_core_foundation::{CFBoolean, CFRetained, CFType, CFURL, kCFURLIsPackageKey};
 
@@ -386,7 +390,7 @@ mod tests {
             }
             if &*entry.name == ".dotfile" {
                 assert!(entry.concealed_with(false, true, false));
-                assert!(!entry.concealed_with(false, false, false));
+                assert!(entry.concealed_with(false, false, false));
                 assert!(!entry.concealed_with(true, true, false));
             }
         }

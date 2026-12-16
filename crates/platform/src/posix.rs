@@ -1,6 +1,8 @@
 //! Local time, from the C library: it reads `TZ` and `/etc/localtime`, daylight saving time
 //! included.
 
+pub(crate) mod permissions;
+
 /// A moment as the local wall clock shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocalTime {

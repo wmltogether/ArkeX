@@ -70,7 +70,7 @@ body:
     id: log
     attributes:
       label: Log / 日志
-      description: Filled in when you report from ArkeX (Settings › About › Report a problem), with names taken out. Otherwise paste the last lines of `~/Library/Caches/ArkeX/arke.log` (macOS), `%LOCALAPPDATA%\ArkeX\arke.log` (Windows) or `~/.local/state/ArkeX/arke.log` (Linux); check them for names you'd rather not share. / 从 ArkeX 反馈时会自动填好；否则请贴 `~/Library/Caches/ArkeX/arke.log`（macOS）、`%LOCALAPPDATA%\ArkeX\arke.log`（Windows）或 `~/.local/state/ArkeX/arke.log`（Linux）的最后几行，贴之前检查有没有不想公开的名称。
+      description: Filled in when you report from ArkeX (Settings › About › Report a problem), with names taken out, but only the most useful lines. Paste the complete clipboard report here (Cmd+V on macOS, Ctrl+V on Windows/Linux), or drag in the saved report as an attachment if it is too long. Otherwise paste the last lines of `~/Library/Caches/ArkeX/arke.log` (macOS), `%LOCALAPPDATA%\ArkeX\arke.log` (Windows) or `~/.local/state/ArkeX/arke.log` (Linux); check them for names you'd rather not share. / 从 ArkeX 反馈时会自动填好最有用的几行；可在此粘贴剪贴板中的完整报告（macOS 按 Cmd+V，Windows/Linux 按 Ctrl+V），过长时请附上保存的报告文件。否则请贴 `~/Library/Caches/ArkeX/arke.log`（macOS）、`%LOCALAPPDATA%\ArkeX\arke.log`（Windows）或 `~/.local/state/ArkeX/arke.log`（Linux）的最后几行，贴之前检查有没有不想公开的名称。
       render: text
   - type: checkboxes
     id: searched

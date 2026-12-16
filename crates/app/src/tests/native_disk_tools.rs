@@ -254,6 +254,8 @@ fn volume_information_uses_generic_filesystems_and_omits_unavailable_native_fact
     };
     assert!(!has_fact(cx, t!("disk.other_space").as_ref()));
     assert!(!has_fact(cx, t!("disk.snapshot_name").as_ref()));
+    assert!(has_fact(cx, t!("props.used").as_ref()));
+    assert!(!has_fact(cx, t!("disk.volume_used").as_ref()));
     {
         let mut snapshot = shell.native_disk.lock();
         let volume = snapshot.as_mut().unwrap();
@@ -283,8 +285,15 @@ fn volume_information_uses_generic_filesystems_and_omits_unavailable_native_fact
     click(cx, "disk-refresh");
     wait_done(cx);
     assert!(has_fact(cx, t!("disk.other_space").as_ref()));
+    assert!(has_fact(cx, t!("disk.snapshot_used").as_ref()));
+    assert!(!has_fact(cx, t!("disk.volume_used").as_ref()));
     assert!(shown(
         cx,
         &format!("{}, owned-uuid", t!("disk.snapshot_uuid"))
     ));
+    shell.native_disk.lock().as_mut().unwrap().details.snapshot = None;
+    click(cx, "disk-refresh");
+    wait_done(cx);
+    assert!(has_fact(cx, t!("disk.volume_used").as_ref()));
+    assert!(!has_fact(cx, t!("disk.snapshot_used").as_ref()));
 }

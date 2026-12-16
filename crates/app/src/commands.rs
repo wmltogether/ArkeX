@@ -56,12 +56,14 @@ mod default_keys {
     pub(crate) const FILE_CUT_KEYS: &[&str] = &["win-x", "ctrl-x"];
     pub(crate) const FILE_PASTE_KEYS: &[&str] = &["win-v", "ctrl-v"];
     pub(crate) const FILE_UNDO_KEYS: &[&str] = &["win-z", "ctrl-z"];
+    pub(crate) const FILE_REDO_KEYS: &[&str] = &["win-shift-z", "ctrl-y", "ctrl-shift-z"];
     pub(crate) const COMMAND_PALETTE_KEYS: &[&str] = &["win-shift-p"];
     pub(crate) const CLOSE_TAB_KEYS: &[&str] = &["win-w"];
     pub(crate) const REOPEN_TAB_KEYS: &[&str] = &["win-shift-t"];
     pub(crate) const NEW_WINDOW_KEYS: &[&str] = &["win-n"];
     pub(crate) const OPEN_SETTINGS_KEYS: &[&str] = &["win-,"];
     pub(crate) const NEW_FOLDER_KEYS: &[&str] = &["win-shift-n"];
+    pub(crate) const OPEN_IN_NEW_TAB_KEYS: &[&str] = &["win-enter", "ctrl-enter"];
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -70,12 +72,14 @@ mod default_keys {
     pub(crate) const FILE_CUT_KEYS: &[&str] = &["ctrl-x"];
     pub(crate) const FILE_PASTE_KEYS: &[&str] = &["ctrl-v"];
     pub(crate) const FILE_UNDO_KEYS: &[&str] = &["ctrl-z"];
+    pub(crate) const FILE_REDO_KEYS: &[&str] = &["ctrl-y", "ctrl-shift-z"];
     pub(crate) const COMMAND_PALETTE_KEYS: &[&str] = &["ctrl-shift-p"];
     pub(crate) const CLOSE_TAB_KEYS: &[&str] = &["ctrl-w", "ctrl-f4"];
     pub(crate) const REOPEN_TAB_KEYS: &[&str] = &["ctrl-shift-t"];
     pub(crate) const NEW_WINDOW_KEYS: &[&str] = &["ctrl-n"];
     pub(crate) const OPEN_SETTINGS_KEYS: &[&str] = &["ctrl-,"];
     pub(crate) const NEW_FOLDER_KEYS: &[&str] = &["ctrl-shift-n"];
+    pub(crate) const OPEN_IN_NEW_TAB_KEYS: &[&str] = &["ctrl-enter"];
 }
 
 pub(crate) struct Command {
@@ -443,14 +447,14 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(@make true,
         "undo",
-        EXPLORER,
+        crate::explorer::ops::UNDO_CONTEXTS,
         FILE_UNDO_KEYS, also [],
         crate::explorer::ops::UndoFileOp
     ),
     command!(
         files "redo",
-        EXPLORER,
-        ["ctrl-y", "ctrl-shift-z"],
+        crate::explorer::ops::UNDO_CONTEXTS,
+        FILE_REDO_KEYS,
         crate::explorer::ops::RedoFileOp
     ),
     command!(
@@ -524,7 +528,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "open_in_new_tab",
         LIST,
-        ["ctrl-enter"],
+        OPEN_IN_NEW_TAB_KEYS,
         crate::explorer::OpenInNewTab
     ),
     // No key by default: Shift+Enter is "open location" in search results.
@@ -704,6 +708,27 @@ fn display_with(chord: &str, map: impl FnOnce(Keystroke) -> KeybindingKeystroke)
         }
     }
     let mut chars = key.key().chars();
+    if cfg!(target_os = "macos")
+        && let Some(symbol) = match key.key() {
+            "enter" => Some("↩"),
+            "tab" => Some("⇥"),
+            "backspace" => Some("⌫"),
+            "delete" => Some("⌦"),
+            "escape" => Some("⎋"),
+            "up" => Some("↑"),
+            "down" => Some("↓"),
+            "left" => Some("←"),
+            "right" => Some("→"),
+            "home" => Some("↖"),
+            "end" => Some("↘"),
+            "pageup" => Some("⇞"),
+            "pagedown" => Some("⇟"),
+            _ => None,
+        }
+    {
+        out.push_str(symbol);
+        return out;
+    }
     if let Some(first) = chars.next() {
         out.extend(first.to_uppercase());
         out.push_str(chars.as_str());
@@ -1063,8 +1088,10 @@ mod focus_tests {
                 ("alt-win-c", "⌥⌘C"),
                 ("ctrl-alt-shift-win-x", "⌃⌥⇧⌘X"),
                 ("ctrl-shift-u", "⌃⇧U"),
-                ("alt-up", "⌥Up"),
-                ("shift-tab", "⇧Tab"),
+                ("alt-up", "⌥↑"),
+                ("shift-tab", "⇧⇥"),
+                ("win-enter", "⌘↩"),
+                ("ctrl-enter", "⌃↩"),
             ]
         } else {
             &[
@@ -1188,6 +1215,19 @@ mod global_tests {
         assert!(!assignable_to(global, &key("shift-delete")));
         assert!(assignable_to(global, &key("ctrl-alt-f")));
         assert!(assignable_to(global, &key("win-space")));
+    }
+
+    /// #1688: Windows hands over the character Shift made (`>`) with Shift gone, so Alt+Shift+.
+    /// arrives as `alt->`. It has to be a key the system can register, like Ctrl+Alt+. is.
+    #[test]
+    fn the_global_command_takes_alt_shift_with_punctuation() {
+        let global = find("global_search").unwrap();
+        for pressed in [
+            "alt->", "alt-<", "alt-\"", "alt-?", "alt-:", "alt-_", "alt-+",
+        ] {
+            assert!(assignable_to(global, &key(pressed)), "{pressed}");
+        }
+        assert!(assignable_to(global, &key("ctrl-alt-.")));
     }
 }
 

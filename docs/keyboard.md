@@ -51,7 +51,7 @@ Moving and selecting:
 | Ctrl+A on Windows · ⌘A on macOS | Select all |
 | Ctrl+Space or Ctrl+Alt+Space on Windows · ⇧⌘Space on macOS | Add or remove the item under the cursor from the selection. Use Ctrl+Alt+Space where Ctrl+Space switches input methods |
 | Ctrl+numpad plus | Size every column of the Details view to fit its content |
-| Type letters | Jump to the next item whose name starts with what you typed (type-to-jump). Space is part of the name while you are typing. With a Chinese, Japanese or Korean input method, the jump comes when you commit what you composed; the composition shows in a small box under the selected item |
+| Type letters | Jump to the next item whose name starts with what you typed (type-to-jump). When no name does, the system's default sound plays. Space is part of the name while you are typing. With a Chinese, Japanese or Korean input method, the jump comes when you commit what you composed; the composition shows in a small box under the selected item |
 | Esc | Close Quick look if it is open, otherwise clear the filter, otherwise clear the selection |
 
 Opening and navigating:
@@ -59,7 +59,7 @@ Opening and navigating:
 | Keys | Action |
 | --- | --- |
 | Enter | Open the item (a folder opens in the same tab) |
-| Ctrl+Enter | Open the folder in a new tab |
+| Ctrl+Enter on Windows · ⌘↩ on macOS | Open the folder in a new tab (several selected: each in its own, up to 8). Ctrl+Enter remains an alias on macOS |
 | Shift+Enter | Open file location (from search results, go to the folder that holds the item) |
 | Alt+Enter | Properties |
 | Backspace or Alt+Up | Go up to the parent folder |
@@ -83,8 +83,8 @@ Changing files:
 | Ctrl+C, Ctrl+X, Ctrl+V | Copy, cut, paste |
 | Ctrl+Shift+C | Copy the path |
 | Ctrl+Shift+N | New folder |
-| Ctrl+Z | Undo the last file operation |
-| Ctrl+Y or Ctrl+Shift+Z | Redo |
+| Ctrl+Z on Windows · ⌘Z on macOS | Undo the last file operation |
+| Ctrl+Y or Ctrl+Shift+Z on Windows · ⇧⌘Z on macOS | Redo |
 | Ctrl+Shift+A | Add to shelf |
 | Ctrl+H | Show or hide hidden items |
 
@@ -167,14 +167,16 @@ keyboard starts on its first button, which a screen reader announces.
 
 "Edit layout" in the command palette (a key can be given to it in Settings › Keyboard shortcuts),
 the pen beside Back and Forward, or "Edit layout…" in a toolbar button's menu opens it. It is one
-stop; a screen reader announces the item the keyboard is on, and what moved.
+stop; a screen reader announces these keys as it opens, the item the keyboard is on, and what
+moved. Once it closes the keyboard goes back to where it was.
 
 | Keys | Action |
 | --- | --- |
-| Tab, Shift+Tab | Next or previous item, then the hidden items, Cancel and Done |
-| Shift+Alt+Left, Right, Up, Down · Shift+Alt+Home, End | Move the item one place · to the first or last place; the navigation buttons go between the sidebar and the toolbar, the tabs on top between their row and the title bar |
-| Delete | Hide the item (it goes to the hidden items) |
-| Enter | Show the hidden item again; press Cancel or Done |
+| Tab, Shift+Tab, or Right, Down, Left, Up | Next or previous item, hidden ones too, then the preview's choices, the tabs' places, Reset all, Cancel and Done |
+| Home, End | First item, or Done |
+| Shift+Alt+Left, Right, Up, Down · Shift+Alt+Home, End | Move the item one place · to the first or last place; the navigation buttons go between the sidebar and the toolbar |
+| Delete | Hide the item (it stays where it is, faded) |
+| Enter or Space | Show the hidden item again; pick the choice; press the button |
 | Esc | Close the editor and put everything back as it was |
 
 ## Error messages

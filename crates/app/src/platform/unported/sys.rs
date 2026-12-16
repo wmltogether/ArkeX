@@ -379,6 +379,28 @@ pub(crate) fn report_drives() -> Vec<crate::platform::types::DriveReport> {
     Vec::new()
 }
 
+/// The full Windows version, for a problem report: none here (Linux says its distribution).
+pub(crate) fn report_edition() -> Option<crate::platform::types::WindowsEdition> {
+    None
+}
+
+/// The libraries from other companies in Arke's process, for a problem report: not told here.
+pub(crate) fn report_modules() -> Vec<crate::platform::types::LoadedModule> {
+    Vec::new()
+}
+
+/// The monitors, for a problem report: not told here (the window's own size and scale are).
+pub(crate) fn report_display(
+    _window: Option<crate::platform::types::WindowRef>,
+) -> crate::platform::types::DisplayReport {
+    crate::platform::types::DisplayReport::default()
+}
+
+/// What a drive letter is: there are no drive letters here.
+pub(crate) fn drive_type(_letter: char) -> u32 {
+    0
+}
+
 /// The security software, for a problem report: there is no security center to ask here.
 pub(crate) fn report_security() -> crate::platform::types::SecurityReport {
     crate::platform::types::SecurityReport::default()
@@ -780,5 +802,21 @@ pub(crate) fn has_thumbnail_handler(_ext: &str) -> bool {
 /// What the system calls files of type `ext`: none known here, Arke's own names stay.
 #[cfg(not(target_os = "linux"))] // Ported: `linux/icons.rs`.
 pub(crate) fn registered_type_name(_ext: &str) -> Option<String> {
+    None
+}
+
+/// POSIX locks are advisory and do not refuse readers.
+pub(crate) const fn is_locked(_: &Path) -> bool {
+    false
+}
+
+/// Other targets have no native writer snapshot.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) const fn is_being_written(_: &Path) -> bool {
+    false
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn written_among(_: &[PathBuf]) -> Option<PathBuf> {
     None
 }

@@ -34,7 +34,7 @@ use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::drop_policy::Role;
 use crate::explorer::scope::Scope;
-use crate::explorer::{DropPlace, TakesDrops as _, path_icon, spawn_thread};
+use crate::explorer::{DropPlace, TakesDrops as _, path_icon, shown_file_name, spawn_thread};
 use crate::key_reorder::KeyMove;
 use crate::page_filter::{FilterPage, FilterTarget, SearchBox, SearchBoxEvent};
 use crate::press_guard::is_double_click;
@@ -112,11 +112,14 @@ enum Open {
     File(PathBuf),
 }
 
-/// The menu Shift+F10 opens on a spot: its right click's.
-#[derive(Clone, Copy)]
-enum MenuOf {
+/// What a spot's menu is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MenuOf {
+    /// A favorite: the same menu as its tile in the sidebar.
     Favorite,
+    /// A drive or a network place, as in the sidebar.
     Place,
+    /// A recent file.
     File,
 }
 
@@ -349,20 +352,13 @@ pub(crate) enum HomeEvent {
     Reveal(PathBuf),
     /// Open the Recycle Bin page (listed here only while it is unpinned from the sidebar).
     OpenRecycle,
-    /// Right click on a drive or network card: the workspace opens its menu, as in the sidebar.
-    PlaceMenu {
+    /// Right click on a card or a recent file, or (`by_key`) Shift+F10 on it: the workspace opens
+    /// its menu.
+    Menu {
+        of: MenuOf,
         path: PathBuf,
         position: gpui::Point<gpui::Pixels>,
-    },
-    /// Right click on a favorite: the same menu as its tile in the sidebar.
-    FavoriteMenu {
-        path: PathBuf,
-        position: gpui::Point<gpui::Pixels>,
-    },
-    /// Right click on a recent file: open it, go to it, copy its path, its properties.
-    FileMenu {
-        path: PathBuf,
-        position: gpui::Point<gpui::Pixels>,
+        by_key: bool,
     },
     /// F2 on a favorite: its rename box, as Rename in its menu opens (#795).
     RenameFavorite(PathBuf),
@@ -1028,11 +1024,9 @@ impl HomePage {
         if recent.is_empty() {
             return note(t!("home.no_recent").into_owned());
         }
+        let show_ext = SettingsStore::global(cx).read(cx).settings.show_extensions;
         let rows = recent.iter().enumerate().map(|(ix, file)| {
-            let name = file
-                .path
-                .file_name()
-                .map_or_default(|n| n.to_string_lossy().into_owned());
+            let name = shown_file_name(&file.path, show_ext);
             let folder = file
                 .path
                 .parent()
@@ -1044,6 +1038,7 @@ impl HomePage {
             let group = SharedString::from(format!("home-recent-{ix}"));
             let row = div()
                 .id(("home-recent", ix))
+                .debug_selector(|| format!("home-recent {name}"))
                 .a11y_lazy(gpui::Role::Button, || {
                     crate::a11y::item_label(&name, &[folder.as_str()])
                 })
@@ -1132,7 +1127,7 @@ impl HomePage {
                         if let Some(parent) = parent.clone() {
                             cx.emit(HomeEvent::OpenInNewTab {
                                 path: parent,
-                                activate: e.modifiers.control,
+                                activate: e.modifiers.secondary(cx),
                             });
                         }
                     }),
@@ -1140,9 +1135,11 @@ impl HomePage {
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |_, e: &MouseDownEvent, _, cx| {
-                        cx.emit(HomeEvent::FileMenu {
+                        cx.emit(HomeEvent::Menu {
+                            of: MenuOf::File,
                             path: menu_path.clone(),
                             position: e.position,
+                            by_key: false,
                         });
                     }),
                 );
@@ -1186,7 +1183,7 @@ impl HomePage {
         el.on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
             // Ctrl: a new tab, in front with Shift too, as a link in a browser (#291).
             match &ctrl_tab {
-                Some(path) if e.modifiers().control => cx.emit(HomeEvent::OpenInNewTab {
+                Some(path) if e.modifiers().secondary(cx) => cx.emit(HomeEvent::OpenInNewTab {
                     path: path.clone(),
                     activate: e.modifiers().shift,
                 }),
@@ -1206,7 +1203,7 @@ impl HomePage {
                 cx.listener(move |_, e: &MouseDownEvent, _, cx| {
                     cx.emit(HomeEvent::OpenInNewTab {
                         path: path.clone(),
-                        activate: e.modifiers.control,
+                        activate: e.modifiers.secondary(cx),
                     });
                 }),
             )
@@ -1322,9 +1319,11 @@ impl HomePage {
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |_, e: &MouseDownEvent, _, cx| {
-                cx.emit(HomeEvent::FavoriteMenu {
+                cx.emit(HomeEvent::Menu {
+                    of: MenuOf::Favorite,
                     path: menu_path.clone(),
                     position: e.position,
+                    by_key: false,
                 });
             }),
         );
@@ -1480,9 +1479,11 @@ impl HomePage {
                 el.on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |_, e: &MouseDownEvent, _, cx| {
-                        cx.emit(HomeEvent::PlaceMenu {
+                        cx.emit(HomeEvent::Menu {
+                            of: MenuOf::Place,
                             path: path.clone(),
                             position: e.position,
+                            by_key: false,
                         });
                     }),
                 )
@@ -1829,11 +1830,11 @@ impl HomePage {
         };
         self.pick(&spot);
         cx.notify();
-        let position = at.center();
-        cx.emit(match of {
-            MenuOf::Favorite => HomeEvent::FavoriteMenu { path, position },
-            MenuOf::Place => HomeEvent::PlaceMenu { path, position },
-            MenuOf::File => HomeEvent::FileMenu { path, position },
+        cx.emit(HomeEvent::Menu {
+            of,
+            path,
+            position: at.center(),
+            by_key: true,
         });
     }
 

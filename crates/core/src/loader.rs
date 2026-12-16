@@ -312,6 +312,35 @@ mod tests {
         wait_for(|| done.lock().len() == 3);
     }
 
+    /// #1638: `work` hands its result to the UI before it returns, so the UI can acknowledge
+    /// while the item is still in flight. Wanting it again afterwards must load it again.
+    #[test]
+    fn acknowledge_before_work_returns_does_not_block_a_reload() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (sent_tx, sent_rx) = flume::unbounded::<()>();
+        let (release_tx, release_rx) = flume::unbounded::<()>();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&calls);
+        let loader = Loader::new("t", 1, move |_: &u32| {
+            // The result is out; the first run then waits before it returns.
+            let first = counted.fetch_add(1, Ordering::SeqCst) == 0;
+            let _ = sent_tx.send(());
+            if first {
+                let _ = release_rx.recv();
+            }
+        });
+        loader.set_wanted(vec![1]);
+        sent_rx.recv().unwrap();
+        // The UI takes the result while `work` has not returned.
+        loader.acknowledge(&1);
+        release_tx.send(()).unwrap();
+        wait_for(|| loader.shared.state.lock().in_flight.is_empty());
+        // Evicted, wanted again: it has to be loaded again.
+        loader.set_wanted(vec![1]);
+        let again = sent_rx.recv_timeout(Duration::from_secs(1));
+        assert!(again.is_ok(), "acknowledged item was never loaded again");
+    }
+
     #[test]
     fn panicking_work_only_fails_that_item() {
         let (done, record) = recorder();

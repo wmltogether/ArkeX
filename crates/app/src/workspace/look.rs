@@ -56,11 +56,6 @@ pub(crate) fn apply_theme(window: &mut Window, cx: &mut App) {
             f32::from(look.background_opacity.clamp(5, 100)) / 100.,
         )
     }));
-    #[cfg(target_os = "macos")]
-    crate::platform::apply_window_material(
-        window,
-        look.material != crate::settings::Material::Solid,
-    );
     #[cfg(not(target_os = "macos"))]
     {
         // Material follows the setting; machines without Mica always get solid (Acrylic included).
@@ -104,6 +99,11 @@ pub(crate) fn apply_theme(window: &mut Window, cx: &mut App) {
         theme::set_dark(dark);
         window.refresh();
     }
+    #[cfg(target_os = "macos")]
+    crate::platform::apply_window_material(
+        window,
+        look.material != crate::settings::Material::Solid,
+    );
     if theme::mica()
         && let Some(hwnd) = Explorer::owner_from(window)
     {

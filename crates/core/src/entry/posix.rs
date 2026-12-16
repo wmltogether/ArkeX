@@ -1,5 +1,10 @@
 use super::Entry;
 
+#[cfg(not(target_os = "macos"))]
+pub(super) const fn dotfile_rule(preference: bool) -> bool {
+    preference
+}
+
 pub(super) fn is_hidden(entry: &Entry) -> bool {
     entry.has_hidden_attribute() || entry.name.starts_with('.')
 }

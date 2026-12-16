@@ -1251,6 +1251,7 @@ pub struct Window {
     pub(crate) viewport_size: Size<Pixels>,
     layout_engine: Option<TaffyLayoutEngine>,
     pub(crate) root: Option<AnyView>,
+    borrowed_entity_owner: Option<AnyWindowHandle>,
     pub(crate) element_id_stack: ElementIdStack,
     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
     pub(crate) rendered_entity_stack: Vec<EntityId>,
@@ -2495,6 +2496,7 @@ impl Window {
             viewport_size: content_size,
             layout_engine: Some(TaffyLayoutEngine::new()),
             root: None,
+            borrowed_entity_owner: None,
             element_id_stack: ElementIdStack::default(),
             text_style_stack: Vec::new(),
             rendered_entity_stack: Vec::new(),
@@ -3566,6 +3568,13 @@ impl Window {
             .set_background_appearance(background_appearance);
     }
 
+    /// Keeps entities also displayed by `owner` associated with that window when this window
+    /// borrows them for transient content. Their changes still invalidate both windows.
+    /// Entities unique to this window retain their normal window association.
+    pub fn set_borrowed_entity_owner(&mut self, owner: Option<AnyWindowHandle>) {
+        self.borrowed_entity_owner = owner.filter(|owner| *owner != self.handle);
+    }
+
     /// Mark the window as dirty at the platform level.
     pub fn set_window_edited(&mut self, edited: bool) {
         self.platform_window.set_edited(edited);
@@ -4101,6 +4110,7 @@ impl Window {
         let handle = self.handle;
         cx.record_entities_accessed(
             handle,
+            self.borrowed_entity_owner.map(|owner| owner.id),
             // Try moving window invalidator into the Window
             self.invalidator.clone(),
             &entities,

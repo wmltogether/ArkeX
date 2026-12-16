@@ -38,7 +38,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # A PR that only touches docs, or the comment guard (tested by the workflows job below),
+      # A PR that only touches docs, or the issue scripts (tested by the workflows job below),
       # skips the Rust jobs (they show as skipped, which counts as passed).
       - id: diff
         env:

@@ -20,6 +20,7 @@
 )]
 pub mod disc;
 pub mod disk_tools;
+pub mod env_sync;
 pub mod error;
 pub mod hotkey;
 pub mod http;

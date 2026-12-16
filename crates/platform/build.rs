@@ -1,4 +1,4 @@
-//! Delay-loads the optional system DLLs in this crate's own test binary.
+//! Builds the macOS SDK descriptor shim and delay-loads optional Windows DLLs in test binaries.
 //!
 //! `windows/dll.rs` turns a feature off when its DLL is missing, and its tests check that the gated
 //! code never loads the DLL. That only means something when the DLL is delay-loaded, as it is in
@@ -16,9 +16,17 @@ const DELAY_LOADED: &[&str] = &[
 ];
 
 fn main() {
-    // Only this file decides the output; without the line Cargo reruns the script whenever any
-    // file of the crate changes.
+    // Native source inputs are declared below, so unrelated crate edits do not rebuild the shim.
     println!("cargo:rerun-if-changed=build.rs");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/macos/open_files.c");
+        cc::Build::new()
+            .file("src/macos/open_files.c")
+            .flag("-std=c11")
+            .warnings_into_errors(true)
+            .compile("arkex_open_files");
+        println!("cargo:rustc-link-lib=proc");
+    }
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") {
         return;
     }

@@ -175,6 +175,10 @@ pub(crate) enum Item {
 }
 
 impl Item {
+    pub(crate) const fn applicable(self) -> bool {
+        !matches!(self, Self::HideDotfiles(_)) || !arke_core::entry::effective_dotfile_rule(false)
+    }
+
     /// Sets it, as its control in Settings does.
     pub(crate) const fn apply(self, s: &mut Settings) {
         match self {
@@ -186,7 +190,7 @@ impl Item {
             }
             Self::View(v) => s.default_view = v,
             Self::ShowHidden(v) => s.show_hidden = v,
-            Self::HideDotfiles(v) => s.hide_dotfiles = v,
+            Self::HideDotfiles(v) => s.hide_dotfiles = arke_core::entry::effective_dotfile_rule(v),
             Self::ShowExtensions(v) => s.show_extensions = v,
             Self::ExtensionColumn(v) => s.show_extension = v,
             Self::TypeColumn(v) => s.show_type = v,
@@ -213,7 +217,10 @@ impl Item {
             Self::Sort(by, descending) => s.sort_by == by && s.sort_descending == descending,
             Self::View(v) => s.default_view == v,
             Self::ShowHidden(v) => s.show_hidden == v,
-            Self::HideDotfiles(v) => s.hide_dotfiles == v,
+            Self::HideDotfiles(v) => {
+                arke_core::entry::effective_dotfile_rule(s.hide_dotfiles)
+                    == arke_core::entry::effective_dotfile_rule(v)
+            }
             Self::ShowExtensions(v) => s.show_extensions == v,
             Self::ExtensionColumn(v) => s.show_extension == v,
             Self::TypeColumn(v) => s.show_type == v,

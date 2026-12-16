@@ -11,6 +11,7 @@ pub mod images;
 pub mod index_service;
 mod launch;
 pub mod media;
+pub mod open_files;
 pub mod permissions;
 pub mod recent;
 pub mod regional;

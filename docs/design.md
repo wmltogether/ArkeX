@@ -31,11 +31,16 @@ interface scale (`scaled_px`), and every color through the light and dark palett
 | Surfaces | `frame` (the window), `paper` (the list's sheet), `card`, `surface` (a focused text box), `overlay` (anything floating), `veil` (behind a dialog), `scrim` (behind the palette and Quick Look) |
 
 States are colors, never opacity: under Mica and Acrylic a faded control lets the desktop show
-through. The one place opacity dims something is a section of Settings that only applies while
-another setting is on.
+through. Opacity dims only a section of Settings that applies while another setting is on, an item
+that is cut, and a hidden picture on the photo wall.
+
+How an item looks (its name, icon, arrow, badges and dimming) is decided in one place for every
+view, `explorer/view/decor.rs`; a view only places the parts.
 
 On macOS, native regular Liquid Glass backs the frame when available. Separate context-menu
-windows use AppKit's semantic Menu material in its active state, without an extra painted tint.
+windows use clear native glass with a translucent theme tint (50% in light mode, 10% in dark
+mode). The light surface stays pale without replacing the native blur with an opaque fill.
+Before macOS 26 they use AppKit's active Menu material with a vibrant appearance.
 Native materials follow the app's light/dark appearance and the system's contrast preference.
 Frame/search fills reveal their backing; text and icons keep their normal opacity. Menu material
 stops at the panel edge, leaving its shadow margin clear. Content sheets, inline dialogs and
@@ -43,8 +48,19 @@ focused editing fields keep their ordinary surfaces.
 Native popup menus use the AppKit window shadow; GPUI drop shadows fill the interior behind a
 surface and would darken a translucent menu.
 Solid appearance and Reduce Transparency use opaque fills; older macOS keeps its frosted frame
-and opaque popup fallback. Native material code lives in the UI platform adapter, not in shared
+and active frosted menus. Native material code lives in the UI platform adapter, not in shared
 rendering or duplicated application/menu implementations.
+
+macOS menu hover and keyboard selection use the theme's accent wash, not a solid system accent.
+Only the background color is translucent; text and icons keep their normal opacity. Small
+shortcut labels use theme ink for contrast over native material. Open panels refresh their
+material when the appearance changes, including when their bounds stay the same. Other targets
+retain their menu state colors.
+
+Popup windows borrow shared entities through `set_borrowed_entity_owner`. A menu-only frame must
+not force a repaint of the entire file window to restore event routing. Real shared-state changes
+still invalidate both windows. Quick-action label measurements are cached until the labels or
+appearance change, with at least 12 px side padding and 8 px between adjacent hit targets.
 
 ### Size
 

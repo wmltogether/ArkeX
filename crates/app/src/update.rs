@@ -695,11 +695,18 @@ pub(crate) fn install(new_exe: &Path) -> Result<PathBuf, UpdateError> {
     if is_setup(new_exe) {
         return Ok(new_exe.to_path_buf());
     }
-    let me = std::env::current_exe()?;
     let checked = check_download(new_exe)?;
-    swap_in(new_exe, &me)?;
+    let me = put_in(new_exe)?;
     drop(checked);
     remove_download(new_exe);
+    Ok(me)
+}
+
+/// The swap of [`install`] alone, for a download that just passed [`check_download`] and is still
+/// held by it. The download stays, so [`roll_back`] undoes all of it. Returns the new exe's path.
+pub(crate) fn put_in(new_exe: &Path) -> Result<PathBuf, UpdateError> {
+    let me = std::env::current_exe()?;
+    swap_in(new_exe, &me)?;
     Ok(me)
 }
 
@@ -722,7 +729,7 @@ fn swap_in(new_exe: &Path, exe: &Path) -> Result<(), UpdateError> {
         return Err(UpdateError::Replace(e));
     }
     let old = old_path(exe);
-    let _ = std::fs::remove_file(&old);
+    free_old(&old);
     if let Err(e) = std::fs::rename(exe, &old) {
         let _ = std::fs::remove_file(&staged);
         return Err(UpdateError::Replace(e));
@@ -792,17 +799,89 @@ fn old_path(exe: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// At startup (background thread): delete `arkex.exe.old` and what the updates folder holds for
+/// Frees the name `old` ([`old_path`]). A program still running from it (a menu command's window,
+/// left from before the last update) can't be deleted, but it can be renamed and runs on (#1739).
+fn free_old(old: &Path) {
+    if std::fs::remove_file(old).is_ok() || !old.exists() {
+        return;
+    }
+    let aside = (1..100).map(|n| {
+        let mut name = old.as_os_str().to_owned();
+        name.push(n.to_string());
+        PathBuf::from(name)
+    });
+    for name in aside {
+        if !name.exists() && std::fs::rename(old, &name).is_ok() {
+            return;
+        }
+    }
+}
+
+/// Deletes what earlier updates left of the program `exe`: `.old` and what [`free_old`] moved
+/// aside, and `.kept` by the installer (`installer/arke.iss`). What still runs stays until the
+/// next start.
+fn delete_old(exe: &Path) {
+    let (Some(dir), Some(name)) = (exe.parent(), exe.file_name().and_then(|n| n.to_str())) else {
+        return;
+    };
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let left = entry.file_name().to_str().is_some_and(|n| {
+            n.strip_prefix(name).is_some_and(|rest| {
+                [".old", ".kept"].iter().any(|kind| {
+                    rest.strip_prefix(kind)
+                        .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+                })
+            })
+        });
+        if left {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// At startup (background thread): delete the old programs beside this one ([`delete_old`]) and
+/// what the updates folder holds for
 /// this version or older (the update that ran, or one overtaken). Returns a download for a newer
 /// version, waiting to be installed (downloaded in the background before a restart).
 pub(crate) fn clean_up_old() -> Option<PathBuf> {
     if let Ok(me) = std::env::current_exe() {
-        let _ = std::fs::remove_file(old_path(&me));
+        delete_old(&me);
     }
     let current = Version::parse(build_info::VERSION)?;
-    let pending = keep_pending(&updates_dir()?, &current, &asset_suffix())?;
+    let (dir, suffix) = (updates_dir()?, asset_suffix());
+    *FAILED_SETUPS.lock() = failed_setups(&dir, &current, &suffix);
+    let pending = keep_pending(&dir, &current, &suffix)?;
     // Waits for a restart only if it is still what was downloaded.
     check_download(&pending).ok().map(|_| pending)
+}
+
+/// The versions newer than this one whose installer failed here, as found at startup.
+static FAILED_SETUPS: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+
+/// Whether the installer of `version` failed before this Arke started.
+pub(crate) fn setup_failed_on(version: &str) -> bool {
+    FAILED_SETUPS.lock().iter().any(|v| v == version)
+}
+
+/// The version a mark in the updates folder says the installer failed on: the download's name and
+/// `.failed` (`installer/arke.iss`, `AfterFailure`).
+fn failed_number<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
+    downloaded_number(name.strip_suffix(".failed")?, suffix)
+}
+
+/// The versions newer than `current` with such a mark in `dir`.
+fn failed_setups(dir: &Path, current: &Version, suffix: &str) -> Vec<String> {
+    let versions: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some(failed_number(e.file_name().to_str()?, suffix)?.to_owned()))
+        .filter(|n| Version::parse(n).is_some_and(|v| v > *current))
+        .collect();
+    for version in &versions {
+        log::warn!("update: the installer of {version} failed, see setup-failed.log");
+    }
+    versions
 }
 
 /// What follows `arkex-<version>` in the name of the asset this copy updates from: on Windows the
@@ -836,7 +915,7 @@ pub(crate) fn downloaded_number<'a>(name: &'a str, suffix: &str) -> Option<&'a s
 }
 
 /// [`clean_up_old`] in `dir`: keeps the newest finished download newer than `current` and its
-/// partial download, and deletes the rest.
+/// partial download, and the marks of newer versions that failed; deletes the rest.
 fn keep_pending(dir: &Path, current: &Version, suffix: &str) -> Option<PathBuf> {
     let entries: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
@@ -864,7 +943,13 @@ fn keep_pending(dir: &Path, current: &Version, suffix: &str) -> Option<PathBuf> 
                 })
                 .is_some_and(|v| v > *current);
         let kept_signature = newest.as_ref().is_some_and(|n| *path == signature_path(n));
-        if newest.as_ref() != Some(path) && !partial_newer && !kept_signature {
+        let failed_newer = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| failed_number(n, suffix))
+            .and_then(Version::parse)
+            .is_some_and(|v| v > *current);
+        if newest.as_ref() != Some(path) && !partial_newer && !kept_signature && !failed_newer {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -934,6 +1019,11 @@ pub(crate) enum PackageManager {
 }
 
 impl PackageManager {
+    /// These release packages do not enroll an ArkeX package repository.
+    pub(crate) const fn manual_release_package(self) -> bool {
+        matches!(self, Self::Apt | Self::Dnf | Self::Zypper | Self::Pacman)
+    }
+
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Scoop => "Scoop",
@@ -1895,7 +1985,7 @@ mod tests {
         crate::update_route::set(&proxy);
         let url = "https://github.com/Koimsurai/Arke/releases/download/v0.8.1/arke-0.8.1-setup.exe";
         let tmp_dir = tempfile::tempdir().unwrap();
-        let path = tmp_dir.path().join("arke-live-route.exe");
+        let path = tmp_dir.path().join("arkex-live-route.exe");
         let mut file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(true)
@@ -2109,15 +2199,20 @@ mod tests {
         assert_eq!(packaged_by(&exe, None, false), None);
         let marker = usr.join(PACKAGED_BY_FILE);
         std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-        for (word, zypper, manager) in [
-            ("deb\n", false, PackageManager::Apt),
-            ("rpm\n", false, PackageManager::Dnf),
-            ("rpm\n", true, PackageManager::Zypper),
-            ("archlinux\n", false, PackageManager::Pacman),
-            ("aur\n", false, PackageManager::Aur),
+        for (word, zypper, manager, manual) in [
+            ("deb\n", false, PackageManager::Apt, true),
+            ("rpm\n", false, PackageManager::Dnf, true),
+            ("rpm\n", true, PackageManager::Zypper, true),
+            ("archlinux\n", false, PackageManager::Pacman, true),
+            ("aur\n", false, PackageManager::Aur, false),
         ] {
             std::fs::write(&marker, word).unwrap();
             assert_eq!(packaged_by(&exe, None, zypper), Some(manager), "{word}");
+            assert_eq!(
+                packaged_by(&exe, None, zypper).map(PackageManager::manual_release_package),
+                Some(manual),
+                "{word}: release packages do not install an update repository"
+            );
         }
         std::fs::write(&marker, "something else").unwrap();
         assert_eq!(packaged_by(&exe, None, false), None);
@@ -2257,9 +2352,13 @@ mod tests {
             "arkex-0.7.0.part",
             "arkex-0.2.0.part",
             "arkex-0.6.0-setup.exe",
+            // The installer failed on these (a mark is only for a version still to come).
+            "arkex-0.6.0.exe.failed",
+            "arkex-0.3.0.exe.failed",
         ] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
+        assert_eq!(failed_setups(&dir, &v("0.4.0"), ".exe"), ["0.6.0"]);
         let kept = keep_pending(&dir, &v("0.4.0"), ".exe");
         assert_eq!(kept, Some(dir.join("arkex-0.6.0.exe")));
         let mut left: Vec<String> = std::fs::read_dir(&dir)
@@ -2271,6 +2370,7 @@ mod tests {
             left,
             [
                 "arkex-0.6.0.exe",
+                "arkex-0.6.0.exe.failed",
                 "arkex-0.6.0.exe.minisig",
                 "arkex-0.7.0.part"
             ]
@@ -2320,6 +2420,43 @@ mod tests {
         assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         assert_eq!(std::fs::read(old_path(&exe)).unwrap(), b"old");
         assert!(!dir.join("arkex.exe.new").exists());
+    }
+
+    /// Something still runs from the program of the update before (a menu command's window): the
+    /// next update goes in all the same, and what is left is deleted once nothing runs from it.
+    #[test]
+    #[cfg(windows)]
+    fn an_old_exe_still_running_doesnt_stop_the_next_update() {
+        let tmp_dir = tempfile::tempdir().unwrap();
+        let dir = tmp_dir.path().to_path_buf();
+        let exe = dir.join("arke.exe");
+        let new = dir.join("arkex-0.6.0.exe");
+        std::fs::write(&exe, b"0.5.0").unwrap();
+        std::fs::write(&new, b"0.6.0").unwrap();
+        // A program that runs for a while on its own, as arke.exe.old.
+        let system = std::env::var_os("SystemRoot").unwrap();
+        let ping = Path::new(&system).join(r"System32\PING.EXE");
+        std::fs::copy(ping, old_path(&exe)).unwrap();
+        let mut running = std::process::Command::new(old_path(&exe))
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+
+        let swapped = swap_in(&new, &exe);
+        let still_runs = running.try_wait().unwrap().is_none();
+        delete_old(&exe);
+        let while_running = std::fs::read_dir(&dir).unwrap().count();
+        running.kill().unwrap();
+        running.wait().unwrap();
+        swapped.unwrap();
+        assert!(still_runs);
+        assert_eq!(std::fs::read(&exe).unwrap(), b"0.6.0");
+        assert_eq!(while_running, 3, "arke.exe, the download, what still runs");
+        // The installer's name for it goes too.
+        std::fs::write(dir.join("arke.exe.kept"), b"x").unwrap();
+        delete_old(&exe);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
     }
 
     /// A download kept for later goes in or runs only while it is still what was downloaded:

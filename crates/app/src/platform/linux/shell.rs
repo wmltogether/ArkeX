@@ -456,8 +456,33 @@ impl Shell for SystemShell {
     fn properties_capabilities(&self) -> crate::shell::PropertiesCapabilities {
         crate::shell::PropertiesCapabilities {
             read_default_app: true,
+            posix_permissions: true,
             ..Default::default()
         }
+    }
+
+    fn read_posix_permissions(
+        &self,
+        path: &Path,
+    ) -> Result<crate::shell::PosixPermissions, ShellError> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "read_posix_permissions must not run on the UI thread"
+        );
+        arke_platform::linux::permissions::read(path).map_err(Into::into)
+    }
+
+    fn set_posix_permissions(
+        &self,
+        path: &Path,
+        expected: crate::shell::PosixPermissions,
+        mode: u16,
+    ) -> Result<crate::shell::PosixPermissions, ShellError> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "set_posix_permissions must not run on the UI thread"
+        );
+        arke_platform::linux::permissions::set(path, expected, mode).map_err(Into::into)
     }
 
     fn format_time(&self, time: SystemTime) -> String {

@@ -187,6 +187,51 @@ fn the_menu_closes_when_the_window_goes_to_the_background_or_moves(cx: &mut Test
     assert!(popups(cx).is_empty());
 }
 
+/// #1707: a window that belongs to Arke's, as a context menu extension makes one, can take the
+/// activation for a moment while the menu fills in. The menu stays if Arke's window is in front
+/// again right after; if the other window stays, the menu goes.
+#[gpui::test]
+fn a_window_of_its_own_flashing_by_leaves_the_menu_open(cx: &mut TestAppContext) {
+    use crate::popup::InFront;
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    let opened = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        open_menu_at(&view, cx, point(px(300.), px(200.)));
+        assert_eq!(popups(cx).len(), 1);
+    };
+    let later = |cx: &mut VisualTestContext| {
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+        view.update(cx, |v, _| v.context_menu.open.is_some())
+    };
+
+    for first in [InFront::Belongs, InFront::This] {
+        opened(cx);
+        crate::popup::set_test_in_front(first);
+        cx.deactivate_window();
+        crate::popup::set_test_in_front(InFront::This);
+        assert!(later(cx), "gone, though Arke is in front ({first:?})");
+        cx.simulate_keystrokes("escape");
+    }
+
+    opened(cx);
+    crate::popup::set_test_in_front(InFront::Belongs);
+    cx.deactivate_window();
+    assert!(!later(cx), "it stayed in front: a dialog, say");
+
+    // Nor is a menu opened meanwhile closed for what happened to the one before it.
+    opened(cx);
+    crate::popup::set_test_in_front(InFront::Belongs);
+    cx.deactivate_window();
+    cx.simulate_keystrokes("escape");
+    opened(cx);
+    assert!(later(cx), "the next menu was closed");
+}
+
 /// Near the bottom right corner of a small window the menu isn't squeezed into it: it opens at the
 /// pointer and reaches past the window, kept inside the monitor's work area.
 #[gpui::test]
@@ -2090,4 +2135,63 @@ fn the_arrow_keys_reach_the_icon_row_below_the_last_row_when_the_menu_opens_up(
     assert_eq!(after_keys(cx, "right"), copy);
     assert_eq!(after_keys(cx, "up"), last, "Up from the icon row");
     assert_eq!(after_keys(cx, "down down"), first, "Down from the icon row");
+}
+
+#[gpui::test]
+fn localized_folder_actions_keep_label_padding_and_separate_hit_targets(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(LOCAL_FOLDER, vec![dir("folder")]);
+    let (view, cx) = setup(cx, fs, Arc::default(), LOCAL_FOLDER);
+    wait_until(cx, &view, "folder loaded", loaded(LOCAL_FOLDER));
+    for locale in ["en", "zh-CN", "de", "th"] {
+        rust_i18n::set_locale(locale);
+        right_click(&view, cx, Some(0));
+        let (popup, _) = level_popup(&view, cx, 0).expect("folder menu has a window");
+        let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
+        for scale in [100, 125] {
+            crate::theme::set_scale(scale);
+            popup_cx.update(|window, _| window.refresh());
+            popup_cx.run_until_parked();
+            let mut previous: Option<Bounds<gpui::Pixels>> = None;
+            for (selector, label) in [
+                ("menu-action-NewFolderIn", "menu.new_folder"),
+                ("menu-action-Cut", "menu.cut"),
+                ("menu-action-Copy", "menu.copy"),
+                ("menu-action-Rename", "menu.rename"),
+                ("menu-action-Delete", "menu.delete"),
+            ] {
+                let bounds =
+                    drawn_in(&mut popup_cx, selector).expect("upstream action is retained");
+                let label = t!(label).into_owned();
+                let text = popup_cx.update(|window, _| {
+                    let run = gpui::TextRun {
+                        len: label.len(),
+                        font: crate::theme::ui_font_at(gpui::FontWeight::NORMAL),
+                        color: gpui::Hsla::default(),
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    window
+                        .text_system()
+                        .shape_line(label.into(), crate::theme::fs_12(), &[run], None)
+                        .width
+                });
+                assert!(
+                    bounds.size.width >= text + crate::theme::s_12() * 2.,
+                    "{locale}: {selector}: {bounds:?}, text {text:?}"
+                );
+                if let Some(previous) = previous {
+                    assert!(
+                        bounds.left() >= previous.right() + crate::theme::s_8(),
+                        "{locale}: adjacent action targets overlap or crowd"
+                    );
+                }
+                previous = Some(bounds);
+            }
+        }
+        crate::theme::set_scale(100);
+        cx.simulate_keystrokes("escape");
+    }
+    rust_i18n::set_locale("en");
 }

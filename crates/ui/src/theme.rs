@@ -1438,7 +1438,7 @@ pub fn glass_frame_visible() -> bool {
 pub fn native_menus_visible() -> bool {
     #[cfg(target_os = "macos")]
     {
-        native_material() == NativeMaterial::Glass
+        native_material() != NativeMaterial::Opaque
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1580,14 +1580,41 @@ pub fn overlay() -> Rgba {
     }
     p().overlay
 }
-/// A menu in its own popup window, colored by AppKit's menu material when available.
+/// A translucent theme tint over the native menu backdrop, with enough lightness for small text.
 /// Inline dialogs and dropdowns keep their ordinary overlay surface.
 pub fn menu_surface() -> Rgba {
     let surface = overlay();
     if native_menus_visible() {
-        alpha(surface, 0.)
+        alpha(surface, if is_dark() { 0.10 } else { 0.50 })
     } else {
         surface
+    }
+}
+
+/// Background for a hovered menu item, using the application's configured accent.
+pub fn menu_hover() -> Rgba {
+    if cfg!(target_os = "macos") {
+        signal_wash()
+    } else {
+        wash()
+    }
+}
+
+/// Background for the keyboard-selected menu item.
+pub fn menu_selected() -> Rgba {
+    if cfg!(target_os = "macos") {
+        signal_wash()
+    } else {
+        wash_strong()
+    }
+}
+
+/// Small shortcut labels use full theme ink over native translucent menu material.
+pub fn menu_shortcut() -> Rgba {
+    if cfg!(target_os = "macos") {
+        text()
+    } else {
+        text_subtle()
     }
 }
 
