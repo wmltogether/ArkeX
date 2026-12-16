@@ -3132,3 +3132,15 @@ access.fit_cols:
   fr: "A"
   ko: "F"
   th: "F"
+menu.download_once:
+  en: Download once
+  zh-TW: 下載一次
+  zh-CN: 下载一次
+  de: Einmal herunterladen
+  es: Descargar una vez
+  pt-BR: Baixar uma vez
+  ja: 一度だけダウンロード
+  ru: Скачать один раз
+  fr: Télécharger une fois
+  ko: 한 번만 다운로드
+  th: ดาวน์โหลดครั้งเดียว

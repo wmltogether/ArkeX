@@ -255,6 +255,7 @@ pub(crate) enum MenuCommand {
     PinPending(usize),
     /// Cloud files: toggle "Always keep on this device".
     KeepOnDevice,
+    DownloadOnce,
     /// Windows "Open with" dialog.
     ChooseApp,
     /// Shortcut: go to its target and select it.
@@ -360,7 +361,7 @@ pub(crate) const fn glyph_for(command: MenuCommand) -> Option<Icon> {
             Icon::Folder
         }
         C::ToggleSearchNetwork(_) | C::SearchInFolder => Icon::Search,
-        C::FreeUpSpace => Icon::Cloud,
+        C::FreeUpSpace | C::DownloadOnce => Icon::Cloud,
         C::AddToShelf => Icon::Shelf,
         C::ToggleSync => Icon::Link,
         C::ToggleCompare => Icon::Compare,
@@ -775,6 +776,7 @@ pub(crate) struct ContextMenu {
     focus: FocusHandle,
     /// Menu targets and whether each is a folder (empty means the folder background).
     targets: Vec<(PathBuf, bool)>,
+    downloads: Option<super::cloud::CloudDownloads>,
     /// "Show more options": Windows menu still held by the menu process.
     shell_session: Option<u64>,
     /// "Show more options" still loading: id of this request.
@@ -935,6 +937,7 @@ impl ContextMenu {
             action: 0,
             focus,
             targets,
+            downloads: None,
             shell_session: None,
             shell_request: None,
             whole_partial: false,

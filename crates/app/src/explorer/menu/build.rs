@@ -298,8 +298,15 @@ impl Explorer {
             new_list.as_ref(),
             cx,
         );
+        let downloads = self.cloud_downloads(&targets);
         if let Some(kept) = cloud {
             add_cloud_items(&mut entries, kept);
+        } else if downloads.is_some() {
+            let at = cloud_position(&entries);
+            entries.insert(
+                at,
+                item(t!("menu.download_once"), None, MenuCommand::DownloadOnce),
+            );
         }
         let entries = as_set(entries, extended, cx);
         let on_server = targets.first().map_or_else(
@@ -328,6 +335,7 @@ impl Explorer {
             add_rows(&mut entries, self.dual_toggle_items(cx));
         }
         let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets);
+        menu.downloads = downloads;
         // Shift held, as File Explorer: the Windows menu includes commands registered to show
         // only then (#272).
         menu.extended = extended;
@@ -1288,7 +1296,7 @@ fn pref_key(entry: &MenuEntry) -> Option<&'static str> {
             | C::GroupBy(_)
             | C::FoldersOwnGroup
             | C::Refresh => Some("view"),
-            C::KeepOnDevice | C::FreeUpSpace => Some("cloud"),
+            C::KeepOnDevice | C::FreeUpSpace | C::DownloadOnce => Some("cloud"),
             C::AddToShelf => Some("shelf"),
             C::MoveToNewFolder => Some("move_new_folder"),
             _ => None,
@@ -1333,6 +1341,7 @@ const fn local_only(command: &MenuCommand) -> bool {
             | C::Shell(_)
             | C::KeepOnDevice
             | C::FreeUpSpace
+            | C::DownloadOnce
             | C::ChooseApp
             | C::NewShortcut
             | C::NewOfType(_)
@@ -1405,14 +1414,18 @@ fn hide_entries(entries: Vec<MenuEntry>, hidden: &[String]) -> Vec<MenuEntry> {
     out
 }
 
+fn cloud_position(entries: &[MenuEntry]) -> usize {
+    entries
+        .iter()
+        .position(|e| matches!(e, MenuEntry::Item(i) if i.command == MenuCommand::CopyPath))
+        .unwrap_or(entries.len())
+}
+
 /// Items for cloud folders: "Always keep on this device" (checked when all are, click again to
 /// undo) and "Free up space", placed before the "Copy as path" section near the top like Windows
 /// 11.
 fn add_cloud_items(entries: &mut Vec<MenuEntry>, kept: bool) {
-    let at = entries
-        .iter()
-        .position(|e| matches!(e, MenuEntry::Item(i) if i.command == MenuCommand::CopyPath))
-        .unwrap_or(entries.len());
+    let at = cloud_position(entries);
     let mut keep = item(
         lab("keep", t!("menu.keep_on_device")),
         None,

@@ -962,7 +962,7 @@ fn progress_toast(
 }
 
 /// Every item an error summarized, name and reason each, scrolling when there are many (#575).
-fn failure_list_card(lines: &std::sync::Arc<[String]>) -> AnyElement {
+fn failure_list_card(lines: &[String]) -> AnyElement {
     div()
         .id("toast-failures")
         .debug_selector(|| "toast-failures".to_owned())

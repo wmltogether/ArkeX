@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 pub mod clipboard;
+pub mod cloud;
 pub mod disk_tools;
 pub mod file_handoff;
 pub mod fileops;

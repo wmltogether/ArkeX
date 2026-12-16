@@ -1166,6 +1166,15 @@ impl From<Option<arke_core::thumbs::Thumbnail>> for CloudThumb {
     }
 }
 
+/// A provider-authorized operation on one verified item, independent of persistent pinning.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CloudAction {
+    /// Request a local copy once, bound to this ephemeral provider identity.
+    DownloadOnce(Arc<str>),
+    /// Remove the local copy only if the provider guarantees unsynced edits are safe.
+    Evict(Arc<str>),
+}
+
 /// What the app's `Shell::cloud_scan` found for a folder.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CloudScan {

@@ -634,6 +634,21 @@ fn remote_shell_passes_local_calls_through_and_keeps_servers_out() {
     assert_eq!(inner.pdf_renders.lock().len(), 1);
     let _ = shell.cloud_scan(Path::new(r"C:\docs"), &[]);
     let _ = shell.cloud_scan(Path::new("sftp://u@h/docs"), &[]);
+    let action = crate::shell::CloudAction::DownloadOnce("original".into());
+    for path in [local, server] {
+        inner
+            .cloud_actions
+            .lock()
+            .insert(path.into(), action.clone());
+    }
+    assert_eq!(shell.cloud_action(local).as_ref(), Some(&action));
+    assert!(shell.cloud_action(server).is_none());
+    shell.download_cloud_file(local, &action).unwrap();
+    assert!(matches!(
+        shell.download_cloud_file(server, &action),
+        Err(ShellError::NotOnRemote)
+    ));
+    assert_eq!(*inner.cloud_requests.lock(), [local]);
     assert_eq!(inner.cloud_scans.lock().len(), 1);
     assert_eq!(shell.drive_key(local), inner.drive_key(local));
     if cfg!(windows) {

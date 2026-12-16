@@ -5,6 +5,8 @@
 //! The list updates through the directory watcher, and selection is tracked by name, so new
 //! items get selected as they appear.
 
+mod cloud;
+
 use rust_i18n::t;
 use std::collections::HashSet;
 use std::ffi::OsString;

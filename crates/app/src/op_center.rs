@@ -117,7 +117,7 @@ pub(crate) struct Job {
     pub(crate) retry: Option<crate::shell::FileOp>,
     /// Stopped on items only an administrator may change: its card asks to run them so (#586).
     pub(crate) admin: Option<AdminAsk>,
-    /// For a job that failed on several items: every one of them, behind the summary (#575).
+    /// Known item failures, expandable behind the summary (#575).
     pub(crate) failures: Option<crate::shell::FailureList>,
     /// What the user chose about the names taken in its destination, with each conflict as it
     /// was: run again as administrator, it settles the same conflicts the same way instead of
@@ -196,6 +196,14 @@ pub(crate) fn item_count(op: &crate::shell::FileOp) -> usize {
 impl Job {
     pub(crate) fn running(&self) -> bool {
         self.state == JobState::Running
+    }
+
+    pub(crate) fn visible_failures(&self) -> Option<&crate::shell::FailureList> {
+        self.failures.as_ref().filter(|_| match self.state {
+            JobState::Failed(_) => true,
+            JobState::Running | JobState::Cancelled => self.verb == "op.cloud_download",
+            JobState::Done { .. } => false,
+        })
     }
 
     /// Its card asks to run items as administrator (#586).
@@ -419,6 +427,16 @@ impl Job {
             .map(|left| t!("ops.eta", time = duration_text(round_eta(left))).into_owned())
     }
 
+    fn cloud_request_status(&self) -> String {
+        let accepted = t!("cloud.request_accepted", count = self.done_items());
+        let status = match &self.state {
+            JobState::Cancelled => t!("ops.cancelled", op = t!("op.cloud_download")),
+            JobState::Failed(why) => t!("ops.state_failed", error = why),
+            JobState::Done { .. } | JobState::Running => return accepted.into_owned(),
+        };
+        format!("{status}{}{accepted}", t!("ops.separator"))
+    }
+
     fn detail_parts(&self) -> Detail {
         let items = usize::try_from(self.done_items()).unwrap_or(usize::MAX);
         let status = match &self.state {
@@ -506,6 +524,7 @@ impl Job {
                     .into_owned()
                 }
             }
+            _ if self.verb == "op.cloud_download" => self.cloud_request_status(),
             JobState::Running => return self.pace(tn!("ops.state_running", items).into_owned()),
             JobState::Done { took } => {
                 tn!("ops.state_done", items, time = duration_text(*took)).into_owned()
@@ -648,6 +667,7 @@ pub(crate) fn op_icon(verb: &str) -> crate::assets::Icon {
     match verb {
         "op.recycle" | "op.delete_permanently" => Icon::Trash,
         "op.move" => Icon::Cut,
+        "op.cloud_download" => Icon::Cloud,
         _ => Icon::Copy,
     }
 }
@@ -1140,6 +1160,17 @@ impl OpCenter {
             .map_or_default(|job| job.progress.log.paths())
     }
 
+    /// A provider may block on the next request past the cancellation deadline.
+    /// Retain even the first failure since a cancelled job has no error summary.
+    pub(crate) fn record_cloud_failure(cx: &mut App, id: u64, item: &crate::shell::ItemFailure) {
+        cx.update_global::<Self, _>(|center, _| {
+            if let Some(job) = center.jobs.iter_mut().find(|job| job.id == id) {
+                let list = job.failures.get_or_insert_default();
+                Arc::make_mut(&mut list.lines).push(crate::shell::failure_text(item));
+            }
+        });
+    }
+
     /// The failed job has this list of every failed item behind its summary.
     pub(crate) fn set_failures(cx: &mut App, id: u64, list: crate::shell::FailureList) {
         if !cx.has_global::<Self>() {
@@ -1325,6 +1356,53 @@ impl OpCenter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl OpCenter {
+        pub(crate) fn assert_cancel_timeout(cx: &mut App, id: u64) {
+            cx.update_global::<Self, _>(|center, _| {
+                let job = center.jobs.iter_mut().find(|job| job.id == id).unwrap();
+                job.progress.request_cancel();
+                job.stopping_since = Instant::now().checked_sub(LET_GO_AFTER);
+                center.tick();
+                let job = center.jobs.iter().find(|job| job.id == id).unwrap();
+                assert_eq!(job.state, JobState::Cancelled);
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn cloud_download_timed_out_jobs_keep_their_failure_list(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            for verb in ["op.copy", "op.cloud_download"] {
+                let (id, progress) = OpCenter::begin(cx, verb, None);
+                progress.done.store(1, Ordering::Relaxed);
+                OpCenter::set_failures(
+                    cx,
+                    id,
+                    crate::shell::FailureList {
+                        lines: Arc::new(vec!["first".to_string()]),
+                        open: true,
+                    },
+                );
+                assert_eq!(
+                    OpCenter::jobs(cx)
+                        .last()
+                        .unwrap()
+                        .visible_failures()
+                        .is_some(),
+                    verb == "op.cloud_download"
+                );
+                OpCenter::assert_cancel_timeout(cx, id);
+                OpCenter::finish(cx, id, verb, &Ok::<_, String>(OpOutcome::Done));
+                let job = OpCenter::jobs(cx).last().unwrap();
+                assert_eq!(job.state, JobState::Cancelled);
+                assert_eq!(
+                    job.visible_failures().is_some(),
+                    verb == "op.cloud_download"
+                );
+            }
+        });
+    }
 
     /// A move shows scissors in the toast and the operation center alike; copies a copy icon.
     #[test]

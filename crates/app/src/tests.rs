@@ -524,6 +524,8 @@ pub(crate) struct FakeShell {
     pdf_renders: Mutex<Vec<PdfRenderCall>>,
     /// What `cloud_scan` reports, and the folders and items it was asked about.
     cloud: Mutex<crate::shell::CloudScan>,
+    pub(crate) cloud_actions: Mutex<std::collections::HashMap<PathBuf, crate::shell::CloudAction>>,
+    pub(crate) cloud_requests: Mutex<Vec<PathBuf>>,
     cloud_scans: Mutex<Vec<(PathBuf, Vec<Arc<str>>)>>,
     /// Items `cloud_verify` finds to be placeholders although they listed as plain ones.
     cloud_placeholders: Mutex<Vec<Arc<str>>>,
@@ -2390,6 +2392,23 @@ impl Shell for FakeShell {
         (not_synced, Vec::new())
     }
 
+    fn cloud_action(&self, path: &Path) -> Option<crate::shell::CloudAction> {
+        assert!(!arke_core::fs::is_ui_thread());
+        self.cloud_actions.lock().get(path).cloned()
+    }
+
+    fn download_cloud_file(
+        &self,
+        path: &Path,
+        action: &crate::shell::CloudAction,
+    ) -> Result<(), ShellError> {
+        if self.cloud_action(path).as_ref() != Some(action) {
+            return Err(ShellError::Unsupported);
+        }
+        self.cloud_requests.lock().push(path.into());
+        Ok(())
+    }
+
     fn cloud_scan(&self, dir: &Path, items: &[Arc<str>]) -> crate::shell::CloudScan {
         assert!(
             !arke_core::fs::is_ui_thread(),
@@ -2685,6 +2704,50 @@ fn dir(name: &str) -> Entry {
     Entry::new(name, EntryKind::Dir, 0, None, 0)
 }
 
+pub(crate) fn cloud_fixture(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Explorer>,
+    &mut VisualTestContext,
+    Arc<FakeShell>,
+    PathBuf,
+) {
+    let dir = if cfg!(windows) {
+        r"C:\fixture"
+    } else {
+        "/fixture"
+    };
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        dir,
+        vec![
+            Entry::new("a", EntryKind::File, 1, None, 0x1000),
+            file("b", 1),
+            Entry::new("c", EntryKind::File, 1, None, 0x1000),
+        ],
+    );
+    let shell = Arc::new(FakeShell::default());
+    shell
+        .local_disks
+        .lock()
+        .push(if cfg!(windows) { r"C:\" } else { "/" }.into());
+    fs.insert_dir(Path::new(dir).with_file_name("away"), Vec::new());
+    let path = Path::new(dir).join("a");
+    shell.cloud_actions.lock().insert(
+        path,
+        crate::shell::CloudAction::DownloadOnce("original".into()),
+    );
+    shell.cloud_actions.lock().insert(
+        Path::new(dir).join("c"),
+        crate::shell::CloudAction::DownloadOnce("c".into()),
+    );
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), dir);
+    wait_until(cx, &view, "cloud actions", |view| {
+        view.cloud.action_of("a").is_some()
+    });
+    (view, cx, shell, dir.into())
+}
+
 fn setup<'a>(
     cx: &'a mut TestAppContext,
     fs: Arc<FakeFs>,
@@ -2752,7 +2815,7 @@ impl gpui::Render for PaneHost {
     }
 }
 
-fn wait_until(
+pub(crate) fn wait_until(
     cx: &mut VisualTestContext,
     view: &Entity<Explorer>,
     what: &str,

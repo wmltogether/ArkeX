@@ -27,9 +27,9 @@ use rust_i18n::t;
 
 use crate::shell::WindowRef;
 use crate::shell::{
-    ClipboardFiles, CloudPin, CloudScan, DragImage, DragImageRequest, DragOutEnd, FileOp, Found,
-    ItemFailure, Landing, NetConnect, OpOutcome, OpProgress, PdfRender, Place, Placed,
-    RecycledItem, Seen, SettledOp, Shell, ShellError, ShellMenu, Undo,
+    ClipboardFiles, CloudAction, CloudPin, CloudScan, DragImage, DragImageRequest, DragOutEnd,
+    FileOp, Found, ItemFailure, Landing, NetConnect, OpOutcome, OpProgress, PdfRender, Place,
+    Placed, RecycledItem, Seen, SettledOp, Shell, ShellError, ShellMenu, Undo,
 };
 
 /// Largest file opened from a server (it is downloaded first).
@@ -2294,6 +2294,20 @@ impl Shell for RemoteShell {
         // in this process.
         self.inner.pdf_thumbnail(path, max_side)
     }
+    fn cloud_action(&self, path: &Path) -> Option<CloudAction> {
+        if arke_core::remote::is_remote(path) {
+            return None;
+        }
+        self.inner.cloud_action(path)
+    }
+
+    fn download_cloud_file(&self, path: &Path, action: &CloudAction) -> Result<(), ShellError> {
+        if arke_core::remote::is_remote(path) {
+            return Err(ShellError::NotOnRemote);
+        }
+        self.inner.download_cloud_file(path, action)
+    }
+
     fn cloud_scan(&self, dir: &Path, items: &[Arc<str>]) -> CloudScan {
         if remote(dir).is_some() {
             return CloudScan::default();

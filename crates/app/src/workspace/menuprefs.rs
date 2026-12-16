@@ -355,8 +355,16 @@ pub(crate) const MENU_PREFS: &[MenuPref] = &[
         key: "cloud",
         switch_id: Some("menu-pref-cloud"),
         icon: Icon::Cloud,
-        label: &["menu.keep_on_device", "menu.free_up_space"],
-        note: Some("menupref.cloud_note"),
+        label: if cfg!(target_os = "macos") {
+            &["menu.download_once"]
+        } else {
+            &["menu.keep_on_device", "menu.free_up_space"]
+        },
+        note: if cfg!(target_os = "macos") {
+            None
+        } else {
+            Some("menupref.cloud_note")
+        },
     },
     MenuPref {
         key: "copy_path",
@@ -402,7 +410,7 @@ fn pref(key: &str) -> Option<&'static MenuPref> {
 fn available(key: &str, shell_menu: bool) -> bool {
     match key {
         "more_options" => shell_menu,
-        "terminal" | "cloud" => !cfg!(target_os = "macos"),
+        "terminal" => !cfg!(target_os = "macos"),
         _ => true,
     }
 }

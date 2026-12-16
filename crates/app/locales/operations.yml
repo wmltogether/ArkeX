@@ -3886,3 +3886,39 @@ ops.state_paused:
   fr: "Suspendu"
   ko: "일시 중지됨"
   th: "หยุดชั่วคราวแล้ว"
+op.cloud_download:
+  en: Request download
+  zh-TW: 要求下載
+  zh-CN: 请求下载
+  de: Download anfordern
+  es: Solicitar descarga
+  pt-BR: Solicitar download
+  ja: ダウンロードをリクエスト
+  ru: Запросить загрузку
+  fr: Demander le téléchargement
+  ko: 다운로드 요청
+  th: ขอให้ดาวน์โหลด
+cloud.request_accepted:
+  en: "Download requests accepted by the system: %{count}"
+  zh-TW: "系統已接受 %{count} 個下載要求"
+  zh-CN: "系统已接受 %{count} 个下载请求"
+  de: "Vom System angenommene Downloadanfragen: %{count}"
+  es: "Solicitudes de descarga aceptadas por el sistema: %{count}"
+  pt-BR: "Solicitações de download aceitas pelo sistema: %{count}"
+  ja: "システムが受け付けたダウンロードのリクエスト：%{count} 件"
+  ru: "Запросов на загрузку принято системой: %{count}"
+  fr: "Demandes de téléchargement acceptées par le système : %{count}"
+  ko: "시스템이 수락한 다운로드 요청: %{count}건"
+  th: "ระบบยอมรับคำขอดาวน์โหลดแล้ว %{count} รายการ"
+cloud.unavailable:
+  en: Download unavailable. Refresh the folder and try again.
+  zh-TW: 無法下載。請重新整理資料夾後再試一次。
+  zh-CN: 无法下载。请刷新文件夹后重试。
+  de: Download nicht verfügbar. Aktualisiere den Ordner und versuche es erneut.
+  es: Descarga no disponible. Actualiza la carpeta e inténtalo de nuevo.
+  pt-BR: Download indisponível. Atualize a pasta e tente novamente.
+  ja: ダウンロードできません。フォルダを更新して再試行してください。
+  ru: Загрузка недоступна. Обновите папку и повторите попытку.
+  fr: Téléchargement indisponible. Actualisez le dossier et réessayez.
+  ko: 다운로드할 수 없습니다. 폴더를 새로 고친 후 다시 시도하세요.
+  th: ไม่สามารถดาวน์โหลดได้ โปรดรีเฟรชโฟลเดอร์แล้วลองอีกครั้ง

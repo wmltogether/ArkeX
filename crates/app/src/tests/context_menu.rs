@@ -837,3 +837,69 @@ fn open_folder_removal_command_cannot_add_a_replacement(cx: &mut TestAppContext)
     assert!(menu_labels(&view, cx).is_none());
     MenuFixture::assert_no_opt_in(cx);
 }
+
+#[gpui::test]
+fn cloud_download_menu_never_pins_or_evicts(cx: &mut TestAppContext) {
+    let (view, cx, shell, dir) = cloud_fixture(cx);
+    view.update(cx, |v, _| {
+        v.selection.select_names(["a".into(), "b".into()]);
+    });
+    right_click(&view, cx, Some(0));
+    assert!(
+        !menu_labels(&view, cx)
+            .unwrap()
+            .contains(&t!("menu.download_once").into_owned())
+    );
+    cx.simulate_keystrokes("escape");
+    view.update(cx, |v, _| {
+        v.selection.select_names(["a".into(), "c".into()]);
+    });
+    right_click(&view, cx, Some(0));
+    let labels = menu_labels(&view, cx).unwrap();
+    assert!(!labels.contains(&t!("menu.keep_on_device").into_owned()));
+    assert!(!labels.contains(&t!("menu.free_up_space").into_owned()));
+    assert!(shell.cloud_requests.lock().is_empty());
+    assert!(
+        labels.contains(&t!("menu.download_once").into_owned()),
+        "{labels:?}"
+    );
+    super::popup_menus::highlight_row(cx, &t!("menu.download_once"));
+    view.update(cx, |v, _| v.selection.select_name("b".into()));
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "accepted", |v| {
+        v.notice.text.as_deref() == Some(&*t!("cloud.request_accepted", count = 2))
+    });
+    assert_eq!(*shell.cloud_requests.lock(), [dir.join("a"), dir.join("c")]);
+    assert!(shell.cloud_pins.lock().is_empty());
+    assert!(menu_labels(&view, cx).is_none());
+}
+
+#[gpui::test]
+fn cloud_download_rejects_a_replacement_and_a_stale_menu(cx: &mut TestAppContext) {
+    use crate::op_center::{JobState, OpCenter};
+    let (view, cx, shell, dir) = cloud_fixture(cx);
+    for stale in [false, true] {
+        wait_until(cx, &view, "scanned", |v| v.cloud.action_of("a").is_some());
+        right_click(&view, cx, Some(0));
+        assert!(
+            menu_labels(&view, cx)
+                .unwrap()
+                .contains(&t!("menu.download_once").into_owned())
+        );
+        if stale {
+            view.update(cx, |v, _| v.model.as_mut().unwrap().version += 1);
+        } else {
+            shell.cloud_actions.lock().insert(
+                dir.join("a"),
+                crate::shell::CloudAction::DownloadOnce("replacement".into()),
+            );
+        }
+        run_command(&view, cx, MenuCommand::DownloadOnce);
+        wait_until_app(cx, &view, "failed request", |_, cx| {
+            let jobs = OpCenter::jobs(cx);
+            jobs.len() == 1 + usize::from(stale)
+                && matches!(jobs.last().unwrap().state, JobState::Failed(_))
+        });
+        assert!(shell.cloud_requests.lock().is_empty());
+    }
+}

@@ -83,9 +83,10 @@ fn quick_look_turns_pdf_pages(cx: &mut TestAppContext) {
 #[gpui::test]
 fn online_only_pdfs_are_not_rendered(cx: &mut TestAppContext) {
     const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    let dir = if cfg!(windows) { r"C:\p" } else { "/p" };
     let fs = FakeFs::new();
     fs.insert_dir(
-        r"C:\p",
+        dir,
         vec![Entry::new(
             "cloud.pdf",
             EntryKind::File,
@@ -95,8 +96,18 @@ fn online_only_pdfs_are_not_rendered(cx: &mut TestAppContext) {
         )],
     );
     let shell = Arc::new(FakeShell::default());
-    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
-    wait_until(cx, &view, "load", loaded(r"C:\p"));
+    shell
+        .local_disks
+        .lock()
+        .push(if cfg!(windows) { r"C:\" } else { "/" }.into());
+    shell.cloud_actions.lock().insert(
+        Path::new(dir).join("cloud.pdf"),
+        crate::shell::CloudAction::DownloadOnce("pdf".into()),
+    );
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), dir);
+    wait_until(cx, &view, "metadata", |v| {
+        v.cloud.action_of("cloud.pdf").is_some()
+    });
     cx.simulate_keystrokes("down space");
     wait_until_app(cx, &view, "cloud body", |v, cx| {
         matches!(
@@ -104,6 +115,7 @@ fn online_only_pdfs_are_not_rendered(cx: &mut TestAppContext) {
             Some(PreviewBody::Cloud)
         )
     });
+    assert!(shell.cloud_requests.lock().is_empty());
     assert!(shell.pdf_renders.lock().is_empty());
 }
 

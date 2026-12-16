@@ -112,7 +112,7 @@ struct Row {
     retry: bool,
     /// Its card asks to run items as administrator, or waits on the system's prompt (#586).
     admin: Option<crate::op_center::AdminAsk>,
-    /// A job that failed on several items: the list of every one, and whether it is open.
+    /// Known failures available to expand under this job.
     failures: Option<crate::shell::FailureList>,
     /// Waiting in the queue.
     queued: bool,
@@ -241,7 +241,7 @@ impl Explorer {
                     .admin
                     .clone()
                     .filter(|a| a.asks() || !job.progress.approved.load(Ordering::Relaxed)),
-                failures: job.failures.clone(),
+                failures: job.visible_failures().cloned(),
                 queued: job.queued(),
                 pause: job.can_pause().then(|| job.paused()),
             })
@@ -558,7 +558,7 @@ fn job_row(ix: usize, mut row: Row, cx: &mut Context<Explorer>) -> AnyElement {
     } else {
         theme::text_muted()
     };
-    let failures = row.failures.take().filter(|_| failed);
+    let failures = row.failures.take();
     let job = usize::try_from(row.id).unwrap_or(0);
     div()
         .id(("op-center-job", usize::try_from(row.id).unwrap_or(0)))

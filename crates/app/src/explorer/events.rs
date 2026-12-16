@@ -140,8 +140,13 @@ impl Explorer {
                 _ => self.navigate(path, NavKind::New, cx),
             },
             AppEvent::Io(event) => self.handle_io(event, cx),
-            AppEvent::CloudScan { dir, version, scan } => {
-                self.handle_cloud_scan(dir, version, scan, cx);
+            AppEvent::CloudScan {
+                dir,
+                revision,
+                actions,
+                scan,
+            } => {
+                self.handle_cloud_scan(dir, revision, actions, scan, cx);
             }
             AppEvent::CloudFolderHint(dir) => self.cloud_folder_hint(&dir),
             AppEvent::CloudItems {

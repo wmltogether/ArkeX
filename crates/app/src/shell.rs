@@ -30,9 +30,9 @@ pub(crate) use crate::platform::types::AssocApp;
 #[cfg(test)]
 pub(crate) use crate::platform::types::Holder;
 pub(crate) use crate::platform::types::{
-    Access, ClipboardData, ClipboardFiles, CloudScan, CloudThumb, DragImage, DragImageRequest,
-    DragOffers, FileDetails, FileOp, FolderVisit, Found, ItemFailure, Landing, NetConnect,
-    OpOutcome, OpProgress, OsError, PdfRender, PickRequest, Placed, PosixPermissions,
+    Access, ClipboardData, ClipboardFiles, CloudAction, CloudScan, CloudThumb, DragImage,
+    DragImageRequest, DragOffers, FileDetails, FileOp, FolderVisit, Found, ItemFailure, Landing,
+    NetConnect, OpOutcome, OpProgress, OsError, PdfRender, PickRequest, Placed, PosixPermissions,
     PosixPermissionsUnsupported, PutBack, RecycleIds, RecycledItem, Seen, SettledOp, ShellMenu,
     ShellMenuEntry, TypeApp, Undo, VolumeInfo, WindowRef, tidy_separators,
 };
@@ -585,9 +585,9 @@ pub(crate) fn items_failed_in(failed: &[ItemFailure], roots: &[PathBuf]) -> Stri
 /// Every failed item of a summarized failure, one line each ("a.txt is in use by Word"), and
 /// whether the full list is open: the toast and the operation center show a summary and offer
 /// this list behind it (#575).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct FailureList {
-    pub(crate) lines: Arc<[String]>,
+    pub(crate) lines: Arc<Vec<String>>,
     pub(crate) open: bool,
 }
 
@@ -598,7 +598,7 @@ pub(crate) fn failure_list(error: &ShellError) -> Option<FailureList> {
         return None;
     };
     (failed.len() > 1).then(|| FailureList {
-        lines: failed.iter().map(failure_text).collect(),
+        lines: Arc::new(failed.iter().map(failure_text).collect()),
         open: false,
     })
 }
@@ -2300,6 +2300,16 @@ pub(crate) trait Shell: Send + Sync + 'static {
             .ok()
             .map(|r| r.image))
     }
+    /// Verified provider capability for one online-only file. Background thread, metadata only.
+    fn cloud_action(&self, _path: &Path) -> Option<CloudAction> {
+        None
+    }
+
+    /// Revalidate the captured action before requesting a download. Background thread.
+    fn download_cloud_file(&self, _path: &Path, _action: &CloudAction) -> Result<(), ShellError> {
+        Err(ShellError::Unsupported)
+    }
+
     /// Sync state of one folder's items from the Cloud Files API. `items` are the names worth a
     /// per-item read (local placeholders, see `Entry::wants_sync_check`). Reads attributes and
     /// placeholder info only: nothing is downloaded and the sync client isn't woken. Background

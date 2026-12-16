@@ -30,7 +30,7 @@ use gpui::{Context, Task, Window};
 
 use super::{AppEvent, Explorer, spawn_thread};
 use crate::shell::WindowRef;
-use crate::shell::{CloudScan, Shell};
+use crate::shell::{CloudAction, CloudScan, Shell};
 
 /// Shortest time between two reads of the same folder while it keeps changing.
 const RESCAN_GAP: Duration = Duration::from_millis(500);
@@ -47,13 +47,41 @@ const KNOWN_ROOTS: usize = 256;
 /// The sync client's states of one folder's items, by name; an item without one is in sync.
 pub(super) type States = Arc<HashMap<Arc<str>, CloudSync>>;
 
+pub(crate) type CloudActions = HashMap<Arc<str>, CloudAction>;
+
+fn cloud_actions(shell: &dyn Shell, dir: &Path, entries: &[Entry]) -> CloudActions {
+    entries
+        .iter()
+        .filter(|entry| entry.kind == EntryKind::File && entry.is_cloud_placeholder())
+        .filter_map(|entry| {
+            let action = shell.cloud_action(&dir.join(&*entry.name))?;
+            Some((Arc::clone(&entry.name), action))
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScanRevision {
+    generation: Gen,
+    version: u64,
+    serial: u64,
+}
+
+/// Frozen when the menu opens, independent of subsequent selection changes.
+pub(super) struct CloudDownloads {
+    pub(super) revision: ScanRevision,
+    pub(super) items: Vec<(PathBuf, CloudAction)>,
+}
+
 /// This tab's cloud states.
 #[derive(Default)]
 pub(crate) struct CloudStates {
     /// Folder the states belong to
     dir: Option<PathBuf>,
-    /// Listing version last read (or being read)
-    version: Option<u64>,
+    revision: Option<ScanRevision>,
+    serial: u64,
+    // Provider authorizations belong to just one listing, never the folder decoration cache.
+    actions: CloudActions,
     inflight: bool,
     states: States,
     /// Last read finished at, for [`RESCAN_GAP`]
@@ -358,6 +386,11 @@ impl Recheck {
 }
 
 impl CloudStates {
+    #[cfg(test)]
+    pub(crate) fn action_of(&self, name: &str) -> Option<&CloudAction> {
+        self.actions.get(name)
+    }
+
     /// The sync client's state for an item of the current folder.
     #[cfg(test)]
     pub(crate) fn sync_of(&self, name: &str) -> Option<CloudSync> {
@@ -395,6 +428,47 @@ impl CloudStates {
 }
 
 impl Explorer {
+    pub(super) fn current_cloud_scan(&self, revision: ScanRevision) -> bool {
+        self.pending.is_none()
+            && self.cloud.revision == Some(revision)
+            && self.model.as_ref().is_some_and(|model| {
+                model.complete
+                    && self.cloud.dir.as_ref() == Some(&model.path)
+                    && revision.generation == model.generation
+                    && revision.version == model.version
+            })
+    }
+
+    pub(super) fn cloud_downloads(&self, targets: &[(PathBuf, bool)]) -> Option<CloudDownloads> {
+        let revision = self.cloud.revision?;
+        if self.search.mode
+            || targets.is_empty()
+            || self.cloud.actions.is_empty()
+            || !self.current_cloud_scan(revision)
+        {
+            return None;
+        }
+        let items = targets
+            .iter()
+            .map(|(path, folder)| {
+                if *folder || path.parent() != self.current_path() {
+                    return None;
+                }
+                let action = self.cloud.actions.get(path.file_name()?.to_str()?)?;
+                matches!(action, CloudAction::DownloadOnce(_))
+                    .then(|| (path.clone(), action.clone()))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(CloudDownloads { revision, items })
+    }
+
+    pub(super) fn invalidate_cloud_actions(&mut self) {
+        self.cloud.actions.clear();
+        self.cloud.revision = None;
+        self.cloud.inflight = false;
+        self.cloud.last_scan = None;
+    }
+
     /// Before each render: read the current folder's sync states when it is new or changed.
     pub(super) fn sync_cloud_states(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(model) = self.model.as_ref() else {
@@ -420,7 +494,8 @@ impl Explorer {
             self.cloud.scanned = Arc::clone(&self.cloud.states);
             self.cloud.reads = ProviderReads::default();
             self.cloud.dir = Some(model.path.clone());
-            self.cloud.version = None;
+            self.cloud.revision = None;
+            self.cloud.actions.clear();
             self.cloud.inflight = false;
             self.cloud.last_scan = None;
             self.cloud.rescan = None;
@@ -429,7 +504,12 @@ impl Explorer {
         if self.cloud.recheck.ready(ready) {
             self.start_recheck();
         }
-        if !model.complete || self.cloud.inflight || self.cloud.version == Some(model.version) {
+        if !ready
+            || self.cloud.revision.is_some_and(|revision| {
+                revision.generation == model.generation
+                    && (self.cloud.inflight || revision.version == model.version)
+            })
+        {
             return;
         }
         if !self.media.update(cx, |m, _| m.media_allowed(&model.path)) {
@@ -451,9 +531,15 @@ impl Explorer {
             return;
         }
         let path = model.path.clone();
-        let version = model.version;
+        self.cloud.serial = self.cloud.serial.wrapping_add(1);
+        let revision = ScanRevision {
+            generation: model.generation,
+            version: model.version,
+            serial: self.cloud.serial,
+        };
         let entries = Arc::clone(&model.entries);
-        self.cloud.version = Some(version);
+        self.cloud.revision = Some(revision);
+        self.cloud.actions.clear();
         self.cloud.inflight = true;
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
@@ -482,9 +568,11 @@ impl Explorer {
                     log::info!("cloud folder {} listed: {counts}", path.display());
                 }
             }
+            let actions = cloud_actions(shell.as_ref(), &path, &entries);
             let _ = tx.send(AppEvent::CloudScan {
                 dir: path,
-                version,
+                revision,
+                actions,
                 scan,
             });
         });
@@ -493,7 +581,8 @@ impl Explorer {
     pub(super) fn handle_cloud_scan(
         &mut self,
         dir: PathBuf,
-        version: u64,
+        revision: ScanRevision,
+        actions: CloudActions,
         scan: CloudScan,
         cx: &mut Context<Self>,
     ) {
@@ -520,9 +609,15 @@ impl Explorer {
             Arc::clone(&scanned)
         };
         self.cloud.remember(&dir, &states);
-        if !here || self.cloud.version != Some(version) {
+        if !here || self.cloud.revision != Some(revision) {
             return;
         }
+        if !self.current_cloud_scan(revision) {
+            self.invalidate_cloud_actions();
+            cx.notify();
+            return;
+        }
+        self.cloud.actions = actions;
         self.cloud.scanned = scanned;
         // The drawn items are read again: an upload may have started or ended.
         self.cloud.reads.rescan();
@@ -860,6 +955,48 @@ fn items_changed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn cloud_download_scan_from_a_previous_visit_cannot_replace_live_actions(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::tests::{cloud_fixture, wait_until};
+        let (view, cx, shell, dir) = cloud_fixture(cx);
+        let (old, actions) = view.update(cx, |view, _| {
+            (view.cloud.revision.unwrap(), view.cloud.actions.clone())
+        });
+        let away = dir.with_file_name("away");
+        view.update(cx, |view, cx| {
+            view.navigate(away.clone(), arke_core::NavKind::New, cx);
+        });
+        wait_until(cx, &view, "left first folder", |view| {
+            view.current_path() == Some(&away) && view.cloud.actions.is_empty()
+        });
+        let new = CloudAction::DownloadOnce("new".into());
+        shell
+            .cloud_actions
+            .lock()
+            .insert(dir.join("a"), new.clone());
+        view.update(cx, |view, cx| {
+            view.navigate(dir.clone(), arke_core::NavKind::New, cx);
+        });
+        wait_until(cx, &view, "new visit", |view| {
+            view.cloud.action_of("a") == Some(&new)
+        });
+        view.update(cx, |view, cx| {
+            let current = view.cloud.revision.unwrap();
+            assert_ne!(old.generation, current.generation);
+            view.handle_cloud_scan(dir.clone(), old, actions.clone(), CloudScan::default(), cx);
+            assert_eq!(view.cloud.action_of("a"), Some(&new));
+            view.model.as_mut().unwrap().version += 1;
+            view.handle_cloud_scan(dir, current, actions, CloudScan::default(), cx);
+            assert!(view.cloud.actions.is_empty());
+        });
+        wait_until(cx, &view, "fresh scan after moved version", |view| {
+            view.cloud.action_of("a") == Some(&new)
+        });
+        assert!(shell.cloud_requests.lock().is_empty());
+    }
 
     /// A change the list can take reloads; one it can't runs again.
     #[test]

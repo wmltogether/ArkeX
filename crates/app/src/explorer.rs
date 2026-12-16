@@ -590,7 +590,8 @@ pub(crate) enum AppEvent {
     /// Cloud sync states of a folder's items (`explorer/cloud.rs`).
     CloudScan {
         dir: PathBuf,
-        version: u64,
+        revision: cloud::ScanRevision,
+        actions: cloud::CloudActions,
         scan: crate::shell::CloudScan,
     },
     /// The shell hints that the items of this folder changed (`explorer/cloud.rs`).

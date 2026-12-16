@@ -615,6 +615,18 @@ impl Shell for MacShell {
         (result.map_err(ShellError::from), undo)
     }
 
+    fn cloud_action(&self, path: &Path) -> Option<crate::shell::CloudAction> {
+        arke_platform::macos::cloud::action(path)
+    }
+
+    fn download_cloud_file(
+        &self,
+        path: &Path,
+        action: &crate::shell::CloudAction,
+    ) -> Result<(), ShellError> {
+        arke_platform::macos::cloud::download(path, action).map_err(ShellError::from)
+    }
+
     fn supports_file_list_media(&self) -> bool {
         true
     }
