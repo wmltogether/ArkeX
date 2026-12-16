@@ -8,7 +8,7 @@ use std::sync::Arc;
 pub(super) enum Event {
     Volume {
         generation: u64,
-        result: Result<Volume, String>,
+        result: Box<Result<Volume, String>>,
         refreshed: Option<Box<Volume>>,
     },
     Manager {
@@ -72,7 +72,7 @@ impl State {
                     return;
                 }
                 let action = matches!(self.work.take(), Some(Work::Action(_)));
-                match result {
+                match *result {
                     Ok(volume) => {
                         self.volume = Some(Ok(volume));
                         self.stale = false;
@@ -185,7 +185,7 @@ impl Properties {
         self.dispatch_disk(
             move || Event::Volume {
                 generation,
-                result: previous.map_or_else(
+                result: Box::new(previous.map_or_else(
                     || match shell.native_disk_volume(&origin) {
                         Ok(Some(volume)) => Ok(volume),
                         Ok(None) => Err(t!("disk.unsupported").into_owned()),
@@ -196,7 +196,7 @@ impl Properties {
                             .refresh_native_disk(&volume)
                             .map_err(|e| e.to_string())
                     },
-                ),
+                )),
                 refreshed: None,
             },
             cx,
@@ -278,7 +278,7 @@ impl Properties {
                             .map(Box::new);
                         Event::Volume {
                             generation,
-                            result,
+                            result: Box::new(result),
                             refreshed,
                         }
                     },
@@ -301,14 +301,14 @@ mod tests {
         let current = state.begin(Work::Reading);
         state.handle(Event::Volume {
             generation: current - 1,
-            result: Err("stale".into()),
+            result: Box::new(Err("stale".into())),
             refreshed: None,
         });
         assert!(state.busy());
         assert!(state.message.is_none());
         state.handle(Event::Volume {
             generation: current,
-            result: Err("current".into()),
+            result: Box::new(Err("current".into())),
             refreshed: None,
         });
         assert!(!state.busy());

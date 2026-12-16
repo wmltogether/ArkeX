@@ -62,6 +62,41 @@ fn attachment(bytes: &[u8]) -> String {
     })
 }
 
+fn owned_image(directory: &Path, filesystem: &str) -> (Image, std::path::PathBuf) {
+    let image = directory.join("owned.dmg");
+    let mount = directory.join("mount");
+    std::fs::create_dir(&mount).unwrap();
+    let created = Command::new("/usr/bin/hdiutil")
+        .args([
+            "create",
+            "-size",
+            "64m",
+            "-fs",
+            filesystem,
+            "-volname",
+            "ArkeXTest",
+        ])
+        .arg(&image)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        created.status.success(),
+        "owned {filesystem} image creation failed: {}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let attached = Command::new("/usr/bin/hdiutil")
+        .args(["attach", "-plist", "-nobrowse", "-mountpoint"])
+        .arg(&mount)
+        .arg(&image)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(attached.status.success());
+    let image = Image(attachment(&attached.stdout));
+    (image, mount)
+}
+
 #[test]
 #[ignore = "requires hdiutil to attach an owned temporary APFS disk image"]
 fn owned_disk_image_mount_check_repair_and_remount() {
@@ -74,36 +109,10 @@ fn owned_disk_image_mount_check_repair_and_remount() {
     if let Some(manifest) = std::env::var_os("ARKEX_TEST_DISK_MANIFEST") {
         std::fs::write(manifest, temp.path().as_os_str().as_encoded_bytes()).unwrap();
     }
-    let image = temp.path().join("owned.dmg");
-    let mount = temp.path().join("mount");
-    std::fs::create_dir(&mount).unwrap();
-    let created = Command::new("/usr/bin/hdiutil")
-        .args([
-            "create",
-            "-size",
-            "64m",
-            "-fs",
-            "APFS",
-            "-volname",
-            "ArkeXOwnedFixture",
-        ])
-        .arg(&image)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .unwrap();
-    assert!(created.success());
-    let attached = Command::new("/usr/bin/hdiutil")
-        .args(["attach", "-plist", "-nobrowse", "-mountpoint"])
-        .arg(&mount)
-        .arg(&image)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert!(attached.status.success());
-    let mut image = Image(attachment(&attached.stdout));
+    let (mut image, mount) = owned_image(temp.path(), "APFS");
     let mounted = volume(&mount).unwrap().unwrap();
+    assert!(mounted.details.capacity.is_some_and(|n| n > 0));
+    assert!(mounted.details.space.is_some());
     assert!(mounted.actions.contains(&Action::Unmount));
     assert!(!mounted.actions.contains(&Action::Repair));
     let checked = perform(&mounted, Action::Check).unwrap();
@@ -123,4 +132,32 @@ fn owned_disk_image_mount_check_repair_and_remount() {
     ));
     assert!(volume(temp.path()).unwrap().is_none());
     image.detach();
+}
+
+#[test]
+#[ignore = "requires hdiutil to attach owned HFS+, EXFAT and FAT32 disk images"]
+fn owned_disk_images_cover_non_apfs_information() {
+    for (filesystem, native_name) in [
+        ("HFS+", "HFS"),
+        ("ExFAT", "EXFAT"),
+        ("MS-DOS FAT32", "MSDOS"),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut image, mount) = owned_image(directory.path(), filesystem);
+        let volume = volume(&mount).unwrap().unwrap();
+        assert_eq!(volume.file_system, native_name, "{filesystem}");
+        assert!(
+            volume.details.capacity.is_some_and(|n| n > 0),
+            "{filesystem}"
+        );
+        let space = volume
+            .details
+            .space
+            .unwrap_or_else(|| panic!("mounted {filesystem} must report filesystem space"));
+        assert!(space.free() <= space.total());
+        assert!(space.other().is_none());
+        assert!(volume.details.snapshot.is_none());
+        assert_eq!(volume.details.read_only, Some(false));
+        image.detach();
+    }
 }

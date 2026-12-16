@@ -159,7 +159,11 @@ Properties lazily reads a background snapshot on entering Disk Tools. Direct act
 feedback share that pane; the system manager opens directly. Properties retains the selected
 identity after unmount and revalidates it before every operation. Display filesystem labels are
 normalized inside the owning native adapters; capability checks retain native identifiers.
-This capability is independent of Windows Format/Cleanup.
+Optional typed volume details carry native access, encryption, device and snapshot facts.
+Validated storage accounting distinguishes selected usage, free space and shared-container
+remainder. The UI renders these cached values as a volume overview; fixed tools/results remain
+outside the information scroller. Other filesystems use ordinary accounting, and unsupported
+native fields remain absent. This capability is independent of Windows Format/Cleanup.
 Native copy optimizations remain in the existing file operation engines and staging lifecycle.
 
 ## macOS filename search

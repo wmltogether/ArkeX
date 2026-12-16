@@ -50,6 +50,6 @@ slow-timeout = { period = "30s", terminate-after = 3 }
 # Native image attachment and filesystem repair are system-managed I/O, run serially by the
 # dedicated host harness. Keep their timeout separate from fast GPUI tests.
 [[profile.default.overrides]]
-filter = 'package(arke-platform) & test(owned_disk_image_mount_check_repair_and_remount)'
+filter = 'package(arke-platform) & test(owned_disk_image)'
 test-group = 'heavy'
 slow-timeout = { period = "30s", terminate-after = 4 }

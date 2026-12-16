@@ -396,6 +396,7 @@ impl Properties {
 
     fn footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let native = self.services.shell.properties_capabilities().native_dialog;
+        let tools = self.has_tools_tab() && self.tools_tab == super::tools::Pane::DiskTools;
         div()
             .flex_none()
             .px(theme::s_16())
@@ -416,12 +417,21 @@ impl Properties {
                     )
                 })
             })
+            .children(
+                (tools || self.disk.blocks_close())
+                    .then(|| self.disk_feedback())
+                    .flatten(),
+            )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .map(|d| {
-                        if native {
+                        if tools {
+                            d.items_end()
+                                .gap(theme::s_12())
+                                .child(div().flex_1().min_w_0().child(self.disk_actions(cx)))
+                        } else if native {
                             d.justify_between().child(button(
                                 "props-native",
                                 t!("props.windows_properties"),
@@ -472,7 +482,7 @@ impl Render for Properties {
         }
         let body = if self.has_tools_tab() && self.tools_tab == super::tools::Pane::DiskTools {
             estimate += 300.;
-            self.disk_tools(cx)
+            self.disk_overview(cx)
         } else if self.loaded.is_some() {
             let (hero, hero_h) = self.hero(cx);
             estimate += hero_h + EST_GAP;

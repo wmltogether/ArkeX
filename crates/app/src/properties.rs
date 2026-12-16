@@ -44,6 +44,7 @@ mod permissions;
 mod read;
 mod tools;
 mod view;
+mod volume_info;
 mod window;
 
 use count::{Fast, coalesce, count_space, service_profiles, table_reader};

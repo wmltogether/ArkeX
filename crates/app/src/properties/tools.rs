@@ -5,7 +5,7 @@ use super::{
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::components::{Button, ButtonVariant, Card, IconButton, Segmented, segment};
+use crate::components::{Button, ButtonVariant, Segmented, segment};
 use crate::keynav::KeyStop as _;
 use crate::theme;
 use arke_platform::disk_tools::Action;
@@ -112,6 +112,12 @@ impl Properties {
 
     fn disk_action_button(&self, action: Action, cx: &mut Context<Self>) -> AnyElement {
         Button::new(id(action), label(action))
+            .icon(match action {
+                Action::Mount => Icon::Drive,
+                Action::Unmount => Icon::ArrowUp,
+                Action::Check => Icon::Check,
+                Action::Repair => Icon::Restore,
+            })
             .in_row()
             .key_stop()
             .track_focus(&self.disk_focus[focus_index(action)])
@@ -134,142 +140,41 @@ impl Properties {
             .into_any_element()
     }
 
-    fn disk_summary(&self, cx: &mut Context<Self>) -> AnyElement {
-        let volume = self.disk.volume.as_ref().and_then(|r| r.as_ref().ok());
-        let name = volume
-            .map(|v| v.name.clone())
-            .filter(|s| !s.is_empty())
-            .or_else(|| {
-                self.loaded
-                    .as_ref()?
-                    .drive
-                    .as_ref()
-                    .map(|d| d.label.clone())
-            })
-            .unwrap_or_else(|| self.name.clone());
-        let location = volume.map_or_else(
-            || {
-                self.targets
-                    .first()
-                    .map_or_else(String::new, |(p, _)| p.display().to_string())
-            },
-            |v| {
-                v.mount_point.as_ref().map_or_else(
-                    || t!("disk.unmounted").into_owned(),
-                    |p| p.display().to_string(),
-                )
-            },
-        );
-        div()
-            .flex()
-            .items_center()
-            .gap(theme::s_16())
-            .child(
-                svg()
-                    .path(Icon::Drive.path())
-                    .size(theme::icon_empty())
-                    .flex_none()
-                    .text_color(theme::text_muted()),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(theme::s_4())
-                    .child(
-                        theme::type_window_title(
-                            div()
-                                .id("disk-name")
-                                .a11y(gpui::Role::Heading, name.clone()),
-                        )
-                        .child(name),
-                    )
-                    .child(
-                        theme::type_detail(
-                            div()
-                                .id("disk-location")
-                                .debug_selector(|| "disk-location".into()),
-                        )
-                        .child(location),
-                    ),
-            )
-            .child(
-                IconButton::new(
-                    "disk-refresh",
-                    Icon::Refresh,
-                    t!("disk.refresh").into_owned(),
-                )
-                .key_stop()
-                .disabled(self.disk.busy())
-                .tooltip(|_, cx| {
-                    cx.new(|_| crate::workspace::Tooltip(t!("disk.refresh").into_owned().into()))
-                        .into()
-                })
-                .on_click(cx.listener(|this, _, _, cx| this.refresh_native_disk(cx)))
-                .into_div()
-                .track_focus(&self.disk_focus[3]),
-            )
-            .into_any_element()
-    }
-
-    pub(super) fn disk_tools(&self, cx: &mut Context<Self>) -> AnyElement {
-        let mut card = Card::new();
+    pub(super) fn disk_actions(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut actions = Vec::new();
         if let Some(Ok(volume)) = &self.disk.volume {
-            let filesystem_actions = volume
-                .actions
-                .iter()
-                .copied()
-                .filter(|a| matches!(a, Action::Check | Action::Repair))
-                .map(|a| self.disk_action_button(a, cx))
-                .collect::<Vec<_>>();
-            if !filesystem_actions.is_empty() {
-                card = card.child(tool_row(
-                    Icon::Check,
-                    volume.file_system.clone(),
-                    filesystem_actions,
-                ));
-            }
-            let mount_actions = volume
-                .actions
-                .iter()
-                .copied()
-                .filter(|a| matches!(a, Action::Mount | Action::Unmount))
-                .map(|a| self.disk_action_button(a, cx))
-                .collect::<Vec<_>>();
-            if !mount_actions.is_empty() {
-                card = card.child(tool_row(
-                    Icon::Drive,
-                    t!("disk.manage").into_owned(),
-                    mount_actions,
-                ));
+            for action in [
+                Action::Check,
+                Action::Repair,
+                Action::Mount,
+                Action::Unmount,
+            ] {
+                if volume.actions.contains(&action) {
+                    actions.push(self.disk_action_button(action, cx));
+                }
             }
         }
-        card = card.child(tool_row(
-            Icon::Settings,
-            t!("disk.system_manager").into_owned(),
-            vec![
-                Button::new("disk-system-manager", t!("menu.open").into_owned())
-                    .in_row()
-                    .key_stop()
-                    .track_focus(&self.disk_focus[4])
-                    .disabled(self.disk.busy())
-                    .on_click(cx.listener(|this, _, _, cx| this.launch_system_disk_manager(cx)))
-                    .into_any_element(),
-            ],
-        ));
+        actions.push(
+            Button::new("disk-system-manager", t!("disk.manager").into_owned())
+                .icon(Icon::Settings)
+                .in_row()
+                .key_stop()
+                .track_focus(&self.disk_focus[4])
+                .disabled(self.disk.busy())
+                .on_click(cx.listener(|this, _, _, cx| this.launch_system_disk_manager(cx)))
+                .into_any_element(),
+        );
         div()
+            .id("disk-actions")
+            .debug_selector(|| "disk-actions".into())
             .flex()
-            .flex_col()
-            .gap(theme::s_20())
-            .child(self.disk_summary(cx))
-            .child(card)
-            .children(self.disk_feedback())
+            .flex_wrap()
+            .gap(theme::s_8())
+            .children(actions)
             .into_any_element()
     }
 
-    fn disk_feedback(&self) -> Option<AnyElement> {
+    pub(super) fn disk_feedback(&self) -> Option<AnyElement> {
         let feedback = if let Some(progress) = self.disk.progress() {
             Some((progress, false))
         } else {
@@ -327,30 +232,4 @@ impl Properties {
                 .into_any_element()
         })
     }
-}
-
-fn tool_row(icon: Icon, title: String, actions: Vec<AnyElement>) -> AnyElement {
-    div()
-        .p(theme::s_16())
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(theme::s_16())
-        .child(
-            svg()
-                .path(icon.path())
-                .size(theme::icon_lg())
-                .flex_none()
-                .text_color(theme::text_muted()),
-        )
-        .child(theme::type_dense(div().flex_1().min_w_0()).child(title))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(theme::s_8())
-                .children(actions),
-        )
-        .into_any_element()
 }

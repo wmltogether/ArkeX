@@ -1,5 +1,5 @@
 //! diskutil owns native filesystem maintenance and authorization. Disk Utility owns advanced tools.
-use crate::disk_tools::{self, Action, Error, Volume};
+use crate::disk_tools::{self, Action, Details, Error, Snapshot, SpaceUsage, Volume};
 use objc2::rc::autoreleasepool;
 use objc2_foundation::{
     NSData, NSDictionary, NSNumber, NSPropertyListMutabilityOptions, NSPropertyListSerialization,
@@ -94,16 +94,8 @@ fn parse(bytes: &[u8]) -> Result<Volume, Error> {
         let dict = object
             .downcast::<NSDictionary>()
             .map_err(|_unexpected_type| Error::Unavailable)?;
-        let text = |key: &str| {
-            dict.objectForKey(&NSString::from_str(key))
-                .and_then(|v| v.downcast::<NSString>().ok())
-                .map_or_default(|v| v.to_string())
-        };
-        let flag = |key: &str| {
-            dict.objectForKey(&NSString::from_str(key))
-                .and_then(|v| v.downcast::<NSNumber>().ok())
-                .map(|v| v.boolValue())
-        };
+        let text = |key| string(&dict, key);
+        let flag = |key| boolean(&dict, key);
         let id = text("DeviceIdentifier");
         let identity = text("VolumeUUID");
         if !valid_device(&id) || identity.is_empty() {
@@ -136,8 +128,70 @@ fn parse(bytes: &[u8]) -> Result<Volume, Error> {
             file_system: super::volumes::filesystem_display_name(&file_system),
             mount_point: mounted.then(|| mount.into()),
             actions,
+            details: details(&dict, &file_system),
         })
     })
+}
+
+fn string(dict: &NSDictionary, key: &str) -> String {
+    dict.objectForKey(&NSString::from_str(key))
+        .and_then(|v| v.downcast::<NSString>().ok())
+        .map_or_default(|v| v.to_string())
+}
+
+fn boolean(dict: &NSDictionary, key: &str) -> Option<bool> {
+    dict.objectForKey(&NSString::from_str(key))
+        .and_then(|v| v.downcast::<NSNumber>().ok())
+        .map(|v| v.boolValue())
+}
+
+fn bytes_count(dict: &NSDictionary, key: &str) -> Option<u64> {
+    dict.objectForKey(&NSString::from_str(key))
+        .and_then(|v| v.downcast::<NSNumber>().ok())
+        .and_then(|v| u64::try_from(v.longLongValue()).ok())
+}
+
+fn details(dict: &NSDictionary, filesystem: &str) -> Details {
+    let count = |key| bytes_count(dict, key);
+    let capacity = if filesystem == "apfs" {
+        count("APFSContainerSize").or_else(|| count("TotalSize"))
+    } else {
+        count("VolumeTotalSpace")
+            .or_else(|| count("TotalSize"))
+            .or_else(|| count("Size"))
+    }
+    .filter(|n| *n > 0);
+    let space = capacity.and_then(|total| {
+        if filesystem == "apfs" {
+            SpaceUsage::shared(total, count("CapacityInUse")?, count("APFSContainerFree")?)
+        } else if !string(dict, "MountPoint").is_empty() {
+            SpaceUsage::filesystem(
+                total,
+                count("VolumeFreeSpace").or_else(|| count("FreeSpace"))?,
+            )
+        } else {
+            None
+        }
+    });
+    let optional = |key| {
+        let value = string(dict, key);
+        (!value.is_empty()).then_some(value)
+    };
+    Details {
+        capacity,
+        space,
+        read_only: boolean(dict, "WritableVolume")
+            .or_else(|| boolean(dict, "Writable"))
+            .map(|v| !v),
+        encrypted: boolean(dict, "Encryption").or_else(|| boolean(dict, "FileVault")),
+        owners_enabled: boolean(dict, "GlobalPermissionsEnabled"),
+        connection: optional("BusProtocol"),
+        device: optional("DeviceIdentifier"),
+        snapshot: (boolean(dict, "APFSSnapshot") == Some(true)).then(|| Snapshot {
+            name: string(dict, "APFSSnapshotName"),
+            uuid: string(dict, "APFSSnapshotUUID"),
+        }),
+    }
 }
 
 fn valid_device(id: &str) -> bool {
@@ -194,5 +248,91 @@ mod parser_tests {
         assert!(unmounted.actions.contains(&Action::Mount));
         assert!(unmounted.actions.contains(&Action::Repair));
         assert!(parse(b"invalid").is_err());
+    }
+}
+
+#[cfg(test)]
+mod information_tests {
+    use super::*;
+
+    fn information(filesystem: &str, extra: &str) -> Volume {
+        parse(
+            format!(
+                r#"<?xml version="1.0"?><plist version="1.0"><dict>
+        <key>DeviceIdentifier</key><string>disk9s1</string>
+        <key>VolumeUUID</key><string>owned-fixture</string>
+        <key>FilesystemType</key><string>{filesystem}</string>
+        <key>MountPoint</key><string>/Volumes/Fixture</string>{extra}</dict></plist>"#
+            )
+            .as_bytes(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn ordinary_filesystems_have_generic_capacity_without_shared_or_snapshot_claims() {
+        for fs in ["hfs", "exfat", "msdos", "ntfs", "thirdparty"] {
+            let volume = information(
+                fs,
+                r"<key>TotalSize</key><integer>1000</integer>
+                <key>FreeSpace</key><integer>400</integer><key>WritableVolume</key><false/>",
+            );
+            assert_eq!(volume.file_system, fs.to_ascii_uppercase());
+            assert_eq!(volume.details.capacity, Some(1000));
+            let space = volume.details.space.unwrap();
+            assert_eq!(
+                (space.used(), space.free(), space.other()),
+                (600, 400, None)
+            );
+            assert_eq!(volume.details.read_only, Some(true));
+            assert!(volume.details.snapshot.is_none());
+            assert!(volume.details.encrypted.is_none());
+            assert!(volume.details.owners_enabled.is_none());
+            assert!(volume.details.connection.is_none());
+        }
+    }
+
+    #[test]
+    fn apfs_snapshot_information_preserves_its_selected_storage_scope() {
+        let volume = information(
+            "apfs",
+            r"<key>APFSContainerSize</key><integer>1000</integer>
+            <key>APFSContainerFree</key><integer>400</integer><key>CapacityInUse</key><integer>300</integer>
+            <key>APFSSnapshot</key><true/><key>APFSSnapshotName</key><string>Owned snapshot</string>
+            <key>APFSSnapshotUUID</key><string>owned-snapshot-uuid</string>
+            <key>Encryption</key><true/><key>GlobalPermissionsEnabled</key><false/>
+            <key>BusProtocol</key><string>USB</string>",
+        );
+        let details = volume.details;
+        let space = details.space.unwrap();
+        assert_eq!(
+            (space.total(), space.used(), space.free(), space.other()),
+            (1000, 300, 400, Some(300))
+        );
+        assert_eq!(details.encrypted, Some(true));
+        assert_eq!(details.owners_enabled, Some(false));
+        assert_eq!(details.connection.as_deref(), Some("USB"));
+        assert_eq!(details.snapshot.unwrap().uuid, "owned-snapshot-uuid");
+    }
+
+    #[test]
+    fn partial_or_inconsistent_capacity_does_not_become_a_full_or_empty_volume() {
+        for (fs, extra) in [
+            (
+                "apfs",
+                "<key>APFSContainerSize</key><integer>1000</integer>",
+            ),
+            ("exfat", "<key>TotalSize</key><integer>1000</integer>"),
+            (
+                "hfs",
+                "<key>TotalSize</key><integer>-1</integer><key>FreeSpace</key><integer>0</integer>",
+            ),
+            (
+                "ntfs",
+                "<key>TotalSize</key><integer>100</integer><key>FreeSpace</key><integer>200</integer>",
+            ),
+        ] {
+            assert!(information(fs, extra).details.space.is_none());
+        }
     }
 }
