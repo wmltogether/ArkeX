@@ -114,6 +114,19 @@ Commit the manifest and patch series together. Both `prepare-apple` and `check` 
 
 ## gpui-pre-macos 0.3.14
 
+- `0006-receive-file-promises` captures native promise descriptors during hover and starts
+  receipt synchronously inside the accepted AppKit drop callback. A prewarmed private staging
+  pool avoids filesystem work on the UI thread. Reader leases outlive cancellation and view
+  closure; results carry partial failures and reject paths outside the owned destination.
+- `0007-bounded-promise-writers` shares the native writer queue across a selection.
+  Providing uses actual content UTIs when they conform to data, with a shared queue bounded to
+  four concurrent writers across a selection. Local URL drags keep their existing path.
+- Run `cargo test --locked -p arke-app -p gpui-pre-macos --features
+  gpui_platform/test-support --lib incoming_files` for receipt boundary/lifetime coverage.
+  Actual drag-session acceptance is separate. A private pasteboard is not a drag session and
+  cannot call NSFilePromiseReceiver receipt; general deferred clipboard uses the app's isolated
+  native pasteboard owner rather than advertising drag-only promise formats.
+
 - `0005-promised-file-drags` offers deferred files and directories through
   `NSFilePromiseProvider`. Its retained delegate writes on a background operation queue with
   file coordination. Only a matching in-process source can recover private source locators;

@@ -396,6 +396,8 @@ pub(crate) struct FakeShell {
     properties_caps: Option<crate::shell::PropertiesCapabilities>,
     network_caps: Option<crate::shell::NetworkCapabilities>,
     smb_client: bool,
+    smb_mount: Option<PathBuf>,
+    system_mounts: Mutex<Vec<PathBuf>>,
     shell_invoked: Mutex<Vec<(u64, u32)>>,
     /// What the share panel was opened for, and the title given to it.
     shared: Mutex<Vec<(Vec<PathBuf>, String)>>,
@@ -1545,6 +1547,24 @@ impl Shell for FakeShell {
 
     fn supports_smb_client(&self) -> bool {
         self.smb_client
+    }
+
+    fn supports_system_smb_mount(&self) -> bool {
+        self.smb_mount.is_some()
+    }
+
+    fn mount_smb_share(
+        &self,
+        url: &arke_core::remote::RemoteUrl,
+        _password: &str,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<PathBuf, ShellError> {
+        assert!(!arke_core::fs::is_ui_thread());
+        if cancelled.load(Ordering::Acquire) {
+            return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
+        }
+        self.system_mounts.lock().push(url.to_path());
+        self.smb_mount.clone().ok_or(ShellError::Unsupported)
     }
 
     fn properties_capabilities(&self) -> crate::shell::PropertiesCapabilities {

@@ -3931,9 +3931,12 @@ extern "C" fn dragging_entered(
         unsafe { msg_send![dragging_info, draggingPasteboard] };
     // SAFETY: AppKit supplies the dragging source for this live destination callback.
     let source: *mut AnyObject = unsafe { msg_send![dragging_info, draggingSource] };
-    let Some(paths) = crate::file_drop::promised_source_paths(source)
-        .or_else(|| pasteboard.as_deref().and_then(crate::file_drop::paths))
-    else {
+    let Some(paths) = crate::file_drop::promised_source_paths(source).or_else(|| {
+        pasteboard.as_deref().and_then(|board| {
+            crate::incoming_files::paths(board, this as *const AnyObject as usize)
+                .or_else(|| crate::file_drop::paths(board))
+        })
+    }) else {
         return NSDragOperation::None;
     };
     let window_state = unsafe { get_window_state(this) };
@@ -3950,9 +3953,15 @@ extern "C" fn dragging_updated(
 ) -> NSDragOperation {
     let source_window = is_drag_from_this_window(this, dragging_info);
     let operation = incoming_operation(source_window, dragging_info);
+    // SAFETY: AppKit supplies a live dragging-info object for this destination callback.
+    let board: Option<Retained<NSPasteboard>> =
+        unsafe { msg_send![dragging_info, draggingPasteboard] };
+    if board.as_deref().is_some_and(crate::incoming_files::changed) {
+        return dragging_entered(this, objc2::sel!(draggingEntered:), dragging_info);
+    }
     let window_state = unsafe { get_window_state(this) };
     if !window_state.lock().external_files_dragged {
-        return NSDragOperation::None;
+        return dragging_entered(this, objc2::sel!(draggingEntered:), dragging_info);
     }
     let position = drag_event_position(&window_state, dragging_info);
     crate::file_drop::hover_operation(operation, source_window, || {
@@ -3961,6 +3970,7 @@ extern "C" fn dragging_updated(
 }
 
 extern "C" fn end_drag_at_destination(this: &AnyObject, _: Sel, _: *mut AnyObject) {
+    crate::incoming_files::clear_drag(this as *const AnyObject as usize);
     let window_state = unsafe { get_window_state(this) };
     let active = window_state.lock().external_files_dragged;
     if active {

@@ -798,3 +798,29 @@ net.forget_failed:
   fr: "Emplacement supprimé, mais les identifiants enregistrés n'ont pas pu être supprimés"
   ko: "위치를 제거했지만 저장된 자격 증명을 삭제할 수 없습니다"
   th: "ลบตำแหน่งแล้ว แต่ไม่สามารถลบข้อมูลประจำตัวที่บันทึกไว้ได้"
+
+net.mount_to_system:
+  en: Mount in system
+  zh-TW: 掛載到系統
+  zh-CN: 挂载到系统
+  de: Im System einbinden
+  es: Montar en el sistema
+  pt-BR: Montar no sistema
+  ja: システムにマウント
+  ru: Подключить к системе
+  fr: Monter dans le système
+  ko: 시스템에 마운트
+  th: เมานต์ในระบบ
+
+net.smb_mount_intro:
+  en: Available in Finder and other apps after mounting
+  zh-TW: 掛載後可在 Finder 和其他應用程式中存取
+  zh-CN: 挂载后可在 Finder 和其他应用中访问
+  de: Nach dem Einbinden im Finder und anderen Apps verfügbar
+  es: Disponible en Finder y otras apps después de montar
+  pt-BR: Disponível no Finder e outros apps após montar
+  ja: マウント後はFinderやほかのアプリからアクセス可能
+  ru: После подключения доступно в Finder и других приложениях
+  fr: Accessible dans le Finder et les autres apps après montage
+  ko: 마운트 후 Finder 및 다른 앱에서 접근 가능
+  th: เข้าถึงได้จาก Finder และแอปอื่นหลังเมานต์

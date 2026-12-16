@@ -62,7 +62,9 @@ pub(crate) enum NetDialogKind {
 pub(crate) enum NetDialogEvent {
     /// Connected. `not_remembered`: "Remember my credentials" was ticked and Windows refused to
     /// save them (its error code).
-    Connected { not_remembered: Option<u32> },
+    Connected {
+        not_remembered: Option<u32>,
+    },
     /// Connected to an SFTP or WebDAV server; `save` adds it to the sidebar.
     /// `secret_error` is set when saving requested credentials to the OS store failed while
     /// session authentication still succeeded.
@@ -75,6 +77,9 @@ pub(crate) enum NetDialogEvent {
     Closed,
     /// Use the Windows "Map network drive" dialog instead
     UseSystemDialog,
+    SystemMounted {
+        root: PathBuf,
+    },
 }
 
 /// Which kind of location the add dialog is for.
@@ -127,10 +132,19 @@ pub(crate) struct NetDialog {
     /// The location's origin and the other server it sent the sign-in check on to, waiting for
     /// the user to allow it (#381).
     pending_redirect: Option<(String, String)>,
+    mount_to_system: bool,
+    mount_cancelled: Arc<std::sync::atomic::AtomicBool>,
     _inputs: Vec<Subscription>,
 }
 
 impl EventEmitter<NetDialogEvent> for NetDialog {}
+
+impl Drop for NetDialog {
+    fn drop(&mut self) {
+        self.mount_cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+}
 
 impl NetDialog {
     pub(crate) fn new(
@@ -227,6 +241,8 @@ impl NetDialog {
             pending_key: None,
             pending_insecure: None,
             pending_redirect: None,
+            mount_to_system: false,
+            mount_cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             _inputs: inputs,
         }
     }
@@ -259,6 +275,8 @@ impl NetDialog {
         if self.leaving {
             return;
         }
+        self.mount_cancelled
+            .store(true, std::sync::atomic::Ordering::Release);
         self.clear_password(cx);
         // The window keeps it a moment to fade out (`Workspace::on_net_dialog`).
         self.leaving = true;
@@ -295,7 +313,7 @@ impl NetDialog {
         if typed.is_empty()
             || typed == "22"
             || typed == "443"
-            || (previous == Protocol::SmbClient && typed == "445")
+            || (matches!(previous, Protocol::SmbClient) && typed == "445")
         {
             self.port
                 .update(cx, |i, cx| i.set_text(default_port.to_owned(), cx));
@@ -357,7 +375,10 @@ impl NetDialog {
         if host.is_empty() {
             return Err(t!("net.need_host").into_owned());
         }
-        if matches!(self.protocol, Protocol::Sftp | Protocol::SmbClient) && user.is_empty() {
+        if matches!(self.protocol, Protocol::Sftp | Protocol::SmbClient)
+            && user.is_empty()
+            && !self.using_system_mount()
+        {
             return Err(t!("net.need_user").into_owned());
         }
         let scheme = match &self.kind {
@@ -366,7 +387,7 @@ impl NetDialog {
                 RemoteUrl::from_path(url).map_or("https", |u| u.scheme.as_str())
             }
             _ if self.protocol == Protocol::Sftp => "sftp",
-            _ if self.protocol == Protocol::SmbClient => "smb",
+            _ if matches!(self.protocol, Protocol::SmbClient) => "smb",
             _ => "https",
         };
         let port = self.port.read(cx).committed_text().trim().to_owned();
@@ -407,6 +428,10 @@ impl NetDialog {
 
     fn submit(&mut self, cx: &mut Context<Self>) {
         if self.busy {
+            return;
+        }
+        if self.using_system_mount() {
+            self.submit_mount(cx);
             return;
         }
         if self.is_remote() {
@@ -473,6 +498,83 @@ impl NetDialog {
             });
         })
         .detach();
+    }
+
+    fn using_system_mount(&self) -> bool {
+        self.protocol == Protocol::SmbClient && self.mount_to_system
+    }
+
+    fn render_smb_mount_choice(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let dialog = cx.entity().downgrade();
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(theme::s_12())
+            .child(t!("net.mount_to_system").into_owned())
+            .child(
+                crate::components::Switch::new("net-mount-system", self.mount_to_system)
+                    .key_stop()
+                    .disabled(self.busy)
+                    .label(t!("net.mount_to_system").into_owned())
+                    .on_toggle(move |enabled, _, cx| {
+                        let _ = dialog.update(cx, |this, cx| {
+                            this.mount_to_system = enabled;
+                            this.error = None;
+                            cx.notify();
+                        });
+                    }),
+            )
+    }
+
+    fn submit_mount(&mut self, cx: &mut Context<Self>) {
+        let url = match self.remote_url(cx) {
+            Ok(url) if url.scheme == Scheme::Smb && !url.is_root() => url,
+            _ => {
+                self.error = Some(t!("net.bad_address").into_owned().into());
+                cx.notify();
+                return;
+            }
+        };
+        if !self.shell.supports_system_smb_mount() {
+            self.error = Some(crate::shell::ShellError::Unsupported.to_string().into());
+            cx.notify();
+            return;
+        }
+        let password = self.password.read(cx).text().to_owned();
+        self.busy = true;
+        self.error = None;
+        self.mount_cancelled
+            .store(false, std::sync::atomic::Ordering::Release);
+        let cancelled = Arc::clone(&self.mount_cancelled);
+        let shell = Arc::clone(&self.shell);
+        let (send, receive) = flume::bounded(1);
+        crate::explorer::spawn_thread("system SMB mount", move || {
+            let result = shell.mount_smb_share(&url, &password, &cancelled);
+            let _ = send.send(result);
+        });
+        cx.spawn(async move |this, cx| {
+            let result = receive.recv_async().await;
+            let _ = this.update(cx, |this, cx| {
+                if this.leaving
+                    || this
+                        .mount_cancelled
+                        .load(std::sync::atomic::Ordering::Acquire)
+                {
+                    return;
+                }
+                this.busy = false;
+                this.clear_password(cx);
+                match result {
+                    Ok(Ok(root)) => cx.emit(NetDialogEvent::SystemMounted { root }),
+                    Ok(Err(error)) => this.error = Some(error.to_string().into()),
+                    Err(_) => this.error = Some(t!("net.failed").into_owned().into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// SFTP or WebDAV: trusts a confirmed host key, signs in and checks the folder opens, all in
@@ -814,6 +916,9 @@ impl NetDialog {
             NetDialogKind::Map { .. } if self.is_remote() => (
                 t!("net.add_title").into_owned(),
                 match self.protocol {
+                    Protocol::SmbClient if self.using_system_mount() => {
+                        t!("net.smb_mount_intro").into_owned()
+                    }
                     Protocol::SmbClient => t!("net.smb_client_intro").into_owned(),
                     Protocol::Sftp => t!("net.sftp_intro").into_owned(),
                     _ => t!("net.dav_intro").into_owned(),
@@ -829,7 +934,8 @@ impl NetDialog {
     }
 
     fn can_remember_passwords(&self) -> bool {
-        self.protocol != Protocol::SmbClient && self.shell.network_capabilities().remember_passwords
+        !matches!(self.protocol, Protocol::SmbClient)
+            && self.shell.network_capabilities().remember_passwords
     }
 
     fn protocols(&self) -> Vec<Protocol> {
@@ -1085,7 +1191,7 @@ impl NetDialog {
                 ))
             })
             .child(labeled(
-                if sftp || self.protocol == Protocol::SmbClient {
+                if sftp || (self.protocol == Protocol::SmbClient && !self.using_system_mount()) {
                     t!("net.user").into_owned()
                 } else {
                     t!("net.user_dav").into_owned()
@@ -1265,6 +1371,8 @@ impl Render for NetDialog {
             .when(is_map, |d| d.child(self.render_protocols(cx)))
             .child(div().text_color(theme::text_muted()).child(intro))
             .when(!remote, |d| d.child(self.render_smb_fields(window, cx)))
+            .when(self.protocol == Protocol::SmbClient && self.shell.supports_system_smb_mount(),
+                |d| d.child(self.render_smb_mount_choice(cx)))
             .when(remote, |d| d.child(self.render_remote_fields(window, cx)))
             .when(crate::a11y::active(), |d| {
                 d.child(crate::a11y::end_label_scope())

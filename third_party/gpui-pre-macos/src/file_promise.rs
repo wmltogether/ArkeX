@@ -99,28 +99,54 @@ fn coordinated_write(promise: &FilePromise, url: &NSURL) -> io::Result<()> {
         .unwrap_or_else(|| Err(io::Error::other("File coordination failed")))
 }
 
+thread_local! {
+    static WRITERS: Retained<NSOperationQueue> = {
+        let queue = NSOperationQueue::new();
+        queue.setMaxConcurrentOperationCount(4);
+        queue
+    };
+}
+
 pub(crate) fn provider(promise: &FilePromise) -> Retained<NSFilePromiseProvider> {
-    let queue = NSOperationQueue::new();
-    queue.setMaxConcurrentOperationCount(1);
+    let queue = WRITERS.with(Clone::clone);
     let allocated = PromiseDelegate::alloc().set_ivars(PromiseIvars {
         promise: promise.clone(),
         queue,
     });
     // SAFETY: superclass initialization preserves the declared Rust ivars.
     let delegate: Retained<PromiseDelegate> = unsafe { msg_send![super(allocated), init] };
-    let kind = if promise.is_directory {
-        "public.folder"
-    } else {
-        "public.data"
-    };
+    let kind = promised_content_type(promise);
     let provider = NSFilePromiseProvider::initWithFileType_delegate(
         NSFilePromiseProvider::alloc(),
-        &NSString::from_str(kind),
+        &kind,
         ProtocolObject::from_ref(&*delegate),
     );
     // SAFETY: userInfo retains this delegate for exactly the lifetime of the promise provider.
     unsafe { provider.setUserInfo(Some(&delegate)) };
     provider
+}
+
+fn promised_content_type(promise: &FilePromise) -> Retained<NSString> {
+    if promise.is_directory {
+        return NSString::from_str("public.folder");
+    }
+    let extension = std::path::Path::new(promise.name.as_ref())
+        .extension()
+        .and_then(|name| name.to_str());
+    extension
+        .and_then(|extension| {
+            objc2_uniform_type_identifiers::UTType::typeWithFilenameExtension(&NSString::from_str(
+                extension,
+            ))
+            .and_then(|kind| {
+                objc2_uniform_type_identifiers::UTType::typeWithIdentifier(&NSString::from_str(
+                    "public.data",
+                ))
+                .filter(|data| kind.conformsToType(data))
+                .map(|_| kind.identifier())
+            })
+        })
+        .unwrap_or_else(|| NSString::from_str("public.data"))
 }
 
 #[cfg(test)]

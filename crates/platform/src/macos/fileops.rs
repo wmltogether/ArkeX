@@ -33,6 +33,17 @@ pub fn publish_staged_item(
 ) -> std::io::Result<()> {
     rename_exclusive(staged, destination)
 }
+/// Copies one item to a new owned staging path, preserving native metadata and cancellation.
+pub fn copy_to_staging(from: &Path, to: &Path, progress: &OpProgress) -> io::Result<()> {
+    copy_item(
+        from,
+        to,
+        fs::symlink_metadata(from)?.is_dir(),
+        false,
+        progress,
+    )
+}
+
 pub use self::trash::empty_trash;
 use self::trash::trash_item;
 

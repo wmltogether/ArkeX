@@ -128,7 +128,7 @@ impl DraggedFiles {
             }
             let source = dragged.source.upgrade()?;
             let remotes = Arc::clone(&source.read(cx).services.remotes);
-            let promised = crate::platform::mtp_drag_payload(entries, remotes, cx)?;
+            let promised = crate::platform::promised_drag_payload(entries, remotes, cx)?;
             source.update(cx, |_, cx| {
                 for transfer in promised.transfers {
                     Explorer::follow_drop_copies(Some((transfer.name, 1)), transfer.events, cx);

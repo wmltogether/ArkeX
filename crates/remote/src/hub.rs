@@ -109,6 +109,16 @@ async fn timed<T>(limit: Duration, fut: impl Future<Output = RemoteResult<T>>) -
         .unwrap_or(Err(RemoteError::Timeout))
 }
 
+/// Preserves names accepted by the destination's native syntax; virtual descriptors use
+/// [`local_name`] directly because their wire format retains Windows naming rules.
+pub fn local_name_at(directory: &Path, name: &str) -> String {
+    if arke_core::path::validate_file_name_at(Some(directory), name).is_ok() {
+        name.to_owned()
+    } else {
+        local_name(name)
+    }
+}
+
 /// A remote name as a Windows file name (characters Windows refuses become `_`).
 pub fn local_name(name: &str) -> String {
     let mut out: String = name
@@ -1264,5 +1274,31 @@ mod tests {
         assert!(secrets.load_calls.lock().is_empty());
         assert!(secrets.save_calls.lock().is_empty());
         assert!(secrets.forget_calls.lock().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod native_name_tests {
+    use super::*;
+
+    #[test]
+    fn virtual_and_nonlocal_names_keep_windows_conversion() {
+        assert_eq!(local_name("budget:2026?.txt"), "budget_2026_.txt");
+        assert_eq!(
+            local_name_at(Path::new("smb://nas/share"), "budget:2026?.txt"),
+            "budget_2026_.txt"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn local_posix_names_preserve_colons_questions_and_trailing_dots() {
+        for name in ["budget:2026?.txt", "trailing.", "literal\\backslash"] {
+            assert_eq!(local_name_at(Path::new("/owned/stage"), name), name);
+        }
+        assert_eq!(
+            local_name_at(Path::new("/owned/stage"), "../escape"),
+            ".._escape"
+        );
     }
 }

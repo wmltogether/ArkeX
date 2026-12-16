@@ -1130,6 +1130,19 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn supports_smb_client(&self) -> bool {
         false
     }
+    fn supports_system_smb_mount(&self) -> bool {
+        false
+    }
+
+    fn mount_smb_share(
+        &self,
+        _url: &arke_core::remote::RemoteUrl,
+        _password: &str,
+        _cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<PathBuf, ShellError> {
+        Err(ShellError::Unsupported)
+    }
+
     /// Capabilities available in the Properties window for this shell.
     fn properties_capabilities(&self) -> PropertiesCapabilities {
         PropertiesCapabilities::default()
@@ -1517,9 +1530,13 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn clipboard_virtual_files(&self) -> Result<Option<crate::platform::VirtualDrop>, ShellError> {
         Ok(None)
     }
-    /// Puts remote items on the clipboard as virtual files (#529): other programs read their
-    /// bytes from the server as they paste. Returns the clipboard sequence number. Downloads and
-    /// lists nothing. Background thread.
+    /// Whether this adapter can defer a batch containing both remote and local items.
+    fn supports_mixed_remote_clipboard(&self) -> bool {
+        false
+    }
+
+    /// Puts remote items on the clipboard for deferred reads and returns its sequence number.
+    /// Downloads and lists nothing. Background thread.
     fn set_clipboard_remote(
         &self,
         items: &Arc<crate::remote_shell::RemoteItems>,

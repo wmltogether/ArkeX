@@ -447,3 +447,24 @@ fn rejects_generation_changes_malformed_data_and_unsupported_types() {
         assert_eq!(clipboard.read_data_on(board, None).unwrap(), None);
     });
 }
+
+#[test]
+#[ignore = "requires the graphical session's pasteboard server; uses a private pasteboard"]
+fn cooperating_file_writer_is_consumed_without_reading_deferred_data() {
+    private_board(|board, clipboard| {
+        let folder = tempfile::tempdir().unwrap();
+        let files = ClipboardFiles {
+            paths: vec![folder.path().join("fixture.txt")],
+            cut: true,
+        };
+        let sequence = clipboard.write_on(board, &files).unwrap();
+        let other = FileClipboard::new();
+        other.adopt_on(board, sequence, true).unwrap();
+        assert!(other.has_files());
+        other.consume_on(board, sequence);
+        assert!(!other.has_files());
+        assert!(other.read_on(board).unwrap().is_none());
+        board.clearContents();
+        assert!(other.adopt_on(board, sequence, true).is_err());
+    });
+}

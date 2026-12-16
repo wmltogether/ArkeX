@@ -190,16 +190,19 @@ pub(crate) fn download_promised_item(
     }
 }
 
-/// Where the server's `entry` goes in the local folder `dir`: under a Windows name that isn't in
-/// `taken` (lowercase names), which it is added to, and that nothing there has (Windows may hold
-/// two names for one that differ in lowercase).
+/// Allocates an unused native filename. The filesystem decides whether the original name
+/// aliases an existing entry; generated conflict names retain the conservative shared policy.
 fn own_place(entry: &Entry, dir: &Path, taken: &mut HashSet<String>) -> PathBuf {
+    let original = arke_remote::hub::local_name_at(dir, &entry.name);
+    let place = dir.join(&original);
+    if std::fs::symlink_metadata(&place)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+    {
+        taken.insert(original.to_lowercase());
+        return place;
+    }
     loop {
-        let name = free_name(
-            &arke_remote::hub::local_name(&entry.name),
-            entry.is_dir_like(),
-            taken,
-        );
+        let name = free_name(&original, entry.is_dir_like(), taken);
         taken.insert(name.to_lowercase());
         let place = dir.join(name);
         if std::fs::symlink_metadata(&place).is_err() {
@@ -518,8 +521,8 @@ pub(crate) struct RemoteItems {
     pub(crate) sources: Vec<PathBuf>,
     /// Cut: a program that moves them may have the originals deleted.
     #[cfg_attr(
-        all(not(windows), not(test)),
-        expect(dead_code, reason = "read by Windows virtual clipboard/drag and tests")
+        all(not(any(windows, target_os = "macos")), not(test)),
+        expect(dead_code, reason = "read by native virtual clipboard/drag and tests")
     )]
     pub(crate) cut: bool,
     listing: Mutex<Option<Arc<Listing>>>,
@@ -994,7 +997,9 @@ impl RemoteShell {
     /// Remote items on the clipboard as virtual files, nothing downloaded (#529). `None` if they
     /// can't be (some are local, or the system refused): then they are staged.
     fn set_virtual(&self, files: &ClipboardFiles) -> Result<Option<u32>, ShellError> {
-        if !files.paths.iter().all(|p| remote(p).is_some()) {
+        if !self.inner.supports_mixed_remote_clipboard()
+            && files.paths.iter().any(|path| remote(path).is_none())
+        {
             return Ok(None);
         }
         let items = RemoteItems::new(Arc::clone(&self.remotes), files.paths.clone(), files.cut);
@@ -1310,6 +1315,17 @@ impl Shell for RemoteShell {
     fn supports_smb_client(&self) -> bool {
         self.inner.supports_smb_client()
     }
+    fn supports_system_smb_mount(&self) -> bool {
+        self.inner.supports_system_smb_mount()
+    }
+    fn mount_smb_share(
+        &self,
+        url: &RemoteUrl,
+        password: &str,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<PathBuf, ShellError> {
+        self.inner.mount_smb_share(url, password, cancelled)
+    }
     fn properties_capabilities(&self) -> crate::shell::PropertiesCapabilities {
         self.inner.properties_capabilities()
     }
@@ -1598,6 +1614,9 @@ impl Shell for RemoteShell {
             return Ok(Some((files, record.seq)));
         }
         self.inner.clipboard_files()
+    }
+    fn supports_mixed_remote_clipboard(&self) -> bool {
+        self.inner.supports_mixed_remote_clipboard()
     }
     fn set_clipboard_remote(&self, items: &Arc<RemoteItems>) -> Result<u32, ShellError> {
         self.inner.set_clipboard_remote(items)

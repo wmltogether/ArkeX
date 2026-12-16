@@ -134,7 +134,7 @@ fn legacy_paths(pasteboard: &NSPasteboard) -> Option<smallvec::SmallVec<[PathBuf
         .collect()
 }
 
-fn local_file_url(serialized: &NSString) -> Option<PathBuf> {
+pub(crate) fn local_file_url(serialized: &NSString) -> Option<PathBuf> {
     const PATH_MAX: usize = 1024;
     if serialized.len() > 4 * PATH_MAX {
         return None;

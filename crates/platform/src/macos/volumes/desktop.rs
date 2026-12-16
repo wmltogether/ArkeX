@@ -36,10 +36,25 @@ pub struct DesktopVolume {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct VolumeIdentity {
-    uuid: String,
+    key: VolumeKey,
     fsid: [i32; 2],
     device: u64,
     inode: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum VolumeKey {
+    Uuid(String),
+    NetworkSource(Vec<u8>),
+}
+
+impl VolumeKey {
+    fn permits_detach(&self, local: bool) -> bool {
+        match self {
+            Self::Uuid(uuid) => !uuid.is_empty(),
+            Self::NetworkSource(source) => !local && !source.is_empty(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -48,7 +63,7 @@ struct VolumeRecord {
     volume: DesktopVolume,
     identity: Option<VolumeIdentity>,
     internal: Option<bool>,
-    native_ejectable: Option<bool>,
+    native_detachable: Option<bool>,
 }
 
 impl VolumeRecord {
@@ -60,8 +75,8 @@ impl VolumeRecord {
             && !root.starts_with("/dev")
             // Foundation omits IsInternal for disk images even when IsEjectable is true.
             && self.internal != Some(true)
-            && self.native_ejectable == Some(true)
-            && self.identity.as_ref().is_some_and(|id| !id.uuid.is_empty())
+            && self.native_detachable == Some(true)
+            && self.identity.as_ref().is_some_and(|id| id.key.permits_detach(self.volume.local))
     }
 }
 
@@ -131,8 +146,17 @@ pub fn is_ejectable(root: &Path) -> bool {
     DESKTOP_CACHE.read().is_ejectable(root)
 }
 
+/// Disconnects only a verified network mount, preserving ordinary local volumes and folders.
+pub fn disconnect_network_drive(root: &Path) -> Result<(), EjectError> {
+    let info = super::volume_info(root).map_err(eject_io_error)?;
+    if info.local || info.mount_point != root {
+        return Err(EjectError::NotDrive);
+    }
+    eject_drive(root)
+}
+
 /// Revalidates a cached mounted root and asks the system to eject it without forcing unmount.
-/// Call on a background thread. Missing UUIDs cannot authorize a destructive operation.
+/// Call on a background thread. Network roots use their verified live mount identity.
 pub fn eject_drive(root: &Path) -> Result<(), EjectError> {
     let cached = DESKTOP_CACHE
         .read()
@@ -253,14 +277,29 @@ fn read_desktop_record(path: &Path) -> Result<VolumeRecord, PlatformError> {
                 local: info.local,
                 ejectable: false,
             },
-            identity: uuid.map(|uuid| VolumeIdentity {
-                uuid,
-                fsid: fsid(&confirmed),
-                device: metadata.dev(),
-                inode: metadata.ino(),
-            }),
+            identity: uuid
+                .map(VolumeKey::Uuid)
+                .or_else(|| {
+                    let source: Vec<u8> = confirmed
+                        .f_mntfromname
+                        .iter()
+                        .map(|byte| byte.cast_unsigned())
+                        .take_while(|byte| *byte != 0)
+                        .collect();
+                    (!info.local && !source.is_empty()).then_some(VolumeKey::NetworkSource(source))
+                })
+                .map(|key| VolumeIdentity {
+                    key,
+                    fsid: fsid(&confirmed),
+                    device: metadata.dev(),
+                    inode: metadata.ino(),
+                }),
             internal: bool_value(&values, keys.internal),
-            native_ejectable: bool_value(&values, keys.ejectable),
+            native_detachable: if info.local {
+                bool_value(&values, keys.ejectable)
+            } else {
+                Some(true)
+            },
         };
         record.volume.ejectable = record.eligible();
         Ok(record)

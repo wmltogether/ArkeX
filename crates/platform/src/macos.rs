@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 pub mod clipboard;
 pub mod disk_tools;
+pub mod file_handoff;
 pub mod fileops;
 pub mod http;
 pub mod icons;
@@ -11,6 +12,7 @@ pub mod images;
 pub mod index_service;
 mod launch;
 pub mod media;
+pub mod network_mount;
 pub mod open_files;
 pub mod permissions;
 pub mod portable;

@@ -15,7 +15,7 @@ pub(crate) struct PromisedDrag {
     pub(crate) transfers: Vec<PromiseTransfer>,
 }
 
-pub(crate) fn mtp_drag_payload(
+pub(crate) fn promised_drag_payload(
     entries: Vec<(PathBuf, bool)>,
     remotes: Arc<arke_remote::Remotes>,
     cx: &App,
@@ -27,14 +27,21 @@ pub(crate) fn mtp_drag_payload(
         return None;
     }
     if !entries.iter().all(|(path, _)| {
-        arke_core::remote::RemoteUrl::from_path(path).is_some_and(|url| url.scheme.is_mtp())
+        super::is_local_path(path) || arke_core::remote::RemoteUrl::from_path(path).is_some()
     }) {
         return None;
     }
     let mut promises = Vec::new();
     let mut transfers = Vec::new();
     for (source, is_directory) in entries {
-        let name = source.file_name()?.to_str()?.to_owned();
+        let name = arke_core::remote::RemoteUrl::from_path(&source)
+            .and_then(|url| url.name().map(str::to_owned))
+            .or_else(|| {
+                source
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+            })?;
+        arke_core::path::validate_posix_file_name(&name).ok()?;
         let (events, received) = flume::unbounded();
         let remotes = Arc::clone(&remotes);
         let path = source.clone();
@@ -47,11 +54,23 @@ pub(crate) fn mtp_drag_payload(
                 let _ = events.send(crate::remote_shell::DropCopy::Started(Arc::clone(
                     &progress,
                 )));
-                let result = fulfill_promise(&remotes, &path, destination, &progress);
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    fulfill_promise(&remotes, &path, destination, &progress)
+                }))
+                .unwrap_or_else(|_| {
+                    Err(std::io::Error::other("File promise worker failed").into())
+                });
                 let reported = result
                     .as_ref()
                     .map(|_| ())
                     .map_err(|error| std::io::Error::other(error.to_string()));
+                let result = if result.is_err()
+                    && progress.cancel.load(std::sync::atomic::Ordering::Acquire)
+                {
+                    Ok(crate::platform::types::OpOutcome::Cancelled)
+                } else {
+                    result
+                };
                 let _ = events.send(crate::remote_shell::DropCopy::Ended(result));
                 reported
             },
@@ -67,7 +86,7 @@ pub(crate) fn mtp_drag_payload(
     })
 }
 
-fn fulfill_promise(
+pub(super) fn fulfill_promise(
     remotes: &arke_remote::Remotes,
     source: &std::path::Path,
     destination: &std::path::Path,
@@ -80,7 +99,11 @@ fn fulfill_promise(
         .prefix(".arkex-promise-")
         .tempdir_in(parent)?;
     let item = staged.path().join("item");
-    crate::remote_shell::download_promised_item(remotes, source, &item, progress)?;
+    if arke_core::remote::RemoteUrl::from_path(source).is_some() {
+        crate::remote_shell::download_promised_item(remotes, source, &item, progress)?;
+    } else {
+        arke_platform::macos::fileops::copy_to_staging(source, &item, progress)?;
+    }
     if progress.cancel.load(std::sync::atomic::Ordering::Relaxed) {
         return Err(arke_remote::RemoteError::Cancelled.into());
     }
@@ -116,6 +139,75 @@ mod tests {
     use crate::platform::types::OpProgress;
     use arke_remote::testing_mtp::{FakeDevices, Node};
 
+    #[gpui::test]
+    fn all_remote_protocols_and_mixed_local_items_offer_native_promises(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let remotes = crate::remote_shell::test_remotes();
+        cx.update(|cx| {
+            let entries = [
+                ("sftp://u@host/notes.txt", "notes.txt"),
+                ("https://u@host/dav/report.pdf", "report.pdf"),
+                ("smb://u@host/Share/100%25%20done.txt", "100% done.txt"),
+                ("mtp://phone/Internal/photo.png", "photo.png"),
+                ("/tmp/local.txt", "local.txt"),
+            ];
+            let offered = promised_drag_payload(
+                entries
+                    .iter()
+                    .map(|(path, _)| (PathBuf::from(path), false))
+                    .collect(),
+                remotes,
+                cx,
+            )
+            .unwrap();
+            let ExternalDragPayload::PromisedFiles(promises) = offered.payload else {
+                panic!("native promises");
+            };
+            assert_eq!(
+                promises
+                    .iter()
+                    .map(|promise| promise.name.as_ref())
+                    .collect::<Vec<_>>(),
+                entries.iter().map(|(_, name)| *name).collect::<Vec<_>>()
+            );
+            assert_eq!(offered.transfers.len(), entries.len());
+        });
+    }
+
+    #[test]
+    fn mixed_batch_local_items_copy_through_native_staging_without_replacing_sources() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = folder.path().join("source");
+        std::fs::create_dir(&source).unwrap();
+        std::fs::write(source.join("資料.txt"), b"local fixture").unwrap();
+        let target = folder.path().join("copy");
+        fulfill_promise(
+            &crate::remote_shell::test_remotes(),
+            &source,
+            &target,
+            &OpProgress::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read(target.join("資料.txt")).unwrap(),
+            b"local fixture"
+        );
+        assert_eq!(
+            std::fs::read(source.join("資料.txt")).unwrap(),
+            b"local fixture"
+        );
+        assert!(
+            fulfill_promise(
+                &crate::remote_shell::test_remotes(),
+                &source,
+                &target,
+                &OpProgress::default()
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn promised_files_and_folders_publish_without_replacing_or_removing_sources() {
         let fixture = tempfile::tempdir().unwrap();
@@ -127,10 +219,13 @@ mod tests {
                 "Internal",
                 Node::folder([
                     ("photo.png", Node::file(b"image bytes")),
+                    ("budget:2026?.txt", Node::file(b"POSIX filename")),
                     (
                         "folder",
                         Node::folder([
                             ("nested.txt", Node::file(b"nested")),
+                            ("budget:2026?.txt", Node::file(b"POSIX filename")),
+                            ("trailing.", Node::file(b"trailing dot")),
                             ("empty", Node::file(b"")),
                         ]),
                     ),
@@ -176,6 +271,14 @@ mod tests {
         assert_eq!(
             std::fs::read(output.join("folder/nested.txt")).unwrap(),
             b"nested"
+        );
+        assert_eq!(
+            std::fs::read(output.join("folder/budget:2026?.txt")).unwrap(),
+            b"POSIX filename"
+        );
+        assert_eq!(
+            std::fs::read(output.join("folder/trailing.")).unwrap(),
+            b"trailing dot"
         );
         assert_eq!(
             std::fs::metadata(output.join("folder/empty"))

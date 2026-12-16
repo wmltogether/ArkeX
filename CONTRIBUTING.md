@@ -100,6 +100,28 @@ child tree. Remove the parent fixture separately after verifying ownership. Devi
 copies stage through local storage. Hotplug, multiple devices, files over 4 GiB, Intel and
 the oldest supported macOS need separate physical acceptance.
 
+### SMB and deferred-file acceptance on macOS
+
+Use a disposable SMB share and temporary fixture files. Set `ARKEX_SMB_MOUNT_URL` and
+`ARKEX_SMB_MOUNT_PASSWORD` in the environment, then run:
+
+```sh
+cargo run --locked -p arke-platform --example smb_mount_acceptance --features test-support
+cargo run --locked -p arke-platform --example file_handoff_acceptance --features test-support
+```
+
+The SMB probe creates and removes only its unique child folder. It checks repeated mounting,
+Unicode names, rename, 12 MiB integrity and empty files. `ARKEX_SMB_UNMOUNT=1` additionally
+requests a verified non-forced unmount; enable it only for a disposable, independently owned
+mount. Do not put real passwords in command arguments or logs. The file-handoff probe uses a
+private pasteboard and does not replace the user's general clipboard. It verifies on-demand
+materialization, caching, mixed local paths and clean failure through an actual child owner.
+
+Qualify File Promise dragging with genuine NSDraggingSession producers and receivers, including
+Finder, folders, partial failure and cancellation. A private pasteboard cannot substitute for
+the native dragging context. Windows/MSVC, native Linux, Intel and macOS 13 remain separate
+platform checks.
+
 ### Windows
 
 Install CMake alongside the MSVC build tools.

@@ -14,6 +14,14 @@ doctest = false
 name = "mtp_acceptance"
 required-features = ["test-support"]
 
+[[example]]
+name = "smb_mount_acceptance"
+required-features = ["test-support"]
+
+[[example]]
+name = "file_handoff_acceptance"
+required-features = ["test-support"]
+
 [build-dependencies]
 cc = "1"
 

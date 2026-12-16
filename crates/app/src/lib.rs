@@ -214,6 +214,11 @@ pub fn run() -> std::process::ExitCode {
     #[cfg(target_os = "macos")]
     arke_core::index::set_available_memory_reader(platform::sys::available_memory);
     let args = text_args();
+    #[cfg(target_os = "macos")]
+    if let Some(code) = platform::run_file_handoff_host(&args) {
+        return code;
+    }
+
     // Started by the system's permission prompt (Linux's `pkexec`), the program is only the
     // helper that runs an operation as administrator, before anything else is read or started.
     #[cfg(not(windows))]

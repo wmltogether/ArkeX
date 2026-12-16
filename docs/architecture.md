@@ -191,6 +191,30 @@ The app supplies cancellable copies through existing remote transfers and publis
 same-volume staging items exclusively. Private source locators are routed only between windows
 of the same process; external applications receive promises rather than fake local file URLs.
 
+## macOS native file handoff and system SMB
+
+The macOS network adapter mounts explicitly requested SMB shares through NetFS, separately
+from the application-managed SMB transport. Shell exposes the capability and returns an actual
+mounted path. The existing SMB form selects system mounting with one switch; native mounts
+navigate through the ordinary filesystem adapter. Volume ejection revalidates UUID or live
+network source/fsid/device/inode identity and uses non-forced system unmounting.
+
+The GPUI macOS adapter starts incoming file promises inside the native accepted-drop callback.
+Prewarmed private staging avoids filesystem operations on the UI thread. Callback leases keep
+staging alive after consumer cancellation; the app copies completed items through its normal
+virtual-drop conflict/undo/remote-upload pipeline. Outbound providers cover all remote schemes
+and mixed selections, use content UTIs and a bounded shared worker queue. Operation-center
+ownership survives disappearance of the originating Explorer.
+
+General deferred clipboard files use a different native protocol. A dedicated child mode owns
+NSPasteboardItemDataProvider and synchronous pasteboard IPC. A private Unix socket authenticates
+the child/parent PID and transfers bounded path descriptors and item indices, without remote
+credentials. The app's background server materializes an owned cache file only when requested,
+then the child supplies a real file URL. Internal pastes retain original remote locators and
+cut semantics through RemoteShell. The helper exits when ownership, its channel or its parent
+ends. Completed path-based exports remain in the staged cache so external readers can finish.
+NSFilePromiseReceiver receipt is never invoked from an ordinary clipboard paste.
+
 ## macOS filename search
 
 `core/index/search/macos.rs` owns Trigram candidate selection for eligible exact filename queries, using the matcher's Unicode forms and the existing pinyin spellings. `IndexService` prepares the cache on its background worker before installing a snapshot. Candidates pass through the existing scorer, node filters, ranking and overlay handling. Broad, fuzzy and unsupported expressions retain the ordinary scan. Candidate state belongs to one immutable name pool and is rebuilt after loading, merging or refreshing; it does not change the persisted index format. The module and cache field compile only on macOS. Windows and Linux retain their existing search implementation.

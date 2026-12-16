@@ -22,6 +22,7 @@ use arke_remote::RemoteResult;
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use arke_remote::mtp::{Device, NoDevices, Object, Portable};
 
+#[cfg(not(target_os = "macos"))]
 use super::VirtualDrop;
 #[cfg(not(target_os = "linux"))]
 use crate::instance::{Asked, Reply, Request, SendOutcome};
@@ -429,6 +430,7 @@ pub(crate) fn set_fast_copy(_on: bool) {}
 pub(crate) fn set_fast_recycle(_on: bool) {}
 
 /// Whether dropped paths stand for virtual files: never here.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn is_virtual_drop(_paths: &[PathBuf]) -> bool {
     false
 }
@@ -447,6 +449,7 @@ pub(crate) fn drop_for_shell(
 }
 
 /// The virtual files of the drop being handled: there are none to read here.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn take_virtual_drop() -> Option<Result<VirtualDrop, ShellError>> {
     None
 }

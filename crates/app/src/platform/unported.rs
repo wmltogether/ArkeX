@@ -8,6 +8,7 @@
 //! default. A type whose values only the system makes (a drop's virtual files, a resident's
 //! listener, a video player) has none here: it is an enum without variants.
 
+#[cfg(not(target_os = "macos"))]
 use std::path::{Path, PathBuf};
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 use std::sync::Arc;
@@ -16,7 +17,9 @@ use std::sync::atomic::AtomicUsize;
 #[cfg(all(test, not(any(target_os = "linux", target_os = "macos"))))]
 use std::sync::atomic::Ordering;
 
+#[cfg(not(target_os = "macos"))]
 use crate::platform::error::PlatformError;
+#[cfg(not(target_os = "macos"))]
 use crate::platform::types::OpProgress;
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
@@ -29,9 +32,11 @@ pub(crate) use shell::SystemShell;
 /// The files a drop or the clipboard stands for that aren't on disk yet: never read here
 /// ([`sys::take_virtual_drop`] finds none), so there is no value of this type, and none of its
 /// methods runs.
+#[cfg(not(target_os = "macos"))]
 pub(crate) enum VirtualDrop {}
 
 /// What [`VirtualDrop::extract`] wrote, as Windows reports it.
+#[cfg(not(target_os = "macos"))]
 pub(crate) struct Extraction {
     /// The items written at the top of the stage folder.
     pub(crate) top: Vec<PathBuf>,
@@ -41,6 +46,7 @@ pub(crate) struct Extraction {
     pub(crate) failed: Option<PlatformError>,
 }
 
+#[cfg(not(target_os = "macos"))]
 impl VirtualDrop {
     /// What the files are (a name, or how many), for the progress center.
     pub(crate) fn subject(&self) -> Option<(String, usize)> {

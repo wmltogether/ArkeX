@@ -55,7 +55,7 @@ pub(crate) use macos::dock::verify_dock_overlay_for_test;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::drag::file_drag_payload;
 #[cfg(target_os = "macos")]
-pub(crate) use macos::drag::mtp_drag_payload;
+pub(crate) use macos::drag::promised_drag_payload;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::finder_service::init as init_finder_service;
 #[cfg(target_os = "macos")]
@@ -70,6 +70,8 @@ pub(crate) use macos::material::{apply_window_material, has_liquid_glass};
 pub(crate) use macos::picker::SaveRequest;
 #[cfg(all(target_os = "macos", not(test)))]
 pub(crate) use macos::picker::{application_request, pick_file, save_file};
+#[cfg(target_os = "macos")]
+pub(crate) use macos::run_file_handoff_host;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::update as macos_update;
 #[cfg(target_os = "macos")]

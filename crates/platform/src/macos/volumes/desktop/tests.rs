@@ -15,13 +15,13 @@ fn fixture(root: &str, uuid: Option<&str>) -> VolumeRecord {
             ejectable: false,
         },
         identity: uuid.map(|uuid| VolumeIdentity {
-            uuid: uuid.into(),
+            key: VolumeKey::Uuid(uuid.into()),
             fsid: [1, 2],
             device: 3,
             inode: 4,
         }),
         internal: Some(false),
-        native_ejectable: Some(true),
+        native_detachable: Some(true),
     }
 }
 
@@ -46,9 +46,9 @@ fn macos_desktop_eject_rejects_protected_internal_and_unidentified_volumes() {
     image.internal = Some(true);
     assert!(!image.eligible());
     image.internal = Some(false);
-    image.native_ejectable = Some(false);
+    image.native_detachable = Some(false);
     assert!(!image.eligible());
-    image.native_ejectable = None;
+    image.native_detachable = None;
     assert!(!image.eligible());
     assert!(!fixture("/Volumes/fixture", None).eligible());
     assert!(!fixture("/Volumes/fixture", Some("")).eligible());
@@ -59,9 +59,9 @@ fn macos_desktop_disk_image_may_omit_internal_metadata_but_requires_native_eject
     let mut image = fixture("/Volumes/fixture", Some("fixture-uuid"));
     image.internal = None;
     assert!(image.eligible());
-    image.native_ejectable = None;
+    image.native_detachable = None;
     assert!(!image.eligible());
-    image.native_ejectable = Some(false);
+    image.native_detachable = Some(false);
     assert!(!image.eligible());
 }
 
@@ -262,4 +262,45 @@ fn macos_desktop_readonly_image_visibility_busy_replacement_and_native_eject() {
     eject_drive(&root).unwrap();
     assert!(!super::super::mount_points().unwrap().contains(&root));
     assert!(!is_ejectable(&root));
+}
+
+#[test]
+fn network_detach_requires_matching_source_and_live_mount_identity() {
+    let mut network = fixture("/Volumes/Test Share", None);
+    network.volume.local = false;
+    network.volume.info.file_system = "SMBFS".into();
+    network.identity = Some(VolumeIdentity {
+        key: VolumeKey::NetworkSource(b"//u@nas/Share".to_vec()),
+        fsid: [10, 20],
+        device: 30,
+        inode: 40,
+    });
+    assert!(network.eligible());
+    let mut lookalike = network.clone();
+    lookalike.volume.local = true;
+    assert!(!lookalike.eligible());
+    let mut replacement = network.clone();
+    replacement.identity.as_mut().unwrap().fsid[0] += 1;
+    assert!(matches!(
+        eject_checked(&network, &replacement, |_| panic!("stale mount")),
+        Err(EjectError::NotFound)
+    ));
+    replacement = network.clone();
+    replacement.identity.as_mut().unwrap().key =
+        VolumeKey::NetworkSource(b"//u@nas/Other".to_vec());
+    assert!(matches!(
+        eject_checked(&network, &replacement, |_| panic!("different share")),
+        Err(EjectError::NotFound)
+    ));
+    assert!(eject_checked(&network, &network, |_| Ok(())).is_ok());
+}
+
+#[test]
+fn network_disconnect_never_detaches_an_ordinary_local_folder() {
+    let folder = tempfile::tempdir().unwrap();
+    assert!(matches!(
+        disconnect_network_drive(folder.path()),
+        Err(EjectError::NotDrive)
+    ));
+    assert!(folder.path().is_dir());
 }

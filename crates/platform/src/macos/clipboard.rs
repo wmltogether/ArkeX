@@ -56,6 +56,7 @@ struct State {
 enum Ownership {
     External,
     Written { generation: isize, cut: bool },
+    Deferred { generation: isize, cut: bool },
     Consumed(isize),
 }
 
@@ -131,6 +132,35 @@ impl FileClipboard {
         }
         drop(state);
         self.snapshot()
+    }
+
+    /// Records a cooperating helper's completed write without requesting deferred file data.
+    pub fn adopt_file_write(&self, sequence: u32, cut: bool) -> Result<(), PlatformError> {
+        autoreleasepool(|_| {
+            let board = general_board()?;
+            self.adopt_on(&board, sequence, cut)
+        })
+    }
+
+    fn adopt_on(
+        &self,
+        board: &NSPasteboard,
+        sequence: u32,
+        cut: bool,
+    ) -> Result<(), PlatformError> {
+        let mut state = self.state.lock();
+        let generation = board.changeCount();
+        if generation as u32 != sequence
+            || !board
+                .types()
+                .is_some_and(|types| types.containsObject(file_type()))
+        {
+            return Err(PlatformError::ClipboardBusy);
+        }
+        state.ownership = Ownership::Deferred { generation, cut };
+        self.record(&mut state, generation, true, false);
+        drop(state);
+        Ok(())
     }
 
     /// Writes one standard pasteboard item for each file and remembers cut intent locally.
@@ -223,6 +253,7 @@ impl FileClipboard {
                 Err(PlatformError::ClipboardBusy)
             };
         }
+        drop(state);
         let items = board
             .pasteboardItems()
             .ok_or(PlatformError::ClipboardBusy)?;
@@ -241,11 +272,13 @@ impl FileClipboard {
         if paths.is_empty() {
             return Err(PlatformError::ClipboardBusy);
         }
-        let cut = state.ownership
-            == (Ownership::Written {
-                generation,
-                cut: true,
-            });
+        let state = self.state.lock();
+        if state.ownership == Ownership::Consumed(generation) {
+            return Ok(None);
+        }
+        let cut = matches!(state.ownership,
+            Ownership::Written { generation: written, cut: true }
+                | Ownership::Deferred { generation: written, cut: true } if written == generation);
         drop(state);
         Ok(Some((ClipboardFiles { paths, cut }, generation as u32)))
     }
@@ -322,8 +355,13 @@ impl FileClipboard {
         let mut state = self.state.lock();
         let generation = board.changeCount();
         if generation as u32 == sequence
-            && matches!(state.ownership, Ownership::Written { generation: written, .. } if written == generation)
+            && matches!(state.ownership, Ownership::Written { generation: written, .. } | Ownership::Deferred { generation: written, .. } if written == generation)
         {
+            let generation = if matches!(state.ownership, Ownership::Deferred { cut: true, .. }) {
+                board.clearContents()
+            } else {
+                generation
+            };
             state.ownership = Ownership::Consumed(generation);
             self.record(&mut state, generation, false, false);
         }

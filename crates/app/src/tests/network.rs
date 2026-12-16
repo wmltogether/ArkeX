@@ -759,3 +759,77 @@ fn share_roots_are_never_changed() {
         name: "New folder".into(),
     }));
 }
+
+#[gpui::test]
+fn smb_system_mount_is_a_switch_on_the_single_smb_page(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", Vec::new());
+    fs.insert_dir("/Volumes/Test Share", Vec::new());
+    let local = Arc::new(FakeShell {
+        network_caps: Some(crate::shell::NetworkCapabilities {
+            smb: false,
+            webdav: true,
+            remember_passwords: true,
+        }),
+        smb_client: true,
+        smb_mount: Some("/Volumes/Test Share".into()),
+        ..Default::default()
+    });
+    let remotes = crate::remote_shell::test_remotes();
+    let services = Services {
+        fs,
+        shell: Arc::new(crate::remote_shell::RemoteShell::new(
+            Arc::<FakeShell>::clone(&local),
+            Arc::clone(&remotes),
+        )),
+        remotes,
+    };
+    let (ws, cx) = setup_workspace_services(cx, services, "/p".into());
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "local folder", loaded("/p"));
+    super::screen::connect(cx);
+    cx.update(|window, cx| {
+        ws.update(cx, |ws, cx| {
+            ws.open_net_dialog(
+                crate::net_dialog::NetDialogKind::Map {
+                    letters: Vec::new(),
+                },
+                None,
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    press(cx, &t!("net.proto_smb_client"));
+    let screen = Screen::read(cx);
+    assert_eq!(
+        screen
+            .with_role("Dialog")
+            .flat_map(|d| d.descendants())
+            .filter(|n| n.label() == t!("net.proto_smb_client").as_ref())
+            .count(),
+        1
+    );
+    let toggle = screen
+        .with_role("Switch")
+        .find(|n| n.label() == t!("net.mount_to_system").as_ref())
+        .expect("system mount switch")
+        .id();
+    cx.simulate_a11y_action(toggle, gpui::AccessibleAction::Click);
+    cx.run_until_parked();
+    type_in(cx, &t!("net.host"), "smb://nas/Share");
+    type_in(cx, &t!("net.password"), "fixture");
+    press(cx, &t!("net.map_ok"));
+    wait_until(
+        cx,
+        &view,
+        "mounted filesystem navigation",
+        loaded("/Volumes/Test Share"),
+    );
+    assert_eq!(
+        *local.system_mounts.lock(),
+        [PathBuf::from("smb://nas/Share")]
+    );
+    assert!(local.net_connects.lock().is_empty());
+}

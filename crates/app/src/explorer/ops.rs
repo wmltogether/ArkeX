@@ -3410,22 +3410,21 @@ impl Explorer {
             let Ok(DropCopy::Started(progress)) = told.recv_async().await else {
                 return;
             };
-            let Ok(job) = this.update(cx, |this, cx| {
-                let shown = Arc::clone(&progress);
-                let job = crate::op_center::OpCenter::begin_with(cx, VERB, subject, shown);
+            let job = cx.update(|cx| {
+                crate::op_center::OpCenter::begin_with(cx, VERB, subject, Arc::clone(&progress))
+            });
+            let _ = this.update(cx, |this, cx| {
                 this.running.start();
                 this.running.progress = Some((progress, VERB));
                 cx.notify();
-                job
-            }) else {
-                return;
+            });
+            let result = match told.recv_async().await {
+                Ok(DropCopy::Ended(result)) => result,
+                _ => Err(job_crashed()),
             };
-            let Ok(DropCopy::Ended(result)) = told.recv_async().await else {
-                return;
-            };
+            cx.update(|cx| crate::op_center::OpCenter::finish(cx, job, VERB, &result));
             let left = this.update(cx, |this, cx| {
                 this.running.finish();
-                crate::op_center::OpCenter::finish(cx, job, VERB, &result);
                 if let Err(err) = &result {
                     this.show_op_failure(VERB, err, None, Some(job), cx);
                 }

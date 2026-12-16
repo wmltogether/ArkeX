@@ -226,6 +226,16 @@ impl Workspace {
                     });
                 }
             }
+            NetDialogEvent::SystemMounted { root } => {
+                self.reload_all_places(cx);
+                let view = slot
+                    .after
+                    .as_ref()
+                    .map_or_else(|| self.active_view().clone(), |(view, _)| view.clone());
+                view.update(cx, |view, cx| {
+                    view.navigate(root.clone(), arke_core::NavKind::New, cx);
+                });
+            }
             NetDialogEvent::RemoteConnected {
                 place,
                 save,

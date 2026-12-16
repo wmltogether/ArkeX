@@ -138,6 +138,20 @@ impl Shell for MacShell {
         true
     }
 
+    fn supports_system_smb_mount(&self) -> bool {
+        true
+    }
+
+    fn mount_smb_share(
+        &self,
+        url: &arke_core::remote::RemoteUrl,
+        password: &str,
+        cancelled: &std::sync::atomic::AtomicBool,
+    ) -> Result<PathBuf, ShellError> {
+        arke_platform::macos::network_mount::mount_smb(url, password, cancelled)
+            .map_err(ShellError::from)
+    }
+
     fn network_capabilities(&self) -> crate::shell::NetworkCapabilities {
         crate::shell::NetworkCapabilities {
             webdav: true,
@@ -368,6 +382,10 @@ impl Shell for MacShell {
         arke_platform::macos::volumes::is_ejectable(root)
     }
 
+    fn net_disconnect(&self, root: &Path) -> Result<(), ShellError> {
+        arke_platform::macos::volumes::disconnect_network_drive(root).map_err(ShellError::Eject)
+    }
+
     fn eject_drive(&self, root: &Path) -> Result<(), ShellError> {
         arke_platform::macos::volumes::eject_drive(root).map_err(ShellError::Eject)
     }
@@ -514,6 +532,17 @@ impl Shell for MacShell {
 
     fn set_clipboard_files(&self, files: &ClipboardFiles) -> Result<u32, ShellError> {
         clipboard::general().write(files).map_err(ShellError::from)
+    }
+
+    fn supports_mixed_remote_clipboard(&self) -> bool {
+        true
+    }
+
+    fn set_clipboard_remote(
+        &self,
+        items: &Arc<crate::remote_shell::RemoteItems>,
+    ) -> Result<u32, ShellError> {
+        super::clipboard::write_remote(items)
     }
 
     fn clipboard_files(&self) -> Result<Option<(ClipboardFiles, u32)>, ShellError> {

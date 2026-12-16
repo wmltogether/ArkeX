@@ -1,6 +1,7 @@
 //! GPUI tests for internal file drags and platform handoff.
 
 use super::*;
+use gpui::{AppContext as _, Focusable as _};
 
 use crate::explorer::drop_policy::{Allowed, Choice, Offers, Role, Target, Transfer};
 
@@ -1987,4 +1988,72 @@ fn the_drop_menu_lists_the_folders_drop_handlers(cx: &mut TestAppContext) {
     });
     assert_eq!(*shell.shell_invoked.lock(), [(200, 3)]);
     assert!(shell.ops().is_empty(), "nothing moved or copied by Arke");
+}
+
+#[gpui::test]
+fn a_native_copy_finishes_after_its_source_pane_is_gone(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, shell, "/p");
+    wait_until(cx, &view, "local folder", loaded("/p"));
+    for close_before_start in [false, true] {
+        let services = view.update(cx, |view, _| view.services.clone());
+        let pane = cx.update(|window, cx| {
+            let pane =
+                cx.new(|cx| Explorer::new(services, "/p".into(), None, Instant::now(), window, cx));
+            let focus = view.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+            pane
+        });
+        let mut pane = Some(pane);
+        let (send, receive) = flume::unbounded();
+        pane.as_ref().unwrap().update(cx, |_, cx| {
+            Explorer::follow_drop_copies(Some(("fixture".into(), 1)), receive, cx);
+        });
+        if close_before_start {
+            drop(pane.take());
+        }
+        send.send(crate::remote_shell::DropCopy::Started(Arc::new(
+            crate::platform::types::OpProgress::default(),
+        )))
+        .unwrap();
+        cx.run_until_parked();
+        assert!(cx.update(|_, cx| {
+            crate::op_center::OpCenter::jobs(cx)
+                .last()
+                .unwrap()
+                .running()
+        }));
+        drop(pane.take());
+        send.send(crate::remote_shell::DropCopy::Ended(Ok(OpOutcome::Done)))
+            .unwrap();
+        cx.run_until_parked();
+        assert!(!cx.update(|_, cx| {
+            crate::op_center::OpCenter::jobs(cx)
+                .last()
+                .unwrap()
+                .running()
+        }));
+    }
+}
+
+#[gpui::test]
+fn a_native_copy_with_a_closed_worker_channel_does_not_stay_running(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", Vec::new());
+    let (view, cx) = setup(cx, fs, Arc::new(FakeShell::default()), "/p");
+    let (send, receive) = flume::unbounded();
+    view.update(cx, |_, cx| Explorer::follow_drop_copies(None, receive, cx));
+    send.send(crate::remote_shell::DropCopy::Started(Arc::new(
+        crate::platform::types::OpProgress::default(),
+    )))
+    .unwrap();
+    cx.run_until_parked();
+    drop(send);
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| matches!(
+        crate::op_center::OpCenter::jobs(cx).last().unwrap().state,
+        crate::op_center::JobState::Failed(_)
+    )));
 }

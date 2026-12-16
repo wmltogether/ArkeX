@@ -1,0 +1,25 @@
+Changes not in any patch yet: move each into the patch it belongs to (third_party/README.md).
+
+diff --git a/src/file_promise.rs b/src/file_promise.rs
+index aed027eb191eafe98d48ea0af3668049b18403cd..b47b8c375d9a27f3d529ba3691b9e1531d851208 100644
+--- a/src/file_promise.rs
++++ b/src/file_promise.rs
+@@ -99,9 +99,16 @@ fn coordinated_write(promise: &FilePromise, url: &NSURL) -> io::Result<()> {
+         .unwrap_or_else(|| Err(io::Error::other("File coordination failed")))
+ }
+ 
++thread_local! {
++    static WRITERS: Retained<NSOperationQueue> = {
++        let queue = NSOperationQueue::new();
++        queue.setMaxConcurrentOperationCount(4);
++        queue
++    };
++}
++
+ pub(crate) fn provider(promise: &FilePromise) -> Retained<NSFilePromiseProvider> {
+-    let queue = NSOperationQueue::new();
+-    queue.setMaxConcurrentOperationCount(1);
++    let queue = WRITERS.with(Clone::clone);
+     let allocated = PromiseDelegate::alloc().set_ivars(PromiseIvars {
+         promise: promise.clone(),
+         queue,

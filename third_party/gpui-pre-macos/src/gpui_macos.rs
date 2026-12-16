@@ -9,6 +9,7 @@ mod display_link;
 mod events;
 mod file_drop;
 mod file_promise;
+pub mod incoming_files;
 mod keyboard;
 mod pasteboard;
 mod system_notifications;
