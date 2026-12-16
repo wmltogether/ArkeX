@@ -1635,6 +1635,10 @@ impl Shell for WinShell {
             .map_err(|e| ShellError::Host(e.to_string()))
     }
 
+    fn supports_cloud_thumbnails(&self) -> bool {
+        true
+    }
+
     fn cloud_thumbnail(&self, path: &Path, max_side: u32) -> Result<CloudThumb, ShellError> {
         static LOGGED: arke_core::once::Seen = arke_core::once::Seen::new();
         debug_assert!(!arke_core::fs::is_ui_thread());

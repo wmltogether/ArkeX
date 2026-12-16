@@ -1081,7 +1081,13 @@ mod tests {
         assert_eq!(shell.format_time(UNIX_EPOCH - Duration::from_secs(1)), "");
 
         assert!(!shell.supports_shell_menu());
+        assert!(!shell.supports_cloud_thumbnails());
         assert!(!shell.supports_virtual_file_paste());
+        let wrapped = crate::remote_shell::RemoteShell::new(
+            Arc::new(MacShell),
+            crate::remote_shell::test_remotes(),
+        );
+        assert!(!wrapped.supports_cloud_thumbnails());
         assert!(!shell.is_drive_locked(Path::new("/")));
         assert!(!shell.has_shell_menu(&[], true));
         assert!(matches!(
@@ -1271,7 +1277,13 @@ mod tests {
 
         // Windows-only capabilities and non-hydrating placeholder boundaries remain intact.
         assert!(!shell.supports_shell_menu());
+        assert!(!shell.supports_cloud_thumbnails());
         assert!(!shell.supports_virtual_file_paste());
+        let wrapped = crate::remote_shell::RemoteShell::new(
+            Arc::new(MacShell),
+            crate::remote_shell::test_remotes(),
+        );
+        assert!(!wrapped.supports_cloud_thumbnails());
         assert!(!shell.is_drive_locked(Path::new("/")));
         assert!(!crate::platform::sys::cloud_files_available());
         assert!(crate::platform::sys::report_drives().is_empty());
@@ -1287,6 +1299,11 @@ mod tests {
         );
         assert!(placeholder.is_cloud_placeholder());
         assert!(!shell.supports_native_thumbnail(&placeholder));
+        assert_ne!(
+            crate::media::MediaKey::listed(Path::new("/tmp"), &placeholder, Some(128), shell)
+                .map(|key| key.kind),
+            Some(crate::media::MediaKind::Cloud)
+        );
         assert!(
             shell
                 .cloud_thumbnail(Path::new("/tmp/remote-photo.jpg"), 128)

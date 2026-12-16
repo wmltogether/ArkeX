@@ -551,8 +551,7 @@ fn command_row(
                     this.record_shortcut(id, cx);
                     None
                 }
-                // The row's keys go; the keyboard stays on it.
-                "delete" => {
+                pressed if arke_ui::keynav::is_item_delete_key(pressed) => {
                     if has_keys {
                         SettingsPanel::clear_shortcut(id, cx);
                     }

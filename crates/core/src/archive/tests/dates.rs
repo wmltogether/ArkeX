@@ -302,3 +302,87 @@ fn bundled_rar_reader_preserves_file_and_folder_dates() {
     assert_eq!(modified(&dest.join("dated")), expected);
     assert_eq!(modified(&dest.join("dated/file.txt")), expected);
 }
+
+/// Cross-platform coverage for compressed tar (`.tar.gz`), 7z, and ZIP UTC ExtendedTimestamp
+/// modification dates so macOS and Linux test these paths without Windows `tar.exe`.
+#[test]
+fn compressed_tar_sevenz_and_utc_zip_preserve_dates() {
+    use sevenz_rust2::{ArchiveEntry, ArchiveWriter, NtTime};
+
+    let sb = Sandbox::new("dates-portable-formats");
+    dated_tree(&sb.0);
+
+    // 1. Compressed tar (.tar.gz)
+    let tgz = sb.0.join("made.tar.gz");
+    {
+        let gz =
+            flate2::write::GzEncoder::new(File::create(&tgz).unwrap(), flate2::Compression::fast());
+        let mut tar = tar::Builder::new(gz);
+        tar.append_dir_all("d", sb.0.join("d")).unwrap();
+        tar.into_inner().unwrap().finish().unwrap();
+    }
+    assert_dates(&extracted(&sb, &tgz, 1), "tar.gz");
+
+    // 2. 7z with explicit FILETIME modification dates for files and folders
+    let seven = sb.0.join("made.7z");
+    {
+        let mut writer = ArchiveWriter::create(&seven).unwrap();
+        for (name, days) in ITEMS {
+            let mut entry = if name.contains('.') {
+                ArchiveEntry::new_file(name)
+            } else {
+                ArchiveEntry::new_directory(name)
+            };
+            entry.has_last_modified_date = true;
+            entry.last_modified_date = NtTime::try_from(date(days)).unwrap();
+            if entry.is_directory {
+                writer.push_archive_entry::<&[u8]>(entry, None).unwrap();
+            } else {
+                writer
+                    .push_archive_entry(entry, Some(name.as_bytes()))
+                    .unwrap();
+            }
+        }
+        writer.finish().unwrap();
+    }
+    assert_dates(&extracted(&sb, &seven, 1), "7z");
+
+    // 3. ZIP with UTC ExtendedTimestamp extra field (0x5455), independent of local_time
+    let utc_zip = sb.0.join("utc.zip");
+    {
+        let mut writer = zip::ZipWriter::new(File::create(&utc_zip).unwrap());
+        let extra = |days: u64| {
+            let secs = u32::try_from(
+                date(days)
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs(),
+            )
+            .unwrap();
+            let mut field = Vec::with_capacity(5);
+            field.push(1u8); // mtime present
+            field.extend_from_slice(&secs.to_le_bytes());
+            let mut options = zip::write::FullFileOptions::default();
+            options.add_extra_field(0x5455, field, false).unwrap();
+            options
+        };
+        for (name, days) in ITEMS {
+            let options = extra(days);
+            if name.contains('.') {
+                writer.start_file(name, options).unwrap();
+                writer.write_all(name.as_bytes()).unwrap();
+            } else {
+                writer.add_directory(name, options).unwrap();
+            }
+        }
+        writer.finish().unwrap();
+    }
+    let out = sb.0.join("out-utc-zip");
+    let cancel = AtomicBool::new(false);
+    let options = ExtractOptions {
+        local_time: &|_| None,
+        ..opts(&cancel, &|_| {})
+    };
+    extract(&utc_zip, &out, ArchiveKind::Zip, &options).unwrap();
+    assert_dates(&out, "zip UTC ExtendedTimestamp");
+}

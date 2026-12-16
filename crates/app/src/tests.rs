@@ -369,6 +369,8 @@ pub(crate) struct FakeShell {
     pub(crate) video_thumb_hook: Mutex<Option<VideoThumbHook>>,
     /// Online-only cloud files asked for a thumbnail (#1317); ones named `uncached*` have none.
     pub(crate) cloud_thumbs: Mutex<Vec<PathBuf>>,
+    /// Overrides whether this fake shell advertises cloud-placeholder thumbnail support.
+    cloud_thumbnails: Option<bool>,
     /// Files on a phone whose picture was asked for.
     device_thumbs: Mutex<Vec<PathBuf>>,
     /// Files asked for their details; ones named `silent*` have none.
@@ -1405,6 +1407,10 @@ impl Shell for FakeShell {
 
     fn supports_folder_pictures(&self) -> bool {
         self.folder_pictures.unwrap_or(true)
+    }
+
+    fn supports_cloud_thumbnails(&self) -> bool {
+        self.cloud_thumbnails.unwrap_or(true)
     }
 
     fn is_local_disk(&self, path: &Path) -> bool {

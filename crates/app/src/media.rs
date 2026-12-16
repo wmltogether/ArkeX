@@ -376,6 +376,9 @@ impl MediaKey {
                 px,
             });
         }
+        if entry.is_cloud_placeholder() && !shell.supports_cloud_thumbnails() {
+            return Self::type_icon(entry);
+        }
         Self::sized(dir, entry, thumbnail_px)
     }
 
@@ -744,8 +747,9 @@ pub(crate) struct MediaStore {
     thumbs: Loader<MediaKey>,
     icons: Loader<MediaKey>,
     videos: Loader<MediaKey>,
-    /// Online-only files' cloud thumbnails ([`MediaKind::Cloud`]).
-    clouds: Loader<MediaKey>,
+    /// Online-only files' cloud thumbnails ([`MediaKind::Cloud`]), present only on shells that
+    /// support non-hydrating cloud thumbnails.
+    clouds: Option<Loader<MediaKey>>,
     pdfs: Loader<MediaKey>,
     folder_pictures: Loader<MediaKey>,
     devices: Loader<MediaKey>,
@@ -1502,7 +1506,10 @@ impl MediaStore {
             )
         };
         let videos = video_loader("video-thumbnail", 1, &services, &tx, &turns);
-        let clouds = cloud::loader(&services, &tx);
+        let clouds = services
+            .shell
+            .supports_cloud_thumbnails()
+            .then(|| cloud::loader(&services, &tx));
         let pdfs = {
             let shell = Arc::clone(&services.shell);
             #[cfg(not(windows))]
@@ -1624,25 +1631,31 @@ impl MediaStore {
         }
     }
 
+    fn acknowledge(&mut self, key: &MediaKey) {
+        match key.kind {
+            MediaKind::Thumbnail | MediaKind::Preview => self.thumbs.acknowledge(key),
+            MediaKind::SystemIcon
+            | MediaKind::FolderIcon
+            | MediaKind::PackageIcon
+            | MediaKind::AppBadge => self.icons.acknowledge(key),
+            MediaKind::Video => self.videos.acknowledge(key),
+            MediaKind::Cloud => {
+                if let Some(clouds) = &mut self.clouds {
+                    clouds.acknowledge(key);
+                }
+            }
+            MediaKind::Pdf => self.pdfs.acknowledge(key),
+            MediaKind::FolderPictures => self.folder_pictures.acknowledge(key),
+            MediaKind::Device => self.devices.acknowledge(key),
+        }
+    }
+
     fn handle(&mut self, event: MediaEvent, cx: &mut Context<Self>) {
         match event {
             MediaEvent::Loaded(key, thumb) => {
                 // Tell the queue the result was taken (it's redone only if evicted and requested
                 // again).
-                match key.kind {
-                    MediaKind::Thumbnail | MediaKind::Preview => self.thumbs.acknowledge(&key),
-                    MediaKind::SystemIcon
-                    | MediaKind::FolderIcon
-                    | MediaKind::PackageIcon
-                    | MediaKind::AppBadge => {
-                        self.icons.acknowledge(&key);
-                    }
-                    MediaKind::Video => self.videos.acknowledge(&key),
-                    MediaKind::Cloud => self.clouds.acknowledge(&key),
-                    MediaKind::Pdf => self.pdfs.acknowledge(&key),
-                    MediaKind::FolderPictures => self.folder_pictures.acknowledge(&key),
-                    MediaKind::Device => self.devices.acknowledge(&key),
-                }
+                self.acknowledge(&key);
                 if key.kind == MediaKind::FolderIcon {
                     // Its desktop.ini was read again and says otherwise now.
                     self.known.remove(&key.path);
@@ -1676,18 +1689,7 @@ impl MediaStore {
                 self.evict(cx);
             }
             MediaEvent::Unavailable(key) => {
-                match key.kind {
-                    MediaKind::Thumbnail => self.thumbs.acknowledge(&key),
-                    MediaKind::SystemIcon
-                    | MediaKind::FolderIcon
-                    | MediaKind::PackageIcon
-                    | MediaKind::AppBadge => {
-                        self.icons.acknowledge(&key);
-                    }
-                    MediaKind::Pdf => self.pdfs.acknowledge(&key),
-                    MediaKind::Cloud => self.clouds.acknowledge(&key),
-                    _ => self.videos.acknowledge(&key),
-                }
+                self.acknowledge(&key);
                 // Asked again when the next frame ends.
                 self.resend = true;
             }
@@ -2252,7 +2254,9 @@ impl MediaStore {
         self.thumbs.set_wanted(thumbs);
         self.icons.set_wanted(icons);
         self.videos.set_wanted(videos);
-        self.clouds.set_wanted(clouds);
+        if let Some(loader) = &mut self.clouds {
+            loader.set_wanted(clouds);
+        }
         self.pdfs.set_wanted(pdfs);
         self.folder_pictures.set_wanted(folders);
         self.devices.set_wanted(devices);

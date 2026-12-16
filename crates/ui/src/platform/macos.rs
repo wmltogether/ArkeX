@@ -1,1 +1,6 @@
 pub(crate) mod popup;
+
+/// Native Delete and Forward Delete both remove the focused list item.
+pub fn is_item_delete_key(key: &str) -> bool {
+    matches!(key, "backspace" | "delete")
+}

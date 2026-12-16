@@ -752,6 +752,53 @@ fn shift_shows_a_folders_windows_items_in_its_menu(cx: &mut TestAppContext) {
     );
 }
 
+/// On shells without Windows system menus (macOS), Shift+right-click on a sidebar folder keeps
+/// the window's own menu without adding "More options" or probing `shell_menu`.
+#[gpui::test]
+fn shift_right_click_on_sidebar_folder_without_shell_menu_stays_native(cx: &mut TestAppContext) {
+    let root = if cfg!(windows) { r"C:\a" } else { "/a" };
+    let profile = if cfg!(windows) {
+        r"C:\Users\me"
+    } else {
+        "/Users/me"
+    };
+    let fs = FakeFs::new();
+    fs.insert_many(root, 1);
+    fs.insert_dir(profile, Vec::new());
+    let shell = Arc::new(FakeShell {
+        shell_menu_unavailable: true,
+        ..FakeShell::default()
+    });
+    shell.extra_places.lock().push(Place {
+        label: "me".into(),
+        path: PathBuf::from(profile),
+        kind: PlaceKind::Folder(crate::shell::KnownFolder::Profile),
+    });
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), root);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", |v| loaded(root)(v) && v.places.len() > 1);
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    refresh(cx);
+    let at = cx.debug_bounds("sidebar me").expect("drawn").center();
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::shift());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::shift());
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    cx.run_until_parked();
+    let rows = side_menus::labels(cx).expect("window menu opened");
+    assert!(
+        rows.contains(&t!("menu.properties").to_string()),
+        "{rows:?}"
+    );
+    assert!(
+        !rows.contains(&t!("menu.more_options").to_string()),
+        "{rows:?}"
+    );
+    assert!(
+        shell.system_menus.lock().is_empty(),
+        "shell_menu must never be queried when unavailable"
+    );
+}
+
 /// The user's folder under This PC has the Windows menu too, as drives and the folders in the
 /// tree do: it is a folder of this PC, not a share.
 #[gpui::test]

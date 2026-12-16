@@ -19,3 +19,12 @@ pub(crate) use linux::popup;
 
 #[cfg(target_os = "linux")]
 pub(crate) use linux::chrome;
+
+#[cfg(target_os = "macos")]
+pub use macos::is_item_delete_key;
+
+/// The item-removal key on desktops with a separate Backspace key.
+#[cfg(not(target_os = "macos"))]
+pub fn is_item_delete_key(key: &str) -> bool {
+    key == "delete"
+}

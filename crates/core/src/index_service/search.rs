@@ -196,8 +196,18 @@ impl IndexService {
             &query,
             show_hidden,
             max,
-            |path| is_indexable(&shared.opts.roots, path) && !rules.is_inside_excluded(path),
-            |path| shared.fs.stat(path).ok(),
+            |path| {
+                is_indexable(&shared.opts.roots, path)
+                    && !rules.is_inside_excluded(path)
+                    && !shared.is_denied(path)
+            },
+            |path| {
+                shared
+                    .fs
+                    .stat(path)
+                    .ok()
+                    .filter(|_| !shared.is_denied(path))
+            },
         )
     }
 }

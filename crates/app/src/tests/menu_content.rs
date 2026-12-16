@@ -344,13 +344,13 @@ fn shift_f10_reads_the_plain_windows_menu(cx: &mut TestAppContext) {
 /// #845: with the menu open, Delete and Shift+Delete do nothing, as in File Explorer; the
 /// menu's own D still deletes.
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn delete_does_nothing_while_the_menu_is_open(cx: &mut TestAppContext) {
+    let dir = if cfg!(windows) { r"C:\d" } else { "/d" };
     let fs = FakeFs::new();
-    fs.insert_dir(r"C:\d", vec![file("a.txt", 1), file("b.txt", 1)]);
+    fs.insert_dir(dir, vec![file("a.txt", 1), file("b.txt", 1)]);
     let shell = Arc::new(FakeShell::default());
-    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\d");
-    wait_until(cx, &view, "load", loaded(r"C:\d"));
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), dir);
+    wait_until(cx, &view, "load", loaded(dir));
 
     right_click(&view, cx, Some(0));
     cx.simulate_keystrokes("delete");
@@ -366,7 +366,7 @@ fn delete_does_nothing_while_the_menu_is_open(cx: &mut TestAppContext) {
     assert_eq!(
         shell.ops(),
         [FileOp::Delete {
-            paths: vec![PathBuf::from(r"C:\d\a.txt")],
+            paths: vec![Path::new(dir).join("a.txt")],
             recycle: true,
         }]
     );

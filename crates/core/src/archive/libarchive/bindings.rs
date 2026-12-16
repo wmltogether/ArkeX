@@ -13,6 +13,10 @@ pub(super) type mode_t = u16;
 #[cfg(not(windows))]
 pub(super) type mode_t = libc::mode_t;
 #[cfg(windows)]
+pub(super) type time_t = i64;
+#[cfg(not(windows))]
+pub(super) type time_t = libc::time_t;
+#[cfg(windows)]
 pub(super) type wchar_t = u16;
 pub(super) type la_int64_t = i64;
 pub(super) type la_ssize_t = isize;
@@ -119,7 +123,7 @@ unsafe extern "C" {
     pub(super) fn archive_entry_mtime_is_set(arg1: *mut archive_entry) -> ::std::os::raw::c_int;
 }
 unsafe extern "C" {
-    pub(super) fn archive_entry_mtime(arg1: *mut archive_entry) -> la_int64_t;
+    pub(super) fn archive_entry_mtime(arg1: *mut archive_entry) -> time_t;
 }
 unsafe extern "C" {
     pub(super) fn archive_entry_mtime_nsec(arg1: *mut archive_entry) -> ::std::os::raw::c_long;

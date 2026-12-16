@@ -820,6 +820,30 @@ fn the_shortcuts_list_is_one_tab_stop_and_has_its_keys(cx: &mut TestAppContext) 
     );
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_delete_key_clears_a_focused_shortcut_row(cx: &mut TestAppContext) {
+    let (_ws, cx) = start(cx);
+    open_shortcuts(cx, "");
+    let items = shortcut_items(cx).expect("shortcuts list");
+    let none = t!("shortcuts.none").into_owned();
+    let (at, (_, label)) = items
+        .iter()
+        .enumerate()
+        .find(|(_, (_, l))| !l.ends_with(&none))
+        .expect("a command has keys");
+    cx.simulate_a11y_action(items[at].0, gpui::AccessibleAction::Focus);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("backspace");
+    cx.run_until_parked();
+    let name = label.split(", ").next().unwrap();
+    assert_eq!(
+        read_focus(cx),
+        Some(format!("{name}, {none}")),
+        "macOS Delete (backspace) clears the focused row without moving focus"
+    );
+}
+
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn a_key_another_command_has_can_be_swapped(cx: &mut TestAppContext) {

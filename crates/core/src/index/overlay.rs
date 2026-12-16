@@ -94,6 +94,15 @@ impl Overlay {
         self.shrink();
     }
 
+    /// Drops every recorded change under a root that is no longer eligible for indexing.
+    pub(crate) fn forget_under(&mut self, root: &Path) {
+        self.added
+            .retain(|path, _| !crate::path::is_within(path, root));
+        self.removed
+            .retain(|path, _| !crate::path::is_within(path, root));
+        self.shrink();
+    }
+
     /// Paths recorded as gone.
     pub fn removed_count(&self) -> usize {
         self.removed.len()

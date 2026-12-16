@@ -1687,6 +1687,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
         self.video_thumbnail(path, max_side)
     }
 
+    /// Whether this shell can supply thumbnails for online-only cloud placeholders without
+    /// hydrating or reading their contents.
+    fn supports_cloud_thumbnails(&self) -> bool {
+        false
+    }
+
     /// The thumbnail of an online-only cloud file (#1317), fitted within `max_side`, without
     /// downloading it: what the system's thumbnail cache holds, or what a sync client known to
     /// make thumbnails from its server (OneDrive) gives, which may say it is still getting one.

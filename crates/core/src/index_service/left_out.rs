@@ -55,6 +55,14 @@ impl Shared {
             .any(|root| crate::path::is_within(dir, root))
     }
 
+    pub(super) fn is_denied(&self, path: &Path) -> bool {
+        let left = self.left_out.lock();
+        self.opts.roots.iter().enumerate().any(|(i, root)| {
+            left.roots.get(i) == Some(&Some(RootFailure::Denied))
+                && crate::path::is_within(path, root)
+        })
+    }
+
     /// The roots that are away: the index keeps what an earlier build found there.
     pub(super) fn away_roots(&self) -> Vec<PathBuf> {
         self.opts
@@ -90,6 +98,9 @@ impl Shared {
         };
         if before == failure {
             return;
+        }
+        if failure == Some(RootFailure::Denied) {
+            self.overlay.lock().forget_under(root);
         }
         let root = root.display();
         match failure {

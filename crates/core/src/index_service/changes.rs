@@ -230,13 +230,23 @@ impl Shared {
         }));
     }
 
+    fn record_change(&self, path: PathBuf, seen: Option<Seen>) -> bool {
+        let mut overlay = self.overlay.lock();
+        // The same overlay lock orders this check against note_root's removal of denied changes.
+        if self.is_denied(&path) {
+            return false;
+        }
+        overlay.record(path, seen);
+        true
+    }
+
     fn enqueue_with_kind(self: &Arc<Self>, paths: impl Iterator<Item = (PathBuf, PendingKind)>) {
         let roots = &self.opts.roots;
         let mut skipped: Vec<PathBuf> = Vec::new();
         let too_many = {
             let mut pending = self.pending.lock();
             pending.extend(paths.filter(|(p, _)| {
-                if !is_indexable(roots, p) {
+                if !is_indexable(roots, p) || self.is_denied(p) {
                     return false;
                 }
                 let Some(folder) = self.skipped_folder_of(p) else {
@@ -366,10 +376,13 @@ impl Shared {
                 if self.stopped.load(Ordering::Relaxed) {
                     return;
                 }
+                if self.is_denied(&path) {
+                    continue;
+                }
                 let entry = match self.fs.stat(&path) {
                     Ok(entry) => entry,
                     Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                        self.overlay.lock().record(path, None);
+                        self.record_change(path, None);
                         continue;
                     }
                     // Access denied etc.: unknown, don't record.
@@ -379,7 +392,7 @@ impl Shared {
                 // left under this one, and the item is recorded under the name it has (#310).
                 let path = match self.fs.listed_name(&path) {
                     Some(listed_name) => {
-                        self.overlay.lock().record(path.clone(), None);
+                        self.record_change(path.clone(), None);
                         path.with_file_name(listed_name)
                     }
                     None => path,
@@ -425,9 +438,9 @@ impl Shared {
                     record_wait,
                 } = action
                 {
-                    self.overlay
-                        .lock()
-                        .record(path.clone(), Some(Seen::of(&entry)));
+                    if !self.record_change(path.clone(), Some(Seen::of(&entry))) {
+                        continue;
+                    }
                     if push_dir {
                         dirs.push(path.clone());
                     }
@@ -453,12 +466,12 @@ impl Shared {
                         }
                     }
                 } else if push_dir {
-                    self.overlay
-                        .lock()
-                        .record(path.clone(), Some(Seen::of(&entry)));
+                    if !self.record_change(path.clone(), Some(Seen::of(&entry))) {
+                        continue;
+                    }
                     dirs.push(path);
                 } else {
-                    self.overlay.lock().record(path, Some(Seen::of(&entry)));
+                    self.record_change(path, Some(Seen::of(&entry)));
                 }
             }
             if self.stopped.load(Ordering::Relaxed) {
@@ -610,11 +623,13 @@ impl Shared {
                 }
                 *budget -= 1;
                 let path = dir.join(&*entry.name);
+                if !self.record_change(path.clone(), Some(Seen::of(&entry))) {
+                    continue;
+                }
                 if descends_into(&entry) && (!respect_skips || !self.skips_contents_of(&path)) {
                     stack.push(path.clone());
-                    dirs.push(path.clone());
+                    dirs.push(path);
                 }
-                self.overlay.lock().record(path, Some(Seen::of(&entry)));
             }
             if complete {
                 listed.insert(dir, names);
@@ -812,7 +827,10 @@ impl Shared {
                 let mut overlay = self.overlay.lock();
                 for name in &names {
                     if !here.contains(index_name_key(name).as_ref()) {
-                        overlay.record(dir.join(name), None);
+                        let child = dir.join(name);
+                        if !self.is_denied(&child) {
+                            overlay.record(child, None);
+                        }
                     }
                 }
             }
@@ -833,9 +851,9 @@ impl Shared {
                 if !is_unseen {
                     continue;
                 }
-                self.overlay
-                    .lock()
-                    .record(child.clone(), Some(Seen::of(&entry)));
+                if !self.record_change(child.clone(), Some(Seen::of(&entry))) {
+                    continue;
+                }
                 if descends_into(&entry) && !self.skips_contents_of(&child) {
                     discovered_dirs.push(child.clone());
                     let mut budget = MOVED_IN_MAX;

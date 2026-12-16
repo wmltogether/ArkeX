@@ -221,6 +221,13 @@ pub(crate) fn set_dock_progress(progress: TaskbarProgress) {
     });
 }
 
+fn app_owns_foreground(app: &NSApplication) -> bool {
+    app.isActive()
+        && app
+            .keyWindow()
+            .is_some_and(|window| window.isVisible() && !window.isMiniaturized())
+}
+
 /// Checks native visibility as well as activation, so minimizing the last window counts as away.
 pub(crate) fn owns_foreground() -> bool {
     let Some(mtm) = MainThreadMarker::new() else {
@@ -230,11 +237,7 @@ pub(crate) fn owns_foreground() -> bool {
     if unsafe { NSApp.is_null() } {
         return false;
     }
-    let app = NSApplication::sharedApplication(mtm);
-    app.isActive()
-        && app
-            .keyWindow()
-            .is_some_and(|window| window.isVisible() && !window.isMiniaturized())
+    autoreleasepool(|_| app_owns_foreground(&NSApplication::sharedApplication(mtm)))
 }
 
 /// Uses informational Dock attention for completed background operations. The title and detail
@@ -248,10 +251,14 @@ pub(crate) fn notify_completion(_title: &str, _detail: &str) {
     if unsafe { NSApp.is_null() } {
         return;
     }
-    let app = NSApplication::sharedApplication(mtm);
-    if app.activationPolicy() == NSApplicationActivationPolicy::Regular && !owns_foreground() {
-        let _ = app.requestUserAttention(NSRequestUserAttentionType::InformationalRequest);
-    }
+    autoreleasepool(|_| {
+        let app = NSApplication::sharedApplication(mtm);
+        if app.activationPolicy() == NSApplicationActivationPolicy::Regular
+            && !app_owns_foreground(&app)
+        {
+            let _ = app.requestUserAttention(NSRequestUserAttentionType::InformationalRequest);
+        }
+    });
 }
 
 /// Position of the progress bar along the lower edge of the Dock tile.

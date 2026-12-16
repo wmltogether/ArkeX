@@ -361,13 +361,14 @@ fn the_home_row_casts_a_shadow_only_when_scrolled(cx: &mut TestAppContext) {
 /// Opens a tab for each of `p00` on, `count` of them, the last one active.
 fn open_tabs(ws: &Entity<Workspace>, cx: &mut VisualTestContext, count: usize) {
     for i in 0..count {
-        let path = format!(r"C:\w\p{i:02}");
+        let path = p(&format!("p{i:02}"));
+        let text = path.to_string_lossy().into_owned();
         ws.update_in(cx, |ws, window, cx| {
             let at = ws.tab_views().count();
-            ws.open_tab(PathBuf::from(&path), at, true, window, cx);
+            ws.open_tab(path.clone(), at, true, window, cx);
         });
         let view = ws.update(cx, |ws, _| ws.active_view().clone());
-        wait_until(cx, &view, "load", loaded(&path));
+        wait_until(cx, &view, "load", loaded(&text));
     }
     refresh(cx);
 }
@@ -510,7 +511,6 @@ fn the_tabs_stack_when_the_sidebar_is_short(cx: &mut TestAppContext) {
 /// tab's highlight is on its way to a tab just switched to: on the stack's card it is there at
 /// once, or the card would have none from then on (#1588).
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn tabs_stacked_while_the_highlight_moves_keep_it(cx: &mut TestAppContext) {
     let (ws, cx) = window(cx);
     open_tabs(&ws, cx, 1);

@@ -17,15 +17,43 @@ use parking_lot::Mutex;
 use super::{AppEvent, Explorer, spawn_thread};
 use crate::shell::ClipboardFiles;
 
+type QueuedPastes = Vec<(WeakEntity<Explorer>, PathBuf)>;
+
 /// The copies not on the clipboard yet, in every window, and the pastes waiting for them.
 #[derive(Default)]
 struct Copying {
     running: usize,
+    /// Highest copy sequence completed in the current batch, and whether it succeeded.
+    latest: u64,
+    latest_ok: bool,
     /// The view each paste was asked in, and the folder it goes to.
-    pastes: Vec<(WeakEntity<Explorer>, PathBuf)>,
+    pastes: QueuedPastes,
 }
 
 impl Global for Copying {}
+
+impl Copying {
+    /// Records one copy's completion (`Some(true)` written, `Some(false)` failed, `None` skipped as
+    /// older than an already-completed copy). Returns `(succeeded, queued_pastes)` once the last
+    /// in-flight copy settles.
+    fn finish(&mut self, copy: u64, outcome: Option<bool>) -> Option<(bool, QueuedPastes)> {
+        if let Some(ok) = outcome
+            && copy >= self.latest
+        {
+            self.latest = copy;
+            self.latest_ok = ok;
+        }
+        self.running = self.running.saturating_sub(1);
+        if self.running > 0 {
+            return None;
+        }
+        let pastes = std::mem::take(&mut self.pastes);
+        let ok = self.latest_ok;
+        self.latest = 0;
+        self.latest_ok = false;
+        Some((ok, pastes))
+    }
+}
 
 /// The number of the newest copy put on the clipboard; held while one is, so they go one by one.
 static NEWEST: Mutex<u64> = Mutex::new(0);
@@ -49,7 +77,7 @@ impl Explorer {
             let mut newest = NEWEST.lock();
             if *newest > copy {
                 // Copied again since, and that is on the clipboard already.
-                let _ = done.send(true);
+                let _ = done.send(None);
                 return;
             }
             *newest = copy;
@@ -70,12 +98,12 @@ impl Explorer {
                 parent,
                 names,
             });
-            let _ = done.send(set);
+            let _ = done.send(Some(set));
         });
         // Not through the view's events: it may be closed before the copy is done.
         cx.spawn(async move |_, cx| {
-            let set = finished.recv_async().await.unwrap_or(false);
-            cx.update(|cx| copy_finished(set, cx));
+            let outcome = finished.recv_async().await.unwrap_or(Some(false));
+            cx.update(|cx| copy_finished(copy, outcome, cx));
         })
         .detach();
         cx.notify();
@@ -96,20 +124,65 @@ impl Explorer {
     }
 }
 
-/// A copy is on the clipboard, or could not be put there (`set` is false). After the last one
-/// the pastes that waited go on, unless it failed: the clipboard has something else then.
-fn copy_finished(set: bool, cx: &mut App) {
-    let copying = cx.default_global::<Copying>();
-    copying.running = copying.running.saturating_sub(1);
-    if copying.running > 0 {
+/// A copy finished: `outcome` is `Some(true)` if it wrote to the clipboard, `Some(false)` if it
+/// failed, and `None` if an older copy was skipped because a newer one already ran. After the last
+/// in-flight copy settles, queued pastes run only if the newest executed copy succeeded.
+fn copy_finished(copy: u64, outcome: Option<bool>, cx: &mut App) {
+    let Some((true, pastes)) = cx.default_global::<Copying>().finish(copy, outcome) else {
         return;
-    }
-    let pastes = std::mem::take(&mut copying.pastes);
-    if !set {
-        return;
-    }
+    };
     for (view, dest) in pastes {
         // A view closed meanwhile pastes nothing.
         let _ = view.update(cx, |view, cx| view.paste_into(dest, cx));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn queued_paste_uses_the_latest_copy_result_in_either_callback_order() {
+        for newer_ok in [false, true] {
+            for older_first in [false, true] {
+                let mut copying = Copying {
+                    running: 2,
+                    ..Copying::default()
+                };
+                let older = (10, Some(!newer_ok));
+                let newer = (11, Some(newer_ok));
+                let (first, last) = if older_first {
+                    (older, newer)
+                } else {
+                    (newer, older)
+                };
+                assert!(copying.finish(first.0, first.1).is_none());
+                assert_eq!(
+                    copying.finish(last.0, last.1).map(|(ok, _)| ok),
+                    Some(newer_ok)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn skipped_older_copy_never_overrides_a_newer_failed_copy() {
+        let mut copying = Copying {
+            running: 2,
+            ..Copying::default()
+        };
+        // Copy 2 ran and failed, then stale copy 1 was skipped (`None`) and arrived last.
+        assert!(copying.finish(2, Some(false)).is_none());
+        assert_eq!(copying.finish(1, None).map(|(ok, _)| ok), Some(false));
+
+        // Copy 4 ran and succeeded, then stale copy 3 was skipped (`None`) and arrived last.
+        copying.running = 2;
+        assert!(copying.finish(4, Some(true)).is_none());
+        assert_eq!(copying.finish(3, None).map(|(ok, _)| ok), Some(true));
+
+        // Copy 6 ran and failed before copy 5's earlier success callback arrived.
+        copying.running = 2;
+        assert!(copying.finish(6, Some(false)).is_none());
+        assert_eq!(copying.finish(5, Some(true)).map(|(ok, _)| ok), Some(false));
     }
 }

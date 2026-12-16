@@ -37,6 +37,49 @@ fn a_disk_plugged_in_later_gets_thumbnails(cx: &mut TestAppContext) {
     wait_for(cx, (true, false), "asked again once a disk came");
 }
 
+/// On Unix/macOS, a folder initially probed as non-local (e.g. an unmounted or newly attaching
+/// volume) gets thumbnails once `mounts_changed` refreshes mount points and re-probes locality
+/// (#1380).
+#[gpui::test]
+#[cfg(not(windows))]
+fn a_mounted_volume_gets_thumbnails_after_mounts_changed(cx: &mut TestAppContext) {
+    let dir = "/arkex-test-mount-root";
+    let usb_root = PathBuf::from("/Volumes/ArkexUsb");
+    let usb = usb_root.join("photos");
+    let fs = FakeFs::new();
+    fs.insert_dir(dir, vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell {
+        local_roots: vec![PathBuf::from(dir)],
+        ..FakeShell::default()
+    });
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), dir);
+    wait_until(cx, &view, "load", loaded(dir));
+    let ask = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let store = crate::media::MediaStore::existing(cx).expect("the store");
+            store.update(cx, |store, _| {
+                (store.media_allowed(&usb), store.known_remote(&usb))
+            })
+        })
+    };
+    let wait_for = |cx: &mut VisualTestContext, want: (bool, bool), what: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while ask(cx) != want {
+            assert!(Instant::now() < deadline, "{what}: {:?}", ask(cx));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait_for(cx, (false, true), "non-local before volume mounts");
+    shell.local_disks.lock().push(usb_root);
+    cx.update(|_, cx| crate::media::MediaStore::mounts_changed(cx));
+    wait_for(
+        cx,
+        (true, false),
+        "re-probed as local once mounts_changed runs",
+    );
+}
+
 /// Types the theme has no icon for (a CAD drawing) get Windows' icon for the type, asked once
 /// per extension and also on a network share, where file icons and thumbnails aren't loaded.
 /// Types no program registered keep the theme icon; known ones never ask.
@@ -585,6 +628,72 @@ fn online_only_files_ask_for_their_cloud_thumbnail(cx: &mut TestAppContext) {
     assert_ne!(
         key(&online("uncached.jpg"), Some(192)).map(|k| k.kind),
         Some(MediaKind::Cloud)
+    );
+}
+
+/// On shells without non-hydrating cloud thumbnails (macOS), online-only cloud placeholders
+/// resolve directly to type icons, never request `MediaKind::Cloud`, and never invoke
+/// `cloud_thumbnail`.
+#[gpui::test]
+fn cloud_placeholders_skip_cloud_loader_when_unsupported(cx: &mut TestAppContext) {
+    const ONLINE: u32 = 0x400 | 0x40_0000;
+    let dir = if cfg!(windows) {
+        r"C:\Cloud\pics"
+    } else {
+        "/Cloud/pics"
+    };
+    let online = |name: &str| Entry::new(name, EntryKind::File, 5_000_000, None, ONLINE);
+    let shell = Arc::new(FakeShell {
+        cloud_thumbnails: Some(false),
+        local_roots: vec![PathBuf::from(dir)],
+        ..FakeShell::default()
+    });
+    assert!(!shell.supports_cloud_thumbnails());
+    assert_ne!(
+        MediaKey::listed(
+            Path::new(dir),
+            &online("trip.heic"),
+            Some(192),
+            shell.as_ref()
+        )
+        .map(|k| k.kind),
+        Some(MediaKind::Cloud)
+    );
+    assert_ne!(
+        MediaKey::listed(
+            Path::new(dir),
+            &online("clip.mp4"),
+            Some(192),
+            shell.as_ref()
+        )
+        .map(|k| k.kind),
+        Some(MediaKind::Cloud)
+    );
+
+    let fs = FakeFs::new();
+    fs.insert_dir(dir, vec![online("trip.jpg"), online("plan.dwg")]);
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), dir);
+    wait_until(cx, &view, "load", loaded(dir));
+    cx.simulate_keystrokes("ctrl-shift-2");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !shell.type_icons.lock().iter().any(|ext| ext == "dwg") {
+        assert!(
+            Instant::now() < deadline,
+            "type icons not loaded: {:?}",
+            shell.type_icons.lock()
+        );
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        shell.cloud_thumbs.lock().is_empty(),
+        "cloud_thumbnail must never be called when unsupported: {:?}",
+        shell.cloud_thumbs.lock()
+    );
+    assert!(
+        shell.video_thumbs.lock().is_empty(),
+        "video_thumbnail must never be called for cloud placeholders"
     );
 }
 

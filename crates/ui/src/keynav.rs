@@ -12,6 +12,8 @@
 
 use std::cell::{Cell, RefCell};
 
+pub use crate::platform::is_item_delete_key;
+
 use gpui::{
     App, Bounds, FocusHandle, Pixels, ScrollHandle, StatefulInteractiveElement, Styled as _,
     Window, point, px,
@@ -182,5 +184,19 @@ mod tests {
             shift_to_show(at(-100., 800.), at(0., 500.), px(24.)),
             px(100.)
         );
+    }
+}
+
+#[cfg(test)]
+mod item_delete_tests {
+    use super::is_item_delete_key;
+
+    #[test]
+    fn item_removal_follows_native_delete_keys() {
+        assert!(is_item_delete_key("delete"));
+        assert_eq!(is_item_delete_key("backspace"), cfg!(target_os = "macos"));
+        for key in ["enter", "space", "left", "a"] {
+            assert!(!is_item_delete_key(key));
+        }
     }
 }

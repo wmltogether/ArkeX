@@ -328,6 +328,46 @@ fn shift_right_click_shows_the_rows_turned_off(cx: &mut TestAppContext) {
     assert!(labels.contains(&properties), "{labels:?}");
 }
 
+/// On shells without Windows system context menus (macOS), Shift+right-click still restores
+/// user-hidden rows while keeping "More options" absent and never probing `shell_menu`.
+#[gpui::test]
+fn shift_right_click_restores_hidden_rows_without_shell_menu(cx: &mut TestAppContext) {
+    let dir = if cfg!(windows) { r"C:\x" } else { "/x" };
+    let fs = FakeFs::new();
+    fs.insert_dir(dir, vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell {
+        shell_menu_unavailable: true,
+        ..FakeShell::default()
+    });
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), dir);
+    wait_until(cx, &view, "load", loaded(dir));
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|st| st.menu_hidden = vec!["properties".into()], cx);
+        });
+    });
+    let properties = t!("menu.properties").into_owned();
+
+    right_click(&view, cx, Some(0));
+    let labels = menu_labels(&view, cx).unwrap_or_default();
+    assert!(!labels.contains(&properties), "{labels:?}");
+    assert!(!labels.contains(&more_row()), "{labels:?}");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    cx.simulate_modifiers_change(gpui::Modifiers::shift());
+    right_click(&view, cx, Some(0));
+    cx.simulate_modifiers_change(gpui::Modifiers::none());
+    cx.run_until_parked();
+    let labels = menu_labels(&view, cx).unwrap_or_default();
+    assert!(labels.contains(&properties), "{labels:?}");
+    assert!(!labels.contains(&more_row()), "{labels:?}");
+    assert!(
+        shell.system_menus.lock().is_empty(),
+        "shell_menu must never be queried when unavailable"
+    );
+}
+
 /// The old line at the end of "More options" is not there once the items are in the main menu.
 #[gpui::test]
 fn no_pin_line_without_a_more_options_row(cx: &mut TestAppContext) {

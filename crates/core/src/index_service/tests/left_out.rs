@@ -304,3 +304,114 @@ fn only_access_denied_counts_as_denied() {
         assert_eq!(code(1117), RootFailure::Away);
     }
 }
+
+#[test]
+fn a_denied_root_stays_empty_after_existing_watcher_events() {
+    let fs = two_drives();
+    let svc = start(&fs, None);
+    wait("both roots indexed", || ready(&svc));
+    let denied = roots()[0];
+    let work = denied.join("work");
+    fs.fail(denied, io::ErrorKind::PermissionDenied);
+    svc.rebuild();
+    wait("denied root removed", || {
+        ready(&svc)
+            && svc.shared.root_failure(0) == Some(RootFailure::Denied)
+            && found(&svc, "report").len() == 1
+    });
+    assert_eq!(fs.watcher_count(denied), 1);
+    fs.add_file(&work, "late-report.txt", 1);
+    fs.emit(
+        denied,
+        &WatchEvent::Changed(vec![work.join("late-report.txt")]),
+    );
+    wait("watch event drained", || {
+        svc.shared.pending.lock().is_empty() && !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert!(
+        found(&svc, "late-report").is_empty(),
+        "a denied root must not be repopulated by its old watcher"
+    );
+    fs.stop_failing(denied);
+    svc.drives_changed();
+    wait("root recovered", || {
+        ready(&svc) && found(&svc, "late-report").len() == 1
+    });
+}
+
+#[test]
+fn a_stat_started_before_root_denial_cannot_restore_its_result() {
+    struct LateStat {
+        inner: Arc<FakeFs>,
+        target: PathBuf,
+        reached: flume::Sender<()>,
+        resume: flume::Receiver<()>,
+    }
+    impl Fs for LateStat {
+        fn read_dir(&self, path: &Path) -> io::Result<crate::fs::DirIter> {
+            self.inner.read_dir(path)
+        }
+        fn stat(&self, path: &Path) -> io::Result<Entry> {
+            let entry = self.inner.stat(path);
+            if path == self.target {
+                self.reached.send(()).unwrap();
+                self.resume.recv().unwrap();
+            }
+            entry
+        }
+        fn watch(
+            &self,
+            path: &Path,
+            callback: crate::fs::WatchCallback,
+        ) -> io::Result<Box<dyn Send>> {
+            self.inner.watch(path, callback)
+        }
+        fn read(&self, path: &Path, max_len: u64) -> io::Result<Vec<u8>> {
+            self.inner.read(path, max_len)
+        }
+        fn read_head(&self, path: &Path, len: u64) -> io::Result<Vec<u8>> {
+            self.inner.read_head(path, len)
+        }
+        fn watch_tree(
+            &self,
+            path: &Path,
+            callback: crate::fs::WatchCallback,
+        ) -> io::Result<Box<dyn Send>> {
+            self.inner.watch_tree(path, callback)
+        }
+    }
+    let fs = two_drives();
+    let root = roots()[0];
+    let work = root.join("work");
+    let target = work.join("late-report.txt");
+    let (reached, waiting) = flume::bounded(1);
+    let (resume, paused) = flume::bounded(1);
+    let adapter = Arc::new(LateStat {
+        inner: Arc::clone(&fs),
+        target: target.clone(),
+        reached,
+        resume: paused,
+    });
+    let options = IndexOptions {
+        roots: roots().into_iter().map(Path::to_path_buf).collect(),
+        refresh_after: Duration::from_hours(1),
+        ..opts(None)
+    };
+    let svc = IndexService::start(adapter as Arc<dyn Fs>, options, || {});
+    wait("initial index", || ready(&svc));
+    fs.add_file(&work, "late-report.txt", 1);
+    fs.emit(root, &WatchEvent::Changed(vec![target]));
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    fs.fail(root, io::ErrorKind::PermissionDenied);
+    svc.rebuild();
+    wait("root denied during stat", || {
+        ready(&svc)
+            && svc.shared.root_failure(0) == Some(RootFailure::Denied)
+            && found(&svc, "report").len() == 1
+    });
+    resume.send(()).unwrap();
+    wait("late stat drained", || {
+        !svc.shared.draining.load(Ordering::Acquire)
+    });
+    assert!(found(&svc, "late-report").is_empty());
+}

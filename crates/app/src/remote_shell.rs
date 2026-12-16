@@ -1701,6 +1701,9 @@ impl Shell for RemoteShell {
         self.inner
             .video_thumbnail_cancellable(path, max_side, cancelled)
     }
+    fn supports_cloud_thumbnails(&self) -> bool {
+        self.inner.supports_cloud_thumbnails()
+    }
     fn cloud_thumbnail(
         &self,
         path: &Path,
