@@ -71,6 +71,12 @@ area or a caption button with `caption_area`, which on Windows answers the syste
 Linux drives its custom decorations from mouse events; `resize_frame` supplies resize edges.
 macOS keeps its native window controls and the AppKit integration in its own platform modules.
 
+`arke_ui::platform::macos::material` owns native frame and popup backing views. Application
+integration requests the configured material through `arke_ui::chrome`; the adapter applies
+the accessibility fallback and publishes semantic material state for theme tokens. Popup
+geometry supplies both window and panel bounds, so native glass excludes transparent shadow
+margins. Shared menu renderers choose a semantic menu surface and contain no AppKit handling.
+
 The macOS search daemon and app share `arke_core::fs::macos::home_index_fs`. This filesystem view
 owns visible-home filtering, so the service does not depend on the higher-level platform crate.
 It excludes directories with a `.noindex` suffix or a regular `.noindex` marker file. Marker

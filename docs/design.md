@@ -34,6 +34,18 @@ States are colors, never opacity: under Mica and Acrylic a faded control lets th
 through. The one place opacity dims something is a section of Settings that only applies while
 another setting is on.
 
+On macOS, native regular Liquid Glass backs the frame when available. Separate context-menu
+windows use AppKit's semantic Menu material in its active state, without an extra painted tint.
+Native materials follow the app's light/dark appearance and the system's contrast preference.
+Frame/search fills reveal their backing; text and icons keep their normal opacity. Menu material
+stops at the panel edge, leaving its shadow margin clear. Content sheets, inline dialogs and
+focused editing fields keep their ordinary surfaces.
+Native popup menus use the AppKit window shadow; GPUI drop shadows fill the interior behind a
+surface and would darken a translucent menu.
+Solid appearance and Reduce Transparency use opaque fills; older macOS keeps its frosted frame
+and opaque popup fallback. Native material code lives in the UI platform adapter, not in shared
+rendering or duplicated application/menu implementations.
+
 ### Size
 
 - **Spacing:** `s_2` to `s_32`, multiples of 4 from `s_4`.

@@ -28,3 +28,6 @@ pub use macos::is_item_delete_key;
 pub fn is_item_delete_key(key: &str) -> bool {
     key == "delete"
 }
+
+#[cfg(target_os = "macos")]
+pub(crate) use macos::material as macos_material;

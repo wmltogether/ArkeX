@@ -46,10 +46,10 @@ pub fn search_field(focused: bool, typed: bool) -> (Rgba, Rgba) {
     }
 }
 
-/// The search field for a title row, with a stable fill over glass.
+/// The search field for a title row, over the enclosing native material.
 pub fn toolbar_search_field(focused: bool, typed: bool) -> (Rgba, Rgba) {
     if !focused && theme::glass_frame_visible() {
-        return (theme::surface(), theme::line_strong());
+        return (theme::toolbar_search_surface(), theme::line_strong());
     }
     search_field(focused, typed)
 }

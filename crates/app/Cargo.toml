@@ -87,7 +87,6 @@ features = [
     "NSApplication",
     "NSControl",
     "NSDockTile",
-    "NSGlassEffectView",
     "NSGraphics",
     "NSImageView",
     "NSMenu",

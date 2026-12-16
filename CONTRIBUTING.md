@@ -48,6 +48,12 @@ reports desktop `--quit` as unsupported and cannot provide desktop `--background
 
 On macOS, GPUI needs both `font-kit` for text and `runtime_shaders` for runtime Metal shader compilation. The sidebar and toolbar use AppKit Liquid Glass on macOS 26 and later. Earlier systems use GPUI's blur. The Solid setting and the system's Reduce Transparency preference select an opaque frame. Inspect a real window for legible text, one set of native window controls and a sidebar that responds to the backdrop.
 
+Context-menu popup windows use AppKit's semantic Menu material through the same adapter on
+macOS 26 and later. Bound the material to the menu, excluding its transparent shadow margin,
+and keep it active in nonactivating panels. Native materials follow the app's appearance and
+system contrast preference. Do not cover menus with a custom tint or fade their text/icons.
+Use the native popup shadow: a GPUI drop shadow also paints behind the menu's interior.
+
 Edit `crates/app/assets/brand/ArkeX.icon` in Icon Composer. The macOS bundle script
 compiles the layered icon with the macOS 26 SDK or later. Older toolchains use
 the checked-in ICNS. After editing the icon, refresh that fallback and the shared

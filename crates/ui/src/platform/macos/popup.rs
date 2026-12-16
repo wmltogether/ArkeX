@@ -86,7 +86,7 @@ impl AnchoredPopup {
         })
     }
 
-    pub(crate) fn place(&self, window: &Window, frame: ScreenRect, cx: &App) {
+    pub(crate) fn place(&self, window: &Window, frame: ScreenRect, content: ScreenRect, cx: &App) {
         let handle = window.window_handle();
         let parent = self.parent;
         cx.spawn(async move |cx| {
@@ -100,9 +100,9 @@ impl AnchoredPopup {
             if attach {
                 panel.setStyleMask(NSWindowStyleMask::NonactivatingPanel);
                 panel.setBecomesKeyOnlyIfNeeded(true);
-                panel.setHasShadow(false);
                 panel.setHidesOnDeactivate(true);
             }
+            panel.setHasShadow(crate::theme::native_menus_visible());
             let showing = panel.isVisible();
             panel.setFrame_display(
                 NSRect::new(
@@ -111,6 +111,18 @@ impl AnchoredPopup {
                 ),
                 showing,
             );
+            let _ = handle.update(cx, |_, window, _| {
+                super::material::apply_popup_material(
+                    window,
+                    NSRect::new(
+                        NSPoint::new(
+                            f64::from(content.left - frame.left),
+                            f64::from(frame.bottom - content.bottom),
+                        ),
+                        NSSize::new(f64::from(content.width()), f64::from(content.height())),
+                    ),
+                );
+            });
             if attach {
                 // SAFETY: The parent existed before this panel and is either the owner or the
                 // panel of an earlier menu level, so the hierarchy cannot contain a cycle.

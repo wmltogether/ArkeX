@@ -1354,14 +1354,40 @@ fn mix(base: Rgba, other: Rgba, t: f32) -> Rgba {
 
 // --- Semantic: surfaces ---
 
+/// Native material selected by the macOS adapter after applying accessibility preferences.
 #[cfg(target_os = "macos")]
-static GLASS_FRAME: AtomicBool = AtomicBool::new(false);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NativeMaterial {
+    /// Solid appearance or the system's reduced-transparency preference.
+    Opaque,
+    /// GPUI's native blur on systems before Liquid Glass.
+    Frosted,
+    /// AppKit's regular glass supplies the adaptive background.
+    Glass,
+}
 
-/// Switches the sidebar and toolbar frame to the translucent Liquid Glass palette.
 #[cfg(target_os = "macos")]
-pub fn set_glass_frame(enabled: bool) {
-    if GLASS_FRAME.swap(enabled, Ordering::Relaxed) != enabled {
+static NATIVE_MATERIAL: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(target_os = "macos")]
+/// Records the adapter's resolved material for semantic surface colors.
+pub fn set_native_material(material: NativeMaterial) {
+    let value = match material {
+        NativeMaterial::Opaque => 0,
+        NativeMaterial::Frosted => 1,
+        NativeMaterial::Glass => 2,
+    };
+    if NATIVE_MATERIAL.swap(value, Ordering::Relaxed) != value {
         LOOK.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn native_material() -> NativeMaterial {
+    match NATIVE_MATERIAL.load(Ordering::Relaxed) {
+        1 => NativeMaterial::Frosted,
+        2 => NativeMaterial::Glass,
+        _ => NativeMaterial::Opaque,
     }
 }
 
@@ -1372,8 +1398,10 @@ pub fn frame() -> Rgba {
     }
     let base = mix(ground(), signal(), p().frame_tint);
     #[cfg(target_os = "macos")]
-    if GLASS_FRAME.load(Ordering::Relaxed) {
-        return glass_frame(base, is_dark(), tinted());
+    match native_material() {
+        NativeMaterial::Glass => return glass_frame(base, is_dark(), tinted()),
+        NativeMaterial::Frosted => return frosted_frame(base, is_dark(), tinted()),
+        NativeMaterial::Opaque => {}
     }
     if !mica() {
         return base;
@@ -1394,11 +1422,23 @@ pub fn frame() -> Rgba {
     )
 }
 
-/// Whether the window frame shows glass through its paint.
+/// Whether the window frame shows native material through its paint.
 pub fn glass_frame_visible() -> bool {
     #[cfg(target_os = "macos")]
     {
-        GLASS_FRAME.load(Ordering::Relaxed) && !frame_is_paper()
+        native_material() != NativeMaterial::Opaque && !frame_is_paper()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        false
+    }
+}
+
+/// Whether popup menus use the native menu material.
+pub fn native_menus_visible() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        native_material() == NativeMaterial::Glass
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1408,7 +1448,13 @@ pub fn glass_frame_visible() -> bool {
 
 #[cfg(target_os = "macos")]
 fn glass_frame(ground: Rgba, dark: bool, tinted: bool) -> Rgba {
-    // AppKit's Dark Aqua window and Aqua under-page backgrounds anchor the neutral tint.
+    let base = if dark { hex(0x1e1e1e) } else { hex(0xf6f6f6) };
+    alpha(mix(ground, base, 0.73), if tinted { 0.16 } else { 0.08 })
+}
+
+#[cfg(target_os = "macos")]
+fn frosted_frame(ground: Rgba, dark: bool, tinted: bool) -> Rgba {
+    // The legacy blur has no regular-glass luminance adaptation, so it needs its own scrim.
     let base = if dark { hex(0x1e1e1e) } else { hex(0xf6f6f6) };
     alpha(mix(ground, base, 0.73), if tinted { 0.90 } else { 0.86 })
 }
@@ -1534,6 +1580,22 @@ pub fn overlay() -> Rgba {
     }
     p().overlay
 }
+/// A menu in its own popup window, colored by AppKit's menu material when available.
+/// Inline dialogs and dropdowns keep their ordinary overlay surface.
+pub fn menu_surface() -> Rgba {
+    let surface = overlay();
+    if native_menus_visible() {
+        alpha(surface, 0.)
+    } else {
+        surface
+    }
+}
+
+/// A toolbar search fill that lets the enclosing native material remain visible.
+pub fn toolbar_search_surface() -> Rgba {
+    alpha(surface(), if is_dark() { 0.18 } else { 0.30 })
+}
+
 /// Content set aside while something else is edited over it (the layout editor's file list):
 /// faded toward the paper, so it recedes the same in both themes (a dark veil barely shows
 /// on dark paper, and greys light paper as if disabled).
@@ -2059,6 +2121,15 @@ pub fn elev_menu() -> Vec<BoxShadow> {
         ]
     }
 }
+
+/// Native popup menus use AppKit's shadow; GPUI's drop fills would darken their glass interior.
+pub fn native_menu_elevation() -> Vec<BoxShadow> {
+    if native_menus_visible() {
+        Vec::new()
+    } else {
+        elev_menu()
+    }
+}
 /// Dialogs, Ctrl+T, Quick Look and the flyouts (view, sort and search options, the operation
 /// center).
 ///
@@ -2562,7 +2633,7 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn macos_glass_frame_preserves_label_contrast() {
+    fn macos_frosted_frame_preserves_label_contrast() {
         for (dark, palette) in [(false, &LIGHT), (true, &DARK), (true, &GRAY)] {
             let backdrops = [hex(0x000000), hex(0x808080), hex(0xffffff)];
             let grounds = std::iter::once((palette.ground, false)).chain(
@@ -2571,14 +2642,14 @@ mod tests {
                     .map(|&(_, rgb)| (tint_for(hex(rgb), palette), true)),
             );
             for (ground, tinted) in grounds {
-                let frame = glass_frame(ground, dark, tinted);
+                let frame = frosted_frame(ground, dark, tinted);
                 for backdrop in backdrops {
                     let background = mix(backdrop, frame, frame.a);
                     for opacity in [1., palette.a_muted] {
                         let ratio = contrast(alpha(palette.ink, opacity), background);
                         assert!(
                             ratio >= 4.5,
-                            "glass dark={dark}, opacity={opacity}: {ratio:.2}"
+                            "frosted dark={dark}, opacity={opacity}: {ratio:.2}"
                         );
                     }
                 }

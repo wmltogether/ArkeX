@@ -1,3 +1,4 @@
+pub(crate) mod material;
 pub(crate) mod popup;
 
 /// Native Delete and Forward Delete both remove the focused list item.

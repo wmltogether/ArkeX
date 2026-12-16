@@ -374,7 +374,9 @@ impl PopupState {
         #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         let _ = window;
         #[cfg(target_os = "macos")]
-        let _ = window.update(cx, |_, window, cx| self.native.place(window, moved, cx));
+        let _ = window.update(cx, |_, window, cx| {
+            self.native.place(window, moved, placed, cx);
+        });
         #[cfg(any(windows, target_os = "linux"))]
         platform_popup::move_to(window, moved, cx);
     }
@@ -498,7 +500,7 @@ impl PopupState {
         self.frame.set(Some(frame));
         self.left.set(left);
         #[cfg(target_os = "macos")]
-        self.native.place(window, frame, cx);
+        self.native.place(window, frame, panel, cx);
         #[cfg(any(windows, target_os = "linux"))]
         platform_popup::place(window, frame, panel, cx);
         self.group.refresh(cx);
