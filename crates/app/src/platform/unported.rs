@@ -265,7 +265,7 @@ pub(crate) mod tray {
 
 /// HTTPS GETs: Arke has no HTTP stack of its own, and the system's isn't wired up here, so every
 /// request fails.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) mod http {
     use crate::platform::http::HttpError;
 
@@ -275,13 +275,11 @@ pub(crate) mod http {
     }
 
     /// GETs `url` as text: fails, see the module.
-    #[cfg(not(target_os = "macos"))]
     pub(crate) fn get_text(_url: &str, _headers: &[&str]) -> Result<String, HttpError> {
         Err(unsupported())
     }
 
     /// GETs `url` as text through `proxy`: fails, see the module.
-    #[cfg(not(target_os = "macos"))]
     pub(crate) fn get_text_via(
         _url: &str,
         _headers: &[&str],

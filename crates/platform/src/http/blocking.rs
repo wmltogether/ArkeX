@@ -1,4 +1,4 @@
-//! HTTPS GETs for update checks and Linux downloads, and the macOS/Linux WebDAV HTTP agent.
+//! HTTPS GETs for update checks and downloads, and the macOS/Linux WebDAV HTTP agent.
 //! Pure Rust (ureq with rustls); the certificates come from the system store through
 //! `rustls-platform-verifier`, and the proxy is the one the environment names
 //! (`HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) unless the caller gives one. Call from a background
@@ -10,7 +10,7 @@ use std::time::Duration;
 use super::{HttpError, check_https, split_header};
 
 /// Chunk size for reading a body.
-const CHUNK: usize = 64 * 1024;
+pub(crate) const CHUNK: usize = 64 * 1024;
 
 /// How an agent differs between its two users.
 #[derive(Clone, Copy, Debug)]
@@ -143,6 +143,20 @@ fn fetch(
     body: &mut dyn Body,
     proxy: Option<&str>,
 ) -> Result<(), HttpError> {
+    let mut response = request(agent, url, headers, proxy)?;
+    body.start(
+        u32::from(response.status().as_u16()),
+        response.body().content_length(),
+    )?;
+    read_body(&mut response, |chunk| body.write(chunk))
+}
+
+pub(crate) fn request(
+    agent: &str,
+    url: &str,
+    headers: &[&str],
+    proxy: Option<&str>,
+) -> Result<ureq::http::Response<ureq::Body>, HttpError> {
     check_https(url)?;
     let client = self::agent(
         agent,
@@ -163,19 +177,21 @@ fn fetch(
     let request = request
         .body(())
         .map_err(|e| HttpError::System(e.to_string()))?;
-    let mut response = client
+    client
         .run(request)
-        .map_err(|e| HttpError::System(error_text(&e)))?;
-    body.start(
-        u32::from(response.status().as_u16()),
-        response.body().content_length(),
-    )?;
+        .map_err(|e| HttpError::System(error_text(&e)))
+}
+
+pub(crate) fn read_body(
+    response: &mut ureq::http::Response<ureq::Body>,
+    mut write: impl FnMut(&[u8]) -> Result<(), HttpError>,
+) -> Result<(), HttpError> {
     let mut reader = response.body_mut().as_reader();
     let mut buf = vec![0u8; CHUNK];
     loop {
         match reader.read(&mut buf) {
             Ok(0) => break,
-            Ok(read) => body.write(&buf[..read])?,
+            Ok(read) => write(&buf[..read])?,
             Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
             Err(err) => return Err(HttpError::System(io_text(&err))),
         }
