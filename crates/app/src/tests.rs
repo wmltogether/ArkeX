@@ -2855,7 +2855,7 @@ fn final_hits(v: &Explorer) -> Vec<String> {
         .map_or_default(|r| r.hits.iter().map(|h| h.rel.to_string()).collect())
 }
 
-fn setup_workspace<'a>(
+pub(crate) fn setup_workspace<'a>(
     cx: &'a mut TestAppContext,
     fs: Arc<FakeFs>,
     start: &str,

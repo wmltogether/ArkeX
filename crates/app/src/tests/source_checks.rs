@@ -1196,6 +1196,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "the channel to the thread that holds the bus name; set once, never drawn",
     ),
     (
+        "platform/macos/preferences.rs CURRENT",
+        "synchronous system queries share the main-thread snapshot; native changes refresh all windows",
+    ),
+    (
         "platform/macos/dock.rs OVERLAY",
         "main-thread NSDockTile progress overlay cache and redraw timer; never drawn by GPUI",
     ),
@@ -2270,6 +2274,11 @@ const WINDOW_REFRESHES: &[(&str, usize, &str)] = &[
         1,
         "another program's copy: GPUI tells no one, so a changed clipboard redraws the Paste rows \
          of every window (SNAPSHOT, listed in SHARED_STATE)",
+    ),
+    (
+        "platform/macos/preferences.rs",
+        1,
+        "native motion, scrollbar and accent changes affect every open window, including popups",
     ),
     (
         "workspace/pindrop.rs",

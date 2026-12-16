@@ -364,6 +364,8 @@ fn app_main(mut args: Args) {
     // Before any window or the jump list: they go by Arke's AppUserModelID, and a window pinned to
     // the taskbar starts a plain Arke, not this process's command line (#589).
     platform::sys::take_taskbar_identity();
+    // GPUI must create its NSApplication subclass before macOS resolves the control accent.
+    #[cfg(not(target_os = "macos"))]
     platform::sys::refresh_ui_settings();
     rust_i18n::set_locale(&platform::sys::ui_locale());
     theme::set_mica_available(use_mica());
@@ -543,6 +545,8 @@ fn app_main(mut args: Args) {
             cx.set_global(explorer::AdminAlone);
         }
         start_type_names(cx);
+        #[cfg(target_os = "macos")]
+        platform::observe_ui_settings(cx);
         platform::sys::sync_ui_settings(cx);
         // Dialogs follow Windows' "move the pointer to the default button" setting.
         components::set_snap_to_default(

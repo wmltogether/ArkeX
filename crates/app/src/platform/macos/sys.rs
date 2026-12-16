@@ -2,6 +2,9 @@ pub(crate) use super::super::posix::clock;
 pub(crate) use super::super::unported::sys::*;
 pub(crate) use super::dock::{owns_foreground, set_dock_progress};
 pub(crate) use super::drag::{drop_allows, show_drop_effect};
+pub(crate) use super::preferences::{
+    double_click_time, refresh_ui_settings, sync_ui_settings, system_accent,
+};
 pub(crate) use super::virtual_drop::{is_virtual_drop, take_virtual_drop};
 pub(crate) use arke_core::fs::available_space as free_space;
 pub(crate) use arke_platform::http::dav::webdav_transport;

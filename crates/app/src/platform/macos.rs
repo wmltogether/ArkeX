@@ -9,6 +9,7 @@ pub(super) mod finder_shelf;
 pub(super) mod index_service;
 pub(super) mod material;
 pub(super) mod picker;
+pub(super) mod preferences;
 mod shell;
 pub(crate) mod sys;
 pub(crate) mod update;

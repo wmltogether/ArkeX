@@ -16,6 +16,7 @@ pub mod network_mount;
 pub mod open_files;
 pub mod permissions;
 pub mod portable;
+pub mod preferences;
 pub mod recent;
 pub mod regional;
 pub mod secrets;

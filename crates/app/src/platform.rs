@@ -71,6 +71,8 @@ pub(crate) use macos::picker::SaveRequest;
 #[cfg(all(target_os = "macos", not(test)))]
 pub(crate) use macos::picker::{application_request, pick_file, save_file};
 #[cfg(target_os = "macos")]
+pub(crate) use macos::preferences::observe_ui_settings;
+#[cfg(target_os = "macos")]
 pub(crate) use macos::run_file_handoff_host;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::update as macos_update;

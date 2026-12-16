@@ -546,6 +546,8 @@ impl Workspace {
         apply_theme(window, cx);
         let appearance =
             cx.observe_window_appearance(window, move |this: &mut Self, window, cx| {
+                #[cfg(target_os = "macos")]
+                crate::platform::sys::refresh_ui_settings();
                 this.sync_look(window, cx);
                 window.refresh();
                 cx.notify();
@@ -624,7 +626,7 @@ impl Workspace {
             }
             crate::session::activated(window.window_handle(), cx);
             crate::platform::sys::sync_ui_settings(cx);
-            // "Follow Windows" accent: the system color may have just changed.
+            // The system accent may have just changed.
             this.sync_look(window, cx);
             this.recycle_refresh(cx);
             this.home_refresh(cx);

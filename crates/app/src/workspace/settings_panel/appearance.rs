@@ -286,6 +286,7 @@ pub(super) fn theme_label(mode: ThemeMode) -> Cow<'static, str> {
 pub(super) fn accent_label(accent: Accent) -> String {
     match accent {
         Accent::Arke => t!("accent.arke").into_owned(),
+        Accent::Windows if cfg!(target_os = "macos") => t!("settings.theme_system").into_owned(),
         Accent::Windows => t!("settings.accent_windows").into_owned(),
         Accent::Color(color) => color_label(color),
     }
@@ -311,7 +312,7 @@ pub(super) fn tint_label(tint: Tint) -> String {
     }
 }
 
-/// The accent's swatches (Arke orange, each preset, Windows' own) as one radio group, "Custom"
+/// The accent's swatches (Arke orange, each preset, the system's) as one radio group, "Custom"
 /// beside them; the hue strip and code under them while "Custom" is open.
 fn accent_body(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
     let (page, window) = (p.panel, p.window);
@@ -331,10 +332,10 @@ fn accent_body(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
         )
     }));
     if let Some(system) = crate::platform::sys::system_accent() {
-        // Two-toned: Windows' own color, not one more swatch of the same.
+        // Two-toned: the system color, not one more swatch of the same.
         let color = theme::accent_preview(system);
         options.push((
-            t!("settings.accent_windows").into_owned(),
+            accent_label(Accent::Windows),
             Accent::Windows,
             gpui::linear_gradient(
                 135.,

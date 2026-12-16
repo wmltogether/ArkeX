@@ -312,6 +312,13 @@ fn count_usize(n: u64) -> usize {
 }
 
 impl Properties {
+    fn appearance_changed(_: &mut Self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        crate::platform::sys::refresh_ui_settings();
+        crate::workspace::apply_theme(window, cx);
+        window.refresh();
+    }
+
     pub(crate) fn new(
         services: Services,
         targets: Vec<(PathBuf, bool)>,
@@ -358,10 +365,7 @@ impl Properties {
             cx.on_blur(&input_focus, window, |this, window, cx| {
                 this.commit_name(window, cx);
             }),
-            cx.observe_window_appearance(window, |_, window, cx| {
-                crate::workspace::apply_theme(window, cx);
-                window.refresh();
-            }),
+            cx.observe_window_appearance(window, Self::appearance_changed),
             cx.observe_window_bounds(window, |this, window, cx| this.bounds_changed(window, cx)),
             Self::disk_tools_lifecycle(window, cx),
             // A control that goes away with the keyboard on it (Unblock once done, Stop once the
