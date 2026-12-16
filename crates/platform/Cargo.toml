@@ -219,6 +219,8 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
     "CGBitmapContext",
     "CGColorSpace",
     "CGContext",
+    "CGDirectDisplay",
+    "CGError",
     "CGImage",
 ] }
 objc2-uniform-type-identifiers = "0.3.2"

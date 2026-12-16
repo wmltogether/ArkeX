@@ -193,6 +193,13 @@ use arke_core::takeover::Target;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 pub(crate) const INDEXD_ARG: &str = "--indexd";
 
+/// Starts the production stall logger in the standalone main-thread diagnostics fixture.
+#[cfg(all(target_os = "macos", feature = "macos-diagnostics-test-support"))]
+#[doc(hidden)]
+pub fn start_stall_log_for_test() -> Option<impl Sized> {
+    ui_stall::start()
+}
+
 /// Verifies the native macOS Dock progress overlay lifecycle on OS thread 0.
 #[cfg(target_os = "macos")]
 #[doc(hidden)]
@@ -527,7 +534,7 @@ fn app_main(mut args: Args) {
         }
     );
     // Logs where the UI thread is held up for more than half a second (`ui_stall.rs`).
-    ui_stall::start();
+    let mut stall_log = ui_stall::start();
 
     // gpui on Windows quits when the last window closes; Arke decides itself: it may stay in the
     // background, and finishes file operations first (`finish_first.rs`).
@@ -541,6 +548,11 @@ fn app_main(mut args: Args) {
         None
     };
     app.run(move |cx: &mut App| {
+        cx.on_app_quit(move |_| {
+            drop(stall_log.take());
+            async {}
+        })
+        .detach();
         if elevated && !resident {
             cx.set_global(explorer::AdminAlone);
         }

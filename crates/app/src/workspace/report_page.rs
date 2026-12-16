@@ -330,6 +330,15 @@ fn compose(
             diagnostics::disks_section(mask_names)
         );
     }
+    #[cfg(target_os = "macos")]
+    if with_registry {
+        let _ = write!(
+            out,
+            "\n## {}\n\n{}",
+            t!("report.disks"),
+            diagnostics::mounts_section(mask_names)
+        );
+    }
     if with_log {
         let log = logs.map_or_else(
             || t!("report.no_log").into_owned(),
@@ -984,6 +993,55 @@ mod tests {
     };
     use crate::update::PackageManager;
     use rust_i18n::t;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_report_keeps_mounts_and_drawn_size_without_windows_security() {
+        let settings = crate::settings::Settings::default();
+        let facts = super::WindowFacts {
+            shown: Some(super::diagnostics::ShownWindow {
+                viewport: (720., 360.),
+                scale: 2.,
+            }),
+            native: Some(crate::shell::WindowRef::from_raw(1)),
+        };
+        let report = super::prepare(&settings, false, true, facts);
+        assert!(report.contains("- Window: drawn at 1440x720 px"));
+        assert!(!report.contains(&format!("## {}", t!("report.security"))));
+        let disks = format!("## {}", t!("report.disks"));
+        assert!(report.contains(&disks));
+        assert!(!compose(&settings, false, false, true, facts).contains(&disks));
+    }
+
+    #[cfg(all(target_os = "macos", feature = "macos-diagnostics-test-support"))]
+    #[test]
+    fn macos_live_report_has_a_main_display_and_root_mount() {
+        use std::time::Duration;
+        let events = crate::platform::sys::watch_drives();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !matches!(
+            events.recv_deadline(deadline).unwrap(),
+            crate::platform::DriveEvent::Changed
+        ) {}
+        let report = super::prepare(
+            &crate::settings::Settings::default(),
+            false,
+            true,
+            super::WindowFacts::default(),
+        );
+        assert!(
+            report
+                .lines()
+                .any(|line| line.starts_with("- Monitors: ") && line.contains("% (main)"))
+        );
+        let heading = format!("## {}\n\n", t!("report.disks"));
+        let (_, mounts) = report.split_once(&heading).unwrap();
+        assert!(mounts.lines().any(|line| line.starts_with("- /: local")));
+        for line in mounts.lines() {
+            let (path, _) = line.strip_prefix("- /").unwrap().split_once(": ").unwrap();
+            assert!(path.split('/').all(|part| part.is_empty() || part == "***"));
+        }
+    }
 
     #[test]
     fn a_report_names_where_arke_was_installed_from() {

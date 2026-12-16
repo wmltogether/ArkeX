@@ -27,7 +27,13 @@ name = "macos_video"
 harness = false
 required-features = ["macos-video-test-support"]
 
+[[test]]
+name = "macos_diagnostics"
+harness = false
+required-features = ["macos-diagnostics-test-support"]
+
 [features]
+macos-diagnostics-test-support = []
 macos-video-test-support = ["gpui_macos/test-support"]
 
 [dependencies]

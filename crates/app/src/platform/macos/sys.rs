@@ -20,9 +20,29 @@ pub(crate) use arke_platform::macos::secrets::Keychain as SystemSecrets;
 pub(crate) use arke_platform::macos::system::{
     available_memory, background_work_ok, lower_io_priority, memory_use, os_version,
 };
-pub(crate) use arke_platform::macos::volumes::watch_drives;
+pub(crate) use arke_platform::macos::system_report::display as report_display;
+pub(crate) use arke_platform::macos::ui_activity::Registration as UiActivityGuard;
+pub(crate) use arke_platform::macos::volumes::{VolumeInfo as MountReport, watch_drives};
 
 pub(crate) use arke_indexd::macos::client::ServiceJournal as SearchServiceJournal;
+
+pub(crate) fn report_mounts() -> Option<Vec<MountReport>> {
+    arke_platform::macos::volumes::cached_mounts().report_mounts()
+}
+
+pub(crate) fn observe_ui_activity() -> Option<UiActivityGuard> {
+    arke_platform::macos::ui_activity::observe(objc2::MainThreadMarker::new()?)
+}
+
+pub(crate) fn ui_activity() -> Option<crate::ui_stall::UiSample> {
+    use crate::ui_stall::{UiSample, UiWork};
+    let sample = arke_platform::macos::ui_activity::sample()?;
+    Some(UiSample {
+        now_ms: sample.now_ms,
+        since_ms: sample.since_ms,
+        busy: sample.busy.then_some(UiWork::Event("main run loop")),
+    })
+}
 
 /// One descriptor scan per pruning pass, deferred until the first stale candidate.
 pub(crate) fn cache_file_use() -> impl Fn(&CacheEntry<'_>) -> Option<bool> {

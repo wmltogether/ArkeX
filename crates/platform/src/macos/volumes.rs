@@ -95,6 +95,17 @@ impl MountSnapshot {
         self.volumes.is_some()
     }
 
+    /// The last complete mount table without kernel or device identifiers.
+    pub fn report_mounts(&self) -> Option<Vec<VolumeInfo>> {
+        Some(
+            self.volumes
+                .as_ref()?
+                .iter()
+                .map(|volume| volume.info.clone())
+                .collect(),
+        )
+    }
+
     /// Deepest lexical mount, without resolving aliases or checking existence.
     /// Use [`mounted_volume`] on a worker to verify a selection, including APFS firmlinks.
     pub fn containing(&self, path: &Path) -> Option<&MountedVolume> {
@@ -520,6 +531,26 @@ mod tests {
         let mut volume = mounted_record(&fixture(point.as_bytes(), flags)).unwrap();
         volume.fsid = fsid;
         volume
+    }
+
+    #[test]
+    fn macos_cached_mount_report_omits_sources_and_identities() {
+        let mut record = fixture(b"/custom/mount", libc::MNT_RDONLY as u32);
+        for (slot, byte) in record.f_mntfromname.iter_mut().zip(b"//private@host/share") {
+            *slot = byte.cast_signed();
+        }
+        let mut snapshot = MountSnapshot::default();
+        assert_eq!(snapshot.report_mounts(), None);
+        snapshot.volumes = Some(Arc::from([mounted_record(&record).unwrap()]));
+        assert_eq!(
+            snapshot.report_mounts(),
+            Some(vec![VolumeInfo {
+                mount_point: "/custom/mount".into(),
+                local: false,
+                read_only: true,
+                removable: false,
+            }])
+        );
     }
 
     #[test]

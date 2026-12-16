@@ -3,9 +3,8 @@
 //! spawned) and for how long. Arke promises a UI that never freezes; a report's log then shows
 //! where it did.
 //!
-//! The UI thread marks what it is doing as it goes, in GPUI's message loop (on Windows,
-//! `third_party/gpui-pre-windows/src/ui_activity.rs`): a few atomic stores and a read of the
-//! tick count per message, nothing more. A background thread reads the mark ([`crate::platform::sys::ui_activity`]) four times a
+//! The mark comes from GPUI's message loop on Windows and observed main run-loop phases on
+//! macOS. A background thread reads it ([`crate::platform::sys::ui_activity`]) four times a
 //! second, and forty times a second once one piece of work has gone on for a quarter of a
 //! second, so the end of a long one is timed to within [`FAST_POLL`]. [`StallWatch`] turns what
 //! it reads into lines:
@@ -23,6 +22,8 @@
 use std::fmt;
 use std::panic::Location;
 use std::time::Duration;
+
+use crate::platform::sys;
 
 /// Work that keeps the UI thread longer than this (ms) is logged.
 const STALL_MS: u64 = 500;
@@ -47,7 +48,7 @@ const MAX_GAP_MS: u64 = 2_000;
     all(not(windows), not(test)),
     expect(
         dead_code,
-        reason = "only Windows' GPUI says what the UI thread is busy with"
+        reason = "only Windows reports event numbers and task locations"
     )
 )]
 pub(crate) enum UiWork {
@@ -215,32 +216,58 @@ impl StallWatch {
     }
 }
 
-/// Starts the thread that logs stalls of the UI thread. Call on the UI thread before the app
-/// runs: the mark can't be changing then, so no read means a platform that keeps no mark, and no
-/// thread is started.
-pub(crate) fn start() {
-    if crate::platform::sys::ui_activity().is_none() {
-        return;
-    }
-    crate::platform::spawn_thread("ui-stall-log", || {
-        let mut watch = StallWatch::default();
-        let mut wait = SLOW_POLL;
-        loop {
-            std::thread::sleep(wait);
-            // `None`: the UI thread was changing the mark right then; read again as planned.
-            if let Some(sample) = crate::platform::sys::ui_activity() {
-                for line in watch.observe(sample) {
-                    log::warn!("{line}");
+/// Disconnect the worker before removing the mark. Quit must never wait for a log write.
+pub(crate) struct StallLog {
+    _stop: flume::Sender<()>,
+    _observer: sys::UiActivityGuard,
+}
+
+/// Call on the UI thread before starting the application. Unsupported platforms keep no worker.
+pub(crate) fn start() -> Option<StallLog> {
+    let observer = sys::observe_ui_activity()?;
+    let (stop, stopped) = flume::bounded(0);
+    crate::platform::spawn_thread("ui-stall-log", move || watch(stopped));
+    Some(StallLog {
+        _stop: stop,
+        _observer: observer,
+    })
+}
+
+fn watch(stopped: flume::Receiver<()>) {
+    let mut watch = StallWatch::default();
+    let mut wait = SLOW_POLL;
+    while matches!(
+        stopped.recv_timeout(wait),
+        Err(flume::RecvTimeoutError::Timeout)
+    ) {
+        // Windows can temporarily return None while the UI thread updates the mark.
+        if let Some(sample) = sys::ui_activity() {
+            for line in watch.observe(sample) {
+                if stopped.is_disconnected() {
+                    return;
                 }
-                wait = watch.next_read(sample.now_ms);
+                log::warn!("{line}");
             }
+            wait = watch.next_read(sample.now_ms);
         }
-    });
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_the_owner_stops_the_worker_without_a_final_sample() {
+        let (owner, stopped) = flume::bounded(0);
+        let (done, completion) = flume::bounded(1);
+        crate::platform::spawn_thread("test-stall-log", move || {
+            watch(stopped);
+            let _ = done.send(());
+        });
+        drop(owner);
+        assert_eq!(completion.recv_timeout(Duration::from_secs(2)), Ok(()));
+    }
 
     const PAINT: UiWork = UiWork::Event("WM_PAINT (frame)");
     const CLICK: UiWork = UiWork::Event("WM_LBUTTONUP");

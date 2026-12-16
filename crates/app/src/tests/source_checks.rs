@@ -1984,6 +1984,10 @@ const TEST_HOOKS: &[(&str, &str)] = &[
          rights and Metal completion with generated fixtures; these OS lifetimes cannot be \
          observed through the fake GPUI window",
     ),
+    (
+        "app/lib.rs start_stall_log_for_test",
+        "the native main-thread fixture needs the production worker and modal run loop, which a simulated window cannot drive",
+    ),
     ("app/lib.rs verify_dock_overlay_for_test", MOTION),
     (
         "app/platform/macos/dock.rs verify_dock_overlay_for_test",

@@ -549,10 +549,87 @@ pub(super) fn disks_section(mask_names: bool) -> String {
     drives.iter().map(|d| drive_line(d, mask_names)).collect()
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn mounts_section(mask_names: bool) -> String {
+    mount_lines(crate::platform::sys::report_mounts().as_deref(), mask_names)
+}
+
+#[cfg(target_os = "macos")]
+fn mount_lines(mounts: Option<&[crate::platform::sys::MountReport]>, mask_names: bool) -> String {
+    let Some(mounts) = mounts else {
+        return "- unavailable\n".to_owned();
+    };
+    if mounts.is_empty() {
+        return "- none\n".to_owned();
+    }
+    let mut out = String::new();
+    for mount in mounts {
+        // Even a familiar directory name or file extension can identify a mount.
+        let path = mount.mount_point.to_string_lossy();
+        let path = if mask_names {
+            path.split('/')
+                .map(|part| if part.is_empty() { "" } else { scrub::HIDDEN })
+                .collect::<Vec<_>>()
+                .join("/")
+        } else {
+            path.escape_debug().to_string()
+        };
+        let kind = if mount.local { "local" } else { "network" };
+        let removable = if mount.removable { ", removable" } else { "" };
+        let access = if mount.read_only { ", read-only" } else { "" };
+        let _ = writeln!(out, "- {path}: {kind}{removable}{access}");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::platform::types::{FilterDriver, MonitorReport, SecurityProduct, WindowDisplay};
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_report_masks_custom_mounts_before_the_final_scrub() {
+        use crate::platform::sys::MountReport;
+        let mounts = [
+            MountReport {
+                mount_point: "/".into(),
+                local: true,
+                removable: false,
+                read_only: true,
+            },
+            MountReport {
+                mount_point: "/own-root/顧客\nShare\tA\u{2028}B".into(),
+                local: false,
+                removable: true,
+                read_only: false,
+            },
+            MountReport {
+                mount_point: "/private-root/Local/Client.ACME".into(),
+                local: true,
+                removable: false,
+                read_only: false,
+            },
+        ];
+        let report = |mask| {
+            scrub::scrub(
+                &mount_lines(Some(&mounts), mask),
+                &scrub::Identity::default(),
+                mask,
+            )
+        };
+        assert_eq!(
+            report(true),
+            "- /: local, read-only\n- /***/***: network, removable\n- /***/***/***: local\n"
+        );
+        assert_eq!(
+            report(false),
+            "- /: local, read-only\n- /own-root/顧客\\nShare\\tA\\u{2028}B: network, removable\n\
+             - /private-root/Local/Client.ACME: local\n"
+        );
+        assert_eq!(mount_lines(None, true), "- unavailable\n");
+        assert_eq!(mount_lines(Some(&[]), true), "- none\n");
+    }
 
     fn roots() -> Vec<(ExePlace, &'static str, Option<String>)> {
         vec![

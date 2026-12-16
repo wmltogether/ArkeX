@@ -102,9 +102,21 @@ pub(crate) use gpui_windows::set_copydata_handler as serve_window_requests;
 // What the UI thread is busy with, as the message loop marks it, for the stall log (`ui_stall.rs`;
 // `None` while the mark is being changed, or always where no mark is kept)
 #[cfg(not(windows))]
-pub(crate) use super::unported::sys::ui_activity;
+pub(crate) use super::port::sys::ui_activity;
+#[cfg(target_os = "macos")]
+pub(crate) use super::port::sys::{UiActivityGuard, observe_ui_activity};
 #[cfg(windows)]
 pub(crate) use super::windows::ui_activity;
+
+/// A pre-existing message loop mark needs no registration.
+#[cfg(not(target_os = "macos"))]
+pub(crate) struct UiActivityGuard;
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn observe_ui_activity() -> Option<UiActivityGuard> {
+    ui_activity().map(|_| UiActivityGuard)
+}
+
 // The progress bar on a window's taskbar button, for file operations under way (#895)
 #[cfg(not(windows))]
 pub(crate) use super::unported::sys::set_taskbar_progress;
@@ -279,6 +291,8 @@ pub(crate) use super::port::sys::free_space;
 #[cfg(windows)]
 pub(crate) use super::windows::free_space;
 
+#[cfg(target_os = "macos")]
+pub(crate) use super::port::sys::{MountReport, report_mounts};
 // What a problem report says about the system, read only while it is prepared: the drive
 // letters (kind, file system, Dev Drive, locked, space, a network drive's provider), and the
 // antivirus products and file system filter drivers in the antivirus range
@@ -291,7 +305,9 @@ pub(crate) use arke_platform::windows::diagnostics::{
 // More of what a problem report says about the PC: the full Windows version, the libraries in
 // Arke's process that Microsoft didn't publish, and the monitors' and Arke's window's scaling
 #[cfg(not(windows))]
-pub(crate) use super::unported::sys::{report_display, report_edition, report_modules};
+pub(crate) use super::port::sys::report_display;
+#[cfg(not(windows))]
+pub(crate) use super::unported::sys::{report_edition, report_modules};
 #[cfg(windows)]
 pub(crate) use arke_platform::windows::system_report::{
     display as report_display, edition as report_edition, foreign_modules as report_modules,

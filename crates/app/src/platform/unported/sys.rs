@@ -276,6 +276,7 @@ pub(crate) fn take_taskbar_identity() {}
 
 /// What the UI thread is busy with: GPUI's message loop keeps no mark here, so never known (and
 /// the stall log doesn't start).
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn ui_activity() -> Option<crate::ui_stall::UiSample> {
     None
 }
@@ -391,6 +392,7 @@ pub(crate) fn report_modules() -> Vec<crate::platform::types::LoadedModule> {
 }
 
 /// The monitors, for a problem report: not told here (the window's own size and scale are).
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn report_display(
     _window: Option<crate::platform::types::WindowRef>,
 ) -> crate::platform::types::DisplayReport {
