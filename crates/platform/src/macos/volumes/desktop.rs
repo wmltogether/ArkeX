@@ -17,6 +17,7 @@ use objc2_foundation::{
 };
 use parking_lot::{Mutex, RwLock};
 
+use super::fsid;
 use crate::error::{EjectError, PlatformError};
 
 /// A desktop volume, independently of whether the mounted filesystem permits writes.
@@ -304,11 +305,6 @@ fn read_desktop_record(path: &Path) -> Result<VolumeRecord, PlatformError> {
         record.volume.ejectable = record.eligible();
         Ok(record)
     })
-}
-
-fn fsid(stat: &libc::statfs) -> [i32; 2] {
-    // SAFETY: Darwin fsid_t contains exactly two int32_t values; transmute checks its size.
-    unsafe { std::mem::transmute::<libc::fsid_t, [i32; 2]>(stat.f_fsid) }
 }
 
 fn filesystem_name(stat: &libc::statfs) -> String {

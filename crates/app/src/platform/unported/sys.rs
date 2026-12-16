@@ -340,13 +340,13 @@ pub(crate) fn dos_device(_letter: char) -> Option<String> {
 }
 
 /// The fixed drives' roots: no drive letters here.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn fixed_drive_roots() -> Vec<PathBuf> {
     Vec::new()
 }
 
 /// The network drives' roots: no drive letters here.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn network_drive_roots() -> Vec<PathBuf> {
     Vec::new()
 }
@@ -364,7 +364,7 @@ pub(crate) fn mount_point_of(_path: &Path) -> Option<PathBuf> {
 }
 
 /// Whether `path` is on the network: not told here, so not.
-#[cfg(not(target_os = "linux"))] // Ported: `linux/sys.rs`.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn is_network_path(_path: &Path) -> bool {
     false
 }

@@ -1089,6 +1089,12 @@ pub(crate) struct PropertiesCapabilities {
     pub(crate) posix_permissions: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FileLocation {
+    Local,
+    Network,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct NetworkCapabilities {
     pub(crate) smb: bool,
@@ -1619,6 +1625,15 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// The filesystem view for folder totals. Construction performs no I/O.
     fn folder_size_fs(&self, fs: Arc<dyn arke_core::Fs>) -> Arc<dyn arke_core::Fs> {
         fs
+    }
+    /// File read policy without filesystem I/O. Unknown locality permits neither
+    /// automatic full-file indexing nor extra parallel readers.
+    fn file_location(&self, path: &Path) -> Option<FileLocation> {
+        Some(if arke_core::fs::is_network_path(path) {
+            FileLocation::Network
+        } else {
+            FileLocation::Local
+        })
     }
     /// Whether the path is on a local disk: internal, USB stick, SD card or RAM disk, but not a
     /// network or optical drive (thumbnails, folder sizes and cloud status are local only). Background thread.

@@ -1,12 +1,16 @@
 //! Mounted filesystem metadata from Darwin's caller-owned getfsstat and statfs interfaces.
 
+use std::collections::HashSet;
 use std::ffi::{CString, OsString};
 use std::fmt::Write as _;
 use std::io;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
+
+use parking_lot::RwLock;
 
 use crate::DriveEvent;
 
@@ -56,20 +60,129 @@ pub struct VolumeInfo {
     pub read_only: bool,
 }
 
+/// The kernel's identity and flags for one live mount.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct MountedVolume {
-    info: VolumeInfo,
-    fsid: [i32; 2],
+pub struct MountedVolume {
+    /// The mount point and storage properties observed alongside the identity.
+    pub info: VolumeInfo,
+    /// Process-local comparisons only. Darwin can reuse filesystem IDs after unmount.
+    pub fsid: [i32; 2],
+    browsable: bool,
+}
+
+/// A point-in-time view of the mount watcher. Reading this view never probes the filesystem.
+#[derive(Default, Clone)]
+pub struct MountSnapshot {
+    revision: u64,
+    volumes: Option<Arc<[MountedVolume]>>,
+}
+
+static MOUNTS: LazyLock<RwLock<MountSnapshot>> = LazyLock::new(RwLock::default);
+
+/// Unavailable before the first successful poll or after a failed one.
+pub fn cached_mounts() -> MountSnapshot {
+    MOUNTS.read().clone()
+}
+
+impl MountSnapshot {
+    /// Changes on topology, flag and availability transitions, including recovery.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Whether the latest poll yielded a complete table.
+    pub fn is_available(&self) -> bool {
+        self.volumes.is_some()
+    }
+
+    /// Deepest lexical mount, without resolving aliases or checking existence.
+    /// Use [`mounted_volume`] on a worker to verify a selection, including APFS firmlinks.
+    pub fn containing(&self, path: &Path) -> Option<&MountedVolume> {
+        validate_local_path(path).ok()?;
+        self.volumes
+            .as_ref()?
+            .iter()
+            .filter(|volume| path.starts_with(&volume.info.mount_point))
+            .max_by_key(|volume| volume.info.mount_point.components().count())
+    }
+
+    /// A missing mount never resolves to the parent filesystem here.
+    pub fn mounted_root(&self, root: &Path) -> Option<&MountedVolume> {
+        self.containing(root)
+            .filter(|volume| volume.info.mount_point == root)
+    }
+
+    /// Unknown paths do not constitute positive evidence of a network mount.
+    pub fn is_network_path(&self, path: &Path) -> bool {
+        self.containing(path)
+            .is_some_and(|volume| !volume.info.local)
+    }
+
+    /// Browsable local volumes except those marked removable.
+    pub fn fixed_drive_roots(&self) -> Vec<PathBuf> {
+        self.roots(|info| info.local && !info.removable)
+    }
+
+    /// Browsable network mounts, independent of search preferences.
+    pub fn network_drive_roots(&self) -> Vec<PathBuf> {
+        self.roots(|info| !info.local)
+    }
+
+    fn roots(&self, include: impl Fn(&VolumeInfo) -> bool) -> Vec<PathBuf> {
+        let mut seen = HashSet::new();
+        self.volumes
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .filter(|volume| {
+                let root = &volume.info.mount_point;
+                volume.browsable
+                    && include(&volume.info)
+                    && !root.starts_with("/System")
+                    && !root.starts_with("/dev")
+                    && seen.insert(volume.fsid)
+            })
+            .map(|volume| volume.info.mount_point.clone())
+            .collect()
+    }
 }
 
 #[derive(Default)]
 struct MountMonitor {
-    known: Option<Vec<MountedVolume>>,
+    // Diff against the last good table even when the published view is unknown.
+    known: Option<Arc<[MountedVolume]>>,
+    unavailable: bool,
 }
 
 impl MountMonitor {
+    fn refresh(
+        &mut self,
+        snapshot: io::Result<Vec<MountedVolume>>,
+        cache: &RwLock<MountSnapshot>,
+    ) -> Vec<DriveEvent> {
+        let was_unavailable = self.unavailable;
+        let events = match self.observe(snapshot) {
+            Ok(events) => events,
+            Err(_) if was_unavailable => return Vec::new(),
+            Err(error) => {
+                log::warn!("Failed to read the macOS mount table: {error}");
+                vec![DriveEvent::Changed, DriveEvent::Rescan]
+            }
+        };
+        if !events.is_empty() {
+            let mut current = cache.write();
+            current.revision += 1;
+            current.volumes = if self.unavailable {
+                None
+            } else {
+                self.known.clone()
+            };
+        }
+        events
+    }
+
     fn observe(&mut self, snapshot: io::Result<Vec<MountedVolume>>) -> io::Result<Vec<DriveEvent>> {
-        let mut current = snapshot?;
+        let mut current = snapshot.inspect_err(|_| self.unavailable = true)?;
         current.sort_by(|left, right| {
             left.info
                 .mount_point
@@ -77,11 +190,17 @@ impl MountMonitor {
                 .then_with(|| left.fsid.cmp(&right.fsid))
         });
         current.dedup();
-        let events = self.known.as_ref().map_or_else(
+        let mut events = self.known.as_ref().map_or_else(
             || vec![DriveEvent::Changed, DriveEvent::Rescan],
             |previous| mount_events(previous, &current),
         );
-        self.known = Some(current);
+        if self.unavailable && events.is_empty() {
+            events.extend([DriveEvent::Changed, DriveEvent::Rescan]);
+        }
+        self.unavailable = false;
+        if !events.is_empty() {
+            self.known = Some(current.into());
+        }
         Ok(events)
     }
 }
@@ -108,7 +227,7 @@ fn mount_events(previous: &[MountedVolume], current: &[MountedVolume]) -> Vec<Dr
 }
 
 /// Watches mount identities and eligibility flags from one-second cached metadata snapshots.
-/// The first complete snapshot sends Changed; dropping the receiver stops the background worker.
+/// The first poll and availability transitions send Changed. Dropping the receiver stops the worker.
 /// Every change also sends Rescan so aliases cannot retain totals for the previous topology.
 /// Darwin can reuse fsid values, so a remove/remount entirely between polls may be unobservable.
 pub fn watch_drives() -> flume::Receiver<DriveEvent> {
@@ -117,6 +236,7 @@ pub fn watch_drives() -> flume::Receiver<DriveEvent> {
     crate::spawn_thread("macos-mount-watch", move || {
         watch_mounts(
             &sender,
+            &MOUNTS,
             || mount_snapshot_with(read_mount_table),
             MOUNT_POLL_INTERVAL,
         );
@@ -126,30 +246,30 @@ pub fn watch_drives() -> flume::Receiver<DriveEvent> {
 
 fn watch_mounts(
     sender: &flume::Sender<DriveEvent>,
+    cache: &RwLock<MountSnapshot>,
     mut query: impl FnMut() -> io::Result<Vec<MountedVolume>>,
     interval: Duration,
 ) {
     let mut monitor = MountMonitor::default();
-    let mut unavailable = false;
-    while !sender.is_disconnected() {
-        match monitor.observe(query()) {
-            Ok(events) => {
-                unavailable = false;
-                for event in events {
-                    if sender.send(event).is_err() {
-                        return;
-                    }
-                }
-            }
-            Err(error) => {
-                if !unavailable {
-                    log::warn!("Failed to read the macOS mount table: {error}");
-                    unavailable = true;
-                }
+    'poll: while !sender.is_disconnected() {
+        for event in monitor.refresh(query(), cache) {
+            if sender.send(event).is_err() {
+                break 'poll;
             }
         }
         std::thread::sleep(interval);
     }
+    let mut current = cache.write();
+    if current.volumes.take().is_some() {
+        current.revision += 1;
+    }
+}
+
+/// Queries the actual containing mount and live identity, following aliases.
+/// Call on a worker. Metadata reads can block on network filesystems.
+pub fn mounted_volume(path: &Path) -> io::Result<MountedVolume> {
+    validate_local_path(path)?;
+    mounted_record(&read_volume_record(path)?)
 }
 
 /// Lists mount points from a complete caller-owned snapshot without waiting for filesystem I/O.
@@ -314,18 +434,7 @@ fn mount_snapshot_with(
                 .ok_or(io::ErrorKind::InvalidData)?;
             continue;
         }
-        return buffer[..count]
-            .iter()
-            .map(|record| {
-                // SAFETY: sys/_types/_fsid_t.h defines fsid_t as two int32_t values.
-                // libc keeps its fields private; transmute also checks the equal sizes.
-                let fsid = unsafe { std::mem::transmute::<libc::fsid_t, [i32; 2]>(record.f_fsid) };
-                Ok(MountedVolume {
-                    info: record_info(record)?,
-                    fsid,
-                })
-            })
-            .collect();
+        return buffer[..count].iter().map(mounted_record).collect();
     }
     Err(io::Error::new(
         io::ErrorKind::WouldBlock,
@@ -354,6 +463,19 @@ fn read_mount_table(buffer: &mut [libc::statfs]) -> io::Result<usize> {
         return Err(io::Error::last_os_error());
     }
     usize::try_from(count).map_err(io::Error::other)
+}
+
+fn fsid(stat: &libc::statfs) -> [i32; 2] {
+    // SAFETY: Darwin fsid_t contains exactly two int32_t values; transmute checks its size.
+    unsafe { std::mem::transmute::<libc::fsid_t, [i32; 2]>(stat.f_fsid) }
+}
+
+fn mounted_record(record: &libc::statfs) -> io::Result<MountedVolume> {
+    Ok(MountedVolume {
+        info: record_info(record)?,
+        fsid: fsid(record),
+        browsable: record.f_flags & libc::MNT_DONTBROWSE as u32 == 0,
+    })
 }
 
 fn record_info(record: &libc::statfs) -> io::Result<VolumeInfo> {
@@ -395,10 +517,168 @@ mod tests {
     }
 
     fn mounted(point: &str, fsid: [i32; 2], flags: u32) -> MountedVolume {
-        MountedVolume {
-            info: record_info(&fixture(point.as_bytes(), flags)).unwrap(),
-            fsid,
+        let mut volume = mounted_record(&fixture(point.as_bytes(), flags)).unwrap();
+        volume.fsid = fsid;
+        volume
+    }
+
+    #[test]
+    fn macos_cached_mount_classifies_deepest_components_without_string_conversion() {
+        let local = mounted("/Volumes/local", [1, 1], libc::MNT_LOCAL as u32);
+        let network = mounted("/Volumes/local/文件", [2, 1], 0);
+        let mut raw = mounted("/Volumes/local", [3, 1], 0);
+        raw.info.mount_point.push(OsString::from_vec(vec![0xff]));
+        let cache = RwLock::default();
+        MountMonitor::default().refresh(
+            Ok(vec![network.clone(), local.clone(), raw.clone()]),
+            &cache,
+        );
+        let snapshot = cache.read().clone();
+        let path = Path::new("/Volumes/local/文件/child");
+        assert_eq!(snapshot.containing(path), Some(&network));
+        assert!(snapshot.is_network_path(path));
+        assert_eq!(snapshot.mounted_root(path), None);
+        assert_eq!(
+            snapshot.mounted_root(&network.info.mount_point),
+            Some(&network)
+        );
+        assert_eq!(
+            snapshot.containing(Path::new("/Volumes/local/文件夹")),
+            Some(&local)
+        );
+        assert_eq!(
+            snapshot.containing(&raw.info.mount_point.join("child")),
+            Some(&raw)
+        );
+        for invalid in [
+            "smb://host/share",
+            "relative",
+            "/Volumes/LOCAL",
+            "/Volumes/local/../x",
+            "/Volumes/local/a\0b",
+        ] {
+            assert_eq!(snapshot.containing(Path::new(invalid)), None);
         }
+    }
+
+    #[test]
+    fn macos_cached_mount_roots_filter_hidden_removable_and_duplicate_volumes() {
+        let local = libc::MNT_LOCAL as u32;
+        let cache = RwLock::default();
+        MountMonitor::default().refresh(
+            Ok(vec![
+                mounted("/", [1, 2], local),
+                mounted("/System/Volumes/Data", [1, 3], local),
+                mounted("/Volumes/alias", [1, 2], local),
+                mounted("/Volumes/external", [2, 3], local | MNT_REMOVABLE),
+                mounted("/Volumes/work", [4, 3], local),
+                mounted("/Volumes/hidden", [5, 3], libc::MNT_DONTBROWSE as u32),
+                mounted("/Volumes/share", [6, 3], libc::MNT_RDONLY as u32),
+                mounted("/dev", [7, 3], local),
+            ]),
+            &cache,
+        );
+        let snapshot = cache.read().clone();
+        assert_eq!(
+            snapshot.fixed_drive_roots(),
+            [Path::new("/"), Path::new("/Volumes/work")]
+        );
+        assert_eq!(
+            snapshot.network_drive_roots(),
+            [Path::new("/Volumes/share")]
+        );
+        assert!(snapshot.is_network_path(Path::new("/Volumes/hidden/child")));
+        assert!(
+            snapshot
+                .mounted_root(Path::new("/Volumes/external"))
+                .unwrap()
+                .info
+                .removable
+        );
+        assert!(
+            snapshot
+                .mounted_root(Path::new("/Volumes/share"))
+                .unwrap()
+                .info
+                .read_only
+        );
+    }
+
+    #[test]
+    fn macos_cached_mount_revisions_revoke_failed_and_replaced_volumes() {
+        let first = mounted("/Volumes/share", [1, 1], 0);
+        let second = mounted("/Volumes/share", [2, 1], libc::MNT_LOCAL as u32);
+        let path = &first.info.mount_point;
+        let cache = RwLock::<MountSnapshot>::default();
+        let mut monitor = MountMonitor::default();
+        let failed = || Err(io::ErrorKind::PermissionDenied.into());
+        let notify = [DriveEvent::Changed, DriveEvent::Rescan];
+        assert!(!cache.read().is_available());
+        assert_eq!(monitor.refresh(failed(), &cache), notify);
+        assert!(!cache.read().is_available());
+        assert!(monitor.refresh(failed(), &cache).is_empty());
+        assert_eq!(monitor.refresh(Ok(vec![first.clone()]), &cache), notify);
+        let old = cache.read().clone();
+        assert!(old.is_available());
+        assert!(monitor.refresh(Ok(vec![first.clone()]), &cache).is_empty());
+        assert_eq!(cache.read().revision(), old.revision());
+        assert_eq!(monitor.refresh(failed(), &cache), notify);
+        let unknown = cache.read().clone();
+        assert!(!unknown.is_available());
+        assert_eq!(unknown.containing(path), None);
+        assert!(unknown.network_drive_roots().is_empty());
+        assert!(unknown.revision() > old.revision());
+        assert_eq!(monitor.refresh(Ok(vec![first.clone()]), &cache), notify);
+        let restored = cache.read().clone();
+        assert!(restored.revision() > unknown.revision());
+        assert!(restored.is_network_path(path));
+        assert_eq!(
+            monitor.refresh(Ok(vec![second.clone()]), &cache),
+            [
+                DriveEvent::Leaving(path.clone()),
+                DriveEvent::Changed,
+                DriveEvent::Rescan
+            ]
+        );
+        assert!(cache.read().revision() > restored.revision());
+        assert_eq!(cache.read().mounted_root(path), Some(&second));
+        assert!(!cache.read().is_network_path(path));
+        assert_eq!(old.mounted_root(path), Some(&first));
+    }
+
+    #[test]
+    fn macos_cached_mount_matches_native_identity_and_rejects_ordinary_lookalikes() {
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("Volumes/share");
+        std::fs::create_dir_all(&path).unwrap();
+        let native = mounted_volume(&path).unwrap();
+        let cache = RwLock::default();
+        MountMonitor::default().refresh(mount_snapshot_with(read_mount_table), &cache);
+        let snapshot = cache.read().clone();
+        assert!(native.info.local);
+        assert_eq!(
+            snapshot.mounted_root(&native.info.mount_point),
+            Some(&native)
+        );
+        assert_eq!(snapshot.mounted_root(&path), None);
+        assert!(!snapshot.is_network_path(&path));
+        assert!(snapshot.containing(&path).unwrap().info.local);
+    }
+
+    #[test]
+    fn macos_mount_watch_notifies_on_recovery_with_an_identical_table() {
+        let table = vec![mounted("/Volumes/network", [1, 2], 0)];
+        let mut monitor = MountMonitor::default();
+        monitor.observe(Ok(table.clone())).unwrap();
+        assert!(
+            monitor
+                .observe(Err(io::ErrorKind::Interrupted.into()))
+                .is_err()
+        );
+        assert_eq!(
+            monitor.observe(Ok(table)).unwrap(),
+            [DriveEvent::Changed, DriveEvent::Rescan]
+        );
     }
 
     #[test]
@@ -460,17 +740,26 @@ mod tests {
     fn macos_mount_watch_worker_stops_after_receiver_is_dropped() {
         let (sender, receiver) = flume::unbounded();
         let (done_sender, done_receiver) = std::sync::mpsc::channel();
+        let cache = Arc::new(RwLock::default());
+        let worker_cache = Arc::clone(&cache);
         let worker = std::thread::spawn(move || {
-            watch_mounts(&sender, || Ok(Vec::new()), Duration::from_millis(1));
+            watch_mounts(
+                &sender,
+                &worker_cache,
+                || Ok(vec![mounted("/Volumes/share", [1, 2], 0)]),
+                Duration::from_millis(1),
+            );
             done_sender.send(()).unwrap();
         });
         assert_eq!(
             receiver.recv_timeout(Duration::from_secs(1)).unwrap(),
             DriveEvent::Changed
         );
+        assert!(cache.read().is_network_path(Path::new("/Volumes/share")));
         drop(receiver);
         done_receiver.recv_timeout(Duration::from_secs(1)).unwrap();
         worker.join().unwrap();
+        assert!(!cache.read().is_available());
     }
 
     #[test]

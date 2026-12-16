@@ -508,7 +508,7 @@ impl PreviewPane {
         };
         let shell = Arc::clone(&self.services.shell);
         spawn_thread("preview-copy", move || {
-            if let Err(err) = shell.set_clipboard_text(&job.run()) {
+            if let Err(err) = job.copy_to(&*shell) {
                 log::warn!("preview: couldn't copy the selected text: {err}");
             }
         });

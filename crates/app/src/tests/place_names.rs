@@ -920,6 +920,35 @@ fn a_disc_menu_has_no_format_or_disk_cleanup(cx: &mut TestAppContext) {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_mounted_share_menu_keeps_disconnect_without_the_inactive_search_toggle(
+    cx: &mut TestAppContext,
+) {
+    let share = Place {
+        label: "Test Share".into(),
+        path: PathBuf::from("/Volumes/Test Share"),
+        kind: PlaceKind::Drive {
+            remote: true,
+            space: None,
+        },
+    };
+    let (_ws, cx) = window_with(cx, vec![share]);
+    let rows = row_menu(cx, "Test Share");
+    assert!(
+        rows.contains(&t!("sidebar.disconnect_drive").into_owned()),
+        "{rows:?}"
+    );
+    assert!(
+        !rows.contains(&t!("sidebar.search_network").into_owned()),
+        "{rows:?}"
+    );
+    assert!(
+        !rows.contains(&t!("sidebar.unsearch_network").into_owned()),
+        "{rows:?}"
+    );
+}
+
 /// A mapped drive and a network place: the same rows as any folder, in the same order, with
 /// their own (rename, disconnect, search, forget) in between, and lines between the groups.
 #[gpui::test]

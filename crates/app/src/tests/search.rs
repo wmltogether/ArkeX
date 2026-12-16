@@ -495,20 +495,27 @@ fn filter_chips_and_content_search(cx: &mut TestAppContext) {
 /// In a network folder the content search reads several files at once: one slow file doesn't hold
 /// up the others, and matches still show in the folder's order.
 #[gpui::test]
-#[cfg_attr(not(windows), ignore = "UNC paths")]
+#[cfg_attr(
+    not(any(windows, target_os = "macos")),
+    ignore = "UNC paths or mounted shares"
+)]
 fn network_content_search_reads_files_at_once(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let names = ["a.txt", "b.txt", "c.txt", "d.txt"];
-    fs.insert_dir(
-        r"\\nas\share",
-        names.iter().map(|n| file(n, 1)).collect::<Vec<_>>(),
+    #[cfg(target_os = "macos")]
+    let (root, shell) = (
+        "/Volumes/share",
+        FakeShell::locality_fixture(Vec::new(), vec!["/Volumes/share".into()]),
     );
+    #[cfg(not(target_os = "macos"))]
+    let (root, shell) = (r"\\nas\share", FakeShell::default());
+    fs.insert_dir(root, names.iter().map(|n| file(n, 1)).collect::<Vec<_>>());
     for name in names {
-        fs.set_content(format!(r"\\nas\share\{name}"), b"the invoice\n".to_vec());
+        fs.set_content(Path::new(root).join(name), b"the invoice\n".to_vec());
     }
-    fs.hang(r"\\nas\share\a.txt");
-    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::default(), r"\\nas\share");
-    wait_until(cx, &view, "load", loaded(r"\\nas\share"));
+    fs.hang(Path::new(root).join("a.txt"));
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::new(shell), root);
+    wait_until(cx, &view, "load", loaded(root));
     cx.dispatch_action(FocusFilter);
     cx.simulate_input("invoice");
     cx.update(|window, cx| view.update(cx, |v, cx| v.toggle_contents(window, cx)));

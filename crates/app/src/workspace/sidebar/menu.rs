@@ -630,9 +630,11 @@ impl Workspace {
                     SidebarAction::DiskCleanup(place.clone()),
                 ));
             }
-            if mapped || net_place {
+            if (mapped || net_place)
+                && let Some(included) = crate::global_search::network_search_state(settings, path)
+            {
                 items.push(row(
-                    if crate::global_search::is_searched(settings, path) {
+                    if included {
                         t!("sidebar.unsearch_network")
                     } else {
                         t!("sidebar.search_network")

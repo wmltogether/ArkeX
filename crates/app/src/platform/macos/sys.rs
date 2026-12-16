@@ -58,6 +58,18 @@ pub(crate) fn drive_seeks(root: &std::path::Path) -> bool {
     arke_platform::macos::volumes::drive_seeks(root)
 }
 
+pub(crate) fn fixed_drive_roots() -> Vec<std::path::PathBuf> {
+    arke_platform::macos::volumes::cached_mounts().fixed_drive_roots()
+}
+
+pub(crate) fn network_drive_roots() -> Vec<std::path::PathBuf> {
+    arke_platform::macos::volumes::cached_mounts().network_drive_roots()
+}
+
+pub(crate) fn is_network_path(path: &std::path::Path) -> bool {
+    arke_platform::macos::volumes::cached_mounts().is_network_path(path)
+}
+
 /// Takes a nonblocking snapshot of the kernel's mount table on a background worker.
 pub(crate) fn mount_points() -> Vec<std::path::PathBuf> {
     match arke_platform::macos::volumes::mount_points() {

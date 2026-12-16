@@ -1294,7 +1294,7 @@ pub(crate) fn folder_search_state(
     cx: &App,
 ) -> Option<bool> {
     if is_network_path(path) {
-        return Some(is_searched(st, path));
+        return network_search_state(st, path);
     }
     let index = GlobalSearch::local_service(cx);
     local_search_state(st, path, index.as_deref())
@@ -1487,15 +1487,25 @@ pub(crate) fn default_cache_path() -> Option<PathBuf> {
 
 pub(crate) use crate::platform::sys::is_network_path;
 
+/// The mapped-share toggle has no corresponding macOS index service.
+pub(crate) fn network_search_state(
+    st: &crate::settings::Settings,
+    path: &std::path::Path,
+) -> Option<bool> {
+    (!cfg!(target_os = "macos")).then(|| is_searched(st, path))
+}
+
 /// Whether a network location is in "this PC" search: added explicitly, or (in auto mode) a mapped
 /// drive or recent share that isn't excluded.
-pub(crate) fn is_searched(st: &crate::settings::Settings, path: &std::path::Path) -> bool {
+fn is_searched(st: &crate::settings::Settings, path: &std::path::Path) -> bool {
     st.search_network.iter().any(|p| p == path)
         || (auto_covered(st, path) && !st.search_network_excluded.iter().any(|p| p == path))
 }
 
 fn auto_covered(st: &crate::settings::Settings, path: &std::path::Path) -> bool {
-    st.search_network_auto
+    // Native macOS mounts and recent places are not automatic search roots.
+    !cfg!(target_os = "macos")
+        && st.search_network_auto
         && (st.net_places.iter().any(|p| p == path)
             || crate::platform::sys::network_drive_roots()
                 .iter()
@@ -1547,6 +1557,21 @@ pub(crate) mod tests {
             global.publish_services();
             global.refresh_status(cx);
         });
+    }
+
+    #[test]
+    fn recent_shares_follow_the_platform_auto_search_policy() {
+        let share = PathBuf::from("/Volumes/Shared");
+        let mut settings = crate::settings::Settings {
+            net_places: vec![share.clone()],
+            ..crate::settings::Settings::default()
+        };
+        assert!(settings.search_network_auto);
+        assert_eq!(is_searched(&settings, &share), !cfg!(target_os = "macos"));
+        settings.search_network_excluded.push(share.clone());
+        assert!(!is_searched(&settings, &share));
+        settings.search_network.push(share.clone());
+        assert!(is_searched(&settings, &share));
     }
 
     /// The service is outdated when its program reports another version, or none at all.

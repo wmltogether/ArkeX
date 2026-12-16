@@ -16,14 +16,15 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use arke_core::Fs;
+use arke_core::fs::ReadSeek;
 use arke_core::highlight::{Carry, Lang, Token, highlight_from};
 use arke_core::text::TextEncoding;
 use arke_core::text_lines::{LineIndex, read_lines};
@@ -122,7 +123,7 @@ pub(crate) enum TextUpdate {
     Skipped(Vec<usize>),
     /// Every block's highlighting can now be worked out: plain blocks are read again.
     Colored,
-    /// The file couldn't be indexed: the preview stays with its head.
+    /// The reader stopped. Discard the index and pending requests, keeping the head.
     Failed,
 }
 
@@ -148,7 +149,7 @@ enum FileState {
     /// Indexing; the reader takes block requests here once done
     Indexing(flume::Sender<usize>),
     Indexed(Indexed),
-    /// Couldn't be indexed: the head is all there is
+    /// No further reads. Only the head remains available.
     Failed,
 }
 
@@ -294,7 +295,7 @@ impl TextDoc {
                     tick: 0,
                 })
             }
-            (FileState::Indexing(_), TextUpdate::Failed) => FileState::Failed,
+            (_, TextUpdate::Failed) => FileState::Failed,
             (FileState::Indexed(mut indexed), update) => {
                 indexed.apply(update);
                 FileState::Indexed(indexed)
@@ -458,9 +459,8 @@ impl CopyJob {
         }
     }
 
-    /// The text, lines ending in CRLF as Windows programs paste them. Background thread: it may
-    /// read the file.
-    pub(crate) fn run(self) -> String {
+    /// Assemble the complete selection before replacing the clipboard. Background thread.
+    pub(super) fn copy_to(self, shell: &dyn Shell) -> Result<(), crate::shell::ShellError> {
         let mut out = String::new();
         let mut ix = self.from.piece;
         for part in &self.parts {
@@ -475,7 +475,7 @@ impl CopyJob {
                 CopyPart::Read(range) => {
                     for start in range.clone().step_by(COPY_CHUNK) {
                         let chunk = start..(start + COPY_CHUNK).min(range.end);
-                        let lines = self.read(chunk.clone());
+                        let lines = self.read(chunk.clone())?;
                         for (k, line) in chunk.enumerate() {
                             self.push(&mut out, line, lines.get(k).map_or("", String::as_str));
                         }
@@ -484,7 +484,10 @@ impl CopyJob {
                 }
             }
         }
-        out
+        if !out.is_empty() {
+            shell.set_clipboard_text(&out)?;
+        }
+        Ok(())
     }
 
     /// Line `ix`, `line`, cut where the selection starts or ends in it.
@@ -505,20 +508,22 @@ impl CopyJob {
         out.push_str(line.get(start..end.max(start)).unwrap_or_default());
     }
 
-    /// Lines `lines` of the file; none when it can't be read.
-    fn read(&self, lines: Range<usize>) -> Vec<String> {
-        let Some(file) = &self.file else {
-            return Vec::new();
-        };
+    fn read(&self, lines: Range<usize>) -> io::Result<Vec<String>> {
+        let file = self.file.as_ref().ok_or(io::ErrorKind::NotFound)?;
         let legacy = |bytes: &[u8]| file.shell.decode_ansi(bytes);
-        file.fs
-            .open(&file.path)
-            .and_then(|mut reader| read_lines(&mut *reader, &file.index, lines, LINE_MAX, &legacy))
-            .unwrap_or_else(|err| {
-                log::warn!("preview: couldn't read the lines to copy: {err}");
-                Vec::new()
-            })
+        let mut reader = open_local(&*file.fs, &*file.shell, &file.path)?;
+        read_lines(&mut *reader, &file.index, lines, LINE_MAX, &legacy)
     }
+}
+
+/// A mount can change between loading the head, indexing and reopening for later reads.
+fn open_local(fs: &dyn Fs, shell: &dyn Shell, path: &Path) -> io::Result<Box<dyn ReadSeek>> {
+    if shell.file_location(path) != Some(crate::shell::FileLocation::Local) {
+        return Err(io::Error::other(
+            "text preview source is no longer known to be local",
+        ));
+    }
+    fs.open(path)
 }
 
 impl Indexed {
@@ -625,9 +630,22 @@ impl ReadJob {
         });
     }
 
+    fn open(&self) -> Option<Box<dyn ReadSeek>> {
+        match open_local(&*self.fs, &*self.shell, &self.source.path) {
+            Ok(file) => Some(file),
+            Err(error) => {
+                log::warn!("preview: couldn't open the text: {error}");
+                self.send(TextUpdate::Failed);
+                None
+            }
+        }
+    }
+
     fn run(&self, requests: &flume::Receiver<usize>) {
-        let index = self.fs.open(&self.source.path).and_then(|mut file| {
-            file.seek(SeekFrom::Start(self.source.first))?;
+        let Some(mut file) = self.open() else {
+            return;
+        };
+        let index = file.seek(SeekFrom::Start(self.source.first)).and_then(|_| {
             LineIndex::build(
                 &mut *file,
                 self.source.first,
@@ -635,6 +653,7 @@ impl ReadJob {
                 &self.cancel,
             )
         });
+        drop(file);
         let index = match index {
             Ok(Some(index)) => Arc::new(index),
             Ok(None) => return,
@@ -661,12 +680,14 @@ impl ReadJob {
         while let Ok(first) = requests.recv() {
             let mut batch = vec![first];
             batch.extend(requests.try_iter());
-            self.serve(&index, batch, &carries);
+            if self.serve(&index, batch, &carries).is_none() {
+                return;
+            }
         }
     }
 
     /// Where each block starts for the highlighter, worked out block by block from the top.
-    /// Requests for the screen are served in between. `None` once the document is gone.
+    /// Requests for the screen are served in between. `None` stops the reader.
     fn carries(
         &self,
         index: &LineIndex,
@@ -676,19 +697,18 @@ impl ReadJob {
         let blocks = index.len().div_ceil(BLOCK);
         let mut carries = Vec::with_capacity(blocks);
         let mut carry = Carry::Code;
-        let mut file = self.fs.open(&self.source.path).ok();
+        let mut file = self.open()?;
         for block in 0..blocks {
             if self.cancel.load(Ordering::Relaxed) || requests.is_disconnected() {
                 return None;
             }
             let batch: Vec<usize> = requests.try_iter().collect();
             if !batch.is_empty() {
-                self.serve(index, batch, &carries);
+                self.serve(index, batch, &carries)?;
             }
             carries.push(carry);
-            carry = file
-                .as_mut()
-                .and_then(|file| self.read(&mut **file, index, block).ok())
+            carry = self
+                .read(&mut *file, index, block)
                 .map_or(Carry::Code, |texts| {
                     highlight_from(&texts.join("\n"), lang, carry).1
                 });
@@ -698,7 +718,7 @@ impl ReadJob {
     }
 
     /// Reads the asked blocks, the newest first; when many piled up, only the newest few.
-    fn serve(&self, index: &LineIndex, batch: Vec<usize>, carries: &[Carry]) {
+    fn serve(&self, index: &LineIndex, batch: Vec<usize>, carries: &[Carry]) -> Option<()> {
         let mut newest: Vec<usize> = Vec::new();
         for block in batch.into_iter().rev() {
             if !newest.contains(&block) {
@@ -709,12 +729,9 @@ impl ReadJob {
         if !skipped.is_empty() {
             self.send(TextUpdate::Skipped(skipped));
         }
-        let mut file = self.fs.open(&self.source.path).ok();
+        let mut file = self.open()?;
         for block in newest {
-            let texts = file
-                .as_mut()
-                .and_then(|file| self.read(&mut **file, index, block).ok())
-                .unwrap_or_default();
+            let texts = self.read(&mut *file, index, block).unwrap_or_default();
             let carry = self.source.lang.zip(carries.get(block).copied());
             self.send(TextUpdate::Block {
                 block,
@@ -722,6 +739,7 @@ impl ReadJob {
                 done: self.source.lang.is_none() || carry.is_some(),
             });
         }
+        Some(())
     }
 
     fn read<R: Read + Seek + ?Sized>(
@@ -1418,6 +1436,178 @@ fn plan_frame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_preview_rechecks_mount_before_delayed_full_file_read() {
+        let fs = arke_core::fake::FakeFs::new();
+        let path = PathBuf::from("/Volumes/share/text.txt");
+        fs.set_content(&path, b"a full file".to_vec());
+        let (tx, rx) = flume::unbounded();
+        let job = ReadJob {
+            source: TextSource {
+                path,
+                first: 0,
+                encoding: TextEncoding::Utf8,
+                lang: None,
+            },
+            fs,
+            shell: Arc::new(crate::tests::FakeShell::locality_fixture(
+                Vec::new(),
+                vec!["/Volumes/share".into()],
+            )),
+            tx,
+            generation: 10,
+            cancel: Arc::default(),
+        };
+        let (requests, receiver) = flume::unbounded();
+        drop(requests);
+        job.run(&receiver);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(AppEvent::PreviewText {
+                generation: 10,
+                update: TextUpdate::Failed
+            })
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    fn indexed_preview(
+        shell: Arc<dyn Shell>,
+    ) -> (
+        TextDoc,
+        ReadJob,
+        flume::Receiver<AppEvent>,
+        flume::Receiver<usize>,
+    ) {
+        let path = PathBuf::from("/Volumes/share/file.rs");
+        let fs = arke_core::fake::FakeFs::new();
+        fs.set_content(&path, b"head\nnext\nlast".to_vec());
+        let (tx, rx) = flume::unbounded();
+        let mut job = ReadJob {
+            source: TextSource {
+                path: path.clone(),
+                first: 0,
+                encoding: TextEncoding::Utf8,
+                lang: None,
+            },
+            fs: Arc::<arke_core::fake::FakeFs>::clone(&fs),
+            shell: Arc::new(crate::tests::FakeShell::default()),
+            tx,
+            generation: 1,
+            cancel: Arc::default(),
+        };
+        let (done, stopped) = flume::unbounded();
+        drop(done);
+        job.run(&stopped);
+        let AppEvent::PreviewText {
+            update: TextUpdate::Index(index),
+            ..
+        } = rx.try_recv().unwrap()
+        else {
+            panic!("expected initial index");
+        };
+        job.shell = shell;
+        fs.crash(&path);
+        let doc = TextDoc::new(
+            1,
+            TextHead {
+                lines: code_lines(vec!["head".to_owned()], None),
+                encoding: TextEncoding::Utf8,
+                source: Some(job.source.clone()),
+            },
+            Some(Reader {
+                shell: Arc::clone(&job.shell),
+                fs,
+                tx: job.tx.clone(),
+            }),
+        );
+        let (requests, receiver) = flume::unbounded();
+        doc.file.replace(FileState::Indexing(requests));
+        doc.apply(TextUpdate::Index(index));
+        assert_eq!(doc.count(), 3);
+        doc.want(1..2);
+        (doc, job, rx, receiver)
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_preview_stops_highlighting_on_loss_of_mount_table() {
+        let (doc, job, rx, requests) = indexed_preview(Arc::new(crate::platform::SystemShell));
+        let file = doc.file.borrow();
+        let FileState::Indexed(indexed) = &*file else {
+            panic!("expected index")
+        };
+        assert!(
+            job.carries(
+                &indexed.index,
+                arke_core::highlight::lang_for("rs").unwrap(),
+                &requests
+            )
+            .is_none()
+        );
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(AppEvent::PreviewText {
+                update: TextUpdate::Failed,
+                ..
+            })
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_preview_stops_pending_blocks_when_a_network_mount_appears() {
+        let (doc, job, rx, requests) = indexed_preview(Arc::new(
+            crate::tests::FakeShell::locality_fixture(vec![], vec!["/Volumes/share".into()]),
+        ));
+        {
+            let file = doc.file.borrow();
+            let FileState::Indexed(indexed) = &*file else {
+                panic!("expected index")
+            };
+            assert!(
+                job.serve(&indexed.index, vec![requests.try_recv().unwrap()], &[])
+                    .is_none()
+            );
+        }
+        let AppEvent::PreviewText { update, .. } = rx.try_recv().unwrap() else {
+            panic!("expected failure")
+        };
+        doc.apply(update);
+        assert!(requests.is_disconnected());
+        assert_eq!(doc.count(), 1);
+        assert_eq!(doc.line_for_test(0).as_deref(), Some("head"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_preview_failure_discards_pending_blocks_and_preserves_the_head() {
+        let (doc, _, _, requests) = indexed_preview(Arc::new(crate::platform::SystemShell));
+        doc.apply(TextUpdate::Failed);
+        assert!(requests.is_disconnected());
+        assert_eq!(doc.count(), 1);
+        assert_eq!(doc.line_for_test(0).as_deref(), Some("head"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_preview_copy_keeps_clipboard_when_the_mount_becomes_unknown() {
+        let (doc, _, _, _requests) = indexed_preview(Arc::new(crate::platform::SystemShell));
+        let shell = crate::tests::FakeShell::default();
+        shell.set_clipboard_text("previous").unwrap();
+        let previous = shell.clipboard_seq();
+        let copy = doc.copy_job(
+            Spot::default(),
+            Spot {
+                piece: 1,
+                offset: 4,
+            },
+        );
+        assert!(copy.copy_to(&shell).is_err());
+        assert_eq!(shell.clipboard_seq(), previous);
+    }
 
     /// A block read from the middle of a file is colored from where the block before left off.
     #[test]

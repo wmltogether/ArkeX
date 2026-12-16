@@ -831,7 +831,7 @@ impl Explorer {
             entries: Arc::default(),
         });
         self.filter.inflight = Some(key.clone());
-        let fs = Arc::clone(&self.services.fs);
+        let services = self.services.clone();
         let (tx, rx) = flume::unbounded::<Found>();
         spawn_thread("content-filter", move || {
             let candidates: Vec<Entry> = filter_by_query(&entries, &query)
@@ -841,7 +841,7 @@ impl Explorer {
                 .collect();
             total.store(candidates.len(), Ordering::Relaxed);
             let _ = tx.send(Found::Progress);
-            read_candidates(&*fs, &matcher, &dir, &candidates, &cancel, &read, &tx);
+            read_candidates(&services, &matcher, &dir, &candidates, &cancel, &read, &tx);
             if !cancel.load(Ordering::Relaxed) {
                 let _ = tx.send(Found::Done);
             }
@@ -889,7 +889,7 @@ impl Explorer {
 /// file server each file waits on a round trip: several are read at once. Matches carry their
 /// place in the folder, so the list keeps the folder's order.
 fn read_candidates(
-    fs: &dyn arke_core::Fs,
+    services: &super::Services,
     matcher: &ContentMatcher,
     dir: &std::path::Path,
     candidates: &[Entry],
@@ -897,7 +897,8 @@ fn read_candidates(
     read: &AtomicUsize,
     tx: &flume::Sender<Found>,
 ) {
-    let readers = if arke_core::fs::is_network_path(dir) {
+    let readers = if services.shell.file_location(dir) == Some(crate::shell::FileLocation::Network)
+    {
         NET_READERS
     } else {
         1
@@ -916,7 +917,7 @@ fn read_candidates(
                     if cancel.load(Ordering::Relaxed) {
                         return;
                     }
-                    let hit = matcher.find_in(fs, &dir.join(&*entry.name), cancel);
+                    let hit = matcher.find_in(&*services.fs, &dir.join(&*entry.name), cancel);
                     read.fetch_add(1, Ordering::Relaxed);
                     if hit.is_some() {
                         let _ = tx.send(Found::Match(at, entry.clone()));

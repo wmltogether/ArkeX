@@ -1670,6 +1670,9 @@ impl Shell for RemoteShell {
     fn folder_size_fs(&self, fs: Arc<dyn arke_core::Fs>) -> Arc<dyn arke_core::Fs> {
         self.inner.folder_size_fs(fs)
     }
+    fn file_location(&self, path: &Path) -> Option<crate::shell::FileLocation> {
+        self.inner.file_location(path)
+    }
     fn is_local_disk(&self, path: &Path) -> bool {
         remote(path).is_none() && self.inner.is_local_disk(path)
     }

@@ -635,6 +635,15 @@ impl Shell for MacShell {
         arke_platform::macos::volumes::folder_size_fs(fs)
     }
 
+    fn file_location(&self, path: &Path) -> Option<crate::shell::FileLocation> {
+        let mounts = arke_platform::macos::volumes::cached_mounts();
+        Some(if mounts.containing(path)?.info.local {
+            crate::shell::FileLocation::Local
+        } else {
+            crate::shell::FileLocation::Network
+        })
+    }
+
     fn is_local_disk(&self, path: &Path) -> bool {
         debug_assert!(
             !arke_core::fs::is_ui_thread(),

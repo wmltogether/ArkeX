@@ -726,7 +726,7 @@ pub(super) fn load(
             // would read all of it over the network.
             let more = bytes.len() as u64 >= TEXT_HEAD
                 && !arke_core::remote::is_remote(path)
-                && !arke_core::fs::is_network_path(path);
+                && shell.file_location(path) == Some(crate::shell::FileLocation::Local);
             PreviewData::Text(TextHead {
                 lines: split_lines(&text, &marks),
                 encoding,
@@ -1419,6 +1419,43 @@ impl PreviewPane {
         }
         true
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn macos_text_preview_indexes_only_known_local_files() {
+    let path = Path::new("/Volumes/fixture/text.txt");
+    let fs = arke_core::fake::FakeFs::new();
+    fs.set_content(path, vec![b'a'; TEXT_HEAD as usize]);
+    let entry = Entry::new("text.txt", arke_core::EntryKind::File, TEXT_HEAD, None, 0);
+    let can_continue = |shell: &dyn Shell| {
+        let preview = load(
+            &*fs,
+            shell,
+            path,
+            &entry,
+            false,
+            arke_core::SortSpec::default(),
+            (1, 1),
+            &gpui::SvgRenderer::new(Arc::new(())),
+            &|| false,
+        );
+        let PreviewData::Text(head) = preview else {
+            panic!("expected text preview")
+        };
+        head.source.is_some()
+    };
+    let root = PathBuf::from("/Volumes/fixture");
+    assert!(can_continue(&crate::tests::FakeShell::locality_fixture(
+        vec![root.clone()],
+        vec![]
+    )));
+    assert!(!can_continue(&crate::tests::FakeShell::locality_fixture(
+        vec![],
+        vec![root]
+    )));
+    // The system shell starts with no mount snapshot before its first poll.
+    assert!(!can_continue(&crate::platform::SystemShell));
 }
 
 #[cfg(test)]

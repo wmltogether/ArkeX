@@ -1441,6 +1441,21 @@ impl Shell for FakeShell {
         self.cloud_thumbnails.unwrap_or(true)
     }
 
+    #[cfg(target_os = "macos")]
+    fn file_location(&self, path: &Path) -> Option<crate::shell::FileLocation> {
+        Some(
+            if self
+                .non_local_roots
+                .iter()
+                .any(|root| path.starts_with(root))
+            {
+                crate::shell::FileLocation::Network
+            } else {
+                crate::shell::FileLocation::Local
+            },
+        )
+    }
+
     fn is_local_disk(&self, path: &Path) -> bool {
         assert!(
             !arke_core::fs::is_ui_thread(),
