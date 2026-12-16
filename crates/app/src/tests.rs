@@ -327,6 +327,7 @@ pub(crate) struct FakeShell {
     drive_key_fn: Mutex<Option<DriveKeyLookup>>,
     disk_tools: Option<bool>,
     native_disk: Mutex<Option<arke_platform::disk_tools::Volume>>,
+    native_disk_reads: std::sync::atomic::AtomicUsize,
     native_disk_actions: Mutex<Vec<arke_platform::disk_tools::Action>>,
     native_disk_gate: Mutex<Option<flume::Receiver<()>>>,
     native_disk_fail: std::sync::atomic::AtomicBool,
@@ -1453,16 +1454,23 @@ impl Shell for FakeShell {
         &self,
         _root: &Path,
     ) -> Result<Option<arke_platform::disk_tools::Volume>, ShellError> {
+        self.native_disk_reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(self.native_disk.lock().clone())
     }
     fn refresh_native_disk(
         &self,
-        _volume: &arke_platform::disk_tools::Volume,
+        expected: &arke_platform::disk_tools::Volume,
     ) -> Result<arke_platform::disk_tools::Volume, ShellError> {
-        self.native_disk
+        let current = self
+            .native_disk
             .lock()
             .clone()
-            .ok_or(ShellError::Unsupported)
+            .ok_or(ShellError::Unsupported)?;
+        if expected.id != current.id || expected.identity != current.identity {
+            return Err(arke_platform::disk_tools::Error::Changed.into());
+        }
+        Ok(current)
     }
     fn native_disk_action(
         &self,

@@ -37,8 +37,10 @@ or POSIX ownership and permissions. Denied or incomplete listings remain errors.
 
 ## Native disk maintenance on macOS and Linux
 
-Volume Properties reads native disk metadata on a worker. Mount, unmount, check and repair run
-only when selected, using diskutil on macOS or UDisks2 on Linux. Unmount and repair require
+Volume Properties separates General information from a Disk Tools tab. Entering Disk Tools
+reads native disk metadata on a worker. Mount, unmount, check and repair execute in that pane
+and report results inline, using diskutil on macOS or UDisks2 on Linux. The system disk manager
+opens directly; no intermediate ArkeX tool window is created. Unmount and repair require
 confirmation; unmount is never forced. Availability depends on the filesystem and current mount
 state. Repair requires an unmounted writable volume; protected system volumes remain under the
 system manager's control. The system owns any required authorization. No persistent privileged

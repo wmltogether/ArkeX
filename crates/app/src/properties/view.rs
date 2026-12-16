@@ -350,7 +350,7 @@ impl Properties {
                             .child(title),
                     ),
             )
-            .when(!self.disk.busy, |d| {
+            .when(!self.disk.blocks_close(), |d| {
                 d.child(div().pr(theme::s_8()).child(caption_buttons(window)))
             })
             .into_any_element()
@@ -435,11 +435,13 @@ impl Properties {
                                 .children(self.permission_actions(cx))
                         }
                     })
-                    .child(button(
-                        "props-close",
-                        t!("props.close"),
-                        cx.listener(|this, _: &ClickEvent, window, _| this.close_window(window)),
-                    )),
+                    .child(
+                        Button::new("props-close", t!("props.close").into_owned())
+                            .in_row()
+                            .key_stop()
+                            .disabled(self.disk.blocks_close())
+                            .on_click(cx.listener(|this, _, window, _| this.close_window(window))),
+                    ),
             )
             .into_any_element()
     }
@@ -465,7 +467,13 @@ impl Render for Properties {
         let columns = f32::from(window.bounds().size.width) >= sc(TWO_COLUMNS_FROM);
         self.columns.set(if columns { 2 } else { 1 });
         let mut estimate = EST_TITLE + EST_FOOTER + 8. + 32.;
-        let body = if self.loaded.is_some() {
+        if self.has_tools_tab() {
+            estimate += 44.;
+        }
+        let body = if self.has_tools_tab() && self.tools_tab == super::tools::Pane::DiskTools {
+            estimate += 300.;
+            self.disk_tools(cx)
+        } else if self.loaded.is_some() {
             let (hero, hero_h) = self.hero(cx);
             estimate += hero_h + EST_GAP;
             let general = self.general_card(cx);
@@ -490,7 +498,6 @@ impl Render for Properties {
                 [(security, false), (space, columns)]
             };
             let mut left: Vec<(AnyElement, f32)> = vec![general];
-            left.extend(self.native_disk_card(cx));
             let mut right: Vec<(AnyElement, f32)> = Vec::new();
             right.extend(time);
             for (card, to_left) in cards {
@@ -568,7 +575,9 @@ impl Render for Properties {
         };
         // Worked out in sizes at 100%.
         self.estimate.set(sc(estimate));
-        self.fit_window(window, cx);
+        if self.tools_tab == super::tools::Pane::General {
+            self.fit_window(window, cx);
+        }
         div()
             .id("properties")
             // The window's keys are here from the start: a screen reader is told it is in the
@@ -606,6 +615,7 @@ impl Render for Properties {
             .text_size(theme::fs_13())
             .text_color(theme::text())
             .child(self.title_bar(window))
+            .children(self.tools_tabs(cx))
             .child(
                 div()
                     .flex_1()

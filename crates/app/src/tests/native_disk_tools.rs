@@ -1,15 +1,17 @@
-//! Native volume Properties controls use a fake backend and never operate on user disks.
+//! Volume tools execute in place; fake backends never touch user disks.
 use super::*;
 use arke_platform::disk_tools::{Action, Volume};
+
+fn shown(cx: &mut VisualTestContext, text: &str) -> bool {
+    super::screen::connect(cx);
+    super::screen::Screen::read(cx).find(text).is_some()
+}
 
 fn wait_done(cx: &mut VisualTestContext) {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         cx.run_until_parked();
-        if !super::properties_window::texts(cx)
-            .iter()
-            .any(|text| text == t!("disk.working").as_ref())
-        {
+        if cx.debug_bounds("disk-working").is_none() {
             return;
         }
         assert!(
@@ -18,6 +20,11 @@ fn wait_done(cx: &mut VisualTestContext) {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+fn show_tools(cx: &mut VisualTestContext) {
+    super::properties_window::click(cx, "props-tab-tools");
+    wait_done(cx);
 }
 
 fn fixture_root() -> &'static str {
@@ -49,6 +56,7 @@ fn native_disk_controls_require_confirmation_keep_identity_and_report_failures(
     let shell = fixture();
     let (view, cx) = props(cx, &fs, &shell, &[(fixture_root(), true)]);
     ready(cx, &view);
+    show_tools(cx);
     assert!(cx.debug_bounds("disk-unmount").is_some());
     assert!(cx.debug_bounds("disk-repair").is_none());
     click(cx, "disk-unmount");
@@ -72,16 +80,16 @@ fn native_disk_controls_require_confirmation_keep_identity_and_report_failures(
     assert!(cx.has_pending_prompt());
     cx.simulate_prompt_answer(&t!("disk.repair"));
     wait_done(cx);
-    assert!(
-        crate::tests::properties_window::texts(cx)
-            .iter()
-            .any(|text| text.contains(t!("disk.inconsistent").as_ref()))
-    );
+    assert!(shown(cx, t!("disk.inconsistent").as_ref()));
     assert!(
         cx.debug_bounds("disk-mount").is_some(),
         "a repair failure must keep the remount path"
     );
-    click(cx, "disk-manager");
+    click(cx, "disk-refresh");
+    wait_done(cx);
+    assert!(cx.debug_bounds("disk-mount").is_some());
+    assert_eq!(shell.native_disk_reads.load(Ordering::Relaxed), 1);
+    click(cx, "disk-system-manager");
     wait_done(cx);
     assert_eq!(
         shell
@@ -95,25 +103,115 @@ fn native_disk_controls_require_confirmation_keep_identity_and_report_failures(
 fn a_pending_native_operation_blocks_duplicate_activation_and_closing(
     cx: &mut gpui::TestAppContext,
 ) {
-    use crate::tests::properties_window::{click, props, ready, wait_for};
+    use crate::tests::properties_window::{click, props, ready};
     let fs = FakeFs::new();
     let shell = fixture();
     let (release, gate) = flume::bounded(1);
     *shell.native_disk_gate.lock() = Some(gate);
     let (view, cx) = props(cx, &fs, &shell, &[(fixture_root(), true)]);
     ready(cx, &view);
+    show_tools(cx);
     click(cx, "disk-check");
-    wait_for(cx, &view, "check running", |_| {
-        !shell.native_disk_actions.lock().is_empty()
-    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while shell.native_disk_actions.lock().is_empty() {
+        cx.run_until_parked();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
     click(cx, "disk-check");
     cx.dispatch_action(crate::properties::CloseProperties);
-    assert!(
-        super::properties_window::texts(cx)
-            .iter()
-            .any(|text| text == t!("disk.working").as_ref())
-    );
+    assert!(cx.debug_bounds("disk-working").is_some());
     assert_eq!(shell.native_disk_actions.lock().len(), 1);
     release.send(()).unwrap();
     wait_done(cx);
+}
+
+#[gpui::test]
+fn volume_tools_execute_in_place_without_intermediate_windows(cx: &mut TestAppContext) {
+    use super::properties_window::{click, props, ready};
+    let fs = FakeFs::new();
+    let shell = fixture();
+    let (view, cx) = props(cx, &fs, &shell, &[(fixture_root(), true)]);
+    ready(cx, &view);
+    assert_eq!(shell.native_disk_reads.load(Ordering::Relaxed), 0);
+    assert!(cx.debug_bounds("disk-check").is_none());
+    let before = cx.update(|window, _| window.bounds().size);
+    let windows = cx.windows().len();
+    show_tools(cx);
+    assert_eq!(shell.native_disk_reads.load(Ordering::Relaxed), 1);
+    assert_eq!(cx.update(|window, _| window.bounds().size), before);
+    assert!(cx.debug_bounds("disk-check").is_some());
+    assert!(cx.debug_bounds("disk-repair").is_none());
+    assert!(cx.debug_bounds("disk-open").is_none());
+    click(cx, "disk-check");
+    wait_done(cx);
+    assert_eq!(*shell.native_disk_actions.lock(), [Action::Check]);
+    assert!(shown(cx, t!("disk.done").as_ref()));
+    click(cx, "disk-system-manager");
+    wait_done(cx);
+    assert_eq!(shell.native_managers.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        cx.windows().len(),
+        windows,
+        "native actions add no ArkeX windows"
+    );
+    click(cx, "props-tab-general");
+    assert!(cx.debug_bounds("disk-check").is_none());
+    assert!(cx.debug_bounds("props-col-left").is_some());
+}
+
+#[gpui::test]
+fn ordinary_file_properties_do_not_show_volume_tools(cx: &mut TestAppContext) {
+    use super::properties_window::{props, ready};
+    let fs = FakeFs::new();
+    let root = PathBuf::from(fixture_root()).join("fixture");
+    fs.insert_many(&root, 1);
+    let shell = fixture();
+    let (view, cx) = props(cx, &fs, &shell, &[(root.to_str().unwrap(), true)]);
+    ready(cx, &view);
+    assert!(cx.debug_bounds("props-tab-tools").is_none());
+    assert_eq!(shell.native_disk_reads.load(Ordering::Relaxed), 0);
+}
+
+#[gpui::test]
+fn property_tool_tabs_follow_arrow_keys_without_losing_focus(cx: &mut TestAppContext) {
+    use super::properties_window::{click, props, ready};
+    let fs = FakeFs::new();
+    let shell = fixture();
+    let (view, cx) = props(cx, &fs, &shell, &[(fixture_root(), true)]);
+    ready(cx, &view);
+    click(cx, "props-tab-general");
+    cx.simulate_keystrokes("right");
+    cx.run_until_parked();
+    wait_done(cx);
+    assert!(cx.debug_bounds("disk-check").is_some());
+    cx.simulate_keystrokes("left");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("disk-check").is_none());
+    assert!(cx.debug_bounds("props-col-left").is_some());
+    assert_eq!(shell.native_disk_reads.load(Ordering::Relaxed), 1);
+}
+
+#[gpui::test]
+fn changing_tabs_cannot_retarget_a_replaced_volume(cx: &mut TestAppContext) {
+    use super::properties_window::{click, props, ready};
+    let fs = FakeFs::new();
+    let shell = fixture();
+    let (view, cx) = props(cx, &fs, &shell, &[(fixture_root(), true)]);
+    ready(cx, &view);
+    show_tools(cx);
+    click(cx, "props-tab-general");
+    shell.native_disk.lock().as_mut().unwrap().identity = "replacement-uuid".into();
+    show_tools(cx);
+    assert!(shown(cx, t!("disk.changed").as_ref()));
+    click(cx, "disk-check");
+    assert!(shell.native_disk_actions.lock().is_empty());
+    click(cx, "disk-refresh");
+    wait_done(cx);
+    assert_eq!(
+        shell.native_disk_reads.load(Ordering::Relaxed),
+        1,
+        "refresh keeps the original identity instead of resolving the mount path again"
+    );
+    assert!(shown(cx, t!("disk.changed").as_ref()));
 }

@@ -7,7 +7,7 @@ fn fixture(root: &str, uuid: Option<&str>) -> VolumeRecord {
             root: root.into(),
             info: crate::types::VolumeInfo {
                 label: "Fixture Image".into(),
-                file_system: "apfs".into(),
+                file_system: "APFS".into(),
                 cluster: 4096,
             },
             space: None,
@@ -229,7 +229,7 @@ fn macos_desktop_readonly_image_visibility_busy_replacement_and_native_eject() {
         std::thread::sleep(Duration::from_millis(100));
     };
     assert_eq!(volume.info.label, "ArkeXVolumeFixture");
-    assert_eq!(volume.info.file_system, "apfs");
+    assert_eq!(volume.info.file_system, "APFS");
     assert!(volume.info.cluster > 0);
     let (free, total) = volume.space.expect("fixture capacity");
     assert!(free <= total && total > 0);

@@ -133,7 +133,7 @@ fn parse(bytes: &[u8]) -> Result<Volume, Error> {
             id,
             identity,
             name: text("VolumeName"),
-            file_system,
+            file_system: super::volumes::filesystem_display_name(&file_system),
             mount_point: mounted.then(|| mount.into()),
             actions,
         })
@@ -187,6 +187,7 @@ mod parser_tests {
         };
         let internal = parse(plist("true", "true").as_bytes()).unwrap();
         assert_eq!(internal.actions, vec![Action::Check]);
+        assert_eq!(internal.file_system, "APFS");
         let mounted = parse(plist("false", "true").as_bytes()).unwrap();
         assert_eq!(mounted.actions, vec![Action::Unmount, Action::Check]);
         let unmounted = parse(plist("false", "false").as_bytes()).unwrap();

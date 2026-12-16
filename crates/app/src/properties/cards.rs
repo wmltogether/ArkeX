@@ -21,7 +21,7 @@ use crate::theme;
 const LABEL_W: gpui::Pixels = px(100.);
 
 /// A row of a card, with the height it is drawn at (to size the window).
-pub(super) struct CardRow {
+struct CardRow {
     element: AnyElement,
     height: f32,
 }
@@ -59,7 +59,7 @@ fn field(label: String, value: AnyElement, height: f32) -> CardRow {
 }
 
 /// A row with a single control (a check box), no label column.
-pub(super) fn wide(element: AnyElement, height: f32) -> CardRow {
+fn wide(element: AnyElement, height: f32) -> CardRow {
     CardRow {
         element: div()
             .min_h(px(ROW_H))
@@ -73,7 +73,7 @@ pub(super) fn wide(element: AnyElement, height: f32) -> CardRow {
     }
 }
 
-pub(super) fn text_value(id: &'static str, text: impl Into<SharedString>) -> AnyElement {
+fn text_value(id: &'static str, text: impl Into<SharedString>) -> AnyElement {
     let text: SharedString = text.into();
     div()
         .id(id)
@@ -86,7 +86,7 @@ pub(super) fn text_value(id: &'static str, text: impl Into<SharedString>) -> Any
         .into_any_element()
 }
 
-pub(super) fn problem_text(id: &'static str, text: &str) -> CardRow {
+fn problem_text(id: &'static str, text: &str) -> CardRow {
     CardRow {
         element: div()
             .id(id)
@@ -104,7 +104,7 @@ pub(super) fn problem_text(id: &'static str, text: &str) -> CardRow {
 
 /// A card like the settings page's: icon and title above, a box of rows below, a line between
 /// the rows. Returns the card and its height.
-pub(super) fn card(icon: Icon, title: String, rows: Vec<CardRow>) -> (AnyElement, f32) {
+fn card(icon: Icon, title: String, rows: Vec<CardRow>) -> (AnyElement, f32) {
     let height = EST_HEADING + rows.iter().map(|r| r.height).sum::<f32>() + EST_GAP;
     let element = div()
         .flex()

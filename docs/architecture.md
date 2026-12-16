@@ -155,8 +155,11 @@ it can't be used; the others take `wash` under the pointer and `wash_strong` whi
 Native volume maintenance uses the neutral `arke_platform::disk_tools` identity, action and
 error contracts through Shell. macOS owns diskutil plist conversion and Disk Utility launch;
 Linux owns UDisks2 properties, capability queries, authorization and desktop manager discovery.
-Properties renders a background snapshot, retains the selected identity after unmount and
-revalidates it before every operation. This capability is independent of Windows Format/Cleanup.
+Properties lazily reads a background snapshot on entering Disk Tools. Direct actions and inline
+feedback share that pane; the system manager opens directly. Properties retains the selected
+identity after unmount and revalidates it before every operation. Display filesystem labels are
+normalized inside the owning native adapters; capability checks retain native identifiers.
+This capability is independent of Windows Format/Cleanup.
 Native copy optimizations remain in the existing file operation engines and staging lifecycle.
 
 ## macOS filename search

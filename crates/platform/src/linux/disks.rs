@@ -107,7 +107,7 @@ pub fn volume(root: &Path) -> Option<VolumeInfo> {
     };
     Some(VolumeInfo {
         label,
-        file_system: mount.fs_type.clone(),
+        file_system: mount.fs_type.to_ascii_uppercase(),
         cluster: block_size(&mount.point).unwrap_or(0),
     })
 }

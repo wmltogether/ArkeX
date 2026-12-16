@@ -1,11 +1,12 @@
 //! Arke's own Properties window (Alt+Enter, "Properties" in the menus).
 //!
-//! One scrolling page in a window of its own (several can be open), built like the main window:
+//! A General pane in a window of its own (several can be open), built like the main window:
 //! the same material and title bar, cards like the settings page. From the top: what the item is
 //! (a picture or icon, the name, a line or two about it), quick actions, then cards for the
 //! general facts, the times, attributes and security, and, for folders, drives and several items,
 //! where the space goes. POSIX permission edits stay in a draft until Apply. Other changes
-//! apply immediately. Failures appear under the affected control.
+//! apply immediately. Failures appear under the affected control. Local volumes also have a
+//! Disk Tools pane with direct actions and inline results.
 //!
 //! Nothing here reads file contents unasked: sizes, times and attributes come from listings and
 //! `GetCompressedFileSize`, so a cloud file that is not on this device is never downloaded. The
@@ -41,6 +42,7 @@ mod facts;
 mod hash;
 mod permissions;
 mod read;
+mod tools;
 mod view;
 mod window;
 
@@ -129,7 +131,6 @@ struct Loaded {
     link_target: Option<PathBuf>,
     app: Option<String>,
     drive: Option<Drive>,
-    native_disk: Option<Result<arke_platform::disk_tools::Volume, String>>,
     cluster: u64,
     icon: Option<Arc<RenderImage>>,
     /// The picture is of the content (a photo, a frame of a video), not an icon.
@@ -190,12 +191,6 @@ enum RenameOutcome {
 
 /// What background work reports back.
 enum Msg {
-    Disk {
-        generation: u64,
-        result: Result<arke_platform::disk_tools::Volume, String>,
-        refreshed: Option<arke_platform::disk_tools::Volume>,
-    },
-    DiskManager(Result<(), String>),
     Loaded(Box<Loaded>),
     Space(Space, Counting),
     Attribute {
@@ -216,6 +211,7 @@ enum Msg {
         result: Result<Option<String>, String>,
     },
     Native(Result<(), String>),
+    DiskTools(disk_tools::Event),
     Hash(HashState),
     Unblocked(Result<(), String>),
     /// Reading this drive's file table took this long (ms): remembered for the next count.
@@ -233,14 +229,16 @@ enum Msg {
 
 pub(crate) struct Properties {
     services: Services,
-    disk: disk_tools::State,
-    disk_focus: [FocusHandle; 5],
     /// The search index, which answers a folder's space at once when it follows its drive live
     /// (`IndexService::usage_below`); otherwise the folder is walked.
     index: Option<Arc<arke_core::index_service::IndexService>>,
     /// How long reading each drive's file table took before (`Settings::mft_list`).
     table_times: std::collections::BTreeMap<String, crate::settings::TableTime>,
     focus: FocusHandle,
+    tools_tab: tools::Pane,
+    disk: disk_tools::State,
+    disk_focus: [FocusHandle; 5],
+    tools_focus: [FocusHandle; 2],
     /// The items asked about, with whether each is a folder.
     targets: Vec<(PathBuf, bool)>,
     loaded: Option<Loaded>,
@@ -335,7 +333,6 @@ impl Properties {
             input.set_text(name.clone(), cx);
             input
         });
-        Self::install_disk_close_guard(window, cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let input_focus = name_input.read(cx).focus_handle(cx);
@@ -366,6 +363,7 @@ impl Properties {
                 window.refresh();
             }),
             cx.observe_window_bounds(window, |this, window, cx| this.bounds_changed(window, cx)),
+            Self::disk_tools_lifecycle(window, cx),
             // A control that goes away with the keyboard on it (Unblock once done, Stop once the
             // count ends) leaves nothing focused, and then Tab has nowhere to start: the window
             // takes the keyboard back (#795).
@@ -378,8 +376,6 @@ impl Properties {
         subscriptions.extend(crate::redraw::follow(crate::redraw::Stores::SETTINGS, cx));
         let this = Self {
             services,
-            disk: disk_tools::State::default(),
-            disk_focus: std::array::from_fn(|_| cx.focus_handle()),
             index: crate::global_search::GlobalSearch::complete_local_service(),
             table_times: crate::settings::SettingsStore::global(cx)
                 .read(cx)
@@ -387,6 +383,10 @@ impl Properties {
                 .mft_list
                 .clone(),
             focus,
+            tools_tab: tools::Pane::General,
+            disk: disk_tools::State::default(),
+            disk_focus: std::array::from_fn(|_| cx.focus_handle()),
+            tools_focus: std::array::from_fn(|_| cx.focus_handle()),
             targets,
             loaded: None,
             name_input,
@@ -492,20 +492,7 @@ impl Properties {
 
     fn handle(&mut self, msg: Msg, cx: &mut Context<Self>) {
         match msg {
-            Msg::Disk {
-                generation,
-                result,
-                refreshed,
-            } => {
-                self.disk.finish(generation, result, refreshed);
-            }
-            Msg::DiskManager(result) => {
-                self.disk.busy = false;
-                self.disk.message =
-                    Some(result.map_or_else(|e| e, |()| t!("disk.done").into_owned()));
-            }
-            Msg::Loaded(mut loaded) => {
-                self.disk.volume = loaded.native_disk.take();
+            Msg::Loaded(loaded) => {
                 self.posix_perms = loaded.posix_perms.clone();
                 self.loaded = Some(*loaded);
             }
@@ -555,6 +542,7 @@ impl Properties {
                 self.finish_application_request(generation, &target, result);
             }
             Msg::Native(result) => self.native_error = result.err(),
+            Msg::DiskTools(event) => self.disk.handle(event),
             Msg::Hash(state) => {
                 // Cancelled meanwhile: what arrives late is dropped.
                 if matches!(self.hash, HashState::Running(_)) {

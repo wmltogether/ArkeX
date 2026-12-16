@@ -553,7 +553,7 @@ impl Properties {
 
     /// Closes the window; a folder still being counted stops with it.
     pub(super) fn close_window(&self, window: &mut Window) {
-        if self.disk.busy {
+        if self.disk.blocks_close() {
             return;
         }
         self.cancel.store(true, Ordering::Relaxed);

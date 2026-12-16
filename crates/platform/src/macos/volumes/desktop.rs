@@ -279,7 +279,7 @@ fn filesystem_name(stat: &libc::statfs) -> String {
         .take_while(|byte| **byte != 0)
         .map(|byte| byte.cast_unsigned())
         .collect();
-    String::from_utf8_lossy(&bytes).into_owned()
+    super::filesystem_display_name(&String::from_utf8_lossy(&bytes))
 }
 
 fn capacity(free: Option<i64>, total: Option<i64>) -> Option<(u64, u64)> {

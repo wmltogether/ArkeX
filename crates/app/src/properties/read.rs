@@ -117,7 +117,6 @@ pub(super) fn read_items(
         link_target,
         app,
         drive,
-        native_disk: super::disk_tools::read_volume(services, root.as_deref(), volume_only),
         cluster,
         icon,
         picture,

@@ -24,6 +24,11 @@ const MOUNT_TABLE_ATTEMPTS: usize = 8;
 const MOUNT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const VOLUME_UUID_LENGTH: usize = 16;
 
+/// Native filesystem display names, distinct from raw identifiers used for capability checks.
+pub(crate) fn filesystem_display_name(native: &str) -> String {
+    native.to_ascii_uppercase()
+}
+
 /// How a local path's logical filesystem volume is resolved for rename/move decisions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VolumeQuery {

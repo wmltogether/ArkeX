@@ -137,7 +137,7 @@ fn describe(
         id: id.into(),
         identity: format!("{device}:{uuid}"),
         name: text(block, "IdLabel").unwrap_or_default().into(),
-        file_system,
+        file_system: file_system.to_ascii_uppercase(),
         mount_point: mounts.into_iter().next(),
         actions,
     })
@@ -249,9 +249,13 @@ mod tests {
             "/fixture",
             &block(false, false),
             &filesystem(false),
-            |_, _| true,
+            |_, filesystem| {
+                assert_eq!(filesystem, "ext4");
+                true
+            },
         )
         .unwrap();
+        assert_eq!(unmounted.file_system, "EXT4");
         assert_eq!(
             unmounted.actions,
             vec![Action::Mount, Action::Check, Action::Repair]
