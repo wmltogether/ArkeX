@@ -321,6 +321,8 @@ pub(crate) fn eject_error_text(error: &EjectError) -> String {
     )
 )]
 pub(crate) enum ShellError {
+    #[error("{}", native_disk_error_text(.0))]
+    NativeDisk(#[from] arke_platform::disk_tools::Error),
     /// A system call failed; shows the system's text for it.
     #[error("{0}")]
     Os(#[from] OsError),
@@ -2003,6 +2005,36 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = root;
         DiscMedia::NotOptical
     }
+    /// Native volume maintenance, separate from Windows Format/Cleanup. No I/O.
+    fn supports_native_disk_tools(&self) -> bool {
+        false
+    }
+    /// Resolve a mounted local volume on a background thread; no work for a folder or remote path.
+    fn native_disk_volume(
+        &self,
+        root: &Path,
+    ) -> Result<Option<arke_platform::disk_tools::Volume>, ShellError> {
+        let _ = root;
+        Ok(None)
+    }
+    fn refresh_native_disk(
+        &self,
+        volume: &arke_platform::disk_tools::Volume,
+    ) -> Result<arke_platform::disk_tools::Volume, ShellError> {
+        let _ = volume;
+        Err(ShellError::Unsupported)
+    }
+    fn native_disk_action(
+        &self,
+        volume: &arke_platform::disk_tools::Volume,
+        action: arke_platform::disk_tools::Action,
+    ) -> Result<arke_platform::disk_tools::Volume, ShellError> {
+        let _ = (volume, action);
+        Err(ShellError::Unsupported)
+    }
+    fn open_native_disk_manager(&self) -> Result<(), ShellError> {
+        Err(ShellError::Unsupported)
+    }
     /// Whether Format and Disk Cleanup have working platform implementations.
     fn supports_disk_tools(&self) -> bool {
         false
@@ -2320,5 +2352,22 @@ mod direct_verb_tests {
         assert_eq!(direct_verb_target(&[]), None);
         let two = [PathBuf::from(r"C:\a"), PathBuf::from(r"C:\b")];
         assert_eq!(direct_verb_target(&two), None);
+    }
+}
+
+fn native_disk_error_text(error: &arke_platform::disk_tools::Error) -> String {
+    use arke_platform::disk_tools::Error;
+    match error {
+        Error::Unavailable => t!("disk.unavailable").into_owned(),
+        Error::Changed => t!("disk.changed").into_owned(),
+        Error::Unsupported => t!("disk.unsupported").into_owned(),
+        Error::Busy => t!("disk.busy").into_owned(),
+        Error::Inconsistent => t!("disk.inconsistent").into_owned(),
+        Error::Failed(code) => t!(
+            "disk.failed",
+            code = code.map_or_else(|| "?".to_owned(), |value| value.to_string())
+        )
+        .into_owned(),
+        Error::Io(error) => error.to_string(),
     }
 }

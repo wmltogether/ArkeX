@@ -106,11 +106,9 @@ pub(super) fn read_items(
     let blocked = single
         .filter(|r| !r.entry.is_dir_like() && !r.entry.is_cloud_placeholder())
         .is_some_and(|r| shell.is_blocked(&r.path));
-    let places = if single.is_some_and(|r| r.entry.is_dir_like()) {
-        shell.load_places()
-    } else {
-        Vec::new()
-    };
+    let places = single
+        .filter(|row| row.entry.is_dir_like())
+        .map_or_default(|_| shell.load_places());
     Loaded {
         rows,
         unreadable,
@@ -119,6 +117,7 @@ pub(super) fn read_items(
         link_target,
         app,
         drive,
+        native_disk: super::disk_tools::read_volume(services, root.as_deref(), volume_only),
         cluster,
         icon,
         picture,

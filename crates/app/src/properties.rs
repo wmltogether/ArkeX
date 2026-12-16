@@ -36,6 +36,7 @@ use crate::theme;
 mod cards;
 mod commands;
 mod count;
+mod disk_tools;
 mod facts;
 mod hash;
 mod permissions;
@@ -128,6 +129,7 @@ struct Loaded {
     link_target: Option<PathBuf>,
     app: Option<String>,
     drive: Option<Drive>,
+    native_disk: Option<Result<arke_platform::disk_tools::Volume, String>>,
     cluster: u64,
     icon: Option<Arc<RenderImage>>,
     /// The picture is of the content (a photo, a frame of a video), not an icon.
@@ -188,6 +190,12 @@ enum RenameOutcome {
 
 /// What background work reports back.
 enum Msg {
+    Disk {
+        generation: u64,
+        result: Result<arke_platform::disk_tools::Volume, String>,
+        refreshed: Option<arke_platform::disk_tools::Volume>,
+    },
+    DiskManager(Result<(), String>),
     Loaded(Box<Loaded>),
     Space(Space, Counting),
     Attribute {
@@ -225,6 +233,8 @@ enum Msg {
 
 pub(crate) struct Properties {
     services: Services,
+    disk: disk_tools::State,
+    disk_focus: [FocusHandle; 5],
     /// The search index, which answers a folder's space at once when it follows its drive live
     /// (`IndexService::usage_below`); otherwise the folder is walked.
     index: Option<Arc<arke_core::index_service::IndexService>>,
@@ -325,6 +335,7 @@ impl Properties {
             input.set_text(name.clone(), cx);
             input
         });
+        Self::install_disk_close_guard(window, cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let input_focus = name_input.read(cx).focus_handle(cx);
@@ -367,6 +378,8 @@ impl Properties {
         subscriptions.extend(crate::redraw::follow(crate::redraw::Stores::SETTINGS, cx));
         let this = Self {
             services,
+            disk: disk_tools::State::default(),
+            disk_focus: std::array::from_fn(|_| cx.focus_handle()),
             index: crate::global_search::GlobalSearch::complete_local_service(),
             table_times: crate::settings::SettingsStore::global(cx)
                 .read(cx)
@@ -479,7 +492,20 @@ impl Properties {
 
     fn handle(&mut self, msg: Msg, cx: &mut Context<Self>) {
         match msg {
-            Msg::Loaded(loaded) => {
+            Msg::Disk {
+                generation,
+                result,
+                refreshed,
+            } => {
+                self.disk.finish(generation, result, refreshed);
+            }
+            Msg::DiskManager(result) => {
+                self.disk.busy = false;
+                self.disk.message =
+                    Some(result.map_or_else(|e| e, |()| t!("disk.done").into_owned()));
+            }
+            Msg::Loaded(mut loaded) => {
+                self.disk.volume = loaded.native_disk.take();
                 self.posix_perms = loaded.posix_perms.clone();
                 self.loaded = Some(*loaded);
             }

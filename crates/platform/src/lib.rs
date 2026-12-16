@@ -19,6 +19,7 @@
     )
 )]
 pub mod disc;
+pub mod disk_tools;
 pub mod error;
 pub mod hotkey;
 pub mod http;

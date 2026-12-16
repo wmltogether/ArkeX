@@ -68,6 +68,7 @@ mod menu_content;
 mod menu_customize;
 mod menu_parts;
 mod motion;
+mod native_disk_tools;
 mod notice_timeout;
 mod op_pause;
 mod open_many;
@@ -325,6 +326,11 @@ pub(crate) struct FakeShell {
     async_logical_volumes: Option<bool>,
     drive_key_fn: Mutex<Option<DriveKeyLookup>>,
     disk_tools: Option<bool>,
+    native_disk: Mutex<Option<arke_platform::disk_tools::Volume>>,
+    native_disk_actions: Mutex<Vec<arke_platform::disk_tools::Action>>,
+    native_disk_gate: Mutex<Option<flume::Receiver<()>>>,
+    native_disk_fail: std::sync::atomic::AtomicBool,
+    native_managers: std::sync::atomic::AtomicUsize,
     permanent_delete: Option<bool>,
     shortcut_creation: Option<bool>,
     local_disks: Mutex<Vec<PathBuf>>,
@@ -1440,6 +1446,63 @@ impl Shell for FakeShell {
         !self.shell_menu_unavailable
     }
 
+    fn supports_native_disk_tools(&self) -> bool {
+        self.native_disk.lock().is_some()
+    }
+    fn native_disk_volume(
+        &self,
+        _root: &Path,
+    ) -> Result<Option<arke_platform::disk_tools::Volume>, ShellError> {
+        Ok(self.native_disk.lock().clone())
+    }
+    fn refresh_native_disk(
+        &self,
+        _volume: &arke_platform::disk_tools::Volume,
+    ) -> Result<arke_platform::disk_tools::Volume, ShellError> {
+        self.native_disk
+            .lock()
+            .clone()
+            .ok_or(ShellError::Unsupported)
+    }
+    fn native_disk_action(
+        &self,
+        _volume: &arke_platform::disk_tools::Volume,
+        action: arke_platform::disk_tools::Action,
+    ) -> Result<arke_platform::disk_tools::Volume, ShellError> {
+        use arke_platform::disk_tools::{Action, Error};
+        self.native_disk_actions.lock().push(action);
+        let gate = self.native_disk_gate.lock().clone();
+        if let Some(gate) = gate {
+            let _ = gate.recv();
+        }
+        if self
+            .native_disk_fail
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(Error::Inconsistent.into());
+        }
+        let mut volume = self.native_disk.lock();
+        let current = volume.as_mut().ok_or(ShellError::Unsupported)?;
+        match action {
+            Action::Unmount => {
+                current.mount_point = None;
+                current.actions = vec![Action::Mount, Action::Check, Action::Repair];
+            }
+            Action::Mount => {
+                current.mount_point = Some(PathBuf::from("/native-fixture"));
+                current.actions = vec![Action::Unmount, Action::Check];
+            }
+            Action::Check | Action::Repair => {}
+        }
+        let result = current.clone();
+        drop(volume);
+        Ok(result)
+    }
+    fn open_native_disk_manager(&self) -> Result<(), ShellError> {
+        self.native_managers
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
     fn supports_disk_tools(&self) -> bool {
         self.disk_tools.unwrap_or(true)
     }

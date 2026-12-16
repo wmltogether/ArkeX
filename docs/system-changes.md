@@ -35,6 +35,22 @@ change journal stays in memory while the process runs; an event gap or daemon re
 a rebuild. SMAppService approval does not bypass Files & Folders permissions, Full Disk Access,
 or POSIX ownership and permissions. Denied or incomplete listings remain errors.
 
+## Native disk maintenance on macOS and Linux
+
+Volume Properties reads native disk metadata on a worker. Mount, unmount, check and repair run
+only when selected, using diskutil on macOS or UDisks2 on Linux. Unmount and repair require
+confirmation; unmount is never forced. Availability depends on the filesystem and current mount
+state. Repair requires an unmounted writable volume; protected system volumes remain under the
+system manager's control. The system owns any required authorization. No persistent privileged
+helper, policy change or new background service is installed.
+
+A filesystem repair cannot be safely interrupted. ArkeX keeps its Properties window open while
+its request runs and does not terminate native repair processes. Quitting the app can leave the
+system operation running; inspect its result with the system disk manager. Mount/unmount changes
+can be reversed by selecting the opposite operation. Repairs have no automatic undo. Erasing,
+partitioning, encryption and recovery are available through the system disk manager, rather than
+through ArkeX commands. Windows Format, Disk Cleanup and fast-copy options remain Windows-only.
+
 ## Windows
 
 The installer, portable mode, registry integration and service described below apply to Windows.

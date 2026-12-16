@@ -100,6 +100,32 @@ impl MacShell {
 }
 
 impl Shell for MacShell {
+    fn supports_native_disk_tools(&self) -> bool {
+        true
+    }
+    fn native_disk_volume(
+        &self,
+        root: &Path,
+    ) -> Result<Option<arke_platform::disk_tools::Volume>, ShellError> {
+        arke_platform::macos::disk_tools::volume(root).map_err(Into::into)
+    }
+    fn refresh_native_disk(
+        &self,
+        volume: &arke_platform::disk_tools::Volume,
+    ) -> Result<arke_platform::disk_tools::Volume, ShellError> {
+        arke_platform::macos::disk_tools::refresh(volume).map_err(Into::into)
+    }
+    fn native_disk_action(
+        &self,
+        volume: &arke_platform::disk_tools::Volume,
+        action: arke_platform::disk_tools::Action,
+    ) -> Result<arke_platform::disk_tools::Volume, ShellError> {
+        arke_platform::macos::disk_tools::perform(volume, action).map_err(Into::into)
+    }
+    fn open_native_disk_manager(&self) -> Result<(), ShellError> {
+        arke_platform::macos::disk_tools::open_manager().map_err(Into::into)
+    }
+
     fn open_video(&self, path: &Path, max: (u32, u32)) -> Option<crate::video_host::VideoSession> {
         super::video::open(path, max)
     }

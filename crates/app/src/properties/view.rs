@@ -350,7 +350,9 @@ impl Properties {
                             .child(title),
                     ),
             )
-            .child(div().pr(theme::s_8()).child(caption_buttons(window)))
+            .when(!self.disk.busy, |d| {
+                d.child(div().pr(theme::s_8()).child(caption_buttons(window)))
+            })
             .into_any_element()
     }
 
@@ -488,6 +490,7 @@ impl Render for Properties {
                 [(security, false), (space, columns)]
             };
             let mut left: Vec<(AnyElement, f32)> = vec![general];
+            left.extend(self.native_disk_card(cx));
             let mut right: Vec<(AnyElement, f32)> = Vec::new();
             right.extend(time);
             for (card, to_left) in cards {

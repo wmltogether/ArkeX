@@ -375,9 +375,9 @@ mod tests {
         let state = state.map(|dir| dir.join(APP_DIR));
         let cache = xdg_root(std::env::var_os("XDG_CACHE_HOME"), home_dir(), ".cache")
             .map(|dir| dir.join(APP_DIR));
-        assert_eq!(local_dir(), state.clone());
+        assert_eq!(local_dir(), state);
         assert_eq!(log_file(), state.map(|dir| dir.join("arke.log")));
-        assert_eq!(cache_dir(), cache.clone());
+        assert_eq!(cache_dir(), cache);
         assert_eq!(index_cache_file(), cache.map(|dir| dir.join("index.bin")));
     }
 

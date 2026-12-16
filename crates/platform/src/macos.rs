@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 pub mod clipboard;
+pub mod disk_tools;
 pub mod fileops;
 pub mod http;
 pub mod icons;

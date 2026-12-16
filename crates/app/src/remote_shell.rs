@@ -2041,6 +2041,34 @@ impl Shell for RemoteShell {
     fn ejects_with_windows(&self) -> bool {
         self.inner.ejects_with_windows()
     }
+    fn supports_native_disk_tools(&self) -> bool {
+        self.inner.supports_native_disk_tools()
+    }
+    fn native_disk_volume(
+        &self,
+        root: &Path,
+    ) -> Result<Option<arke_platform::disk_tools::Volume>, ShellError> {
+        if remote(root).is_some() {
+            return Ok(None);
+        }
+        self.inner.native_disk_volume(root)
+    }
+    fn refresh_native_disk(
+        &self,
+        volume: &arke_platform::disk_tools::Volume,
+    ) -> Result<arke_platform::disk_tools::Volume, ShellError> {
+        self.inner.refresh_native_disk(volume)
+    }
+    fn native_disk_action(
+        &self,
+        volume: &arke_platform::disk_tools::Volume,
+        action: arke_platform::disk_tools::Action,
+    ) -> Result<arke_platform::disk_tools::Volume, ShellError> {
+        self.inner.native_disk_action(volume, action)
+    }
+    fn open_native_disk_manager(&self) -> Result<(), ShellError> {
+        self.inner.open_native_disk_manager()
+    }
     fn supports_disk_tools(&self) -> bool {
         self.inner.supports_disk_tools()
     }

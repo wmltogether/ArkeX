@@ -19,8 +19,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::mounts::{self, Mount};
-use super::time::local_time;
 use super::xdg;
+use crate::posix::local_time;
 
 /// The extension of the record kept for each item.
 const INFO_EXT: &[u8] = b".trashinfo";

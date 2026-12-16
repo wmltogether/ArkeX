@@ -20,6 +20,8 @@ use super::mounts::{self, Mount};
 use crate::disc::{DiscMedia, DriveFacts};
 use crate::error::EjectError;
 
+pub mod disk_tools;
+
 const NAME: &str = "org.freedesktop.UDisks2";
 const ROOT: &str = "/org/freedesktop/UDisks2";
 const OBJECT_MANAGER: &str = "org.freedesktop.DBus.ObjectManager";

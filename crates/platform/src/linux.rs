@@ -8,6 +8,7 @@ pub mod clipboard;
 pub mod desktop;
 pub mod desktop_entry;
 pub mod disks;
+pub use udisks::disk_tools;
 pub mod env;
 pub mod ffprobe;
 pub mod file_actions;

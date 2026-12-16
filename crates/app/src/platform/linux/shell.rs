@@ -420,6 +420,32 @@ fn shell_entries(
 }
 
 impl Shell for SystemShell {
+    fn supports_native_disk_tools(&self) -> bool {
+        true
+    }
+    fn native_disk_volume(
+        &self,
+        root: &Path,
+    ) -> Result<Option<arke_platform::disk_tools::Volume>, ShellError> {
+        arke_platform::linux::disk_tools::volume(root).map_err(Into::into)
+    }
+    fn refresh_native_disk(
+        &self,
+        volume: &arke_platform::disk_tools::Volume,
+    ) -> Result<arke_platform::disk_tools::Volume, ShellError> {
+        arke_platform::linux::disk_tools::refresh(volume).map_err(Into::into)
+    }
+    fn native_disk_action(
+        &self,
+        volume: &arke_platform::disk_tools::Volume,
+        action: arke_platform::disk_tools::Action,
+    ) -> Result<arke_platform::disk_tools::Volume, ShellError> {
+        arke_platform::linux::disk_tools::perform(volume, action).map_err(Into::into)
+    }
+    fn open_native_disk_manager(&self) -> Result<(), ShellError> {
+        arke_platform::linux::disk_tools::open_manager().map_err(Into::into)
+    }
+
     fn network_capabilities(&self) -> crate::shell::NetworkCapabilities {
         crate::shell::NetworkCapabilities {
             smb: false,
