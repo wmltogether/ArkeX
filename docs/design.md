@@ -42,7 +42,10 @@ windows use clear native glass with a translucent theme tint (50% in light mode,
 mode). The light surface stays pale without replacing the native blur with an opaque fill.
 Before macOS 26 they use AppKit's active Menu material with a vibrant appearance.
 Native materials follow the app's light/dark appearance and the system's contrast preference.
-Frame/search fills reveal their backing; text and icons keep their normal opacity. Menu material
+Chrome uses a protective theme scrim over native glass (75% light, 85% dark), including custom
+tints, so background text and bright windows do not compete with navigation labels. Search has
+its own surface at the same opacity; focused input stays opaque. Text/icons keep normal opacity.
+Menu material
 stops at the panel edge, leaving its shadow margin clear. Content sheets, inline dialogs and
 focused editing fields keep their ordinary surfaces.
 Native popup menus use the AppKit window shadow; GPUI drop shadows fill the interior behind a

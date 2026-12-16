@@ -1399,8 +1399,9 @@ pub fn frame() -> Rgba {
     let base = mix(ground(), signal(), p().frame_tint);
     #[cfg(target_os = "macos")]
     match native_material() {
-        NativeMaterial::Glass => return glass_frame(base, is_dark(), tinted()),
-        NativeMaterial::Frosted => return frosted_frame(base, is_dark(), tinted()),
+        NativeMaterial::Glass | NativeMaterial::Frosted => {
+            return native_frame(base, is_dark());
+        }
         NativeMaterial::Opaque => {}
     }
     if !mica() {
@@ -1447,16 +1448,11 @@ pub fn native_menus_visible() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn glass_frame(ground: Rgba, dark: bool, tinted: bool) -> Rgba {
+fn native_frame(ground: Rgba, dark: bool) -> Rgba {
+    // Native glass can expose text and bright windows behind chrome; keep labels readable
+    // without relying on the backdrop's luminance adaptation.
     let base = if dark { hex(0x1e1e1e) } else { hex(0xf6f6f6) };
-    alpha(mix(ground, base, 0.73), if tinted { 0.16 } else { 0.08 })
-}
-
-#[cfg(target_os = "macos")]
-fn frosted_frame(ground: Rgba, dark: bool, tinted: bool) -> Rgba {
-    // The legacy blur has no regular-glass luminance adaptation, so it needs its own scrim.
-    let base = if dark { hex(0x1e1e1e) } else { hex(0xf6f6f6) };
-    alpha(mix(ground, base, 0.73), if tinted { 0.90 } else { 0.86 })
+    alpha(mix(ground, base, 0.73), native_chrome_opacity(dark))
 }
 
 /// The frame's color without Mica's transparency, for what is drawn over the content (the
@@ -1618,9 +1614,17 @@ pub fn menu_shortcut() -> Rgba {
     }
 }
 
-/// A toolbar search fill that lets the enclosing native material remain visible.
+/// A toolbar search surface that keeps backdrop text from competing with input and hints.
 pub fn toolbar_search_surface() -> Rgba {
-    alpha(surface(), if is_dark() { 0.18 } else { 0.30 })
+    toolbar_search_surface_in(surface(), is_dark())
+}
+
+fn toolbar_search_surface_in(surface: Rgba, dark: bool) -> Rgba {
+    alpha(surface, native_chrome_opacity(dark))
+}
+
+const fn native_chrome_opacity(dark: bool) -> f32 {
+    if dark { 0.85 } else { 0.75 }
 }
 
 /// Content set aside while something else is edited over it (the layout editor's file list):
@@ -2660,24 +2664,28 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn macos_frosted_frame_preserves_label_contrast() {
+    fn macos_native_chrome_preserves_label_contrast_over_extreme_backdrops() {
         for (dark, palette) in [(false, &LIGHT), (true, &DARK), (true, &GRAY)] {
             let backdrops = [hex(0x000000), hex(0x808080), hex(0xffffff)];
-            let grounds = std::iter::once((palette.ground, false)).chain(
+            let grounds = std::iter::once(palette.ground).chain(
                 ACCENT_PRESETS
                     .iter()
-                    .map(|&(_, rgb)| (tint_for(hex(rgb), palette), true)),
+                    .map(|&(_, rgb)| tint_for(hex(rgb), palette)),
             );
-            for (ground, tinted) in grounds {
-                let frame = frosted_frame(ground, dark, tinted);
+            for ground in grounds {
+                let frame = native_frame(ground, dark);
                 for backdrop in backdrops {
                     let background = mix(backdrop, frame, frame.a);
-                    for opacity in [1., palette.a_muted] {
-                        let ratio = contrast(alpha(palette.ink, opacity), background);
-                        assert!(
-                            ratio >= 4.5,
-                            "frosted dark={dark}, opacity={opacity}: {ratio:.2}"
-                        );
+                    let search = toolbar_search_surface_in(palette.surface, dark);
+                    let search_background = mix(background, search, search.a);
+                    for (role, surface) in [("frame", background), ("search", search_background)] {
+                        for opacity in [1., palette.a_muted] {
+                            let ratio = contrast(alpha(palette.ink, opacity), surface);
+                            assert!(
+                                ratio >= 4.5,
+                                "native {role} dark={dark}, opacity={opacity}: {ratio:.2}"
+                            );
+                        }
                     }
                 }
             }
