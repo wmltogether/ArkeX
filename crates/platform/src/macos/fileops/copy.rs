@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::ffi::{CString, c_char, c_int, c_void};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::io;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
@@ -40,14 +40,15 @@ struct CopyStatus<'a> {
     progress: &'a OpProgress,
     failure: Cell<Option<c_int>>,
     copied: Cell<u64>,
+    clone_children: bool,
 }
 
 extern "C" fn status(
     kind: c_int,
     stage: c_int,
     copy_state: libc::copyfile_state_t,
-    _: *const c_char,
-    _: *const c_char,
+    from: *const c_char,
+    to: *const c_char,
     context: *mut c_void,
 ) -> c_int {
     // SAFETY: copyfile forwards the registered CopyStatus pointer during the synchronous call.
@@ -65,6 +66,24 @@ extern "C" fn status(
     }
     if kind == libc::COPYFILE_RECURSE_FILE && stage == libc::COPYFILE_START {
         context.copied.set(0);
+        if context.clone_children && !from.is_null() && !to.is_null() {
+            // SAFETY: Recursive callbacks provide live NUL-terminated source/destination paths.
+            let source = unsafe { CStr::from_ptr(from) }.to_bytes();
+            // SAFETY: This is the destination path of the same live recursive callback.
+            let destination = unsafe { CStr::from_ptr(to) }.to_bytes();
+            let source = Path::new(std::ffi::OsStr::from_bytes(source));
+            let destination = Path::new(std::ffi::OsStr::from_bytes(destination));
+            match clone_child(source, destination, context) {
+                Ok(true) => return libc::COPYFILE_SKIP,
+                Ok(false) => {}
+                Err(error) => {
+                    context
+                        .failure
+                        .set(Some(error.raw_os_error().unwrap_or(libc::EIO)));
+                    return libc::COPYFILE_QUIT;
+                }
+            }
+        }
     }
     if kind == libc::COPYFILE_COPY_DATA && stage == libc::COPYFILE_PROGRESS {
         let mut copied: libc::off_t = 0;
@@ -86,7 +105,41 @@ extern "C" fn status(
                 .fetch_add(copied.saturating_sub(previous), Relaxed);
         }
     }
+    if kind == libc::COPYFILE_RECURSE_FILE && stage == libc::COPYFILE_FINISH && !to.is_null() {
+        // SAFETY: copyfile provides a live destination C string for the recursive callback.
+        let bytes = unsafe { CStr::from_ptr(to) }.to_bytes();
+        let path = Path::new(std::ffi::OsStr::from_bytes(bytes));
+        if let Err(error) = account_file(path, context) {
+            context
+                .failure
+                .set(Some(error.raw_os_error().unwrap_or(libc::EIO)));
+            return libc::COPYFILE_QUIT;
+        }
+    }
     libc::COPYFILE_CONTINUE
+}
+
+fn clone_child(source: &Path, destination: &Path, context: &CopyStatus<'_>) -> io::Result<bool> {
+    if !std::fs::symlink_metadata(source)?.is_file() {
+        return Ok(false);
+    }
+    // Recursive COPYFILE_CLONE applies read-only directory modes before their children. Keep
+    // copyfile's ordinary directory ordering and clone regular children with a separate state.
+    copy_item(source, destination, false, false, context.progress)?;
+    context
+        .copied
+        .set(std::fs::symlink_metadata(destination)?.len());
+    Ok(true)
+}
+
+fn account_file(path: &Path, context: &CopyStatus<'_>) -> io::Result<()> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if metadata.is_file() {
+        // Clones have no data progress callbacks; sparse copies may omit hole bytes too.
+        let remaining = metadata.len().saturating_sub(context.copied.get());
+        context.progress.bytes.fetch_add(remaining, Relaxed);
+    }
+    Ok(())
 }
 
 pub(super) fn copy_item(
@@ -96,12 +149,18 @@ pub(super) fn copy_item(
     drop_properties: bool,
     progress: &OpProgress,
 ) -> io::Result<()> {
+    progress.wait_if_paused();
+    if progress.cancel.load(Relaxed) {
+        return Err(io::Error::from_raw_os_error(libc::ECANCELED));
+    }
+    let destination = to;
     let from = native_path(from)?;
     let to = native_path(to)?;
     let context = CopyStatus {
         progress,
         failure: Cell::new(None),
         copied: Cell::new(0),
+        clone_children: directory && !drop_properties,
     };
     // SAFETY: The allocator has no preconditions and returns an owned state or null.
     let state = CopyState(
@@ -131,6 +190,11 @@ pub(super) fn copy_item(
         libc::COPYFILE_METADATA
     };
     let mut flags = libc::COPYFILE_DATA | libc::COPYFILE_NOFOLLOW | libc::COPYFILE_EXCL | metadata;
+    flags |= libc::COPYFILE_DATA_SPARSE;
+    // COPYFILE_CLONE implies XATTR; it would violate the explicit drop-properties contract.
+    if !directory && !drop_properties {
+        flags |= libc::COPYFILE_CLONE;
+    }
     if directory {
         flags |= libc::COPYFILE_RECURSIVE;
     }
@@ -142,5 +206,9 @@ pub(super) fn copy_item(
     if progress.cancel.load(Relaxed) {
         return Err(io::Error::from_raw_os_error(libc::ECANCELED));
     }
-    copied
+    copied?;
+    if !directory {
+        account_file(destination, &context)?;
+    }
+    Ok(())
 }

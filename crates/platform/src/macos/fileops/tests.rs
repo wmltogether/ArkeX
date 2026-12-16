@@ -1094,3 +1094,149 @@ fn fill_new_file_rejects_fifo_without_blocking() {
     assert!(result.is_err());
     assert!(fs::symlink_metadata(&fifo).is_ok());
 }
+
+#[test]
+fn native_clone_and_sparse_fallback_preserve_data_allocation_and_logical_progress() {
+    use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+    use std::os::unix::fs::MetadataExt as _;
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("sparse-source");
+    let mut file = fs::File::create(&source).unwrap();
+    file.set_len(64 * 1024 * 1024).unwrap();
+    file.seek(SeekFrom::Start(16 * 1024 * 1024)).unwrap();
+    file.write_all(b"owned sparse fixture").unwrap();
+    drop(file);
+    for drop_properties in [false, true] {
+        let target = temp.path().join(if drop_properties {
+            "sparse-fallback"
+        } else {
+            "clone-preferred"
+        });
+        let progress = OpProgress::default();
+        copy_item(&source, &target, false, drop_properties, &progress).unwrap();
+        let metadata = fs::metadata(&target).unwrap();
+        assert_eq!(metadata.len(), 64 * 1024 * 1024);
+        assert!(
+            metadata.blocks() * 512 < metadata.len() / 4,
+            "sparse allocation must survive both paths"
+        );
+        assert_eq!(progress.bytes.load(Relaxed), metadata.len());
+        let mut copy = fs::File::open(&target).unwrap();
+        copy.seek(SeekFrom::Start(16 * 1024 * 1024)).unwrap();
+        let mut bytes = [0; 20];
+        copy.read_exact(&mut bytes).unwrap();
+        assert_eq!(&bytes, b"owned sparse fixture");
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&target)
+            .unwrap()
+            .write_all(b"changed copy")
+            .unwrap();
+        let mut original = fs::File::open(&source).unwrap();
+        let mut first = [1; 12];
+        original.read_exact(&mut first).unwrap();
+        assert_eq!(first, [0; 12]);
+    }
+}
+
+#[test]
+fn recursive_native_clones_account_each_file_once_and_keep_links_as_links() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    fs::create_dir_all(source.join("nested")).unwrap();
+    fs::write(source.join("one"), b"one").unwrap();
+    fs::write(source.join("nested/two"), b"second").unwrap();
+    symlink("one", source.join("alias")).unwrap();
+    let target = temp.path().join("target");
+    let progress = OpProgress::default();
+    copy_item(&source, &target, true, false, &progress).unwrap();
+    assert_eq!(progress.bytes.load(Relaxed), 9);
+    assert_eq!(fs::read(target.join("nested/two")).unwrap(), b"second");
+    assert!(
+        fs::symlink_metadata(target.join("alias"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(
+        fs::read_link(target.join("alias")).unwrap(),
+        Path::new("one")
+    );
+}
+
+#[test]
+fn native_clone_checks_cancellation_before_a_callback_free_copy() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    let target = temp.path().join("target");
+    fs::write(&source, b"fixture").unwrap();
+    let progress = OpProgress::default();
+    progress.cancel.store(true, Relaxed);
+    assert_eq!(
+        copy_item(&source, &target, false, false, &progress)
+            .unwrap_err()
+            .raw_os_error(),
+        Some(libc::ECANCELED)
+    );
+    assert!(!target.exists());
+}
+
+#[test]
+fn native_clone_preserves_xattrs_and_drop_properties_uses_the_metadata_limited_fallback() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source");
+    fs::write(&source, b"fixture").unwrap();
+    let source_c = super::copy::native_path(&source).unwrap();
+    let name = c"com.arkex.copy-fixture";
+    let value = b"owned-metadata";
+    assert_eq!(
+        // SAFETY: Both strings are NUL-terminated; the value is readable for its supplied length.
+        unsafe {
+            libc::setxattr(
+                source_c.as_ptr(),
+                name.as_ptr(),
+                value.as_ptr().cast(),
+                value.len(),
+                0,
+                0,
+            )
+        },
+        0
+    );
+    for drop_properties in [false, true] {
+        let target = temp.path().join(if drop_properties {
+            "limited"
+        } else {
+            "preserved"
+        });
+        copy_item(
+            &source,
+            &target,
+            false,
+            drop_properties,
+            &OpProgress::default(),
+        )
+        .unwrap();
+        let target_c = super::copy::native_path(&target).unwrap();
+        // SAFETY: Both strings are live; a null buffer with length zero queries the xattr size.
+        let length = unsafe {
+            libc::getxattr(
+                target_c.as_ptr(),
+                name.as_ptr(),
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+            )
+        };
+        if drop_properties {
+            assert_eq!(length, -1);
+            assert_eq!(
+                io::Error::last_os_error().raw_os_error(),
+                Some(libc::ENOATTR)
+            );
+        } else {
+            assert_eq!(usize::try_from(length).unwrap(), value.len());
+        }
+    }
+}

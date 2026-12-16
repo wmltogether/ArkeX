@@ -26,7 +26,7 @@
 use std::collections::HashSet;
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::{self, File, FileTimes, Metadata};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -675,6 +675,9 @@ impl<'a> Run<'a> {
             self.wrote(len);
             return Ok(());
         }
+        if len > 0 && self.copy_extents(from, to, len)? {
+            return Ok(());
+        }
         // The kernel copies (or the server of a network share does); what it can't, or doesn't
         // say it has (an empty-looking file such as `/proc`'s), is read and written below.
         let mut left = len;
@@ -693,6 +696,83 @@ impl<'a> Run<'a> {
             }
         }
         self.copy_by_reading(from, to)
+    }
+
+    fn copy_extents(&mut self, from: &File, to: &mut File, len: u64) -> Result<bool, Fault> {
+        let mut offset = 0;
+        let mut reader = from;
+        while offset < len {
+            self.check()?;
+            let data = match extent_offset(from, offset, libc::SEEK_DATA) {
+                Ok(data) => data.min(len),
+                Err(error) if error.raw_os_error() == Some(libc::ENXIO) => len,
+                Err(error) if can_read_instead(&error) => {
+                    reader.seek(SeekFrom::Start(offset))?;
+                    to.seek(SeekFrom::Start(offset))?;
+                    return Ok(false);
+                }
+                Err(error) => return Err(error.into()),
+            };
+            let end = if data == len {
+                len
+            } else {
+                match extent_offset(from, data, libc::SEEK_HOLE) {
+                    Ok(end) if end > data => end.min(len),
+                    Ok(_) => return Err(io::Error::from(io::ErrorKind::InvalidData).into()),
+                    Err(error) if can_read_instead(&error) => {
+                        reader.seek(SeekFrom::Start(offset))?;
+                        to.seek(SeekFrom::Start(offset))?;
+                        return Ok(false);
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            };
+            self.wrote(data - offset);
+            reader.seek(SeekFrom::Start(data))?;
+            to.seek(SeekFrom::Start(data))?;
+            self.copy_extent_data(from, to, end - data)?;
+            offset = end;
+        }
+        if from.metadata()?.len() != len {
+            return Err(io::Error::from(io::ErrorKind::WouldBlock).into());
+        }
+        to.set_len(len)?;
+        Ok(true)
+    }
+
+    fn copy_extent_data(&mut self, from: &File, to: &mut File, mut left: u64) -> Result<(), Fault> {
+        while left > 0 {
+            self.check()?;
+            let step = usize::try_from(left).unwrap_or(usize::MAX).min(RANGE_STEP);
+            let copied = match copy_range(from, to, step) {
+                Ok(n) if n > 0 => n,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Ok(_) => self.read_extent(from, to, step)?,
+                Err(error) if can_read_instead(&error) => self.read_extent(from, to, step)?,
+                Err(error) => return Err(error.into()),
+            };
+            left -= copied as u64;
+            self.wrote(copied as u64);
+        }
+        Ok(())
+    }
+
+    fn read_extent(&mut self, mut from: &File, to: &mut File, step: usize) -> Result<usize, Fault> {
+        if self.buffer.is_empty() {
+            self.buffer = vec![0; BUFFER_SIZE];
+        }
+        let step = step.min(self.buffer.len());
+        let n = loop {
+            self.check()?;
+            match from.read(&mut self.buffer[..step]) {
+                Ok(0) => return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into()),
+                Ok(n) => break n,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error.into()),
+            }
+        };
+        to.write_all(&self.buffer[..n])?;
+        Ok(n)
     }
 
     /// Reads `from` from where it is to its end into `to`, a large block at a time.
@@ -1432,6 +1512,18 @@ fn keep_attributes(file: &File, meta: &Metadata, mask: u32) {
 
 /// Shares `from`'s blocks with `to` (Btrfs, XFS, bcachefs; a server's copy on some shares): no
 /// data is copied. False where the file system can't, or they are on two.
+fn extent_offset(file: &File, offset: u64, whence: libc::c_int) -> io::Result<u64> {
+    let offset = libc::off_t::try_from(offset)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    // SAFETY: The file owns its descriptor; lseek changes only this copy's private file offset.
+    let result = unsafe { libc::lseek(file.as_raw_fd(), offset, whence) };
+    if result < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(result.cast_unsigned())
+    }
+}
+
 fn reflink(from: &File, to: &File) -> bool {
     // SAFETY: both descriptors are open for the call; `FICLONE` takes the source's descriptor as
     // its argument and changes nothing when it fails.
@@ -1586,6 +1678,56 @@ fn reason(error: &io::Error) -> FailReason {
 mod tests {
     use super::*;
     use std::time::SystemTime;
+
+    #[test]
+    fn extent_copy_preserves_leading_middle_and_trailing_holes_without_reflink() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let target = temp.path().join("target");
+        let mut file = File::create(&source).unwrap();
+        file.set_len(64 * 1024 * 1024).unwrap();
+        file.seek(SeekFrom::Start(8 * 1024 * 1024)).unwrap();
+        file.write_all(b"first").unwrap();
+        file.seek(SeekFrom::Start(32 * 1024 * 1024)).unwrap();
+        file.write_all(b"second").unwrap();
+        drop(file);
+        let from = File::open(&source).unwrap();
+        let mut to = File::create(&target).unwrap();
+        let progress = OpProgress::default();
+        let words = words();
+        let mut run = Run::new(&progress, &words, Rules::USER);
+        assert!(
+            run.copy_extents(&from, &mut to, 64 * 1024 * 1024)
+                .is_ok_and(|copied| copied)
+        );
+        assert_eq!(progress.bytes.load(Ordering::Relaxed), 64 * 1024 * 1024);
+        let metadata = to.metadata().unwrap();
+        assert_eq!(metadata.len(), 64 * 1024 * 1024);
+        assert!(metadata.blocks() * 512 < metadata.len() / 4);
+        assert_eq!(fs::read(&source).unwrap(), fs::read(&target).unwrap());
+    }
+
+    #[test]
+    fn extent_copy_accounts_an_entirely_sparse_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let target = temp.path().join("target");
+        File::create(&source)
+            .unwrap()
+            .set_len(8 * 1024 * 1024)
+            .unwrap();
+        let from = File::open(&source).unwrap();
+        let mut to = File::create(&target).unwrap();
+        let progress = OpProgress::default();
+        let words = words();
+        let mut run = Run::new(&progress, &words, Rules::USER);
+        assert!(
+            run.copy_extents(&from, &mut to, 8 * 1024 * 1024)
+                .is_ok_and(|copied| copied)
+        );
+        assert_eq!(to.metadata().unwrap().len(), 8 * 1024 * 1024);
+        assert_eq!(progress.bytes.load(Ordering::Relaxed), 8 * 1024 * 1024);
+    }
 
     fn words() -> Words {
         Words {
