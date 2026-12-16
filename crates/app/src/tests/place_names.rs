@@ -1118,3 +1118,27 @@ fn f2_renames_a_mapped_drive_in_the_sidebar(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(sidebar_shows(cx, "Backup (Z:)"), "renamed");
 }
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn open_sidebar_removal_command_cannot_add_a_replacement(cx: &mut TestAppContext) {
+    use crate::platform::external_search::MenuFixture;
+    let fixture = MenuFixture::new(cx);
+    let share = Place {
+        label: "Selected".into(),
+        path: fixture.path.clone(),
+        kind: PlaceKind::Drive {
+            remote: true,
+            space: None,
+        },
+    };
+    let (_ws, cx) = window_with(cx, vec![share]);
+    let rows = row_menu(cx, "Selected");
+    assert!(
+        rows.contains(&t!("sidebar.unsearch_network").into_owned()),
+        "{rows:?}"
+    );
+    fixture.replace_after_removal(cx);
+    side_menus::pick(cx, &t!("sidebar.unsearch_network"));
+    MenuFixture::assert_no_opt_in(cx);
+}

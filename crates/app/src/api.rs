@@ -651,14 +651,20 @@ impl Env for Live {
             return Err(unavailable("the search did not finish in time"));
         };
         match found {
-            Ok(hits) => Ok(hits
-                .into_iter()
-                .map(|hit| Hit {
-                    size: (!hit.is_dir).then_some(hit.size),
-                    path: hit.path,
-                    is_dir: hit.is_dir,
-                })
-                .collect()),
+            Ok(found) => {
+                let hits = found
+                    .hits
+                    .into_iter()
+                    .map(|hit| Hit {
+                        size: (!hit.is_dir).then_some(hit.size),
+                        path: hit.path,
+                        is_dir: hit.is_dir,
+                    })
+                    .collect();
+                crate::global_search::still_published(found.revision)
+                    .then_some(hits)
+                    .ok_or_else(|| unavailable("search scope changed"))
+            }
             Err(why) => Err(unavailable(why.message())),
         }
     }

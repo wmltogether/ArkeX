@@ -265,13 +265,9 @@ impl Explorer {
                     self.choose_app(path, window, cx);
                 }
             }
-            C::ToggleSearchNetwork => {
+            C::ToggleSearchNetwork(intent) => {
                 if let Some((path, true)) = targets.first().cloned() {
-                    if crate::global_search::is_network_path(&path) {
-                        crate::global_search::toggle_network(path, cx);
-                    } else {
-                        crate::global_search::toggle_local_exclusion(path, cx);
-                    }
+                    crate::global_search::apply_folder_search(path, intent, cx);
                 }
             }
             C::AddToShelf => self.add_paths_to_shelf(targets.clone(), cx),

@@ -75,11 +75,15 @@ macro_rules! settings {
             let Settings {
                 version,
                 other,
+                #[cfg(target_os = "macos")]
+                search_external_roots,
                 $($plain,)* $($lenient,)* $($sections,)* $($list,)*
             } = &mut settings;
             // New settings are of this version; a file without one is from before versions.
             *version = 0;
             plain(&mut keys, "version", version)?;
+            #[cfg(target_os = "macos")]
+            plain(&mut keys, "search_external_roots", search_external_roots)?;
             $(plain(&mut keys, stringify!($plain), $plain)?;)*
             $(lenient(&mut keys, stringify!($lenient), $lenient)?;)*
             $(with(&mut keys, stringify!($sections), $sections, known_sections)?;)*

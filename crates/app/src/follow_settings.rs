@@ -25,6 +25,17 @@ pub(crate) fn follow_drive_removals(cx: &mut App, remotes: Arc<arke_remote::Remo
     remote_shell::refresh_phones(Arc::clone(&remotes), cx);
     cx.spawn(async move |cx| {
         while let Ok(event) = events.recv_async().await {
+            #[cfg(target_os = "macos")]
+            if matches!(
+                event,
+                platform::DriveEvent::Leaving(_) | platform::DriveEvent::Changed
+            ) {
+                cx.update(|cx| {
+                    if let Some(global) = GlobalSearch::global(cx) {
+                        global.update(cx, GlobalSearch::sync);
+                    }
+                });
+            }
             match event {
                 platform::DriveEvent::Leaving(drive) => {
                     cx.update(|cx| {

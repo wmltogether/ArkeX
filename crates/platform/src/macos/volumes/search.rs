@@ -1,0 +1,296 @@
+//! Identity-bound scopes for explicit search selections.
+
+use std::fs::{self, File};
+use std::io;
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use arke_core::{Fs as _, RealFs};
+use serde::{Deserialize, Serialize};
+
+use super::{MountSnapshot, MountedVolume, mounted_volume, validate_local_path, volume_uuid};
+
+/// A verified directory, with no persisted device number or mount-session identifier.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Root {
+    /// Canonical, UTF-8 path captured on selection.
+    pub path: PathBuf,
+    /// Subdirectories whose contents are omitted from this selection.
+    pub excluded: Vec<PathBuf>,
+    mount: PathBuf,
+    uuid: Option<[u8; 16]>,
+    inode: u64,
+    created: Option<std::time::SystemTime>,
+    #[serde(skip)]
+    session: Option<Session>,
+}
+
+// Without a durable volume identity, a descriptor ties this selection to the original
+// vnode. O_EVTONLY allows unmount, after which this handle no longer validates.
+#[derive(Clone, Debug)]
+struct Session(Arc<File>);
+
+impl PartialEq for Session {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Session {}
+
+fn canonical(path: &Path) -> io::Result<PathBuf> {
+    validate_local_path(path)?;
+    if path.to_str().is_none() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let path = path.canonicalize()?;
+    if path.to_str().is_none() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(path)
+}
+
+fn id(path: &Path) -> io::Result<(u64, u64)> {
+    let meta = fs::metadata(path)?;
+    Ok((meta.dev(), meta.ino()))
+}
+
+fn contains(parent: &Path, child: &Path) -> io::Result<bool> {
+    let key = id(parent)?;
+    // A firmlink's lexical ancestry can end at the system root without visiting
+    // the root of the Data volume that actually contains the child.
+    if id(&mounted_volume(child)?.info.mount_point)? == key {
+        return Ok(true);
+    }
+    for part in child.ancestors() {
+        if id(part)? == key {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn overlaps(path: &Path, other: &Path) -> io::Result<bool> {
+    Ok(path.starts_with(other)
+        || other.starts_with(path)
+        || contains(path, other)?
+        || contains(other, path)?)
+}
+
+fn identity(path: &Path, volume: &MountedVolume) -> io::Result<Option<[u8; 16]>> {
+    if !volume.info.local {
+        return Ok(None);
+    }
+    Ok(volume_uuid(path, libc::FSOPT_NOFOLLOW)?.filter(|uuid| *uuid != [0; 16]))
+}
+
+fn directory(path: &Path) -> io::Result<fs::Metadata> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.is_dir() || RealFs.stat(path)?.is_cloud_placeholder() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(meta)
+}
+
+impl Root {
+    /// Bind a user-selected directory outside the home index. Worker only.
+    pub fn select(path: &Path, home: &Path, selected: &[Self]) -> io::Result<Self> {
+        let path = canonical(path)?;
+        for existing in selected {
+            match overlaps(&path, &existing.path) {
+                Ok(false) => (),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                _ => return Err(io::ErrorKind::AlreadyExists.into()),
+            }
+        }
+        let meta = directory(&path)?;
+        let volume = mounted_volume(&path)?;
+        if volume.info.mount_point.to_str().is_none() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let uuid = identity(&path, &volume)?;
+        let created = meta
+            .created()
+            .ok()
+            .filter(|time| *time >= std::time::UNIX_EPOCH);
+        let session = if uuid.is_none() || created.is_none() || meta.ino() == 0 {
+            let file = File::options()
+                .read(true)
+                .custom_flags(libc::O_EVTONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                .open(&path)?;
+            Some(Session(Arc::new(file)))
+        } else {
+            None
+        };
+        let root = Self {
+            path,
+            mount: volume.info.mount_point,
+            uuid,
+            inode: meta.ino(),
+            created,
+            session,
+            excluded: Vec::new(),
+        };
+        root.verify(home)?;
+        Ok(root)
+    }
+
+    /// Check the current mount, directory identity and home boundary. Worker only.
+    pub fn verify(&self, home: &Path) -> io::Result<MountedVolume> {
+        if canonical(&self.path)? != self.path || overlaps(&self.path, &canonical(home)?)? {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        self.current_mount()
+    }
+
+    fn current_mount(&self) -> io::Result<MountedVolume> {
+        let volume = mounted_volume(&self.path)?;
+        let meta = directory(&self.path)?;
+        let valid = if let Some(session) = &self.session {
+            let original = session.0.metadata()?;
+            original.dev() == meta.dev() && original.ino() == meta.ino() && original.nlink() > 0
+        } else {
+            self.uuid.is_some() && self.created.is_some() && self.inode != 0
+        };
+        if !valid
+            || self.mount != volume.info.mount_point
+            || self.uuid != identity(&self.path, &volume)?
+            || self.inode != meta.ino()
+            || self
+                .created
+                .is_some_and(|time| meta.created().ok() != Some(time))
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(volume)
+    }
+
+    /// Validate a descendant before descending or accepting a change. Worker only.
+    pub fn permits(&self, path: &Path, expected: &MountedVolume) -> io::Result<bool> {
+        if !path.starts_with(&self.path)
+            || canonical(path)? != path
+            || self.current_mount()? != *expected
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        if path != self.path && mounted_volume(path)? != *expected {
+            return Ok(false);
+        }
+        directory(path)?;
+        Ok(true)
+    }
+
+    /// Canonicalize an exclusion within this root on its own volume. Worker only.
+    pub fn exclusion(&self, path: &Path, home: &Path) -> io::Result<PathBuf> {
+        let path = canonical(path)?;
+        if path == self.path || !self.permits(&path, &self.verify(home)?)? {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(path)
+    }
+
+    /// Cached dependencies for immediate revocation, including new mounts below the root.
+    /// APFS firmlinks can spell the containing mount differently from the selected path.
+    pub fn topology(&self, mounts: &MountSnapshot) -> Option<Vec<MountedVolume>> {
+        mounts.mounted_root(&self.mount)?;
+        Some(
+            mounts
+                .volumes
+                .as_ref()?
+                .iter()
+                .filter(|volume| {
+                    let point = &volume.info.mount_point;
+                    point == &self.mount
+                        || point.starts_with(&self.path)
+                        || self.path.starts_with(point)
+                })
+                .cloned()
+                .collect(),
+        )
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn rejects_alias_overlap_and_home_in_both_directions() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path();
+        let home = base.join("home");
+        let root = base.join("Case");
+        fs::create_dir_all(home.join("private")).unwrap();
+        fs::create_dir_all(root.join("child")).unwrap();
+        std::os::unix::fs::symlink(&root, base.join("alias")).unwrap();
+        let selected = [Root::select(&root, &home, &[]).unwrap()];
+        for path in [
+            base.to_owned(),
+            home.clone(),
+            home.join("private"),
+            base.join("alias"),
+            root.join("child"),
+            PathBuf::from("smb://example.test/dir"),
+        ] {
+            assert!(Root::select(&path, &home, &selected).is_err());
+        }
+        let other = base.join("case");
+        let distinct = fs::create_dir(&other).is_ok();
+        assert_eq!(Root::select(&other, &home, &selected).is_ok(), distinct);
+    }
+
+    #[test]
+    fn replacing_the_directory_on_the_same_volume_requires_reselection() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let target = temp.path().join("target");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(&target).unwrap();
+        let selected = Root::select(&target, &home, &[]).unwrap();
+        selected.verify(&home).unwrap();
+        fs::rename(&target, temp.path().join("old")).unwrap();
+        fs::create_dir(&target).unwrap();
+        assert!(selected.verify(&home).is_err());
+    }
+    #[test]
+    fn rejects_a_changed_volume_uuid_even_with_matching_live_mount_and_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let dir = temp.path().join("bound");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir(&dir).unwrap();
+        let mut root = Root::select(&dir, &home, &[]).unwrap();
+        let mut changed = root.uuid.unwrap_or_default();
+        changed[0] ^= 1;
+        root.uuid = Some(changed);
+        assert!(root.verify(&home).is_err());
+        root.uuid = None;
+        let loaded: Root = serde_json::from_slice(&serde_json::to_vec(&root).unwrap()).unwrap();
+        assert!(loaded.verify(&home).is_err());
+    }
+
+    #[test]
+    fn non_utf8_selection_is_rejected_before_serialization() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        fs::create_dir(&home).unwrap();
+        let name = std::ffi::OsStr::from_bytes(b"raw-\xff");
+        let error = Root::select(&temp.path().join(name), &home, &[]).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn data_firmlink_cannot_cover_the_home_via_a_different_spelling() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let data = Path::new("/System/Volumes/Data");
+        let alias = data.join(home.strip_prefix("/").unwrap());
+        if id(&alias).ok() == Some(id(&home).unwrap()) {
+            assert!(Root::select(&alias, &home, &[]).is_err());
+            assert!(Root::select(data, &home, &[]).is_err());
+            assert!(Root::select(alias.parent().unwrap(), &home, &[]).is_err());
+        }
+    }
+}

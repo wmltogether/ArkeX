@@ -1427,3 +1427,58 @@ fn macos_browsing_queue_and_drag_settings_toggle_reset_and_import_round_trip(
     assert!(!after.queue_same_drive);
     assert_eq!(after.drag_default, DragDefault::Copy);
 }
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn external_search_picker_adds_excludes_restores_and_removes_a_folder(cx: &mut TestAppContext) {
+    use crate::global_search::{GlobalSearch, Roots};
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().canonicalize().unwrap().join("Selected");
+    let child = folder.join("Skipped");
+    std::fs::create_dir_all(&child).unwrap();
+    let fs = FakeFs::new();
+    fs.insert_dir("/p", vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let (_ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), "/p");
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(2400.)));
+    let global = cx.update(|_, cx| {
+        GlobalSearch::enable(cx);
+        GlobalSearch::init(fs, shell, Roots::Fixed(vec![PathBuf::from("/p")]), None, cx)
+    });
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.search"));
+    let choose = |cx: &mut VisualTestContext, path: &Path| {
+        cx.simulate_path_prompt_response(|options| {
+            assert!(options.directories && !options.files && !options.multiple);
+            Some(vec![path.to_owned()])
+        });
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            if !global.read_with(cx, |g, _| g.external.pending) {
+                break;
+            }
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        cx.run_until_parked();
+    };
+    assert!(settings(cx).search_external_roots.is_empty());
+    click_drawn(cx, "search-external-add");
+    choose(cx, &folder);
+    assert_eq!(settings(cx).search_external_roots[0].path, folder);
+    let press = |cx: &mut VisualTestContext, path: &Path, label: &str| {
+        press_as(cx, "Button", &format!("{}, {label}", path.display()));
+    };
+    press(cx, &folder, &t!("macos.settings.external_exclude"));
+    choose(cx, &child);
+    assert_eq!(
+        settings(cx).search_external_roots[0].excluded,
+        std::slice::from_ref(&child)
+    );
+    press(cx, &child, &t!("settings.search_network_readd"));
+    assert!(settings(cx).search_external_roots[0].excluded.is_empty());
+    press(cx, &folder, &t!("openwith.remove"));
+    assert!(settings(cx).search_external_roots.is_empty());
+}

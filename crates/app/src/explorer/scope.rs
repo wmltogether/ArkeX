@@ -300,6 +300,7 @@ pub(super) struct PcQuery {
     serial: u64,
     task: Option<gpui::Task<()>>,
     count: Option<usize>,
+    revision: u64,
     watch: Option<gpui::Subscription>,
 }
 
@@ -309,6 +310,7 @@ impl PcQuery {
             serial: 0,
             task: None,
             count: None,
+            revision: 0,
             watch: None,
         }
     }
@@ -703,6 +705,12 @@ impl Explorer {
         let search = GlobalSearch::global(cx).and_then(|g| {
             let g = g.read(cx);
             self.pc_query.count = g.total_count();
+            if self.pc_query.revision != g.scope_revision() {
+                self.pc_query.revision = g.scope_revision();
+                self.search.results = None;
+                self.search.cursor = None;
+                self.reset_search_pick();
+            }
             if query.is_empty() || !g.enabled() {
                 None
             } else {
@@ -718,6 +726,7 @@ impl Explorer {
             cx.notify();
             return;
         };
+        let revision = self.pc_query.revision;
         let generation = self.search.service.current_gen();
         let results = cx
             .background_executor()
@@ -725,7 +734,11 @@ impl Explorer {
         self.pc_query.task = Some(cx.spawn(async move |this, cx| {
             let results = results.await;
             let _ = this.update(cx, |this, cx| {
-                if this.pc_query.serial != serial || this.active_scope() != Scope::Computer {
+                if this.pc_query.serial != serial
+                    || this.active_scope() != Scope::Computer
+                    || GlobalSearch::global(cx)
+                        .is_none_or(|g| g.read(cx).scope_revision() != revision)
+                {
                     return;
                 }
                 let results = this.without_gone(results);
@@ -750,7 +763,9 @@ impl Explorer {
                 return;
             }
             let count = global.read(cx).total_count();
-            if count != this.pc_query.count {
+            if count != this.pc_query.count
+                || global.read(cx).scope_revision() != this.pc_query.revision
+            {
                 this.run_global(cx);
             }
             cx.notify();
@@ -784,7 +799,7 @@ impl Explorer {
             .results
             .as_ref()
             .is_some_and(|r| !r.hits.is_empty())
-            && index_incomplete(cx)
+            && index_building(cx)
         {
             parts.push(t!("scope.results_incomplete").into_owned());
         }
@@ -792,10 +807,10 @@ impl Explorer {
     }
 
     /// Whether "this PC" shows the "still indexing" state instead of results: the index is
-    /// incomplete ([`index_incomplete`]) and nothing has been found yet (a search that finished
+    /// incomplete ([`index_building`]) and nothing has been found yet (a search that finished
     /// empty would otherwise read as "no matches").
     pub(crate) fn shows_building_state(&self, cx: &App) -> bool {
-        index_incomplete(cx)
+        index_building(cx)
             && self
                 .search
                 .results
@@ -1378,10 +1393,10 @@ impl Explorer {
 
 /// The whole-PC index is being built with no finished one to answer from (first run, or after
 /// an update changed its format): searches only see what the walk has found so far.
-fn index_incomplete(cx: &App) -> bool {
+fn index_building(cx: &App) -> bool {
     GlobalSearch::global(cx).is_some_and(|g| {
         let g = g.read(cx);
-        g.enabled() && g.status.count.is_none()
+        g.enabled() && g.building_first_index()
     })
 }
 
@@ -1392,7 +1407,7 @@ fn index_status_text(cx: &App) -> Option<String> {
     if !global.enabled() {
         return None;
     }
-    let status = global.status;
+    let (status, incomplete) = global.coverage_status();
     let text = match (status.count, status.scanning) {
         (None, scanned) => t!(
             "search.index_building",
@@ -1410,6 +1425,9 @@ fn index_status_text(cx: &App) -> Option<String> {
     // can watch. Not while building, when the walk is what's being shown.
     if status.partial && status.scanning.is_none() {
         text.push_str(&t!("search.index_partial"));
+    }
+    if incomplete {
+        text.push_str(&t!("macos.settings.external_partial"));
     }
     // Network locations: total count; unreachable ones are named (results are from last time).
     let count: usize = global.net.iter().filter_map(|n| n.status.count).sum();

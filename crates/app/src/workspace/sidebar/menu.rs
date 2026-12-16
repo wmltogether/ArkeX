@@ -55,7 +55,7 @@ pub(super) const fn list_command(action: &SidebarAction) -> Option<MenuCommand> 
         A::OpenInNewWindow(_) => C::OpenInNewWindow,
         A::OpenInSplit(_) => C::OpenInSplit,
         A::TogglePin(_) | A::TogglePinFile(_) => C::TogglePin,
-        A::ToggleSearchNetwork(_) => C::ToggleSearchNetwork,
+        A::ToggleSearchNetwork(_, intent) => C::ToggleSearchNetwork(*intent),
         A::OpenTerminal(_) => C::OpenTerminal,
         A::OpenInExplorer(_) => C::RevealInExplorer,
         A::CutItem(_) => C::Cut,
@@ -136,7 +136,7 @@ pub(super) const fn menu_glyph(action: &SidebarAction) -> Option<Icon> {
         | A::OpenInSplit(_)
         | A::TogglePin(_)
         | A::TogglePinFile(_)
-        | A::ToggleSearchNetwork(_)
+        | A::ToggleSearchNetwork(..)
         | A::OpenTerminal(_)
         | A::OpenInExplorer(_)
         | A::CutItem(_)
@@ -181,7 +181,7 @@ fn access_name(label: &str, action: &SidebarAction) -> Option<&'static str> {
         A::EjectDrive(_) => "eject",
         A::FormatDrive(_) => "format",
         A::DiskCleanup(_) => "cleanup",
-        A::ToggleSearchNetwork(_) => "search_net",
+        A::ToggleSearchNetwork(..) => "search_net",
         A::ForgetShare(_) | A::ForgetRemote(_) => "forget",
         A::RequireSecure(_) => "secure",
         A::OpenTerminal(_) => "terminal",
@@ -283,7 +283,7 @@ const fn menu_group(action: &SidebarAction) -> u8 {
         | A::EjectDrive(_)
         | A::FormatDrive(_)
         | A::DiskCleanup(_)
-        | A::ToggleSearchNetwork(_)
+        | A::ToggleSearchNetwork(..)
         | A::ForgetShare(_)
         | A::ForgetRemote(_)
         | A::RequireSecure(_)
@@ -631,15 +631,15 @@ impl Workspace {
                 ));
             }
             if (mapped || net_place)
-                && let Some(included) = crate::global_search::network_search_state(settings, path)
+                && let Some(intent) = crate::global_search::network_search_state(settings, path)
             {
                 items.push(row(
-                    if included {
+                    if intent.included() {
                         t!("sidebar.unsearch_network")
                     } else {
                         t!("sidebar.search_network")
                     },
-                    SidebarAction::ToggleSearchNetwork(place.clone()),
+                    SidebarAction::ToggleSearchNetwork(place.clone(), intent),
                 ));
             }
             if net_place {

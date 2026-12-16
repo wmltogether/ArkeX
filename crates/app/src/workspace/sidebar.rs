@@ -158,7 +158,7 @@ pub(super) enum SidebarAction {
     /// Take back the plain-http sign-in allowed for a WebDAV location (#252).
     RequireSecure(PathBuf),
     /// Add to or remove from global search's network locations.
-    ToggleSearchNetwork(PathBuf),
+    ToggleSearchNetwork(PathBuf, crate::global_search::SearchIntent),
     /// Window menu (right click on the title bar).
     WindowMinimize,
     WindowMaximize,

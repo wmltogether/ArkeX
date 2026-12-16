@@ -16,6 +16,7 @@ use crate::DriveEvent;
 
 mod desktop;
 mod disk;
+pub mod search;
 mod size_fs;
 
 pub use desktop::{
@@ -85,6 +86,15 @@ pub fn cached_mounts() -> MountSnapshot {
 }
 
 impl MountSnapshot {
+    /// Construct an isolated topology without replacing the process-wide monitor.
+    #[cfg(feature = "test-support")]
+    pub fn fixture(volumes: Vec<MountedVolume>) -> Self {
+        Self {
+            revision: 1,
+            volumes: Some(volumes.into()),
+        }
+    }
+
     /// Changes on topology, flag and availability transitions, including recovery.
     pub fn revision(&self) -> u64 {
         self.revision

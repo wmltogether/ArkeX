@@ -546,3 +546,73 @@ fn rebuilds_say_why() {
     );
     assert_eq!(Rebuild::JournalGap.to_string(), "journal gap");
 }
+
+#[test]
+fn failed_build_cleanup_does_not_cancel_a_newer_attempt() {
+    let mut options = opts(None);
+    options.passive = true;
+    let service = IndexService::start(FakeFs::new(), options, || {});
+    wait("passive initialization", || {
+        service.status().scanning.is_none()
+    });
+    let old = BuildGuard::begin(&service.shared).unwrap();
+    service.shared.building.store(false, Ordering::Release);
+    let current = BuildGuard::begin(&service.shared).unwrap();
+    drop(old);
+    assert!(service.status().scanning.is_some());
+    assert!(!service.build_failed());
+    drop(current);
+    assert!(service.status().scanning.is_none());
+    assert!(service.build_failed());
+}
+
+fn preparing(prepare: impl FnOnce() + Send + 'static) -> IndexService {
+    let fs = FakeFs::new();
+    let mut options = opts(None);
+    options.threads = 1;
+    let root = &options.roots[0];
+    fs.insert_dir(root, vec![]);
+    fs.add_file(root, "item.txt", 1);
+    fs.hang(root);
+    let service = IndexService::start(Arc::clone(&fs) as Arc<dyn Fs>, options, || {});
+    wait("entered first walk", || fs.read_dir_calls() > 0);
+    *service.shared.before_install.lock() = Some(Box::new(prepare));
+    fs.release_all();
+    service
+}
+
+#[test]
+fn preparation_keeps_first_build_active_and_serializes_a_second_request() {
+    let (entered, blocked) = std::sync::mpsc::channel();
+    let (resume, release) = std::sync::mpsc::channel();
+    let service = preparing(move || {
+        entered.send(()).unwrap();
+        let _ = release.recv_timeout(Duration::from_secs(5));
+    });
+    blocked.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(service.status().count, None);
+    assert!(service.status().scanning.is_some());
+    service.rebuild();
+    assert!(service.shared.scheduled.lock().is_some());
+    assert_eq!(*service.shared.attempt.lock(), 0);
+    resume.send(()).unwrap();
+    wait("installed", || service.status().count.is_some());
+    service.shared.start_scheduled();
+    wait("second walk", || ready(&service) && service.rebuilds() == 2);
+    assert!(!service.build_failed());
+    assert_eq!(found(&service, "item").len(), 1);
+    assert_eq!(service.snapshot_status().1, 2);
+}
+
+#[test]
+fn preparation_unwind_terminates_the_attempt_and_allows_recovery() {
+    let service = preparing(|| panic!("fixture preparation failed"));
+    wait("preparation finished", || {
+        service.status().scanning.is_none()
+    });
+    assert!(service.build_failed());
+    assert_eq!(service.status().count, None);
+    service.rebuild();
+    wait("recovery", || ready(&service));
+    assert!(!service.build_failed());
+}

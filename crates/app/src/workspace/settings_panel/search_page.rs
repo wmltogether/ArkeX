@@ -333,6 +333,143 @@ pub(super) fn drives(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElemen
     lines(rows)
 }
 
+#[cfg(target_os = "macos")]
+fn pick_folder(exclude_from: Option<PathBuf>, cx: &mut App) {
+    let picker = cx.prompt_for_paths(gpui::PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: None,
+    });
+    cx.spawn(async move |cx| match picker.await {
+        Ok(Ok(Some(mut paths))) if paths.len() == 1 => {
+            cx.update(|cx| {
+                crate::platform::external_search::add(paths.remove(0), exclude_from, cx);
+            });
+        }
+        Ok(Ok(_)) => (),
+        _ => cx.update(|cx| {
+            if let Some(g) = crate::global_search::GlobalSearch::global(cx) {
+                g.update(cx, |g, cx| {
+                    g.external.failed = true;
+                    cx.notify();
+                });
+            }
+        }),
+    })
+    .detach();
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn external_roots(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    use crate::components::Button;
+    let global = crate::global_search::GlobalSearch::global(cx);
+    let external = global.as_ref().map(|g| &g.read(cx).external);
+    let busy = external.is_some_and(|s| s.pending);
+    let mut rows = vec![card(
+        Icon::Folder,
+        t!("macos.settings.external_roots"),
+        Some(t!("macos.settings.external_desc")),
+        Button::new(
+            "search-external-add",
+            t!("macos.settings.external_add").into_owned(),
+        )
+        .in_row()
+        .key_stop()
+        .disabled(busy)
+        .on_click(|_, _, cx| pick_folder(None, cx))
+        .into_any_element(),
+    )];
+    if external.is_some_and(|s| s.failed) {
+        rows.push(
+            crate::components::error_line(t!("macos.settings.external_error").into_owned())
+                .px(theme::s_16())
+                .py(theme::s_12())
+                .into_any_element(),
+        );
+    }
+    let mut exclusion_id = 0;
+    for (ix, root) in p.s.search_external_roots.iter().enumerate() {
+        let state = external_status(external.and_then(|s| s.state(&root.path)));
+        let path = root.path.clone();
+        let remove = path.clone();
+        let controls = div()
+            .flex()
+            .gap(theme::s_4())
+            .child(
+                Button::new(
+                    ("external-exclude", ix),
+                    t!("macos.settings.external_exclude").into_owned(),
+                )
+                .in_row()
+                .key_stop()
+                .disabled(busy)
+                .on_click(move |_, _, cx| pick_folder(Some(path.clone()), cx)),
+            )
+            .child(
+                Button::new(("external-remove", ix), t!("openwith.remove").into_owned())
+                    .in_row()
+                    .key_stop()
+                    .on_click(move |_, _, cx| {
+                        let target = remove.clone();
+                        set(cx, move |s| {
+                            s.search_external_roots.retain(|r| r.path != target);
+                        });
+                    }),
+            );
+        rows.push(card(
+            Icon::Folder,
+            root.path.display().to_string(),
+            Some(Cow::Owned(state)),
+            controls.into_any_element(),
+        ));
+        for excluded in &root.excluded {
+            let target = excluded.clone();
+            let path = root.path.clone();
+            rows.push(network_row(
+                ("external-restore", exclusion_id),
+                Icon::Folder,
+                excluded,
+                Some(t!("settings.search_network_excluded").into_owned()),
+                true,
+                t!("settings.search_network_readd").into_owned(),
+                move |s| {
+                    if let Some(root) = s
+                        .search_external_roots
+                        .iter_mut()
+                        .find(|root| root.path == path)
+                    {
+                        root.excluded.retain(|e| e != &target);
+                    }
+                },
+            ));
+            exclusion_id += 1;
+        }
+    }
+    lines(rows)
+}
+
+#[cfg(target_os = "macos")]
+fn external_status(state: Option<crate::platform::external_search::State>) -> String {
+    use crate::platform::external_search::State;
+    match state {
+        Some(State::Ready(status) | State::Building(status)) => {
+            let mut text = summary(status, None, SystemTime::now());
+            if status.partial {
+                text.push_str(&t!("macos.settings.external_partial"));
+            }
+            if status.waiting {
+                text.push_str(&t!("search.index_waiting"));
+            }
+            text
+        }
+        Some(State::Offline) => t!("macos.settings.external_offline").into_owned(),
+        Some(State::Changed) => t!("macos.settings.external_changed").into_owned(),
+        Some(State::Failed) => t!("macos.settings.external_error").into_owned(),
+        None => t!("settings.index_status_starting").into_owned(),
+    }
+}
+
 pub(super) fn network_auto(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     card(
         Icon::NetDrive,

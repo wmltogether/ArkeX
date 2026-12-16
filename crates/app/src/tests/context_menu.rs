@@ -818,3 +818,22 @@ fn macos_open_with_routes_configured_and_picked_apps_through_shell(cx: &mut Test
     assert_eq!(shell.pick_requests.lock().len(), 1);
     assert!(shell.chose_app.lock().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn open_folder_removal_command_cannot_add_a_replacement(cx: &mut TestAppContext) {
+    use crate::platform::external_search::MenuFixture;
+    let fixture = MenuFixture::new(cx);
+    let fs = FakeFs::new();
+    fs.insert_dir(&fixture.path, vec![]);
+    let parent = fixture.path.parent().unwrap().to_str().unwrap();
+    let (view, cx) = setup(cx, fs, Arc::default(), parent);
+    wait_until(cx, &view, "load", loaded(parent));
+    right_click(&view, cx, Some(0));
+    super::popup_menus::highlight_row(cx, &t!("sidebar.unsearch_network"));
+    fixture.replace_after_removal(cx);
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(menu_labels(&view, cx).is_none());
+    MenuFixture::assert_no_opt_in(cx);
+}

@@ -3,7 +3,9 @@
 pub(super) mod bulk;
 mod home_index;
 
-pub use home_index::{home_index_contains_lexically, home_index_fs};
+pub use home_index::{
+    has_noindex_marker, has_noindex_suffix, home_index_contains_lexically, home_index_fs,
+};
 
 use std::path::Path;
 

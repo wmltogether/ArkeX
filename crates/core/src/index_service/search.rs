@@ -1,6 +1,6 @@
 //! Queries: narrowing from the previous query's matches, and visited items read from disk.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use super::IndexService;
@@ -104,6 +104,9 @@ impl IndexService {
         show_hidden: bool,
         cancel: &AtomicBool,
     ) -> Option<Vec<IndexHit>> {
+        if self.shared.stopped.load(Ordering::Acquire) {
+            return Some(Vec::new());
+        }
         // Before the first build ends: what it has walked so far.
         let index = self.shared.index.read().clone();
         let Some(index) = index.or_else(|| self.shared.progress.partial.lock().clone()) else {
@@ -165,12 +168,15 @@ impl IndexService {
                 narrows.fuzzy = kept;
             }
         }
-        Some(
-            self.shared
-                .overlay
-                .lock()
-                .apply(result.hits, &query, limit, show_hidden),
-        )
+        let hits = self
+            .shared
+            .overlay
+            .lock()
+            .apply(result.hits, &query, limit, show_hidden);
+        if self.shared.stopped.load(Ordering::Acquire) {
+            return Some(Vec::new());
+        }
+        Some(hits)
     }
 
     /// Visited items matching `input` that this index covers, read from disk: the index's top hits

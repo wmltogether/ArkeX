@@ -276,7 +276,7 @@ pub(crate) enum MenuCommand {
     ResetColumnOrder,
     /// Folder on the network: add to or remove from whole-PC search. Local folder: exclude or
     /// re-include.
-    ToggleSearchNetwork,
+    ToggleSearchNetwork(crate::global_search::SearchIntent),
     /// Cloud files: free up space (online-only).
     FreeUpSpace,
     /// Put the targets on the shelf.
@@ -359,7 +359,7 @@ pub(crate) const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::OpenFileLocation | C::OpenHitLocation | C::GoToLinkTarget | C::ShowPackageContents => {
             Icon::Folder
         }
-        C::ToggleSearchNetwork | C::SearchInFolder => Icon::Search,
+        C::ToggleSearchNetwork(_) | C::SearchInFolder => Icon::Search,
         C::FreeUpSpace => Icon::Cloud,
         C::AddToShelf => Icon::Shelf,
         C::ToggleSync => Icon::Link,

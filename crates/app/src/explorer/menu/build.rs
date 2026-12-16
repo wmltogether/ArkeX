@@ -633,7 +633,7 @@ impl Explorer {
         pinned: bool,
         (undo, redo): (Option<String>, Option<String>),
         apps: &[OpenWithApp],
-        net_search: Option<bool>,
+        net_search: Option<crate::global_search::SearchIntent>,
         new_list: Option<&NewList>,
         cx: &gpui::App,
     ) -> Vec<MenuEntry> {
@@ -763,15 +763,15 @@ impl Explorer {
             entries.push(item(pin_label(pinned), None, C::TogglePin));
             // Network folders can be added to whole-PC search on their own, so large shares needn't
             // be indexed whole.
-            if let Some(searched) = net_search {
+            if let Some(intent) = net_search {
                 entries.push(item(
-                    if searched {
+                    if intent.included() {
                         t!("sidebar.unsearch_network")
                     } else {
                         t!("sidebar.search_network")
                     },
                     None,
-                    C::ToggleSearchNetwork,
+                    C::ToggleSearchNetwork(intent),
                 ));
             }
             entries.push(item(
@@ -1337,7 +1337,7 @@ const fn local_only(command: &MenuCommand) -> bool {
             | C::NewShortcut
             | C::NewOfType(_)
             | C::OpenFileLocation
-            | C::ToggleSearchNetwork
+            | C::ToggleSearchNetwork(_)
     )
 }
 

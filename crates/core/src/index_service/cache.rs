@@ -4,6 +4,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
 use super::{Rebuild, Shared, spawn};
@@ -69,14 +70,34 @@ impl Shared {
     /// Installs a loaded, built, refreshed or merged index, with the table of each folder's
     /// children that lets a search visit just a subtree (built here, on the service's thread, so
     /// no search waits for it). macOS name candidates are also prepared before publication.
-    pub(super) fn set_index(&self, mut index: Index) {
+    pub(super) fn set_index(&self, index: Index) {
+        self.install(index);
+        (self.on_change)();
+    }
+
+    pub(super) fn finish_build(&self, index: Index) {
+        self.install(index);
+        self.building.store(false, Ordering::Release);
+        (self.on_change)();
+    }
+
+    fn install(&self, mut index: Index) {
+        #[cfg(test)]
+        {
+            let prepare = self.before_install.lock().take();
+            if let Some(prepare) = prepare {
+                prepare();
+            }
+        }
         index.index_children();
         #[cfg(target_os = "macos")]
         if !index.prepare_name_candidates(&self.stopped) {
             return;
         }
-        *self.index.write() = Some(Arc::new(index));
-        (self.on_change)();
+        let mut current = self.index.write();
+        *current = Some(Arc::new(index));
+        self.installed.fetch_add(1, Ordering::Relaxed);
+        drop(current);
     }
 
     /// Writes `index` to the cache file not currently mapped and maps it instead (the in-memory

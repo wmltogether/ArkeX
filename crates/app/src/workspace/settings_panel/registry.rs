@@ -1183,6 +1183,15 @@ pub(super) static ROWS: &[Row] = &[
     )
     .words(&["exclude", "drives"])
     .holds(Holds::UserData),
+    #[cfg(target_os = "macos")]
+    Row::new(
+        (P::Search, G::Scope, 20),
+        "search-external",
+        "macos.settings.external_roots",
+        search_page::external_roots,
+    )
+    .words(&["network", "volume", "exclude"])
+    .holds(Holds::UserData),
     Row::new(
         (P::Search, G::Network, 10),
         "search-net-auto",

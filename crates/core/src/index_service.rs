@@ -336,6 +336,11 @@ struct Shared {
     overlay: Mutex<Overlay>,
     progress: BuildProgress,
     building: AtomicBool,
+    attempt: Mutex<u64>,
+    installed: std::sync::atomic::AtomicU64,
+    #[cfg(test)]
+    before_install: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    build_failed: AtomicBool,
     stopped: AtomicBool,
     /// Rebuild deferred ([`IndexOptions::can_build`] said no).
     deferred: AtomicBool,
@@ -507,6 +512,11 @@ impl IndexService {
             overlay: Mutex::new(Overlay::default()),
             progress: BuildProgress::default(),
             building: AtomicBool::new(true),
+            attempt: Mutex::new(0),
+            installed: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(test)]
+            before_install: Mutex::new(None),
+            build_failed: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             deferred: AtomicBool::new(false),
             cache_file: Mutex::new(None),
@@ -555,6 +565,10 @@ impl IndexService {
             on_change: Box::new(on_change),
         });
         let weak = Arc::downgrade(&shared);
+        let mut guard = BuildGuard {
+            shared: Some(Arc::downgrade(&shared)),
+            attempt: 0,
+        };
         spawn(
             "index-start",
             &Arc::clone(&shared.opts.thread_init),
@@ -566,6 +580,7 @@ impl IndexService {
                 shared.load_checkpoint();
                 if shared.opts.passive {
                     shared.building.store(false, Ordering::Release);
+                    guard.finish();
                     (shared.on_change)();
                     return;
                 }
@@ -597,6 +612,7 @@ impl IndexService {
                         (shared.on_change)();
                     }
                 }
+                guard.finish();
                 drop(shared);
                 // Periodic staleness check while running; deferred rebuilds are retried.
                 let mut since_check = Duration::ZERO;
@@ -637,18 +653,30 @@ impl IndexService {
 
     /// Current status for display; cheap, fine on the UI thread.
     pub fn status(&self) -> IndexStatus {
-        let count = self.shared.index.read().as_ref().map(|i| i.len());
-        let scanning = (self.shared.building.load(Ordering::Relaxed)
+        self.snapshot_status().0
+    }
+
+    /// Status and generation of the installed snapshot. Even equal-sized replacements
+    /// advance the generation when build notifications are coalesced.
+    pub fn snapshot_status(&self) -> (IndexStatus, u64) {
+        // Keep installation out until both count and completion are sampled.
+        let index = self.shared.index.read();
+        let count = index.as_ref().map(|i| i.len());
+        let generation = self.shared.installed.load(Ordering::Relaxed);
+        let scanning = (!self.shared.stopped.load(Ordering::Acquire)
+            && self.shared.building.load(Ordering::Acquire)
             && !self.shared.merging.load(Ordering::Relaxed))
         .then(|| self.shared.progress.scanned.load(Ordering::Relaxed));
         let live = self.shared.live.load(Ordering::Relaxed) > 0;
-        IndexStatus {
+        let status = IndexStatus {
             count,
             scanning,
             live,
             waiting: self.shared.deferred.load(Ordering::Relaxed),
             partial: self.shared.watch_partial.load(Ordering::Relaxed),
-        }
+        };
+        drop(index);
+        (status, generation)
     }
 
     /// Local or network roots this service was configured to index.
@@ -656,7 +684,7 @@ impl IndexService {
         &self.shared.opts.roots
     }
 
-    /// Rewalks (no-op if a build is already running).
+    /// Rewalks after the current build, if any.
     pub fn rebuild(&self) {
         self.shared.request_build(Rebuild::Requested);
     }
@@ -763,8 +791,73 @@ impl CheckpointPolicy {
     }
 }
 
+// A failed spawn or unwinding worker must release only its own build. A later
+// attempt can already have started by the time an earlier callback unwinds.
+struct BuildGuard {
+    shared: Option<std::sync::Weak<Shared>>,
+    attempt: u64,
+}
+
+impl BuildGuard {
+    fn begin(shared: &Arc<Shared>) -> Option<Self> {
+        let mut attempt = shared.attempt.lock();
+        if shared.building.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        *attempt += 1;
+        shared.build_failed.store(false, Ordering::Release);
+        Some(Self {
+            shared: Some(Arc::downgrade(shared)),
+            attempt: *attempt,
+        })
+    }
+
+    fn finish(&mut self) {
+        self.shared = None;
+    }
+}
+
+impl Drop for BuildGuard {
+    fn drop(&mut self) {
+        let Some(shared) = self.shared.take().and_then(|weak| weak.upgrade()) else {
+            return;
+        };
+        let attempt = shared.attempt.lock();
+        if *attempt != self.attempt
+            || shared.stopped.load(Ordering::Acquire)
+            || !shared.building.load(Ordering::Acquire)
+        {
+            return;
+        }
+        shared.build_failed.store(true, Ordering::Release);
+        shared.building.store(false, Ordering::Release);
+        drop(attempt);
+        (shared.on_change)();
+    }
+}
+
 impl Drop for IndexService {
     fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl IndexService {
+    /// Whether the latest worker exited without completing its build.
+    pub fn build_failed(&self) -> bool {
+        self.shared.build_failed.load(Ordering::Acquire)
+    }
+
+    /// Request cancellation without waiting for watchers. The owning worker calls
+    /// [`Self::stop`] to release them, even when a query retains the service.
+    pub fn request_stop(&self) {
+        if !self.shared.stopped.swap(true, Ordering::AcqRel) {
+            (self.shared.on_change)();
+        }
+    }
+
+    /// Release watchers and followers. May block on native watcher teardown.
+    pub fn stop(&self) {
         self.shared.stopped.store(true, Ordering::Release);
         self.shared.watchers.lock().clear();
         let followers = std::mem::take(&mut *self.shared.followers.lock());

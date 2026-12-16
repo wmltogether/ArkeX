@@ -48,7 +48,12 @@ impl Shared {
                 }),
             );
             match watched {
-                Ok(w) => self.watchers.lock().push(w),
+                Ok(w) => {
+                    let mut watchers = self.watchers.lock();
+                    if !self.stopped.load(Ordering::Acquire) {
+                        watchers.push(w);
+                    }
+                }
                 // The watcher's own error doesn't say so (it calls such a drive not found).
                 Err(_) if self.probe_root(i) == Some(RootFailure::Denied) => {
                     self.note_root(i, Some(RootFailure::Denied));

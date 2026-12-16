@@ -342,8 +342,8 @@ impl Workspace {
             }
             SidebarAction::DisconnectDrive(drive) => self.disconnect_drive(drive, cx),
             SidebarAction::EjectDrive(drive) => self.eject_drive(drive, cx),
-            SidebarAction::ToggleSearchNetwork(path) => {
-                crate::global_search::toggle_network(path, cx);
+            SidebarAction::ToggleSearchNetwork(path, intent) => {
+                crate::global_search::apply_network_search(path, intent, cx);
             }
             SidebarAction::RenamePlace(path) => self.start_place_rename(&path, window, cx),
             SidebarAction::RenameFavorite(path) => self.start_favorite_rename(&path, window, cx),

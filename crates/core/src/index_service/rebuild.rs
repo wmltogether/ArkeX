@@ -83,15 +83,16 @@ impl Shared {
             }
             return;
         }
-        if self.building.swap(true, Ordering::AcqRel) {
+        let Some(mut guard) = super::BuildGuard::begin(self) else {
             log::debug!("global search: already rebuilding, {reason} follows");
             self.schedule(reason, Instant::now());
             return;
-        }
+        };
         let weak = Arc::downgrade(self);
         spawn("index-build", &self.opts.thread_init, move || {
             if let Some(shared) = weak.upgrade() {
                 shared.build(reason);
+                guard.finish();
             }
         });
     }
@@ -287,6 +288,7 @@ impl Shared {
                 OVER_BUDGET_RETRY.as_secs() / 60
             );
             self.hold_builds(reason, OVER_BUDGET_RETRY);
+            self.build_failed.store(true, Ordering::Release);
             self.building.store(false, Ordering::Release);
             (self.on_change)();
             return;
@@ -307,6 +309,7 @@ impl Shared {
                 wait.as_secs() / 60
             );
             self.hold_builds(reason, wait);
+            self.build_failed.store(true, Ordering::Release);
             self.building.store(false, Ordering::Release);
             (self.on_change)();
             return;
@@ -336,8 +339,7 @@ impl Shared {
         self.overlay.lock().prune_before_outside(seq, &away);
         self.fresh_epoch.store(watched_from, Ordering::Release);
         self.build_saved();
-        self.building.store(false, Ordering::Release);
-        self.set_index(index);
+        self.finish_build(index);
         if !away.is_empty() {
             // They are in no checkpoint of this index yet: write one soon.
             *self.last_checkpoint.lock() = None;
@@ -432,8 +434,7 @@ impl Shared {
         self.checkpointed.lock().clear();
         self.merges.fetch_add(1, Ordering::Relaxed);
         self.merging.store(false, Ordering::Release);
-        self.building.store(false, Ordering::Release);
-        self.set_index(merged);
+        self.finish_build(merged);
         if let Some(old) = replaced {
             let _ = std::fs::remove_file(old);
         }

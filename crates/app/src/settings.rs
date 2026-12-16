@@ -985,6 +985,9 @@ pub(crate) struct Settings {
     pub(crate) search_skipped_drives: Vec<PathBuf>,
     /// Folders global search does not index. The folder itself is still found, its contents are not.
     pub(crate) search_excluded: Vec<PathBuf>,
+    #[cfg(target_os = "macos")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) search_external_roots: Vec<crate::platform::external_search::Root>,
     /// Recently opened network shares (`\\server\share`), newest first (sidebar Network section).
     pub(crate) net_places: Vec<PathBuf>,
     /// Shares the user took out of the Network list: opening one no longer puts it back.
@@ -1315,6 +1318,8 @@ impl Default for Settings {
             search_network_excluded: Vec::new(),
             search_skipped_drives: Vec::new(),
             search_excluded: Vec::new(),
+            #[cfg(target_os = "macos")]
+            search_external_roots: Vec::new(),
             search_skip_build_dirs: false,
             search_history: true,
             remember_folders: true,
@@ -2612,6 +2617,8 @@ impl Settings {
     /// Strips per-machine, per-session state for export (tabs, window placement, recent folders).
     fn for_export(&self) -> Self {
         let mut out = self.clone();
+        #[cfg(target_os = "macos")]
+        out.search_external_roots.clear();
         out.session = Session::default();
         out.session_windows.clear();
         out.window = None;
@@ -2623,6 +2630,9 @@ impl Settings {
 
     /// Applies imported settings while keeping this machine's tabs, window placement and recent folders.
     pub(crate) fn imported(&self, mut from: Self) -> Self {
+        #[cfg(target_os = "macos")]
+        from.search_external_roots
+            .clone_from(&self.search_external_roots);
         from.session.clone_from(&self.session);
         from.session_windows.clone_from(&self.session_windows);
         from.window.clone_from(&self.window);

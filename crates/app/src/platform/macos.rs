@@ -4,6 +4,7 @@ pub(super) mod app_menu;
 mod clipboard;
 pub(crate) mod dock;
 pub(super) mod drag;
+pub(crate) mod external_search;
 pub(super) mod finder_service;
 pub(super) mod finder_shelf;
 pub(super) mod index_service;

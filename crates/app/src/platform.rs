@@ -57,6 +57,8 @@ pub(crate) use macos::drag::file_drag_payload;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::drag::promised_drag_payload;
 #[cfg(target_os = "macos")]
+pub(crate) use macos::external_search;
+#[cfg(target_os = "macos")]
 pub(crate) use macos::finder_service::init as init_finder_service;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::finder_shelf::{

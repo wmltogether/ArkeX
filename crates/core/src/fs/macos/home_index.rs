@@ -218,7 +218,8 @@ fn visible(path: &Path, allow_symlink: bool, boundary: &Boundary) -> io::Result<
     crate::entry::macos::finder_hidden(path).map(|hidden| !hidden)
 }
 
-fn has_noindex_suffix(path: &Path) -> bool {
+/// Skip directories whose name opts them out of indexing.
+pub fn has_noindex_suffix(path: &Path) -> bool {
     path.file_name().is_some_and(|name| {
         let name = name.as_bytes();
         let suffix = b".noindex";
@@ -236,6 +237,11 @@ fn excluded_directory(path: &Path, entry: &Entry, boundary: &Boundary) -> io::Re
     if entry.is_cloud_placeholder() || boundary.stops(path) {
         return Ok(false);
     }
+    has_noindex_marker(path)
+}
+
+/// Check only after ruling out placeholders and mount boundaries.
+pub fn has_noindex_marker(path: &Path) -> io::Result<bool> {
     match std::fs::symlink_metadata(path.join(".noindex")) {
         Ok(marker) => Ok(marker.is_file()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
