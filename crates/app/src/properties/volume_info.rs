@@ -2,11 +2,11 @@
 use super::Properties;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::components::{Card, IconButton};
+use crate::components::{Card, Chip, ChipTone, IconButton, Meter};
 use crate::theme;
 use arke_core::format::format_size;
 use arke_platform::disk_tools::{Details, SpaceUsage, Volume};
-use gpui::{AnyElement, Context, ObjectFit, div, img, prelude::*, relative, svg};
+use gpui::{AnyElement, Context, ObjectFit, div, img, prelude::*, svg};
 use rust_i18n::t;
 
 impl Properties {
@@ -50,7 +50,7 @@ impl Properties {
             .filter(|s| !s.is_empty())
             .unwrap_or(&self.name)
             .to_owned();
-        let subtitle = subtitle(volume);
+        let chips = volume_chips(volume);
         let icon = self
             .loaded
             .as_ref()
@@ -90,14 +90,7 @@ impl Properties {
                         )
                         .child(name),
                     )
-                    .child(
-                        theme::type_detail(
-                            div()
-                                .id("disk-subtitle")
-                                .debug_selector(|| "disk-subtitle".into()),
-                        )
-                        .child(subtitle),
-                    ),
+                    .child(chips),
             );
         if let Some(details) = volume.map(|v| &v.details)
             && let Some(total) = details.capacity
@@ -125,28 +118,47 @@ impl Properties {
     }
 }
 
-fn subtitle(volume: Option<&Volume>) -> String {
-    let mut subtitle = volume.map_or_else(String::new, |v| v.file_system.clone());
+fn volume_chips(volume: Option<&Volume>) -> AnyElement {
+    let mut chips = Vec::new();
     if let Some(volume) = volume {
-        for label in [
-            volume
-                .details
-                .snapshot
-                .as_ref()
-                .map(|_| t!("disk.snapshot")),
-            (volume.details.encrypted == Some(true)).then(|| t!("disk.encrypted")),
-            (volume.details.read_only == Some(true)).then(|| t!("props.read_only")),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if !subtitle.is_empty() {
-                subtitle.push_str(" · ");
-            }
-            subtitle.push_str(&label);
+        if !volume.file_system.is_empty() {
+            chips.push(
+                Chip::new("disk-filesystem-chip", volume.file_system.clone()).into_any_element(),
+            );
+        }
+        if volume.details.snapshot.is_some() {
+            chips.push(
+                Chip::new("disk-snapshot-chip", t!("disk.snapshot").into_owned())
+                    .tone(ChipTone::Information)
+                    .icon(Icon::Clock)
+                    .into_any_element(),
+            );
+        }
+        if volume.details.encrypted == Some(true) {
+            chips.push(
+                Chip::new("disk-encrypted-chip", t!("disk.encrypted").into_owned())
+                    .tone(ChipTone::Positive)
+                    .icon(Icon::Key)
+                    .into_any_element(),
+            );
+        }
+        if volume.details.read_only == Some(true) {
+            chips.push(
+                Chip::new("disk-readonly-chip", t!("props.read_only").into_owned())
+                    .tone(ChipTone::Caution)
+                    .icon(Icon::Lock)
+                    .into_any_element(),
+            );
         }
     }
-    subtitle
+    div()
+        .id("disk-status-chips")
+        .debug_selector(|| "disk-status-chips".into())
+        .flex()
+        .flex_wrap()
+        .gap(theme::s_6())
+        .children(chips)
+        .into_any_element()
 }
 
 fn capacity(total: u64, details: &Details) -> AnyElement {
@@ -177,7 +189,7 @@ fn storage(space: SpaceUsage) -> AnyElement {
         segments.push((
             t!("disk.other_space").into_owned(),
             other,
-            theme::text_subtle(),
+            theme::storage_other_fill(),
         ));
     }
     segments.push((
@@ -185,26 +197,15 @@ fn storage(space: SpaceUsage) -> AnyElement {
         space.free(),
         theme::surface(),
     ));
+    let mut meter = Meter::new();
+    for (_, bytes, color) in &segments {
+        meter = meter.segment(*bytes, *color);
+    }
     div()
         .flex()
         .flex_col()
         .gap(theme::s_12())
-        .child(
-            div()
-                .h(theme::s_16())
-                .flex()
-                .w_full()
-                .overflow_hidden()
-                .rounded(theme::r_4())
-                .border_1()
-                .border_color(theme::line())
-                .children(segments.iter().map(|(_, bytes, color)| {
-                    div()
-                        .h_full()
-                        .w(relative(*bytes as f32 / space.total() as f32))
-                        .bg(*color)
-                })),
-        )
+        .child(meter)
         .child(
             div().flex().flex_wrap().gap(theme::s_16()).children(
                 segments

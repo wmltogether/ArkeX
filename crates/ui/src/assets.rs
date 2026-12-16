@@ -163,6 +163,7 @@ icons![
     Info => "info",
     // What only administrators may change (#586)
     Lock => "lock",
+    Key => "key",
     // The UAC shield on what runs as administrator, as Windows marks it (#586): a light edge,
     // then its blue and gold quarters (see `components::uac_shield`)
     UacShieldBase => "uac-shield-base",

@@ -1782,6 +1782,66 @@ pub fn syncing() -> Rgba {
     text_muted()
 }
 
+/// Semantic tones for noninteractive status chips.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChipTone {
+    /// A type or category with no status implication.
+    #[default]
+    Neutral,
+    /// Context such as a selected snapshot.
+    Information,
+    /// A verified positive state, such as enabled encryption.
+    Positive,
+    /// A restriction that is relevant to available actions.
+    Caution,
+}
+
+/// Opaque status-chip ink and fill, independent of the user's accent color.
+pub fn chip_colors(tone: ChipTone) -> (Rgba, Rgba) {
+    chip_colors_in(p(), tone)
+}
+
+fn chip_colors_in(palette: &Palette, tone: ChipTone) -> (Rgba, Rgba) {
+    let ink = match tone {
+        ChipTone::Neutral => palette.ink,
+        ChipTone::Information => palette.diff_unique,
+        ChipTone::Positive => palette.synced,
+        ChipTone::Caution => palette.diff_changed,
+    };
+    let fill = mix(
+        palette.surface,
+        ink,
+        if luminance(palette.surface) < 0.2 {
+            0.20
+        } else {
+            0.14
+        },
+    );
+    let ink = if contrast(ink, fill) >= 4.5 {
+        ink
+    } else {
+        palette.ink
+    };
+    (ink, fill)
+}
+
+/// Muted occupied-storage fill, softer than secondary text in either appearance.
+pub fn storage_other_fill() -> Rgba {
+    storage_other_in(p())
+}
+
+fn storage_other_in(palette: &Palette) -> Rgba {
+    mix(
+        palette.surface,
+        palette.ink,
+        if luminance(palette.surface) < 0.2 {
+            0.42
+        } else {
+            0.50
+        },
+    )
+}
+
 // --- Semantic: control states ---
 //
 // A filled control (an accent or danger button, a switch or check box that is on) never changes
@@ -2313,6 +2373,27 @@ mod tests {
             Icon::Copy,
         ] {
             assert!(folder_glyph_color(other).is_none(), "{other:?}");
+        }
+    }
+
+    #[test]
+    fn status_chip_and_storage_colors_remain_readable_in_every_palette() {
+        for palette in [&LIGHT, &DARK, &GRAY] {
+            for tone in [
+                ChipTone::Neutral,
+                ChipTone::Information,
+                ChipTone::Positive,
+                ChipTone::Caution,
+            ] {
+                let (ink, fill) = chip_colors_in(palette, tone);
+                assert!(
+                    contrast(ink, fill) >= 4.5,
+                    "{tone:?}: {}",
+                    contrast(ink, fill)
+                );
+                assert_eq!(fill.a, 1.);
+            }
+            assert!(contrast(storage_other_in(palette), palette.surface) >= 3.);
         }
     }
 
