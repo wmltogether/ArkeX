@@ -232,7 +232,7 @@ fn storage(space: SpaceUsage) -> AnyElement {
                                         div()
                                             .size(theme::s_8())
                                             .flex_none()
-                                            .rounded(theme::r_4())
+                                            .rounded(theme::r_4() - theme::s_2())
                                             .bg(color)
                                             .border_1()
                                             .border_color(theme::line()),

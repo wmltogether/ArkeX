@@ -99,7 +99,7 @@ in the module that needs it.
 | `Dropdown` and `DropdownOption` | rows as `MenuRow` | The chosen option checked in the accent and bold |
 | `Card` | rows `s_16` by `s_12` | A heading (card heading role) and description over a box on `card` with a hairline |
 | `Chip` | 20 px, 12 px text | Static status text with optional icon; neutral, information, positive or caution ink on an opaque tinted background; wraps between chips and never takes keyboard focus |
-| `Meter` | 20 px | Rounded inset track with separated, proportional nonzero fills; a readable legend supplies values and meaning |
+| `Meter` | 24 px | Continuous proportional fills with square internal joins, no padding or gaps, and rounding only at the outer frame; a readable legend supplies values and meaning |
 | `Keycap` | 12 px text | `wash_strong` block, muted text |
 | `field_frame`, `search_frame` | 32 | Rest: `wash` and `line` (a search box hides its line until something is typed); focused: `surface` and `signal_line` |
 | `Dialog`, `DialogButtons` | 420 or 520 wide | See below |

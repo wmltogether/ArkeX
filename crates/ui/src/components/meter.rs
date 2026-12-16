@@ -1,4 +1,4 @@
-//! A rounded, inset meter whose nonzero segments retain their relative weights.
+//! A continuous stacked meter with rounded outside edges and square internal joins.
 use crate::theme;
 use gpui::{App, Rgba, StyleRefinement, Window, div, prelude::*, relative};
 
@@ -11,12 +11,12 @@ pub struct Meter {
 }
 
 impl Meter {
-    /// An empty inset track.
+    /// An empty continuous track.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Add one weighted fill. Zero-sized segments do not occupy space or introduce a gap.
+    /// Add one weighted fill. Zero-sized segments do not occupy space.
     pub fn segment(mut self, weight: u64, fill: Rgba) -> Self {
         if weight > 0 {
             self.segments.push((weight, fill));
@@ -34,26 +34,40 @@ impl Styled for Meter {
 impl RenderOnce for Meter {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let Self { segments, refine } = self;
+        let last = segments.len().saturating_sub(1);
         let mut meter = div()
-            .h(theme::s_20())
+            .h(theme::s_24())
             .w_full()
-            .p(theme::s_2())
             .flex()
-            .gap(theme::s_2())
-            .rounded(theme::R_FULL)
-            .bg(theme::wash())
+            .rounded(theme::r_4())
+            .bg(theme::surface())
             .border_1()
             .border_color(theme::line())
             .overflow_hidden()
-            .children(segments.into_iter().map(|(weight, fill)| {
-                div()
-                    .h_full()
-                    .min_w_0()
-                    .flex_basis(relative(0.))
-                    .flex_grow(weight as f32)
-                    .rounded(theme::R_FULL)
-                    .bg(fill)
-            }));
+            .children(
+                segments
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (weight, fill))| {
+                        let mut segment = div()
+                            .h_full()
+                            .min_w_0()
+                            .flex_basis(relative(0.))
+                            .flex_grow(weight as f32)
+                            .bg(fill);
+                        // GPUI's overflow mask is rectangular, so boundary fills own the outside corners.
+                        let corners = &mut segment.style().corner_radii;
+                        if index == 0 {
+                            corners.top_left = Some(theme::r_4().into());
+                            corners.bottom_left = Some(theme::r_4().into());
+                        }
+                        if index == last {
+                            corners.top_right = Some(theme::r_4().into());
+                            corners.bottom_right = Some(theme::r_4().into());
+                        }
+                        segment
+                    }),
+            );
         meter.style().refine(&refine);
         meter
     }
