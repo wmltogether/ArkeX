@@ -324,11 +324,20 @@ impl Entry {
         meta: &std::fs::Metadata,
         path: impl FnOnce() -> PathBuf,
     ) -> Self {
+        Self::from_metadata_with_link(name, meta, || is_dir_link(meta, path))
+    }
+
+    /// The caller supplies the target classification when its walk restricts link resolution.
+    pub(crate) fn from_metadata_with_link(
+        name: &str,
+        meta: &std::fs::Metadata,
+        directory_link: impl FnOnce() -> bool,
+    ) -> Self {
         let attributes = attributes_of(meta);
         let ft = meta.file_type();
         let kind = if ft.is_symlink() {
             EntryKind::Link {
-                is_dir: is_dir_link(meta, path),
+                is_dir: directory_link(),
             }
         } else if ft.is_dir() {
             EntryKind::Dir

@@ -4,16 +4,30 @@ use parking_lot::Mutex;
 
 use super::*;
 use crate::RealFs;
+use crate::fs::macos::bulk::REFILLS;
 
 #[derive(Default)]
 struct ProbeFs {
     calls: Mutex<Vec<&'static str>>,
     partial_listing: bool,
+    native_override: Option<PathBuf>,
+    scalar: bool,
     lazy_listing: Mutex<Option<DirIter>>,
     tree_callback: Mutex<Option<WatchCallback>>,
 }
 
 impl Fs for ProbeFs {
+    fn open_buffered_dir(
+        &self,
+        path: &Path,
+    ) -> Option<io::Result<crate::fs::macos::BufferedDirectory>> {
+        if self.scalar {
+            let mut reader = RealFs.open_buffered_dir(path)?.unwrap();
+            reader.apfs = false;
+            return Some(Ok(reader));
+        }
+        RealFs.open_buffered_dir(self.native_override.as_ref()?)
+    }
     fn read_dir(&self, path: &Path) -> io::Result<DirIter> {
         let lazy = self.lazy_listing.lock().take();
         if let Some(listing) = lazy {
@@ -175,7 +189,14 @@ fn media_libraries_stay_visible_but_the_home_index_never_enters_them() {
     let _watch = view
         .watch_tree(home, Box::new(move |event| tx.send(event).unwrap()))
         .unwrap();
-    for name in ["Moved/Album.photoslibrary", "Moved/Collection.musiclibrary"] {
+    for name in [
+        "Moved/Album.photoslibrary",
+        "Moved/Collection.musiclibrary",
+        "Moved/Editor.app",
+        "Moved/Library.BUNDLE",
+        "Moved/EditorTwo.APP",
+        "Moved/Other.bundle",
+    ] {
         let package = home.join(name);
         std::fs::create_dir_all(&package).unwrap();
         let hidden = package.join("child");
@@ -202,16 +223,17 @@ fn media_libraries_stay_visible_but_the_home_index_never_enters_them() {
     }
     let file = home.join("ordinary.musiclibrary");
     std::fs::write(&file, []).unwrap();
-    assert!(!media_library_package(&file).unwrap());
+    assert!(!index_package(&file).unwrap());
     let link = home.join("link.photoslibrary");
     std::os::unix::fs::symlink(home.join("Moved/Album.photoslibrary"), &link).unwrap();
-    assert!(!media_library_package(&link).unwrap());
+    assert!(!index_package(&link).unwrap());
     assert!(view.read_dir(&link).is_err());
     assert!(view.watch_tree(&link, Box::new(|_| {})).is_err());
     for name in [
         "Other/Pictures/ordinary",
         "Other/Music/Music",
         "Album.photoslibrary.backup",
+        "App.app.backup",
     ] {
         let folder = home.join(name);
         std::fs::create_dir_all(&folder).unwrap();
@@ -665,4 +687,400 @@ fn assert_replaced_listing_stops(home: &Path, moved: &Path, redirect: Option<Pat
     assert!(rx.try_recv().is_err());
     assert!(matches!(result, Some(Err(_))));
     assert!(listing.next().is_none());
+}
+
+thread_local! {
+    pub(super) static MARKER_READS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+    pub(super) static POLICY_READS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
+
+#[test]
+fn native_listing_scales_with_refills_instead_of_decoded_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    for i in 0..1400 {
+        std::fs::write(home.join(format!("entry-{i:04}")), []).unwrap();
+    }
+    let view = home_index_fs(Arc::new(RealFs), home.to_owned());
+    REFILLS.set(0);
+    POLICY_READS.set(0);
+    let entries = view
+        .read_dir(home)
+        .unwrap()
+        .collect::<io::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(entries.len(), 1400);
+    let probes = POLICY_READS.get();
+    assert_eq!(probes, 2 + 2 * REFILLS.get());
+    assert!(probes < 50, "expected batch checks, got {probes}");
+}
+
+#[test]
+fn native_listing_link_kinds_do_not_probe_a_protected_child() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    for folder in ["Music/child", "sibling/child", "Tool.app/child"] {
+        std::fs::create_dir_all(home.join(folder)).unwrap();
+    }
+    std::os::unix::fs::symlink("Tool.app/child", home.join("package-link")).unwrap();
+    std::os::unix::fs::symlink("Music/child", home.join("protected-link")).unwrap();
+    std::os::unix::fs::symlink("sibling/child", home.join("ordinary-link")).unwrap();
+    let view = home_index_fs(Arc::new(RealFs), home.to_owned());
+    let entries = view
+        .read_dir(home)
+        .unwrap()
+        .collect::<io::Result<Vec<_>>>()
+        .unwrap();
+    for (name, directory) in [
+        ("protected-link", false),
+        ("package-link", false),
+        ("ordinary-link", true),
+    ] {
+        let listed = entries
+            .iter()
+            .find(|item| item.name.as_ref() == name)
+            .unwrap();
+        assert_eq!(listed.kind, EntryKind::Link { is_dir: directory });
+        assert_eq!(view.stat(&home.join(name)).unwrap().kind, listed.kind);
+        assert_eq!(
+            RealFs.stat(&home.join(name)).unwrap().kind,
+            EntryKind::Link { is_dir: true }
+        );
+    }
+}
+
+#[test]
+fn native_listing_rejects_unlinked_replacement_and_an_unmoved_redirect() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let ordinary = home.join("ordinary");
+    std::fs::create_dir(&ordinary).unwrap();
+    let view = home_index_fs(Arc::new(RealFs), home.to_owned());
+    let mut detached = view.read_dir(&ordinary).unwrap();
+    std::fs::remove_dir(&ordinary).unwrap();
+    std::fs::create_dir(&ordinary).unwrap();
+    assert!(matches!(detached.next(), Some(Err(_))));
+    assert!(detached.next().is_none());
+    std::fs::write(ordinary.join("entry"), []).unwrap();
+    let mut redirected = view.read_dir(&ordinary).unwrap();
+    std::os::unix::fs::symlink(&ordinary, home.join("Music")).unwrap();
+    assert!(redirected.next().is_none());
+}
+
+#[test]
+fn native_listing_checks_the_next_batch_without_a_watch_or_another_worker() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let target = home.join("ordinary");
+    std::fs::create_dir(&target).unwrap();
+    for i in 0..1400 {
+        std::fs::write(target.join(format!("entry-{i:04}")), []).unwrap();
+    }
+    let view = home_index_fs(Arc::new(RealFs), home.to_owned());
+    REFILLS.set(0);
+    let mut listing = view.read_dir(&target).unwrap();
+    assert_eq!(REFILLS.get(), 0);
+    listing.next().unwrap().unwrap();
+    assert_eq!(REFILLS.get(), 1);
+    std::os::unix::fs::symlink(&target, home.join("Pictures")).unwrap();
+    let prior_batch = listing.collect::<io::Result<Vec<_>>>().unwrap();
+    assert!(prior_batch.len() < 1399);
+    assert_eq!(REFILLS.get(), 1);
+}
+
+#[test]
+fn native_listing_rejects_a_moved_parent_before_the_first_refill() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let target = home.join("parent/ordinary");
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::create_dir(home.join("Music")).unwrap();
+    let view = home_index_fs(Arc::new(RealFs), home.to_owned());
+    REFILLS.set(0);
+    let mut listing = view.read_dir(&target).unwrap();
+    std::fs::rename(home.join("parent"), home.join("Music/parent")).unwrap();
+    std::fs::create_dir_all(&target).unwrap();
+    assert!(matches!(listing.next(), Some(Err(_))));
+    assert!(listing.next().is_none());
+    assert_eq!(REFILLS.get(), 0);
+}
+
+#[test]
+fn native_listing_cannot_use_a_different_reader_or_downgrade_an_open_error() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let target = home.join("ordinary");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::create_dir(home.join("other")).unwrap();
+    for name in ["other", "missing"] {
+        let backend = Arc::new(ProbeFs {
+            native_override: Some(home.join(name)),
+            ..ProbeFs::default()
+        });
+        let view = home_index_fs(backend, home.to_owned());
+        REFILLS.set(0);
+        assert!(view.read_dir(&target).is_err());
+        assert_eq!(REFILLS.get(), 0);
+    }
+}
+
+#[test]
+fn scalar_listing_keeps_strict_advance_checks_and_protected_links() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let target = home.join("ordinary");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::create_dir_all(home.join("Music/child")).unwrap();
+    std::os::unix::fs::symlink("../Music/child", target.join("link")).unwrap();
+    let backend = Arc::new(ProbeFs {
+        scalar: true,
+        ..ProbeFs::default()
+    });
+    let view = home_index_fs(backend, home.to_owned());
+    assert_eq!(
+        view.read_dir(&target)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .kind,
+        EntryKind::Link { is_dir: false }
+    );
+    let mut listing = view.read_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, home.join("Pictures")).unwrap();
+    assert!(listing.next().is_none());
+}
+
+#[test]
+fn target_spelling_never_follows_a_final_alias_to_a_protected_child() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let view = home_index_fs(Arc::new(RealFs), home.to_owned());
+    for (name, visible) in [
+        ("Music", false),
+        ("Pictures", false),
+        ("Tool.app", false),
+        ("Plug.bundle", false),
+        (".hidden", false),
+        ("ordinary", true),
+    ] {
+        std::fs::create_dir_all(home.join(name).join("child")).unwrap();
+        let alias = format!("alias-{name}");
+        std::os::unix::fs::symlink(format!("{name}/child"), home.join(&alias)).unwrap();
+        for (number, target) in [
+            format!("{alias}/"),
+            format!("{alias}/."),
+            format!("{name}/child"),
+            format!("{name}/../ordinary"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let link = format!("link-{number}-{name}");
+            std::os::unix::fs::symlink(target, home.join(&link)).unwrap();
+            let entry = view
+                .read_dir(home)
+                .unwrap()
+                .map(Result::unwrap)
+                .find(|e| e.name.as_ref() == link)
+                .unwrap();
+            assert_eq!(entry.kind, EntryKind::Link { is_dir: visible }, "{link}");
+            assert_eq!(view.stat(&home.join(&link)).unwrap().kind, entry.kind);
+        }
+    }
+}
+
+#[test]
+fn external_cancellation_stops_hidden_only_batches_and_opaque_iteration() {
+    use crate::fs::macos::bulk::CANCEL_ON_REFILL;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let folder = temp.path().join("selected");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    for i in 0..1400 {
+        std::fs::write(folder.join(format!(".hidden-{i:04}")), []).unwrap();
+    }
+    let media = MediaFolders::for_home(&home).unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    CANCEL_ON_REFILL.set(Some(Arc::clone(&cancel)));
+    REFILLS.set(0);
+    let mut listing = media
+        .read_index_dir(&RealFs, &folder, Arc::clone(&cancel))
+        .unwrap();
+    assert_eq!(
+        listing.next().unwrap().unwrap_err().kind(),
+        io::ErrorKind::Interrupted
+    );
+    assert!(listing.next().is_none());
+    assert_eq!(REFILLS.get(), 1);
+    let fs = ProbeFs::default();
+    cancel.store(false, Ordering::Release);
+    let stop = Arc::clone(&cancel);
+    *fs.lazy_listing.lock() = Some(Box::new(std::iter::from_fn(move || {
+        assert!(
+            !stop.swap(true, Ordering::AcqRel),
+            "advanced after cancellation"
+        );
+        Some(Ok(Entry::new(".hidden", EntryKind::File, 0, None, 0)))
+    })));
+    let mut pending = media
+        .read_index_dir(&fs, &folder, Arc::clone(&cancel))
+        .unwrap();
+    assert_eq!(
+        pending.next().unwrap().unwrap_err().kind(),
+        io::ErrorKind::Interrupted
+    );
+    assert!(pending.next().is_none());
+}
+
+#[test]
+fn known_binding_preserves_identity_across_hidden_or_ordinary_link_entries() {
+    for (folder, alias) in [
+        ("Music", ".alias"),
+        ("Pictures", "alias"),
+        ("Pictures", ".alias"),
+        ("Music", "alias"),
+    ] {
+        let fixture = tempfile::tempdir().unwrap();
+        let home = fixture.path();
+        let target = home.join("visible");
+        let sibling = home.join("sibling");
+        for dir in [&target, &sibling] {
+            std::fs::create_dir(dir).unwrap();
+            std::fs::write(dir.join("sentinel"), []).unwrap();
+        }
+        std::os::unix::fs::symlink("visible", home.join(alias)).unwrap();
+        std::os::unix::fs::symlink(alias, home.join(folder)).unwrap();
+        let view = home_index_fs(Arc::new(RealFs), home.to_owned());
+        assert!(view.read_dir(&target).unwrap().next().is_none());
+        assert!(view.stat(&target.join("sentinel")).is_err());
+        assert!(view.read_dir(&sibling).unwrap().next().unwrap().is_ok());
+    }
+}
+
+#[test]
+fn requested_spelling_cannot_change_alias_admission() {
+    let fixture = tempfile::tempdir().unwrap();
+    let home = fixture.path();
+    let view = home_index_fs(Arc::new(RealFs), home.to_owned());
+    for (i, name) in [
+        "Tool.app/Contents",
+        "Music/child",
+        ".hidden/child",
+        "ordinary/child",
+    ]
+    .iter()
+    .enumerate()
+    {
+        std::fs::create_dir_all(home.join(name)).unwrap();
+        std::fs::write(home.join(name).join("sentinel"), []).unwrap();
+        let alias = format!("alias-{i}");
+        std::os::unix::fs::symlink(name, home.join(&alias)).unwrap();
+        for suffix in ["/", "/."] {
+            let path = home.join(format!("{alias}{suffix}"));
+            assert_ne!(path.as_os_str(), home.join(&alias).as_os_str());
+            MARKER_READS.set(0);
+            REFILLS.set(0);
+            assert!(view.stat(&path).is_err());
+            assert!(view.read_dir(&path).is_err());
+            assert!(view.watch_tree(&path, Box::new(|_| {})).is_err());
+            assert_eq!(MARKER_READS.get(), 0);
+            assert_eq!(REFILLS.get(), 0);
+            let media = MediaFolders::for_home(home).unwrap();
+            assert!(media.stops(&path).is_err());
+            assert!(media.inside(&path).is_err());
+        }
+        assert_eq!(
+            view.stat(&home.join(alias)).unwrap().kind,
+            EntryKind::Link {
+                is_dir: name.starts_with("ordinary")
+            }
+        );
+    }
+}
+
+#[test]
+fn live_visibility_changes_before_first_and_later_batches_stop_home_and_external_reads() {
+    for external in [false, true] {
+        for flag in [false, true] {
+            for parent in [false, true] {
+                for first in [true, false] {
+                    let temp = tempfile::tempdir().unwrap();
+                    let home = temp.path().join("home");
+                    std::fs::create_dir(&home).unwrap();
+                    let base = if external { temp.path() } else { &home };
+                    let folder = base.join("parent/folder");
+                    std::fs::create_dir_all(&folder).unwrap();
+                    std::fs::create_dir(base.join("sibling")).unwrap();
+                    std::fs::write(base.join("sibling/note"), []).unwrap();
+                    for i in 0..if first { 1 } else { 800 } {
+                        std::fs::write(folder.join(format!("child-{i:04}")), []).unwrap();
+                    }
+                    let view = home_index_fs(Arc::new(RealFs), home.clone());
+                    let read = |p: &Path| {
+                        if external {
+                            MediaFolders::for_home(&home).unwrap().read_index_dir(
+                                &RealFs,
+                                p,
+                                Arc::default(),
+                            )
+                        } else {
+                            view.read_dir(p)
+                        }
+                    };
+                    REFILLS.set(0);
+                    let mut listing = read(&folder).unwrap();
+                    if !first {
+                        listing.next().unwrap().unwrap();
+                    }
+                    let before = REFILLS.get();
+                    let hide = if parent {
+                        folder.parent().unwrap()
+                    } else {
+                        &folder
+                    };
+                    if flag {
+                        service_tests::chflags("hidden", hide);
+                    } else {
+                        service_tests::set_finder_invisible(hide);
+                    }
+                    let result = listing.by_ref().collect::<io::Result<Vec<_>>>();
+                    assert_eq!(REFILLS.get(), before);
+                    assert!(result.is_err());
+                    assert!(listing.next().is_none());
+                    assert!(read(&base.join("sibling")).unwrap().next().unwrap().is_ok());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn live_visibility_unknown_opaque_external_entries_require_native_evidence() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let folder = temp.path().join("selected");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    for name in ["visible", "invisible", "bsd-hidden"] {
+        std::fs::write(folder.join(name), []).unwrap();
+    }
+    service_tests::set_finder_invisible(&folder.join("invisible"));
+    service_tests::chflags("hidden", &folder.join("bsd-hidden"));
+    let fs = ProbeFs::default();
+    *fs.lazy_listing.lock() = Some(Box::new(
+        ["visible", "invisible", "bsd-hidden"]
+            .into_iter()
+            .map(|name| Ok(Entry::new(name, EntryKind::File, 0, None, 0))),
+    ));
+    let entries = MediaFolders::for_home(&home)
+        .unwrap()
+        .read_index_dir(&fs, &folder, Arc::default())
+        .unwrap()
+        .collect::<io::Result<Vec<_>>>()
+        .unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name.as_ref(), "visible");
 }

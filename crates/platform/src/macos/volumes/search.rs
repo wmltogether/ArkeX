@@ -6,7 +6,7 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arke_core::fs::macos::{MediaFolders, inside_media_library, media_library_package};
+use arke_core::fs::macos::{MediaFolders, inside_index_package};
 use arke_core::{Fs as _, RealFs};
 use serde::{Deserialize, Serialize};
 
@@ -60,7 +60,7 @@ impl Eq for Session {}
 
 fn canonical(path: &Path) -> io::Result<PathBuf> {
     validate_local_path(path)?;
-    if inside_media_library(path)? {
+    if inside_index_package(path)? {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     if path.to_str().is_none() {
@@ -109,7 +109,11 @@ fn identity(path: &Path, volume: &MountedVolume) -> io::Result<Option<[u8; 16]>>
 
 fn directory(path: &Path) -> io::Result<fs::Metadata> {
     let meta = fs::symlink_metadata(path)?;
-    if !meta.is_dir() || RealFs.stat(path)?.is_cloud_placeholder() {
+    if !meta.is_dir() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let entry = RealFs.stat(path)?;
+    if entry.is_hidden() || entry.is_cloud_placeholder() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     Ok(meta)
@@ -120,11 +124,11 @@ impl Root {
     pub fn select(path: &Path, home: &Path, selected: &[Self]) -> io::Result<Self> {
         validate_local_path(path)?;
         let media = MediaFolders::for_home(home)?;
-        if media.inside(path)? || media.stops(path)? {
+        if media.excludes_root(path)? {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let path = canonical(path)?;
-        if media.inside(&path)? || media.stops(&path)? {
+        if media.excludes_root(&path)? {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         for existing in selected {
@@ -180,10 +184,8 @@ impl Root {
     /// Bind a walk to both the selected volume and the current media-folder identities.
     pub fn verify_scope(&self, home: &Path) -> io::Result<(MountedVolume, MediaFolders)> {
         let media = MediaFolders::for_home(home)?;
-        if media.inside(&self.path)?
-            || media.stops(&self.path)?
+        if media.excludes_root(&self.path)?
             || canonical(&self.path)? != self.path
-            || media_library_package(&self.path)?
             || overlaps(&self.path, &canonical(home)?)?
         {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -309,13 +311,109 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("home");
         std::fs::create_dir(&home).unwrap();
-        for name in ["Photos.photoslibrary", "Music.musiclibrary"] {
+        let hidden = temp.path().join(".hidden");
+        fs::create_dir(&hidden).unwrap();
+        assert!(Root::select(&hidden, &home, &[]).is_err());
+        for name in [
+            "Photos.photoslibrary",
+            "Music.musiclibrary",
+            "Tool.app",
+            "Other.BUNDLE",
+        ] {
             let library = temp.path().join(name);
             let child = library.join("child");
             std::fs::create_dir_all(&child).unwrap();
             assert!(Root::select(&library, &home, &[]).is_err());
             assert!(Root::select(&child, &home, &[]).is_err());
         }
+    }
+
+    #[test]
+    fn known_binding_through_hidden_and_ordinary_links_blocks_external_roots() {
+        for (folder, alias) in [
+            ("Music", ".alias"),
+            ("Pictures", "alias"),
+            ("Pictures", ".alias"),
+            ("Music", "alias"),
+        ] {
+            let fixture = tempfile::tempdir().unwrap();
+            let home = fixture.path().join("home");
+            let target = fixture.path().join("visible");
+            let sibling = fixture.path().join("sibling");
+            fs::create_dir(&home).unwrap();
+            fs::create_dir_all(target.join("child")).unwrap();
+            fs::create_dir(&sibling).unwrap();
+            let saved = Root::select(&target, &home, &[]).unwrap();
+            std::os::unix::fs::symlink(&target, home.join(alias)).unwrap();
+            std::os::unix::fs::symlink(alias, home.join(folder)).unwrap();
+            assert!(Root::select(&target, &home, &[]).is_err());
+            assert!(Root::select(&target.join("child"), &home, &[]).is_err());
+            assert!(saved.verify_scope(&home).is_err());
+            assert!(Root::select(&sibling, &home, &[]).is_ok());
+        }
+    }
+
+    #[test]
+    fn external_visibility_rejects_hidden_ancestors_on_selection_and_restore() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        fs::create_dir(&home).unwrap();
+        for name in ["private", "Volumes", "var", ".hidden"] {
+            let parent = temp.path().join(name);
+            let visible = parent.join("visible");
+            let original = temp.path().join("original");
+            fs::create_dir_all(original.join("visible")).unwrap();
+            let mut saved = Root::select(&original.join("visible"), &home, &[]).unwrap();
+            fs::rename(&original, &parent).unwrap();
+            saved.path = visible.canonicalize().unwrap();
+            if !name.starts_with('.') {
+                saved.verify_scope(&home).unwrap();
+            }
+            if name == "private" || name == "var" {
+                assert!(
+                    std::process::Command::new("/usr/bin/chflags")
+                        .arg("hidden")
+                        .arg(&parent)
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            } else if name == "Volumes" {
+                assert!(
+                    std::process::Command::new("/usr/bin/xattr")
+                        .args([
+                            "-wx",
+                            "com.apple.FinderInfo",
+                            "0000000000000000400000000000000000000000000000000000000000000000"
+                        ])
+                        .arg(&parent)
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
+            let alias = temp.path().join(format!("alias-{name}"));
+            std::os::unix::fs::symlink(&parent, &alias).unwrap();
+            assert!(Root::select(&visible, &home, &[]).is_err(), "{name}");
+            assert!(Root::select(&alias.join("visible"), &home, &[]).is_err());
+            assert!(saved.verify_scope(&home).is_err());
+        }
+    }
+
+    #[test]
+    fn external_visibility_allows_verified_native_aliases_and_an_authorized_fixture_parent() {
+        let temp = tempfile::Builder::new()
+            .prefix("owned-scope-")
+            .tempdir_in("/private/tmp")
+            .unwrap();
+        let home = temp.path().join("home");
+        fs::create_dir(&home).unwrap();
+        let visible = temp.path().join("visible");
+        fs::create_dir(&visible).unwrap();
+        let alias = Path::new("/tmp").join(visible.strip_prefix("/private/tmp").unwrap());
+        let root = Root::select(&alias, &home, &[]).unwrap();
+        root.verify_scope(&home).unwrap();
+        assert_eq!(root.path, visible);
     }
 
     #[test]

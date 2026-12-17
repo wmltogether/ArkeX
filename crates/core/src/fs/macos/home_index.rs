@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use parking_lot::{Mutex, RwLock};
 
-use super::{MediaFolders, media_library_package};
+use super::{MediaFolders, index_package};
 use crate::fs::boundary::Boundary;
 use crate::fs::{DirIter, Fs, ReadSeek, WatchCallback, WatchEvent};
 use crate::{Entry, EntryKind};
@@ -42,6 +42,8 @@ impl HomeBoundary {
     // Journal clients may have no local watch. Refresh on explicit worker lookups
     // as well as events, and serialize publication so older probes cannot win.
     fn refresh(home: &Path, current: &CurrentBoundary, rebuild: bool) -> io::Result<Arc<Self>> {
+        #[cfg(test)]
+        tests::POLICY_READS.update(|count| count + 1);
         if !rebuild
             && let Some(active) = &*current.read()
             && MediaFolders::for_home(home).is_ok_and(|media| media == active.media)
@@ -67,7 +69,7 @@ impl HomeBoundary {
     }
 
     fn stops(&self, path: &Path) -> io::Result<bool> {
-        Ok(self.mounts.stops(path) || self.media.stops(path)? || media_library_package(path)?)
+        Ok(self.mounts.stops(path) || self.media.stops(path)? || index_package(path)?)
     }
 }
 
@@ -137,8 +139,10 @@ impl HomeIndexFs {
         }
         let ancestors: Vec<_> = path.ancestors().take_while(|p| *p != self.home).collect();
         for part in ancestors.into_iter().rev() {
-            if !visible(part, part == path, boundary)? {
-                return Err(io::ErrorKind::NotFound.into());
+            let entry =
+                visible_entry(part, part == path, boundary)?.ok_or(io::ErrorKind::NotFound)?;
+            if part == path && entry.is_link() {
+                return Ok(entry);
             }
         }
         if path == self.home {
@@ -165,6 +169,9 @@ impl HomeIndexFs {
 
 /// Whether a path is lexically inside the home index's scope. Reads no file metadata.
 pub fn home_index_contains_lexically(home: &Path, path: &Path) -> bool {
+    if super::media::ambiguous_request(path) {
+        return false;
+    }
     path.strip_prefix(home).is_ok_and(|rest| {
         rest.components().all(
             |part| matches!(part, Component::Normal(name) if !name.as_bytes().starts_with(b".")),
@@ -188,15 +195,13 @@ impl Fs for HomeIndexFs {
         if !boundary.active(&self.boundary) {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        Ok(Box::new(HomeListing {
-            dir: path.to_path_buf(),
-            home: self.home.clone(),
-            current: Arc::clone(&self.boundary),
-            policy: boundary,
-            identity: listing_identity(path)?,
-            entries: self.fs.read_dir(path)?,
-            finished: false,
-        }))
+        listing::IndexListing::open(
+            self.fs.as_ref(),
+            path,
+            Arc::clone(&self.boundary),
+            boundary,
+            listing::Walk::Home,
+        )
     }
 
     fn stat(&self, path: &Path) -> io::Result<Entry> {
@@ -257,119 +262,37 @@ impl Fs for HomeIndexFs {
     }
 }
 
-fn listing_identity(path: &Path) -> io::Result<(u64, u64)> {
-    let metadata = std::fs::symlink_metadata(path)?;
+fn listing_identity(path: &Path, media: &MediaFolders) -> io::Result<(u64, u64)> {
+    let metadata = media.listing_metadata(path)?;
     if !metadata.is_dir() {
         return Err(io::ErrorKind::Interrupted.into());
     }
     Ok((metadata.dev(), metadata.ino()))
 }
 
-struct HomeListing {
-    dir: PathBuf,
-    home: PathBuf,
-    current: Arc<CurrentBoundary>,
-    policy: Arc<HomeBoundary>,
-    identity: (u64, u64),
-    entries: DirIter,
-    finished: bool,
-}
+mod listing;
 
-impl HomeListing {
-    // The journal client has no local watcher. An unchanged shared snapshot alone
-    // cannot authorize another native read, a child metadata probe or publication.
-    fn admitted(&mut self) -> io::Result<bool> {
-        let live = HomeBoundary::refresh(&self.home, &self.current, false)?;
-        if live.media.inside(&self.dir)?
-            || (!Arc::ptr_eq(&self.policy, &live) && live.stops(&self.dir)?)
-        {
-            return Ok(false);
-        }
-        // The open directory can move inside an unchanged media folder.
-        // Verify the original identity only after checking its current ancestors.
-        if listing_identity(&self.dir)? != self.identity {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
-        self.policy = live;
-        Ok(true)
-    }
-
-    // Scope failures terminate the listing. An individual entry error still lets
-    // the indexer keep readable siblings and mark the result incomplete.
-    fn advance(&mut self) -> io::Result<Option<io::Result<Entry>>> {
-        while self.admitted()? {
-            let Some(item) = self.entries.next() else {
-                break;
-            };
-            if !self.admitted()? {
-                break;
-            }
-            let entry = match item {
-                Ok(entry) => entry,
-                Err(err) => return Ok(Some(Err(err))),
-            };
-            if entry.name.starts_with('.') || entry.has_hidden_attribute() {
-                continue;
-            }
-            if entry.finder_visibility_known && entry.kind != EntryKind::Dir {
-                return Ok(Some(Ok(entry)));
-            }
-            // Retry the pending entry under a changed policy. A second change
-            // during filtering leaves coverage uncertain, never a successful EOF.
-            for retry in [false, true] {
-                let policy = Arc::clone(&self.policy);
-                let path = self.dir.join(&*entry.name);
-                let visibility = if entry.finder_visibility_known {
-                    excluded_directory(&path, &entry, &policy).map(|excluded| !excluded)
-                } else {
-                    visible(&path, true, &policy)
-                };
-                if !self.admitted()? {
-                    return Ok(None);
-                }
-                if !Arc::ptr_eq(&policy, &self.policy) && policy.media != self.policy.media {
-                    if retry {
-                        return Err(io::ErrorKind::Interrupted.into());
-                    }
-                    continue;
-                }
-                match visibility {
-                    Ok(true) => return Ok(Some(Ok(entry))),
-                    Ok(false) => break,
-                    Err(err) if err.kind() == io::ErrorKind::NotFound => break,
-                    Err(err) => return Ok(Some(Err(err))),
-                }
-            }
-        }
-        Ok(None)
-    }
-}
-
-impl Iterator for HomeListing {
-    type Item = io::Result<Entry>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.finished {
-            return None;
-        }
-        let next = self.advance();
-        self.finished = !matches!(next, Ok(Some(_)));
-        next.unwrap_or_else(|err| Some(Err(err)))
-    }
-}
-
-fn visible(path: &Path, allow_symlink: bool, boundary: &HomeBoundary) -> io::Result<bool> {
+fn visible_entry(
+    path: &Path,
+    allow_symlink: bool,
+    boundary: &HomeBoundary,
+) -> io::Result<Option<Entry>> {
     let metadata = std::fs::symlink_metadata(path)?;
     if metadata.st_flags() & libc::UF_HIDDEN != 0
         || (!allow_symlink && metadata.file_type().is_symlink())
     {
-        return Ok(false);
+        return Ok(None);
     }
-    let entry = Entry::from_metadata("", &metadata, || path.to_path_buf());
-    if excluded_directory(path, &entry, boundary)? {
-        return Ok(false);
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let entry =
+        Entry::from_metadata_with_link(name, &metadata, || boundary.media.directory_link(path));
+    if excluded_directory(path, &entry, boundary)? || crate::entry::macos::finder_hidden(path)? {
+        return Ok(None);
     }
-    crate::entry::macos::finder_hidden(path).map(|hidden| !hidden)
+    Ok(Some(entry))
 }
 
 /// Skip directories whose name opts them out of indexing.
@@ -396,6 +319,8 @@ fn excluded_directory(path: &Path, entry: &Entry, boundary: &HomeBoundary) -> io
 
 /// Check only after ruling out placeholders and mount boundaries.
 pub fn has_noindex_marker(path: &Path) -> io::Result<bool> {
+    #[cfg(test)]
+    tests::MARKER_READS.update(|count| count + 1);
     match std::fs::symlink_metadata(path.join(".noindex")) {
         Ok(marker) => Ok(marker.is_file()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),

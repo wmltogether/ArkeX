@@ -134,6 +134,12 @@ pub enum SizeItem {
 pub trait Fs: Send + Sync + 'static {
     /// Starts listing. The iterator is consumed on a background thread.
     fn read_dir(&self, path: &Path) -> io::Result<DirIter>;
+    /// Open a native directory without reading its entries. Backends that cannot
+    /// separate reads from buffered items retain the ordinary listing contract.
+    #[cfg(target_os = "macos")]
+    fn open_buffered_dir(&self, _path: &Path) -> Option<io::Result<macos::BufferedDirectory>> {
+        None
+    }
     /// Stats a single entry without following symlinks.
     fn stat(&self, path: &Path) -> io::Result<Entry>;
     /// The name `path`'s item has in its folder, when it differs from the last part of `path`: a
@@ -409,6 +415,15 @@ impl Fs for RealFs {
                 Err(err) => Some(Err(err)),
             })))
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn open_buffered_dir(&self, path: &Path) -> Option<io::Result<macos::BufferedDirectory>> {
+        debug_assert_not_ui_thread("open_buffered_dir", path);
+        if crate::entry::macos::SystemPaths::default().contains(path) {
+            return None;
+        }
+        Some(macos::bulk::open(path))
     }
 
     fn read_link(&self, path: &Path) -> io::Result<PathBuf> {

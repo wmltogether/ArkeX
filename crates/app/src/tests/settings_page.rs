@@ -1432,7 +1432,10 @@ fn macos_browsing_queue_and_drag_settings_toggle_reset_and_import_round_trip(
 #[gpui::test]
 fn external_search_picker_adds_excludes_restores_and_removes_a_folder(cx: &mut TestAppContext) {
     use crate::global_search::{GlobalSearch, Roots};
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tempfile::Builder::new()
+        .prefix("owned-search-")
+        .tempdir()
+        .unwrap();
     let folder = temp.path().canonicalize().unwrap().join("Selected");
     let child = folder.join("Skipped");
     std::fs::create_dir_all(&child).unwrap();

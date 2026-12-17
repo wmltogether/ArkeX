@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use arke_core::fs::macos::{MediaFolders, media_library_package};
+use arke_core::fs::macos::{MediaFolders, index_package};
 use arke_core::fs::{Fs, WatchEvent};
 use arke_core::journal::{Change, Cursor, LISTED_ROOT, Listed};
 use parking_lot::{Condvar, Mutex};
@@ -42,7 +42,7 @@ impl Service {
             !arke_core::fs::macos::home_index_contains_lexically(self.config.home(), path)
                 || media.inside(path)?
                 || media.stops(path)?
-                || media_library_package(path)?,
+                || index_package(path)?,
         )
     }
 
@@ -560,6 +560,39 @@ mod tests {
     }
 
     #[test]
+    fn requested_spelling_rejects_suffixed_alias_sources_before_resolution() {
+        let fixture = tempfile::tempdir().unwrap();
+        let home = fixture.path();
+        let config = Config::at(home.to_owned(), home.join(".runtime/socket")).unwrap();
+        let server = Server::bind(config).unwrap();
+        for (i, name) in [
+            "Tool.app/Contents",
+            "Music/child",
+            ".hidden/child",
+            "ordinary/child",
+        ]
+        .iter()
+        .enumerate()
+        {
+            std::fs::create_dir_all(home.join(name)).unwrap();
+            let alias = format!("alias-{i}");
+            std::os::unix::fs::symlink(name, home.join(&alias)).unwrap();
+            for suffix in ["/", "/."] {
+                let path = home.join(format!("{alias}{suffix}"));
+                assert!(server.service.excluded(&path).unwrap());
+                assert!(server.service.config.validate_root(&path).is_err());
+                assert!(server.service.validate_source(&path).is_err());
+            }
+        }
+        assert!(
+            server
+                .service
+                .validate_source(&home.join("ordinary/child"))
+                .is_ok()
+        );
+    }
+
+    #[test]
     fn intermediate_media_link_denies_indexd_source_before_resolving_a_missing_child() {
         let fixture = tempfile::tempdir().unwrap();
         let home = fixture.path();
@@ -644,10 +677,12 @@ mod tests {
         let libraries = [
             "Album.photoslibrary",
             "Collection.musiclibrary",
+            "Test.APP",
+            "Test.bundle",
             "Pictures",
             "Music",
         ];
-        for name in ["Cache.noindex", "marked", "visible"]
+        for name in ["Cache.noindex", "marked", "visible", ".hidden"]
             .into_iter()
             .chain(libraries)
         {
@@ -655,6 +690,7 @@ mod tests {
             std::fs::write(fixture.path().join(name).join("note.txt"), "fixture").unwrap();
         }
         std::fs::write(fixture.path().join("marked/.noindex"), []).unwrap();
+        std::fs::write(fixture.path().join(".hidden-file"), []).unwrap();
         let config = Config::at(
             fixture.path().to_path_buf(),
             fixture.path().join(".runtime/socket"),
@@ -683,6 +719,11 @@ mod tests {
         worker.join().unwrap().unwrap();
         result.unwrap();
         assert!(entries.iter().any(|entry| entry.name == "visible"));
+        assert!(
+            !entries
+                .iter()
+                .any(|entry| entry.name.starts_with(".hidden"))
+        );
         for library in libraries {
             assert!(entries.iter().any(|entry| entry.name == library));
         }

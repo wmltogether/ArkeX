@@ -4,6 +4,7 @@ pub(super) mod bulk;
 mod home_index;
 mod media;
 
+pub use bulk::BufferedDirectory;
 pub use media::MediaFolders;
 
 pub use home_index::{
@@ -19,10 +20,17 @@ pub fn media_library_name(path: &Path) -> bool {
     })
 }
 
-/// Automatic indexers keep native media-library packages as leaves. Unknown package
+fn index_package_candidate(path: &Path) -> bool {
+    media_library_name(path)
+        || path.extension().is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("app") || ext.eq_ignore_ascii_case("bundle")
+        })
+}
+
+/// Automatic indexers keep applications, bundles and native media libraries as leaves. Unknown package
 /// metadata is not permission to probe the directory for children, including markers.
-pub fn media_library_package(path: &Path) -> std::io::Result<bool> {
-    if !media_library_name(path) {
+pub fn index_package(path: &Path) -> std::io::Result<bool> {
+    if !index_package_candidate(path) {
         return Ok(false);
     }
     let meta = std::fs::symlink_metadata(path)?;
@@ -30,20 +38,20 @@ pub fn media_library_package(path: &Path) -> std::io::Result<bool> {
         return Ok(false);
     }
     if crate::Entry::from_metadata("", &meta, || path.to_path_buf()).is_cloud_placeholder() {
-        return Err(std::io::ErrorKind::PermissionDenied.into());
+        return Ok(true);
     }
-    crate::entry::macos::is_package(path).ok_or_else(|| std::io::ErrorKind::InvalidData.into())
+    Ok(crate::entry::macos::is_package(path).unwrap_or(true))
 }
 
 /// Check outer candidates first so a nested name cannot cause a probe inside a library.
-pub fn inside_media_library(path: &Path) -> std::io::Result<bool> {
+pub fn inside_index_package(path: &Path) -> std::io::Result<bool> {
     let candidates: Vec<_> = path
         .ancestors()
         .skip(1)
-        .filter(|p| media_library_name(p))
+        .filter(|p| index_package_candidate(p))
         .collect();
     for parent in candidates.into_iter().rev() {
-        if media_library_package(parent)? {
+        if index_package(parent)? {
             return Ok(true);
         }
     }
@@ -51,8 +59,6 @@ pub fn inside_media_library(path: &Path) -> std::io::Result<bool> {
 }
 
 pub(super) fn listed_name(path: &Path) -> Option<String> {
-    use std::os::fd::AsRawFd as _;
-    use std::os::unix::ffi::OsStrExt as _;
     use std::os::unix::fs::OpenOptionsExt as _;
 
     // F_GETPATH reports the stored case. O_SYMLINK keeps the final link's own name,
@@ -62,13 +68,25 @@ pub(super) fn listed_name(path: &Path) -> Option<String> {
         .custom_flags(libc::O_EVTONLY | libc::O_SYMLINK)
         .open(path)
         .ok()?;
-    let mut bytes = [0_u8; libc::MAXPATHLEN as usize];
-    // SAFETY: the descriptor stays open and bytes has the MAXPATHLEN bytes F_GETPATH writes.
-    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, bytes.as_mut_ptr()) } < 0 {
-        return None;
-    }
-    let full = std::ffi::CStr::from_bytes_until_nul(&bytes).ok()?;
-    let full = Path::new(std::ffi::OsStr::from_bytes(full.to_bytes()));
+    let full = descriptor_path(&file).ok()?;
     let name = full.file_name()?;
     (path.file_name() != Some(name)).then(|| name.to_string_lossy().into_owned())
+}
+
+fn descriptor_path(file: &std::fs::File) -> std::io::Result<std::path::PathBuf> {
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let mut bytes = [0_u8; libc::MAXPATHLEN as usize];
+    // SAFETY: The descriptor stays open and F_GETPATH receives MAXPATHLEN writable bytes.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETPATH, bytes.as_mut_ptr()) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let full = std::ffi::CStr::from_bytes_until_nul(&bytes)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+    let path = Path::new(std::ffi::OsStr::from_bytes(full.to_bytes()));
+    if !path.is_absolute() {
+        return Err(std::io::ErrorKind::InvalidData.into());
+    }
+    Ok(path.to_owned())
 }

@@ -43,6 +43,17 @@ impl Fs for RoutingFs {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn open_buffered_dir(
+        &self,
+        path: &Path,
+    ) -> Option<io::Result<arke_core::fs::macos::BufferedDirectory>> {
+        if RemoteUrl::from_path(path).is_some() {
+            return None;
+        }
+        self.local.open_buffered_dir(path)
+    }
+
     fn stat(&self, path: &Path) -> io::Result<Entry> {
         match RemoteUrl::from_path(path) {
             Some(url) => Ok(self.remotes.stat(&url)?),
@@ -193,6 +204,38 @@ mod tests {
         assert!(fs.search_listing_only(Path::new("/tmp/local")));
         assert!(!fs.search_listing_only(Path::new("sftp://host/dir")));
         assert_eq!(local.read_dir_calls(), 0);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn buffered_directory_capability_only_reaches_the_local_backend() {
+        let root = tempfile::tempdir().unwrap();
+        let local = routing(Arc::new(arke_core::RealFs));
+        assert!(local.open_buffered_dir(root.path()).unwrap().is_ok());
+        assert!(
+            local
+                .open_buffered_dir(Path::new("sftp://host/dir"))
+                .is_none()
+        );
+        assert!(
+            routing(Arc::new(OwnWalk))
+                .open_buffered_dir(root.path())
+                .is_none()
+        );
+        let home = root.path().to_path_buf();
+        std::fs::create_dir(home.join("Music")).unwrap();
+        std::fs::write(home.join("Music/private"), []).unwrap();
+        std::fs::write(home.join("visible"), []).unwrap();
+        let view = arke_core::fs::macos::home_index_fs(Arc::new(local), home.clone());
+        assert_eq!(
+            view.read_dir(&home)
+                .unwrap()
+                .collect::<io::Result<Vec<_>>>()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(view.read_dir(&home.join("Music")).unwrap().next().is_none());
     }
 
     /// A local file system with a size walk of its own: it lists nothing through `read_dir`, so

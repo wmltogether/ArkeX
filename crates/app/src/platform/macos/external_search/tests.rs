@@ -81,6 +81,13 @@ impl Fixture {
     }
 }
 
+// A synthetic listing does not carry Finder visibility. Provide an owned
+// metadata entry for the same check as an opaque backend.
+fn add_visible_file(fs: &FakeFs, folder: &Path, name: &str, size: u64) {
+    std::fs::write(folder.join(name), []).unwrap();
+    fs.add_file(folder, name, size);
+}
+
 fn hits() -> Vec<PathBuf> {
     let response = search_published("needle", 30, &AtomicBool::new(false)).unwrap();
     let mut paths: Vec<_> = response.hits.into_iter().map(|hit| hit.path).collect();
@@ -128,7 +135,10 @@ impl Fs for SwappingFs {
 #[gpui::test]
 fn external_selection_preserves_disabled_home_search(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tempfile::Builder::new()
+        .prefix("owned-search-")
+        .tempdir()
+        .unwrap();
     let folder = temp.path().canonicalize().unwrap().join("selected");
     std::fs::create_dir(&folder).unwrap();
     let fs = FakeFs::new();
@@ -191,6 +201,10 @@ fn external_media_libraries_are_searchable_leaves(cx: &mut TestAppContext) {
     for name in [
         "needle.photoslibrary",
         "needle.musiclibrary",
+        "needle.APP",
+        "needle.bundle",
+        ".hidden",
+        "App.app.backup",
         "Music",
         "Pictures",
     ] {
@@ -198,18 +212,33 @@ fn external_media_libraries_are_searchable_leaves(cx: &mut TestAppContext) {
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join("needle-child"), []).unwrap();
     }
+    std::fs::write(f.a.path.join(".needle"), []).unwrap();
+    std::fs::write(f.a.path.join("needle-plain.app"), []).unwrap();
     let mounts = std::slice::from_ref(&f.mount);
     f.apply(cx, std::slice::from_ref(&f.a), mounts);
     f.wait(cx, |g| g.external.services().count() == 1);
     assert_eq!(
         hits(),
         [
+            f.a.path.join("App.app.backup/needle-child"),
             f.a.path.join("Music/needle-child"),
             f.a.path.join("Pictures/needle-child"),
+            f.a.path.join("needle-plain.app"),
+            f.a.path.join("needle.APP"),
+            f.a.path.join("needle.bundle"),
             f.a.path.join("needle.musiclibrary"),
             f.a.path.join("needle.photoslibrary"),
         ]
     );
+    f.global.read_with(cx, |g, _| {
+        let service = g.external.services().next().unwrap();
+        assert_eq!(
+            service
+                .search("needle", arke_core::index_query::Clock::default(), 30, true)
+                .len(),
+            8
+        );
+    });
     f.apply(cx, &[], mounts);
 }
 
@@ -221,6 +250,7 @@ fn external_watch_ignores_media_library_contents_but_keeps_sibling_changes() {
     let folder = base.join("selected");
     std::fs::create_dir(&home).unwrap();
     std::fs::create_dir_all(folder.join("Album.photoslibrary")).unwrap();
+    std::fs::create_dir_all(folder.join("Tool.app")).unwrap();
     let root = Root::select(&folder, &home, &[]).unwrap();
     let mount = mounted_volume(&folder).unwrap();
     let fs = FakeFs::new();
@@ -242,7 +272,15 @@ fn external_watch_ignores_media_library_contents_but_keeps_sibling_changes() {
         changes,
     );
     let _watch = scope.watch(&folder, Box::new(|_| unreachable!())).unwrap();
-    fs.emit_changed(&folder, &["Album.photoslibrary/file"]);
+    fs.emit_changed(
+        &folder,
+        &[
+            "Album.photoslibrary/file",
+            "Tool.app/.noindex",
+            ".hidden/note",
+            ".dotfile",
+        ],
+    );
     assert!(received.is_empty());
     fs.emit_changed(&folder, &["Album.photoslibrary/file", "other"]);
     assert!(matches!(
@@ -280,7 +318,7 @@ fn explicit_rebuild_retries_terminal_slots_with_fresh_identity(cx: &mut TestAppC
     let f = Fixture::new(cx, Arc::clone(&fs) as Arc<dyn Fs>);
     for root in [&f.a, &f.b] {
         fs.insert_dir(&root.path, vec![]);
-        fs.add_file(&root.path, "needle", 1);
+        add_visible_file(&fs, &root.path, "needle", 1);
     }
     let mounts = std::slice::from_ref(&f.mount);
     let original = f.a.path.with_file_name("original");
@@ -375,7 +413,7 @@ fn stale_equal_count_offline_and_replaced_mount_cannot_publish(cx: &mut TestAppC
     let f = Fixture::new(cx, Arc::clone(&fs) as Arc<dyn Fs>);
     for root in [&f.a, &f.b] {
         fs.insert_dir(&root.path, vec![]);
-        fs.add_file(&root.path, "needle.txt", 1);
+        add_visible_file(&fs, &root.path, "needle.txt", 1);
     }
     let mounts = std::slice::from_ref(&f.mount);
     f.apply(cx, std::slice::from_ref(&f.a), mounts);
@@ -432,7 +470,7 @@ fn removing_a_blocked_walk_preserves_a_partial_sibling(cx: &mut TestAppContext) 
     std::fs::create_dir(&denied).unwrap();
     fs.insert_dir(&denied, vec![]);
     fs.fail(&denied, io::ErrorKind::PermissionDenied);
-    fs.add_file(&f.b.path, "needle.txt", 2);
+    add_visible_file(&fs, &f.b.path, "needle.txt", 2);
     fs.insert_dir(&f.a.path, vec![]);
     fs.hang(&f.a.path);
     let mounts = std::slice::from_ref(&f.mount);
@@ -467,7 +505,7 @@ fn explorer_discards_displayed_hits_and_repeats_the_query_for_equal_counts(
     let f = Fixture::new(cx, Arc::clone(&fs) as Arc<dyn Fs>);
     for root in [&f.a, &f.b] {
         fs.insert_dir(&root.path, vec![]);
-        fs.add_file(&root.path, "needle.txt", 1);
+        add_visible_file(&fs, &root.path, "needle.txt", 1);
     }
     fs.insert_dir("/fixture", vec![]);
     let (ws, cx) = crate::tests::setup_workspace(cx, Arc::clone(&fs), "/fixture");
@@ -536,7 +574,7 @@ fn periodic_check_revokes_same_path_replacement_without_mount_event(cx: &mut Tes
     let fs = FakeFs::new();
     let f = Fixture::new(cx, Arc::clone(&fs) as Arc<dyn Fs>);
     fs.insert_dir(&f.a.path, vec![]);
-    fs.add_file(&f.a.path, "needle.txt", 1);
+    add_visible_file(&fs, &f.a.path, "needle.txt", 1);
     let mounts = std::slice::from_ref(&f.mount);
     f.apply(cx, std::slice::from_ref(&f.a), mounts);
     f.wait(cx, |g| g.external.services().count() == 1);
@@ -554,7 +592,7 @@ fn failed_rebuild_revokes_the_previous_snapshot(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let f = Fixture::new(cx, Arc::clone(&fs) as Arc<dyn Fs>);
     fs.insert_dir(&f.a.path, vec![]);
-    fs.add_file(&f.a.path, "needle.txt", 1);
+    add_visible_file(&fs, &f.a.path, "needle.txt", 1);
     let mounts = std::slice::from_ref(&f.mount);
     f.apply(cx, std::slice::from_ref(&f.a), mounts);
     f.wait(cx, |g| g.external.services().count() == 1);
@@ -571,7 +609,7 @@ fn uncertain_events_revoke_only_the_affected_scope_before_rewalking(cx: &mut Tes
     let f = Fixture::new(cx, Arc::clone(&fs) as Arc<dyn Fs>);
     for root in [&f.a, &f.b] {
         fs.insert_dir(&root.path, vec![]);
-        fs.add_file(&root.path, "needle.txt", 1);
+        add_visible_file(&fs, &root.path, "needle.txt", 1);
     }
     let mounts = std::slice::from_ref(&f.mount);
     f.apply(cx, &[f.a.clone(), f.b.clone()], mounts);
@@ -650,7 +688,7 @@ fn replacement_is_revoked_before_watcher_teardown_finishes(cx: &mut TestAppConte
         }),
     );
     fs.insert_dir(&f.a.path, vec![]);
-    fs.add_file(&f.a.path, "needle.txt", 1);
+    add_visible_file(&fs, &f.a.path, "needle.txt", 1);
     f.apply(
         cx,
         std::slice::from_ref(&f.a),
@@ -693,7 +731,7 @@ fn rename_while_monitor_paused(f: &Fixture, fs: &FakeFs, cx: &TestAppContext) {
     let pause = sample.lock();
     let (status, generation) = service.snapshot_status();
     fs.remove(&path, "needle.txt");
-    fs.add_file(&path, "needle-new.txt", 1);
+    add_visible_file(fs, &path, "needle-new.txt", 1);
     service.rebuild();
     let until = Instant::now() + Duration::from_secs(5);
     while service.snapshot_status().1 == generation || service.status().scanning.is_some() {
@@ -709,7 +747,7 @@ fn coalesced_same_size_snapshot_advances_published_revision(cx: &mut TestAppCont
     let fs = FakeFs::new();
     let f = Fixture::new(cx, Arc::clone(&fs) as Arc<dyn Fs>);
     fs.insert_dir(&f.a.path, vec![]);
-    fs.add_file(&f.a.path, "needle.txt", 1);
+    add_visible_file(&fs, &f.a.path, "needle.txt", 1);
     f.apply(
         cx,
         std::slice::from_ref(&f.a),
@@ -741,7 +779,7 @@ fn partial_and_offline_coverage_never_promises_a_pending_index(cx: &mut TestAppC
     std::fs::create_dir(&denied).unwrap();
     fs.insert_dir(&denied, vec![]);
     fs.fail(&denied, io::ErrorKind::PermissionDenied);
-    fs.add_file(&f.a.path, "needle.txt", 1);
+    add_visible_file(&fs, &f.a.path, "needle.txt", 1);
     fs.insert_dir("/fixture", vec![]);
     let (ws, cx) = crate::tests::setup_workspace(cx, Arc::clone(&fs), "/fixture");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
@@ -820,7 +858,10 @@ pub(crate) struct MenuFixture {
 
 impl MenuFixture {
     pub(crate) fn new(cx: &mut TestAppContext) -> Self {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = tempfile::Builder::new()
+            .prefix("owned-search-")
+            .tempdir()
+            .unwrap();
         let base = temp.path().canonicalize().unwrap();
         let path = base.join("Selected");
         std::fs::create_dir(&path).unwrap();
@@ -877,5 +918,58 @@ impl MenuFixture {
 impl Drop for MenuFixture {
     fn drop(&mut self) {
         MENU_MOUNTS.set(None);
+    }
+}
+
+#[test]
+fn stale_external_policy_revokes_before_marker_stat_watch_and_event_checks() {
+    for race in ["listing", "stat", "watch", "event"] {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let home = base.join("home");
+        let folder = base.join("selected");
+        let child = folder.join("pending");
+        std::fs::create_dir(&home).unwrap();
+        std::fs::create_dir_all(&child).unwrap();
+        std::fs::write(child.join(".noindex"), []).unwrap();
+        let root = Root::select(&folder, &home, &[]).unwrap();
+        let mount = mounted_volume(&folder).unwrap();
+        let fs = FakeFs::new();
+        fs.insert_dir(&folder, vec![]);
+        let (updates, received) = flume::unbounded();
+        let (wake, _) = flume::bounded(1);
+        let changes = Arc::new(Changes {
+            sample: Arc::default(),
+            updates: parking_lot::Mutex::new(Some(updates.downgrade())),
+            wake,
+        });
+        let scope = scope::Scope::new(
+            Arc::clone(&fs) as Arc<dyn Fs>,
+            root,
+            mount.clone(),
+            arke_core::fs::macos::MediaFolders::for_home(&home).unwrap(),
+            std::slice::from_ref(&mount),
+            Arc::default(),
+            changes,
+        );
+        let _watch =
+            (race == "event").then(|| scope.watch(&folder, Box::new(|_| unreachable!())).unwrap());
+        scope::MARKER_READS.set(0);
+        std::os::unix::fs::symlink(&child, home.join("Music")).unwrap();
+        match race {
+            "listing" => {
+                let result = scope.read_dir(&child);
+                assert_eq!(scope::MARKER_READS.get(), 0);
+                assert!(result.is_err());
+                assert!(scope.partial());
+            }
+            "stat" => assert!(scope.stat(&folder).is_err()),
+            "watch" => assert!(scope.watch(&folder, Box::new(|_| unreachable!())).is_err()),
+            _ => fs.emit_changed(&folder, &["pending/.hidden"]),
+        }
+        assert!(matches!(
+            received.try_recv().unwrap().state,
+            State::Building(_)
+        ));
     }
 }

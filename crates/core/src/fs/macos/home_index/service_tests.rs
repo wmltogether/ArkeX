@@ -77,7 +77,7 @@ fn found_paths(service: &IndexService, query: &str) -> Vec<PathBuf> {
     hits
 }
 
-fn chflags(flag: &str, path: &Path) {
+pub(super) fn chflags(flag: &str, path: &Path) {
     assert!(
         std::process::Command::new("/usr/bin/chflags")
             .arg(flag)
@@ -88,7 +88,7 @@ fn chflags(flag: &str, path: &Path) {
     );
 }
 
-fn set_finder_invisible(path: &Path) {
+pub(super) fn set_finder_invisible(path: &Path) {
     assert!(
         std::process::Command::new("/usr/bin/xattr")
             .args([
@@ -616,4 +616,62 @@ fn macos_home_index_reconciles_native_same_name_nested_replacement() {
         "native FSEvents replacement matches traversal oracle",
         || found_paths(&service, "native-oracle") == expected,
     );
+}
+
+#[test]
+fn home_index_keeps_native_package_names_and_omits_hidden_items_even_in_hidden_queries() {
+    let fixture = tempfile::tempdir().unwrap();
+    let home = fixture.path().to_owned();
+    let packages = [
+        "Control.app",
+        "Control.bundle",
+        "OtherControl.APP",
+        "OtherControl.BUNDLE",
+    ];
+    for name in packages.into_iter().chain([".hidden"]) {
+        let folder = home.join(name).join("Contents/Resources");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("control-forbidden.txt"), "fixture").unwrap();
+    }
+    std::fs::write(home.join(".control-forbidden"), []).unwrap();
+    std::fs::write(home.join("Control-file.app"), []).unwrap();
+    std::fs::create_dir(home.join("Editor.app.backup")).unwrap();
+    std::fs::write(home.join("Editor.app.backup/Control.txt"), []).unwrap();
+    let service = IndexService::start(
+        home_index_fs(Arc::new(crate::RealFs), home.clone()),
+        IndexOptions {
+            roots: vec![home.clone()],
+            drives: Vec::new(),
+            cache: None,
+            threads: 2,
+            thread_init: Arc::new(|| {}),
+            refresh_after: Duration::from_hours(24),
+            journal: None,
+            can_build: Arc::new(|| true),
+            skip_build_dirs: false,
+            passive: false,
+            excluded: Vec::new(),
+            max_items: None,
+            incremental: false,
+        },
+        || {},
+    );
+    wait_for("initial package scope ready", || {
+        let status = service.status();
+        status.count.is_some() && status.scanning.is_none()
+    });
+    assert!(!service.status().partial);
+    assert!(
+        service
+            .search("forbidden", Clock::default(), 20, true)
+            .is_empty()
+    );
+    let mut expected: Vec<_> = packages
+        .into_iter()
+        .chain(["Control-file.app", "Editor.app.backup/Control.txt"])
+        .map(|name| home.join(name))
+        .collect();
+    expected.sort();
+    assert_eq!(found_paths(&service, "control"), expected);
+    service.stop();
 }

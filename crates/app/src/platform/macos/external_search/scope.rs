@@ -6,12 +6,26 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use arke_core::fs::macos::{
-    MediaFolders, has_noindex_marker, has_noindex_suffix, media_library_package,
+    MediaFolders, has_noindex_suffix, home_index_contains_lexically, index_package,
 };
 use arke_core::fs::{DirIter, WatchCallback, WatchEvent};
 use arke_core::{Entry, Fs};
 
 use super::{Changes, MountedVolume, Root};
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static MARKER_READS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
+
+#[cfg(not(test))]
+use arke_core::fs::macos::has_noindex_marker;
+
+#[cfg(test)]
+fn has_noindex_marker(path: &Path) -> io::Result<bool> {
+    MARKER_READS.update(|value| value + 1);
+    arke_core::fs::macos::has_noindex_marker(path)
+}
 
 pub(super) struct Scope {
     fs: Arc<dyn Fs>,
@@ -67,11 +81,19 @@ impl Scope {
         self.failed.load(Ordering::Acquire)
     }
 
-    fn listing(&self, path: &Path) -> io::Result<DirIter> {
+    fn verify_current(&self) -> io::Result<()> {
         if self.cancel.load(Ordering::Acquire) {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        if self.nested.iter().any(|mount| path.starts_with(mount))
+        self.media
+            .verify_current()
+            .inspect_err(|_| self.changes.invalidate())
+    }
+
+    fn listing(&self, path: &Path) -> io::Result<DirIter> {
+        self.verify_current()?;
+        if !home_index_contains_lexically(&self.root.path, path)
+            || self.nested.iter().any(|mount| path.starts_with(mount))
             || self.root.excluded.iter().any(|p| path.starts_with(p))
             || has_noindex_suffix(path)
             || self.media.inside(path)?
@@ -82,24 +104,26 @@ impl Scope {
         let Some(identity) = self.root.listing_identity(path, &self.volume)? else {
             return Ok(Box::new(std::iter::empty()));
         };
-        if media_library_package(path)? || has_noindex_marker(path)? {
+        if index_package(path)? || has_noindex_marker(path)? {
             return Ok(Box::new(std::iter::empty()));
         }
-        if self.cancel.load(Ordering::Acquire) {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
-        let entries = self.fs.read_dir(path)?;
+        let entries = self
+            .media
+            .read_index_dir(self.fs.as_ref(), path, Arc::clone(&self.cancel));
         // Fs opens by path. Do not publish its iterator if the directory or policy changed.
-        if self.cancel.load(Ordering::Acquire)
-            || self.media.inside(path)?
+        self.verify_current()?;
+        let entries = entries?;
+        if self.media.inside(path)?
             || self.media.stops(path)?
             || self.root.listing_identity(path, &self.volume)? != Some(identity)
-            || media_library_package(path)?
+            || index_package(path)?
             || has_noindex_marker(path)?
         {
             return Err(io::ErrorKind::Interrupted.into());
         }
         let partial = Arc::clone(&self.partial);
+        let changes = Arc::clone(&self.changes);
+        let media = self.media.clone();
         let cancel = Arc::clone(&self.cancel);
         Ok(Box::new(
             entries
@@ -107,6 +131,9 @@ impl Scope {
                 .inspect(move |entry| {
                     if entry.is_err() {
                         partial.store(true, Ordering::Release);
+                        if media.verify_current().is_err() {
+                            changes.invalidate();
+                        }
                     }
                 }),
         ))
@@ -130,13 +157,13 @@ impl Fs for Scope {
     }
 
     fn stat(&self, path: &Path) -> io::Result<Entry> {
-        if path != self.root.path
-            || self.cancel.load(Ordering::Acquire)
-            || !self.root.permits(path, &self.volume)?
-        {
+        self.verify_current()?;
+        if path != self.root.path || !self.root.permits(path, &self.volume)? {
             return Err(io::ErrorKind::NotFound.into());
         }
-        self.fs.stat(path)
+        let entry = self.fs.stat(path)?;
+        self.verify_current()?;
+        Ok(entry)
     }
 
     fn watch(&self, path: &Path, callback: WatchCallback) -> io::Result<Box<dyn Send>> {
@@ -152,14 +179,26 @@ impl Fs for Scope {
                         if cancel.load(Ordering::Acquire) {
                             return;
                         }
+                        if media.verify_current().is_err() {
+                            return changes.invalidate();
+                        }
                         match event {
                             WatchEvent::Partial => callback(event),
                             WatchEvent::Rescan => changes.invalidate(),
                             WatchEvent::Changed(paths) => {
                                 if paths.is_empty()
                                     || paths.iter().any(|path| {
+                                        let marker = path.file_name().is_some_and(|name| {
+                                            name.eq_ignore_ascii_case(".noindex")
+                                        });
+                                        let scope = if marker {
+                                            path.parent().unwrap_or(path)
+                                        } else {
+                                            path
+                                        };
                                         !path.starts_with(&root)
-                                            || !matches!(media.inside(path), Ok(true))
+                                            || (home_index_contains_lexically(&root, scope)
+                                                && !matches!(media.inside(path), Ok(true)))
                                     })
                                 {
                                     changes.invalidate();

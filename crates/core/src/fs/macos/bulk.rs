@@ -4,7 +4,7 @@ use std::ffi::CStr;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::fd::AsRawFd as _;
-use std::os::unix::fs::OpenOptionsExt as _;
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -24,54 +24,87 @@ const REQUIRED: u32 = libc::ATTR_CMN_NAME
     | libc::ATTR_CMN_FLAGS;
 const COMMON: u32 = REQUIRED | ATTR_CMN_ERROR | libc::ATTR_CMN_RETURNED_ATTRS;
 const FILE: u32 = libc::ATTR_FILE_ALLOCSIZE | libc::ATTR_FILE_DATALENGTH;
+#[cfg(test)]
+thread_local! {
+    pub(super) static CANCEL_ON_REFILL: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static REFILLS: std::cell::Cell<usize> = const {std::cell::Cell::new(0)};
+}
 const BUFFER_SIZE: usize = 64 * 1024;
 
 pub(in crate::fs) fn read_dir(path: &Path) -> Option<io::Result<DirIter>> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY)
-        .open(path)
-    {
-        Ok(file) => file,
+    let mut iter = match open(path) {
+        Ok(dir) if dir.apfs => dir,
+        Ok(_) => return None,
         Err(error) => return Some(Err(error)),
     };
-    let mut stats = std::mem::MaybeUninit::<libc::statfs>::uninit();
-    // SAFETY: file is open and stats provides writable storage for Darwin fstatfs.
-    if unsafe { libc::fstatfs(file.as_raw_fd(), stats.as_mut_ptr()) } != 0 {
-        return Some(Err(io::Error::last_os_error()));
-    }
-    // SAFETY: fstatfs succeeded and initialized stats.
-    let stats = unsafe { stats.assume_init() };
-    let fs_name = stats.f_fstypename.map(|byte| byte.to_ne_bytes()[0]);
-    if CStr::from_bytes_until_nul(&fs_name).map(CStr::to_bytes) != Ok(b"apfs") {
-        return None;
-    }
-    let mut iter = BulkDir {
-        file,
-        path: path.to_path_buf(),
-        storage: vec![0_u64; BUFFER_SIZE / size_of::<u64>()],
-        entries: Vec::new().into_iter(),
-        paths: SystemPaths::default(),
-        done: false,
-    };
     match iter.refill() {
-        Ok(()) => Some(Ok(Box::new(iter))),
-        Err(error) if matches!(error.raw_os_error(), Some(libc::ENOTSUP | libc::ENOSYS)) => None,
+        Ok(()) => Some(Ok(Box::new(BrowsingDirectory {
+            reader: iter,
+            path: path.to_owned(),
+            paths: SystemPaths::default(),
+        }))),
+        Err(error) if unsupported(&error) => None,
         Err(error) => Some(Err(error)),
     }
 }
 
-struct BulkDir {
+pub(super) fn unsupported(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(libc::ENOTSUP | libc::ENOSYS))
+}
+
+pub(in crate::fs) fn open(path: &Path) -> io::Result<BufferedDirectory> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(path)?;
+    let mut stats = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: file is open and stats provides writable storage for Darwin fstatfs.
+    if unsafe { libc::fstatfs(file.as_raw_fd(), stats.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: fstatfs succeeded and initialized stats.
+    let stats = unsafe { stats.assume_init() };
+    let name = stats.f_fstypename.map(|byte| byte.to_ne_bytes()[0]);
+    let apfs = CStr::from_bytes_until_nul(&name).is_ok_and(|name| name.to_bytes() == b"apfs");
+    Ok(BufferedDirectory {
+        file,
+        apfs,
+        storage: Vec::new(),
+        entries: Vec::new().into_iter(),
+        done: false,
+    })
+}
+
+/// An open native directory. Only the macOS backend controls its descriptor and batches.
+pub struct BufferedDirectory {
     file: File,
-    path: PathBuf,
+    pub(super) apfs: bool,
     storage: Vec<u64>,
     entries: std::vec::IntoIter<io::Result<Entry>>,
-    paths: SystemPaths,
     done: bool,
 }
 
-impl BulkDir {
-    fn refill(&mut self) -> io::Result<()> {
+impl BufferedDirectory {
+    pub(super) fn verified_position(&self, identity: (u64, u64)) -> io::Result<PathBuf> {
+        let metadata = self.file.metadata()?;
+        if (metadata.dev(), metadata.ino()) != identity {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        super::descriptor_path(&self.file)
+    }
+
+    pub(super) fn buffered(&mut self) -> Option<io::Result<Entry>> {
+        self.entries.next()
+    }
+
+    pub(super) fn finished(&self) -> bool {
+        self.done
+    }
+
+    pub(super) fn refill(&mut self) -> io::Result<()> {
+        #[cfg(test)]
+        REFILLS.update(|count| count + 1);
+        self.storage.resize(BUFFER_SIZE / size_of::<u64>(), 0);
         let mut attrs = libc::attrlist {
             bitmapcount: libc::ATTR_BIT_MAP_COUNT,
             reserved: 0,
@@ -115,16 +148,26 @@ impl BulkDir {
             batch = rest;
         }
         self.entries = entries.into_iter();
+        #[cfg(test)]
+        if let Some(cancel) = CANCEL_ON_REFILL.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Release);
+        }
         Ok(())
     }
 }
 
-impl Iterator for BulkDir {
+struct BrowsingDirectory {
+    reader: BufferedDirectory,
+    path: PathBuf,
+    paths: SystemPaths,
+}
+
+impl Iterator for BrowsingDirectory {
     type Item = io::Result<Entry>;
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            if let Some(entry) = self.entries.next() {
+            if let Some(entry) = self.reader.buffered() {
                 return Some(entry.map(|mut entry| {
                     let path = self.path.join(&*entry.name);
                     if entry.is_link() {
@@ -133,11 +176,11 @@ impl Iterator for BulkDir {
                     self.paths.project(entry, &path)
                 }));
             }
-            if self.done {
+            if self.reader.done {
                 return None;
             }
-            if let Err(error) = self.refill() {
-                self.done = true;
+            if let Err(error) = self.reader.refill() {
+                self.reader.done = true;
                 return Some(Err(error));
             }
         }
