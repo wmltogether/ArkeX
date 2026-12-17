@@ -135,7 +135,10 @@ it can't be used; the others take `wash` under the pointer and `wash_strong` whi
 ## What checks this
 
 - **Dependency check** (`tools/check-architecture.mjs`, run in CI): the allowed internal edges
-  and GPUI ownership above, using offline Cargo metadata without building dependencies.
+  and GPUI ownership above, plus target tables for direct Apple/Windows SDK dependencies.
+  It uses offline Cargo metadata without building dependencies, includes dev/build/optional
+  declarations and recognizes original package names behind aliases. It does not prove that
+  a target predicate or native API call is semantically correct.
 - **Cargo:** dependency cycles and access to undeclared dependencies.
 - **Lints** (workspace `Cargo.toml`, `clippy.toml`): every `unsafe` block does one operation and
   has a `// SAFETY:` comment; modules are `foo.rs` beside `foo/` (no `mod.rs`); std's locks are

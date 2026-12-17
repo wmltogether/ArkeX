@@ -69,3 +69,31 @@ test('ignores non-members and ordinary external dependencies', () => {
   metadata.packages.push({ id: 'vendor', name: 'vendor', dependencies: [{ name: 'gpui-pre' }] });
   assert.deepEqual(architectureProblems(metadata), []);
 });
+
+test('rejects unconditional native SDK dependencies across kinds and aliases', () => {
+  for (const name of ['windows', 'windows-core', 'objc2', 'objc2-foundation', 'block2', 'core-foundation', 'dispatch2']) {
+    for (const kind of [null, 'dev', 'build']) {
+      const problems = architectureProblems(fixture(
+        ['arke-platform', [{ name, rename: 'native', kind, optional: true, target: null }]],
+      ));
+      assert.equal(problems.length, 1);
+      assert.match(problems[0], /native SDK dependencies belong in target dependency tables/);
+    }
+  }
+});
+
+test('accepts native SDK declarations in conditional or explicit target tables', () => {
+  assert.deepEqual(architectureProblems(fixture(
+    ['arke-platform', [
+      { name: 'windows', target: 'cfg(windows)' },
+      { name: 'objc2', target: 'cfg(target_os = "macos")' },
+      { name: 'block2', kind: 'dev', target: 'aarch64-apple-darwin' },
+    ]],
+  )), []);
+});
+
+test('keeps portable primitives and host binding generators unrestricted', () => {
+  assert.deepEqual(architectureProblems(fixture(
+    ['arke-platform', ['libc', 'windows-bindgen', 'serde'].map((name) => ({ name }))],
+  )), []);
+});

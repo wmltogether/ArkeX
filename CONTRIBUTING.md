@@ -8,6 +8,24 @@ or working on a fork.
 
 ArkeX is an independent fork of [Arke](https://github.com/Koimsurai/Arke) developing macOS support while maintaining the Windows implementation. Report changes through issues. The repository currently closes external pull requests automatically. The Rust crate names follow upstream.
 
+### Verification
+
+Run checks appropriate to the changed behavior from the Cargo workspace:
+
+```sh
+node tools/check-architecture.mjs
+node --test tools/check-architecture.test.mjs
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo nextest run --locked --workspace --profile ci
+```
+
+For native macOS changes, also build the bundle with `./script/build_and_run.sh --build-only`
+and observe the affected native behavior. Windows requires MSVC; Linux app, services, desktop
+integration and packaging need native Linux checks. `ARKE_UNPORTED=1` permits compile checks
+for other unported targets. Record commands, observed outcomes and untested targets separately;
+a compile check or historical test run does not establish current runtime acceptance.
+
 ### macOS
 
 Install Xcode with the macOS SDK, CMake, Python 3 and the Rust toolchain named in `rust-toolchain.toml`. From the workspace root:
@@ -48,11 +66,9 @@ reports desktop `--quit` as unsupported and cannot provide desktop `--background
 
 On macOS, GPUI needs both `font-kit` for text and `runtime_shaders` for runtime Metal shader compilation. The sidebar and toolbar use AppKit Liquid Glass on macOS 26 and later. Earlier systems use GPUI's blur. The Solid setting and the system's Reduce Transparency preference select an opaque frame. Inspect a real window for legible text, one set of native window controls and a sidebar that responds to the backdrop.
 
-Context-menu popup windows use AppKit's semantic Menu material through the same adapter on
-macOS 26 and later. Bound the material to the menu, excluding its transparent shadow margin,
-and keep it active in nonactivating panels. Native materials follow the app's appearance and
-system contrast preference. Do not cover menus with a custom tint or fade their text/icons.
-Use the native popup shadow: a GPUI drop shadow also paints behind the menu's interior.
+Context-menu material, theme tints and shadows follow the [design guide](docs/design.md).
+Keep native material bounded to the panel and active in nonactivating windows, with normal
+text/icon opacity and a clear native shadow margin.
 
 Edit `crates/app/assets/brand/ArkeX.icon` in Icon Composer. The macOS bundle script
 compiles the layered icon with the macOS 26 SDK or later. Older toolchains use

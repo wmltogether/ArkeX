@@ -20,6 +20,8 @@ const INTERNAL = {
   xtask: ['arke-notes'],
 };
 
+const NATIVE_SDK = /^(?:windows|windows-core|windows-sys|windows-collections|winreg|objc2(?:-.+)?|block2|dispatch2|core-foundation(?:-sys)?|core-graphics(?:-types)?)$/;
+
 /** Violations of the declared workspace dependency boundaries. */
 export function architectureProblems(metadata) {
   const members = new Set(metadata.workspace_members);
@@ -38,6 +40,9 @@ export function architectureProblems(metadata) {
       }
       if (/^gpui(?:[-_]|$)/.test(dep.name) && !['arke-app', 'arke-ui'].includes(pkg.name)) {
         problems.push(`${edge}: GPUI belongs in arke-app or arke-ui`);
+      }
+      if (NATIVE_SDK.test(dep.name) && dep.target == null) {
+        problems.push(`${edge}: native SDK dependencies belong in target dependency tables`);
       }
     }
   }
