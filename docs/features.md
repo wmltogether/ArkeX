@@ -1,6 +1,6 @@
 # Features
 
-This guide describes the upstream Windows feature set. The macOS milestones and their acceptance criteria are in [Contributing](../CONTRIBUTING.md#port-milestones-and-upstream-integration).
+This guide describes the upstream Windows feature set. For macOS capabilities and restrictions, see [system changes](system-changes.md#macos) and the [architecture](architecture.md).
 
 What Arke does, in more detail than the [README](../README.md). What changed when is in the
 [changelog](../CHANGELOG.md), every shortcut in the [keyboard guide](keyboard.md).
@@ -163,7 +163,7 @@ used. Feedback in [issues](https://github.com/wmltogether/ArkeX/issues) is welco
   Explorer you start yourself (Win+E, the taskbar, Start) stays File Explorer unless you also turn on
   "Win+E and the File Explorer icon open Arke too". On a PC where Windows opens File Explorer
   directly from its taskbar icon, Settings says so under the option: pin Arke to the taskbar
-  instead (#1281). See [what it changes](system-changes.md#open-folders-in-arke).
+  instead (#1281). See [what it changes](system-changes.md#open-folders-in-arkex).
 - Launchers and scripts (Listary, ALTRun, AutoHotkey, PowerShell) can read Arke's windows, tabs and
   selection, search the whole computer and open folders through one JSON interface
   ([integration](integration.md)).

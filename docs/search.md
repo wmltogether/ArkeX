@@ -1,6 +1,6 @@
 # Search syntax
 
-The query examples and indexing options below describe the Windows build. macOS search coverage is tracked in the [port milestones](../CONTRIBUTING.md#port-milestones-and-upstream-integration).
+The query examples and indexing options below describe the Windows build. macOS search coverage is described in [system changes](system-changes.md#optional-background-index-service).
 
 Type in the search box (Ctrl+F). The panel below it picks the scope (this folder, subfolders or the
 whole computer) and the filters; Tab moves into it. This folder is filtered fuzzily, so `rprt` finds

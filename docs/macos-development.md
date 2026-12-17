@@ -1,0 +1,94 @@
+# macOS development and acceptance
+
+For dependencies and the normal build loop, see [Contributing](../CONTRIBUTING.md#macos).
+Run native acceptance for the behavior changed; automated or compile-only checks do not
+establish native runtime acceptance. Use disposable fixtures and record the OS and CPU tested.
+
+## Signing and optional integration
+
+The development bundle is ad hoc signed. Set `ARKEX_MACOS_SIGN_IDENTITY` to an Apple-issued
+identity from your keychain when testing permissions across rebuilds. Developer ID signing and
+notarization are required for normal Gatekeeper verification of distribution builds.
+
+To build the Finder **ArkeX → Add to Shelf** extension, also set
+`ARKEX_MACOS_FINDER_TEAM_ID` to the matching team ID. Enable the extension in System Settings
+and select monitored directories in ArkeX Settings; its initial scope is empty.
+
+The optional search service is enabled from Settings › Search. If system approval is pending,
+open Login Items and return to ArkeX to refresh its status. Unregister the service in ArkeX
+before removing or moving a registered development bundle. Registration grants no additional
+file access. See [system changes](system-changes.md#macos) for permissions and stored state.
+
+For service fixtures, run `arkex-indexd run` under a disposable test user environment;
+`arkex-indexd status` checks that user's IPC endpoint. Stop the foreground process with
+SIGTERM or Ctrl+C. The app's `arkex --indexd run` and `arkex --indexd status` expose the same
+backend without opening a window.
+
+## Native UI acceptance
+
+Inspect the affected UI in a real window on the supported OS versions. Check keyboard focus,
+legible text, a single set of window controls and native menu materials with and without
+Liquid Glass. Test the Solid preference and Reduce Transparency where material changes apply.
+Follow the [design guide](design.md); keep observations in the task's verification record.
+
+## Icon maintenance
+
+Edit `crates/app/assets/brand/ArkeX.icon` in Icon Composer. The macOS bundle script
+compiles the layered icon with the macOS 26 SDK or later. Older toolchains use
+the checked-in ICNS. After editing the icon, refresh that fallback and the shared
+PNG for the macOS About page and READMEs with Xcode 27:
+
+```sh
+brand=crates/app/assets/brand
+ictool="$(xcode-select -p)/../Applications/Icon Composer.app/Contents/Executables/ictool"
+"$ictool" "$brand/ArkeX.icon" --export-image --output-file "$brand/arkex-macos.png" \
+    --platform macOS --rendition Default --width 256 --height 256 --scale 1 --design-generation 27
+./script/build_and_run.sh --build-only
+cp target/debug/ArkeX.app/Contents/Resources/ArkeX.icns "$brand/ArkeX.icns"
+```
+
+## MTP acceptance
+
+Unlock an Android device and select File Transfer. Never replay a timed-out write: its outcome
+may be unknown.
+
+Use virtual-device tests for ordinary verification. For an explicitly authorized connected
+device, create a uniquely owned `Download/ArkeX-MTP-Test-<nonce>` directory containing
+`mtp-test.txt`. Prepare local fixtures named `sample.mp4`, `sample.mp3`, `sample.txt`,
+`sample.pdf`, `sample.png`, `sample.tga`, `sample.zip`, `sample.7z`, `large.bin` (over 8 MiB)
+and `empty.txt`, then run:
+
+```sh
+ARKEX_MTP_TEST_FOLDER=ArkeX-MTP-Test-<nonce> \
+ARKEX_MTP_LOCAL_FIXTURES=/absolute/path/to/owned/fixtures \
+cargo run --locked -p arke-platform --example mtp_acceptance --features test-support
+```
+
+The example serves the framework's main-thread run loop, requires ImageCaptureCore rather
+than accepting a USB fallback, round-trips each file byte for byte and deletes only its new
+child tree. Remove the parent fixture separately after verifying ownership. Device-to-device
+copies stage through local storage. Hotplug, multiple devices, files over 4 GiB, Intel and
+the oldest supported macOS need separate physical acceptance.
+
+## SMB and deferred-file acceptance
+
+Use a disposable SMB share and temporary fixture files. Set `ARKEX_SMB_MOUNT_URL` and
+`ARKEX_SMB_MOUNT_PASSWORD` in the environment, then run:
+
+```sh
+cargo run --locked -p arke-platform --example smb_mount_acceptance --features test-support
+cargo run --locked -p arke-platform --example file_handoff_acceptance --features test-support
+```
+
+The SMB probe creates and removes only its unique child folder. It checks repeated mounting,
+Unicode names, rename, 12 MiB integrity and empty files. `ARKEX_SMB_UNMOUNT=1` additionally
+requests a verified non-forced unmount; enable it only for a disposable, independently owned
+mount. Do not put real passwords in command arguments or logs. The file-handoff probe uses a
+private pasteboard and does not replace the user's general clipboard. It verifies on-demand
+materialization, caching, mixed local paths and clean failure through an actual child owner.
+
+Qualify File Promise dragging with genuine NSDraggingSession producers and receivers, including
+Finder, folders, partial failure and cancellation. A private pasteboard cannot substitute for
+the native dragging context. Windows/MSVC, native Linux, Intel and macOS 13 remain separate
+platform checks.
+

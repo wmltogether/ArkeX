@@ -184,7 +184,7 @@ The app renders cached device lists and rejects results from older scan generati
 ImageCaptureCore framework state stays on the main thread; blocking protocol calls, uploads,
 downloads and decoding stay on background callers. One serialized client owns bounded
 transactions and staged publication. Existing Windows WPD and Linux GVfs adapters retain their
-mutation defaults. [MTP acceptance](../CONTRIBUTING.md#mtp-acceptance-on-macos) documents limits.
+mutation defaults. [MTP acceptance](macos-development.md#mtp-acceptance) documents limits.
 
 `Fs::search_listing_only` restricts portable-device searches to the pane's existing complete
 listing. Search never enumerates device descendants or reads their content. Local global-index
