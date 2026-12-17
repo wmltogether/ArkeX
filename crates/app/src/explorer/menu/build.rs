@@ -732,6 +732,15 @@ impl Explorer {
             Some(crate::commands::display("enter", cx).into()),
             C::Open,
         )];
+        #[cfg(target_os = "macos")]
+        if single && !*is_dir && crate::run_script::is_shell_script(path) {
+            entries.push(MenuEntry::Separator);
+            entries.push(item(
+                lab("run_script", t!("menu.run_script")),
+                None,
+                C::RunScript,
+            ));
+        }
         if single {
             for (extension, contribution) in crate::extensions::matching_contributions(cx, path) {
                 entries.push(item(
@@ -1348,6 +1357,7 @@ const fn local_only(command: &MenuCommand) -> bool {
     matches!(
         command,
         C::OpenTerminal
+            | C::RunScript
             | C::Compress
             | C::ExtractToFolder
             | C::ExtractHere

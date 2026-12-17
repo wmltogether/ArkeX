@@ -98,6 +98,7 @@ mod quiet_toasts;
 mod quiet_update;
 mod remote;
 mod row_marquee;
+mod run_script;
 mod scale;
 mod screen;
 mod search_columns;
@@ -485,6 +486,8 @@ pub(crate) struct FakeShell {
     ran: Mutex<Vec<(String, PathBuf)>>,
     /// Folders a terminal was opened in.
     terminals: Mutex<Vec<PathBuf>>,
+    /// Local shell scripts handed to Terminal for execution.
+    scripts: Mutex<Vec<PathBuf>>,
     /// A terminal and File Explorer can't be started.
     refuse_programs: std::sync::atomic::AtomicBool,
     /// When dragging out to another app, simulate dragging back into Arke.
@@ -1846,6 +1849,18 @@ impl Shell for FakeShell {
             return Err(ShellError::Unsupported);
         }
         self.terminals.lock().push(dir.to_path_buf());
+        Ok(())
+    }
+
+    fn run_script(&self, path: &Path) -> Result<(), ShellError> {
+        assert!(
+            !arke_core::fs::is_ui_thread(),
+            "run_script called on the UI thread"
+        );
+        if self.refuse_programs.load(Ordering::Relaxed) {
+            return Err(ShellError::Unsupported);
+        }
+        self.scripts.lock().push(path.to_path_buf());
         Ok(())
     }
 

@@ -323,6 +323,10 @@ impl Shell for MacShell {
         arke_platform::macos::open_terminal(dir).map_err(ShellError::from)
     }
 
+    fn run_script(&self, path: &Path) -> Result<(), ShellError> {
+        arke_platform::macos::run_shell_script(path).map_err(ShellError::from)
+    }
+
     fn volume_info(&self, path: &Path) -> Option<crate::shell::VolumeInfo> {
         arke_platform::macos::volumes::desktop_volume(path)
             .ok()

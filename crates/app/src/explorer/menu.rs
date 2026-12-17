@@ -190,6 +190,8 @@ pub(crate) enum MenuCommand {
     Redo,
     /// Open in terminal (the selected folder, or the current one).
     OpenTerminal,
+    /// Ask for confirmation with a script preview, then run a local macOS `.sh` file.
+    RunScript,
     /// Compress the selection into one zip.
     Compress,
     /// Move the selection into a new folder.
@@ -348,6 +350,7 @@ pub(crate) const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::Undo => Icon::Undo,
         C::Redo => Icon::Redo,
         C::OpenTerminal => Icon::Terminal,
+        C::RunScript => Icon::RunScript,
         C::Compress => Icon::Zip,
         C::Refresh => Icon::Refresh,
         C::ViewDetails => Icon::ViewList,

@@ -15,6 +15,7 @@ use crate::archive_password::{ArchivePasswordDialog, ArchivePasswordEvent, Passw
 use crate::explorer::Explorer;
 use crate::motion::Leaving;
 use crate::net_dialog::{NetDialog, NetDialogEvent, NetDialogKind};
+use crate::run_script::{RunScriptDialog, RunScriptEvent};
 use crate::settings::SettingsStore;
 
 /// The window's dialogs: the network dialog and the archive password dialog while they are open,
@@ -26,6 +27,8 @@ pub(super) struct Dialogs {
     net: Option<NetDialogSlot>,
     /// An archive's password, asked when extracting it (#346).
     archive_password: Option<ArchivePasswordSlot>,
+    /// A local shell script waiting for confirmation with its preview.
+    run_script: Option<RunScriptSlot>,
     /// Further archives asking for their password while that dialog is open (several extracted
     /// at once, #407): asked one after another.
     password_waiting: Vec<(Entity<Explorer>, PasswordAsk)>,
@@ -33,6 +36,8 @@ pub(super) struct Dialogs {
     net_closing: Option<Leaving<Entity<NetDialog>>>,
     /// A cancelled archive password dialog fading out.
     password_closing: Option<Leaving<Entity<ArchivePasswordDialog>>>,
+    /// A cancelled shell-script dialog fading out.
+    run_script_closing: Option<Leaving<Entity<RunScriptDialog>>>,
 }
 
 impl Dialogs {
@@ -49,6 +54,18 @@ impl Dialogs {
         self.archive_password.as_ref().map_or_else(
             || {
                 self.password_closing
+                    .as_ref()
+                    .map(|ghost| ghost.value.clone())
+            },
+            |slot| Some(slot.dialog.clone()),
+        )
+    }
+
+    /// The shell-script dialog to draw: the open one, or a cancelled one fading out.
+    pub(super) fn run_script(&self) -> Option<Entity<RunScriptDialog>> {
+        self.run_script.as_ref().map_or_else(
+            || {
+                self.run_script_closing
                     .as_ref()
                     .map(|ghost| ghost.value.clone())
             },
@@ -73,7 +90,65 @@ struct NetDialogSlot {
     _events: Subscription,
 }
 
+/// Open shell-script confirmation dialog and the pane whose status reports launch errors.
+struct RunScriptSlot {
+    dialog: Entity<RunScriptDialog>,
+    view: Entity<Explorer>,
+    path: PathBuf,
+    _events: Subscription,
+}
+
 impl Workspace {
+    /// Asks for confirmation with a highlighted preview before running `path`.
+    pub(super) fn ask_run_script(
+        &mut self,
+        view: &Entity<Explorer>,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dialogs.run_script.is_some() {
+            return;
+        }
+        let dialog = cx.new(|cx| RunScriptDialog::new(path.clone(), window, cx));
+        let events = cx.subscribe_in(&dialog, window, Self::on_run_script);
+        self.dialogs.run_script = Some(RunScriptSlot {
+            dialog,
+            view: view.clone(),
+            path,
+            _events: events,
+        });
+        cx.notify();
+    }
+
+    fn on_run_script(
+        &mut self,
+        _: &Entity<RunScriptDialog>,
+        event: &RunScriptEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(slot) = self.dialogs.run_script.take() else {
+            return;
+        };
+        self.focus_active(window, cx);
+        match event {
+            RunScriptEvent::Run(_) => {
+                slot.view
+                    .update(cx, |view, cx| view.launch_script(slot.path, cx));
+            }
+            RunScriptEvent::Closed => {
+                Leaving::start(
+                    self,
+                    slot.dialog,
+                    |this| &mut this.dialogs.run_script_closing,
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
     /// Opens Arke's network login/connect dialog.
     pub(crate) fn open_net_dialog(
         &mut self,
@@ -179,6 +254,14 @@ impl Workspace {
     pub(crate) fn archive_password_for_test(&self) -> Option<Entity<ArchivePasswordDialog>> {
         self.dialogs
             .archive_password
+            .as_ref()
+            .map(|slot| slot.dialog.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn run_script_dialog_for_test(&self) -> Option<Entity<RunScriptDialog>> {
+        self.dialogs
+            .run_script
             .as_ref()
             .map(|slot| slot.dialog.clone())
     }

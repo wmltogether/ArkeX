@@ -1,4 +1,5 @@
 use std::io;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -429,6 +430,148 @@ pub fn open_terminal(path: &Path) -> Result<(), PlatformError> {
     run(terminal_command(path)?)
 }
 
+/// Opens Terminal in the script's folder and runs the local `.sh` file.
+///
+/// A shebang chooses the interpreter (including `#!/usr/bin/env bash`); otherwise the user's
+/// login shell (`$SHELL`), or the first of `/bin/zsh`, `/bin/bash`, `/bin/sh`, runs the file.
+/// The path is quoted for the shell and passed to AppleScript as an argv item, never interpolated
+/// into the script source. Call on a background thread.
+pub fn run_shell_script(path: &Path) -> Result<(), PlatformError> {
+    run(script_terminal_command(path)?)
+}
+
+fn script_terminal_command(path: &Path) -> io::Result<Command> {
+    script_terminal_command_using(path, std::env::var("SHELL").ok().as_deref(), &|path| {
+        path.is_file()
+    })
+}
+
+#[cfg(test)]
+fn script_terminal_command_with_shell(
+    path: &Path,
+    user_shell: Option<&str>,
+) -> io::Result<Command> {
+    script_terminal_command_using(path, user_shell, &|_| true)
+}
+
+fn script_terminal_command_using(
+    path: &Path,
+    user_shell: Option<&str>,
+    exists: &dyn Fn(&Path) -> bool,
+) -> io::Result<Command> {
+    let inner = script_command_line_using(path, user_shell, exists)?;
+    let outer = format!("exec /bin/sh -c {}", shell_quote(&inner));
+    let mut osascript = Command::new("/usr/bin/osascript");
+    osascript.args([
+        "-e",
+        "on run argv",
+        "-e",
+        "set commandText to item 1 of argv",
+        "-e",
+        "tell application \"Terminal\"",
+        "-e",
+        "activate",
+        "-e",
+        "do script commandText",
+        "-e",
+        "end tell",
+        "-e",
+        "end run",
+        "--",
+        &outer,
+    ]);
+    Ok(osascript)
+}
+
+fn script_command_line_using(
+    path: &Path,
+    user_shell: Option<&str>,
+    exists: &dyn Fn(&Path) -> bool,
+) -> io::Result<String> {
+    if !path.is_absolute()
+        || !path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("sh"))
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let metadata = path.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let script = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
+    let folder = path
+        .parent()
+        .and_then(Path::to_str)
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    if script.contains(['\n', '\r']) || folder.contains(['\n', '\r']) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let fallback_shell = default_script_shell(user_shell, exists);
+    let interpreter = match shebang(path)? {
+        Some(tokens) => tokens,
+        None => vec![fallback_shell.clone()],
+    };
+    let mut line = format!("cd -- {} &&", shell_quote(folder));
+    for token in interpreter {
+        line.push(' ');
+        line.push_str(&shell_quote(&token));
+    }
+    line.push(' ');
+    line.push_str(&shell_quote(script));
+    line.push_str(
+        "; rc=$?; printf '\\n[Script finished with status %d. Close this window or press Control-D to exit.]\\n' \"$rc\"; exec ",
+    );
+    line.push_str(&shell_quote(&fallback_shell));
+    Ok(line)
+}
+
+fn shebang(path: &Path) -> io::Result<Option<Vec<String>>> {
+    let mut file = std::fs::File::open(path)?;
+    let mut buffer = [0u8; 512];
+    let read = file.read(&mut buffer)?;
+    let line = buffer[..read]
+        .split(|byte| *byte == b'\n')
+        .next()
+        .unwrap_or_default();
+    let Some(rest) = line.strip_prefix(b"#!") else {
+        return Ok(None);
+    };
+    let rest = std::str::from_utf8(rest)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let tokens = rest
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if tokens.is_empty()
+        || !tokens[0].starts_with('/')
+        || tokens.iter().any(|token| token.contains('\0'))
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(Some(tokens))
+}
+
+fn default_script_shell(user_shell: Option<&str>, exists: &dyn Fn(&Path) -> bool) -> String {
+    if let Some(shell) = user_shell
+        && Path::new(shell).is_absolute()
+        && !shell.contains(['\n', '\r', '\0'])
+        && exists(Path::new(shell))
+    {
+        return shell.to_owned();
+    }
+    for candidate in ["/bin/zsh", "/bin/bash", "/bin/sh"] {
+        if exists(Path::new(candidate)) {
+            return candidate.to_owned();
+        }
+    }
+    "/bin/sh".to_owned()
+}
+
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
 fn terminal_command(path: &Path) -> io::Result<Command> {
     let launch = command(&[path], Destination::Terminal)?;
     if !path.metadata()?.is_dir() {
@@ -783,6 +926,175 @@ mod tests {
             assert!(
                 matches!(open_terminal(path), Err(PlatformError::Io(error)) if error.kind() == kind)
             );
+        }
+    }
+
+    #[test]
+    fn terminal_scripts_are_shell_quoted_and_passed_as_one_osascript_argument() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("-資料 'quoted' $() `literal`");
+        std::fs::create_dir(&folder).unwrap();
+        let script = folder.join("run 'me' $(echo bad) `id`.SH");
+        std::fs::write(&script, "echo safe\n").unwrap();
+        let launch = script_terminal_command_with_shell(&script, Some("/bin/bash")).unwrap();
+        assert_eq!(launch.get_program(), "/usr/bin/osascript");
+        let args = launch.get_args().collect::<Vec<_>>();
+        let expected_folder = folder.to_string_lossy().replace('\'', "'\\''");
+        let expected_script = script.to_string_lossy().replace('\'', "'\\''");
+        let finish = |shell: &str| {
+            format!(
+                "; rc=$?; printf '\\n[Script finished with status %d. Close this window or press Control-D to exit.]\\n' \"$rc\"; exec '{shell}'"
+            )
+        };
+        let inner = format!(
+            "cd -- '{expected_folder}' && '/bin/bash' '{expected_script}'{}",
+            finish("/bin/bash")
+        );
+        let expected = format!("exec /bin/sh -c {}", shell_quote(&inner));
+        assert_eq!(args.last().copied(), Some(expected.as_ref()));
+        assert!(!args.iter().any(|arg| *arg == script.as_os_str()));
+
+        std::fs::write(&script, "#!/bin/zsh\necho safe\n").unwrap();
+        let zsh = script_command_line_using(&script, Some("/bin/zsh"), &|path| {
+            path == Path::new("/bin/zsh")
+        })
+        .unwrap();
+        assert!(zsh.ends_with(&format!(
+            " && '/bin/zsh' '{expected_script}'{}",
+            finish("/bin/zsh")
+        )));
+
+        std::fs::write(&script, "#!/opt/homebrew/bin/fish\necho safe\n").unwrap();
+        let fish = script_command_line_using(&script, Some("/bin/zsh"), &|path| {
+            path == Path::new("/bin/zsh")
+        })
+        .unwrap();
+        assert!(fish.ends_with(&format!(
+            " && '/opt/homebrew/bin/fish' '{expected_script}'{}",
+            finish("/bin/zsh")
+        )));
+
+        std::fs::write(&script, "#!/usr/bin/env bash -e\necho safe\n").unwrap();
+        let env = script_command_line_using(&script, Some("/bin/zsh"), &|path| {
+            path == Path::new("/bin/zsh")
+        })
+        .unwrap();
+        assert!(env.ends_with(&format!(
+            " && '/usr/bin/env' 'bash' '-e' '{expected_script}'{}",
+            finish("/bin/zsh")
+        )));
+
+        std::fs::write(&script, "echo safe\n").unwrap();
+        let fallback = script_command_line_using(&script, Some("/opt/bin/fish"), &|path| {
+            path == Path::new("/opt/bin/fish")
+        })
+        .unwrap();
+        assert!(fallback.ends_with(&format!(
+            " && '/opt/bin/fish' '{expected_script}'{}",
+            finish("/opt/bin/fish")
+        )));
+
+        let missing_shell =
+            script_command_line_using(&script, Some("/opt/bin/fish"), &|_| false).unwrap();
+        assert!(missing_shell.ends_with(&format!(
+            " && '/bin/sh' '{expected_script}'{}",
+            finish("/bin/sh")
+        )));
+
+        let bash_only =
+            script_command_line_using(&script, None, &|path| path == Path::new("/bin/bash"))
+                .unwrap();
+        assert!(bash_only.ends_with(&format!(
+            " && '/bin/bash' '{expected_script}'{}",
+            finish("/bin/bash")
+        )));
+
+        let no_shell =
+            script_command_line_using(&script, None, &|path| path == Path::new("/bin/zsh"))
+                .unwrap();
+        assert!(no_shell.ends_with(&format!(
+            " && '/bin/zsh' '{expected_script}'{}",
+            finish("/bin/zsh")
+        )));
+
+        let wrapped = script_terminal_command_using(&script, Some("/bin/zsh"), &|path| {
+            path == Path::new("/bin/zsh")
+        })
+        .unwrap()
+        .get_args()
+        .last()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+        assert_eq!(
+            wrapped,
+            format!("exec /bin/sh -c {}", shell_quote(&no_shell))
+        );
+    }
+
+    #[test]
+    fn terminal_script_commands_run_in_folder_and_keep_the_shell_alive_in_real_posix_shells() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("script folder");
+        std::fs::create_dir(&folder).unwrap();
+        let marker = temp.path().join("cwd.txt");
+        let script = folder.join("probe.sh");
+        std::fs::write(
+            &script,
+            format!("#!/bin/sh\npwd > '{}'\nexit 7\n", marker.display()),
+        )
+        .unwrap();
+        // `/usr/bin/true` stands in for the interactive shell that would keep Terminal open.
+        let launch =
+            script_terminal_command_using(&script, Some("/usr/bin/true"), &|path| path.is_file())
+                .unwrap();
+        let outer = launch
+            .get_args()
+            .last()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        for shell in ["/bin/zsh", "/bin/bash", "/bin/sh"] {
+            if !Path::new(shell).is_file() {
+                continue;
+            }
+            let output = Command::new(shell).arg("-c").arg(&outer).output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                output.status.success(),
+                "{shell}: stdout={stdout:?} stderr={stderr:?}"
+            );
+            assert!(
+                stdout.contains("Script finished with status 7."),
+                "{shell}: {stdout:?} {stderr:?}"
+            );
+            let cwd = std::fs::read_to_string(&marker).unwrap();
+            assert_eq!(
+                std::fs::canonicalize(cwd.trim()).unwrap(),
+                std::fs::canonicalize(&folder).unwrap(),
+                "{shell} did not run the script from its own folder"
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_scripts_reject_relative_directories_and_non_shell_names() {
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("run.sh");
+        std::fs::write(&script, "exit 0\n").unwrap();
+        let other = temp.path().join("run.command");
+        std::fs::write(&other, "exit 0\n").unwrap();
+        let newline = temp.path().join("line\nbreak.sh");
+        std::fs::write(&newline, "exit 0\n").unwrap();
+        for (path, kind) in [
+            (Path::new("relative.sh"), io::ErrorKind::InvalidInput),
+            (temp.path(), io::ErrorKind::InvalidInput),
+            (other.as_path(), io::ErrorKind::InvalidInput),
+            (&temp.path().join("missing.sh"), io::ErrorKind::NotFound),
+            (newline.as_path(), io::ErrorKind::InvalidInput),
+        ] {
+            assert_eq!(script_terminal_command(path).unwrap_err().kind(), kind);
         }
     }
 

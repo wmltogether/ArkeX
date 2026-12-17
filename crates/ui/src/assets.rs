@@ -147,6 +147,7 @@ icons![
     Accent => "accent",
     // Context menu
     Terminal => "terminal",
+    RunScript => "run-script",
     Phone => "phone",
     Pin => "pin",
     External => "external",

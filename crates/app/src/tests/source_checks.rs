@@ -2018,6 +2018,18 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         "stands in for supervisor child-process transitions from outside the window; the test reads the repainted health chip through Screen",
     ),
     ("app/archive_password.rs appears_for_test", MOTION),
+    (
+        "app/run_script.rs is_ready_for_test",
+        "waits for the background file read without assuming a fixed delay; the preview and Run control are then driven through Screen",
+    ),
+    (
+        "app/run_script.rs preview_text_for_test",
+        "checks the complete decoded script text and truncation behavior beyond the visible rows, without opening a real terminal",
+    ),
+    (
+        "app/run_script.rs is_failed_for_test",
+        "waits for an asynchronous missing-file read to fail; the error row and disabled Run action are then checked through Screen",
+    ),
     ("app/explorer/confirm.rs confirm_pressed_for_test", DRAWN),
     ("app/explorer/details.rs header_columns_for_test", DRAWN),
     ("app/explorer/details.rs row_width_for_test", DRAWN),
@@ -2131,6 +2143,10 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         REACHES,
     ),
     ("app/workspace/dialogs.rs net_dialog_for_test", REACHES),
+    (
+        "app/workspace/dialogs.rs run_script_dialog_for_test",
+        REACHES,
+    ),
     // Asks as an extraction does, without a real encrypted archive to extract.
     ("app/workspace/dialogs.rs ask_password_for_test", REACHES),
     ("app/workspace/home_page.rs home_card_drag_for_test", MOTION),

@@ -246,6 +246,11 @@ impl Explorer {
                 });
             }
             C::OpenTerminal => self.open_terminal(&targets),
+            C::RunScript => {
+                if let [(path, false)] = targets.as_slice() {
+                    cx.emit(ExplorerEvent::RunScript(path.clone()));
+                }
+            }
             C::Compress => self.start_compress(&targets, cx),
             C::MoveToNewFolder => self.move_into_new_folder(cx),
             C::CopyToPeer | C::MoveToPeer => self.transfer_to_peer(command == C::MoveToPeer, cx),
@@ -560,6 +565,22 @@ impl Explorer {
                 .into_owned())));
             }
         });
+    }
+
+    /// Runs a confirmed local shell script in Terminal; launch errors reach the status bar.
+    pub(crate) fn launch_script(&self, path: PathBuf, cx: &mut Context<Self>) {
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.events_tx.clone();
+        spawn_thread("run-script", move || {
+            if let Err(error) = shell.run_script(&path) {
+                let _ = tx.send(AppEvent::Notice(Err(t!(
+                    "error.script_failed",
+                    error = error
+                )
+                .into_owned())));
+            }
+        });
+        cx.notify();
     }
 
     /// Windows' own "Open with" dialog for `path`, owned by this window.

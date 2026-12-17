@@ -489,6 +489,18 @@ menu.open_terminal:
   fr: "Ouvrir dans Terminal"
   ko: "터미널에서 열기"
   th: "เปิดใน Terminal"
+menu.run_script:
+  en: "Run Script…"
+  zh-TW: "執行指令碼…"
+  zh-CN: "运行脚本…"
+  de: "Skript ausführen…"
+  es: "Ejecutar script…"
+  pt-BR: "Executar script…"
+  ja: "スクリプトを実行…"
+  ru: "Запустить скрипт…"
+  fr: "Exécuter le script…"
+  ko: "스크립트 실행…"
+  th: "เรียกใช้สคริปต์…"
 menu.reset_column_order:
   en: Reset column order
   zh-TW: 重設欄位順序

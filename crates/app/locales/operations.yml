@@ -221,6 +221,18 @@ error.terminal_failed:
   fr: "Impossible d'ouvrir un terminal : %{error}"
   ko: "터미널을 열 수 없습니다: %{error}"
   th: "เปิดเทอร์มินัลไม่สำเร็จ: %{error}"
+error.script_failed:
+  en: "Could not run the script: %{error}"
+  zh-TW: "無法執行指令碼：%{error}"
+  zh-CN: "无法运行脚本：%{error}"
+  de: "Das Skript konnte nicht ausgeführt werden: %{error}"
+  es: "No se pudo ejecutar el script: %{error}"
+  pt-BR: "Não foi possível executar o script: %{error}"
+  ja: "スクリプトを実行できませんでした: %{error}"
+  ru: "Не удалось запустить скрипт: %{error}"
+  fr: "Impossible d’exécuter le script : %{error}"
+  ko: "스크립트를 실행할 수 없습니다: %{error}"
+  th: "ไม่สามารถเรียกใช้สคริปต์ได้: %{error}"
 toast.extracting:
   en: Extracting “%{name}”
   zh-TW: 正在解壓縮「%{name}」
@@ -413,6 +425,114 @@ archive_password.wrong:
   fr: "Le mot de passe est incorrect. Réessayez."
   ko: "암호가 올바르지 않습니다. 다시 시도하세요."
   th: "รหัสผ่านไม่ถูกต้อง ลองอีกครั้ง"
+run_script.title:
+  en: "Run this script?"
+  zh-TW: "要執行這個指令碼嗎？"
+  zh-CN: "要运行这个脚本吗？"
+  de: "Dieses Skript ausführen?"
+  es: "¿Ejecutar este script?"
+  pt-BR: "Executar este script?"
+  ja: "このスクリプトを実行しますか？"
+  ru: "Запустить этот скрипт?"
+  fr: "Exécuter ce script ?"
+  ko: "이 스크립트를 실행할까요?"
+  th: "เรียกใช้สคริปต์นี้หรือไม่?"
+run_script.warning:
+  en: "Do you want to run “%{name}”? Unverified files may harm your computer."
+  zh-TW: "要執行「%{name}」嗎？未經確認的檔案可能損害您的電腦。"
+  zh-CN: "要运行“%{name}”吗？未经确认的文件可能破坏你的计算机。"
+  de: "„%{name}“ ausführen? Nicht überprüfte Dateien können Ihrem Computer schaden."
+  es: "¿Ejecutar «%{name}»? Los archivos no verificados pueden dañar el equipo."
+  pt-BR: "Executar “%{name}”? Arquivos não verificados podem danificar o computador."
+  ja: "「%{name}」を実行しますか？確認されていないファイルはコンピューターに損害を与える可能性があります。"
+  ru: "Запустить «%{name}»? Непроверенные файлы могут повредить компьютер."
+  fr: "Exécuter « %{name} » ? Des fichiers non vérifiés peuvent endommager votre ordinateur."
+  ko: "“%{name}”을(를) 실행할까요? 확인되지 않은 파일은 컴퓨터를 손상시킬 수 있습니다."
+  th: "เรียกใช้ “%{name}” หรือไม่? ไฟล์ที่ยังไม่ได้รับการตรวจสอบอาจทำอันตรายต่อคอมพิวเตอร์ของคุณ"
+run_script.preview:
+  en: "Script preview"
+  zh-TW: "指令碼預覽"
+  zh-CN: "脚本预览"
+  de: "Skriptvorschau"
+  es: "Vista previa del script"
+  pt-BR: "Prévia do script"
+  ja: "スクリプトのプレビュー"
+  ru: "Предпросмотр скрипта"
+  fr: "Aperçu du script"
+  ko: "스크립트 미리 보기"
+  th: "ตัวอย่างสคริปต์"
+run_script.show_preview:
+  en: "Show script preview"
+  zh-TW: "顯示指令碼預覽"
+  zh-CN: "展开脚本预览"
+  de: "Skriptvorschau anzeigen"
+  es: "Mostrar vista previa del script"
+  pt-BR: "Mostrar prévia do script"
+  ja: "スクリプトのプレビューを表示"
+  ru: "Показать предпросмотр скрипта"
+  fr: "Afficher l’aperçu du script"
+  ko: "스크립트 미리 보기 표시"
+  th: "แสดงตัวอย่างสคริปต์"
+run_script.hide_preview:
+  en: "Hide script preview"
+  zh-TW: "隱藏指令碼預覽"
+  zh-CN: "收起脚本预览"
+  de: "Skriptvorschau ausblenden"
+  es: "Ocultar vista previa del script"
+  pt-BR: "Ocultar prévia do script"
+  ja: "スクリプトのプレビューを非表示"
+  ru: "Скрыть предпросмотр скрипта"
+  fr: "Masquer l’aperçu du script"
+  ko: "스크립트 미리 보기 숨기기"
+  th: "ซ่อนตัวอย่างสคริปต์"
+run_script.run:
+  en: Run
+  zh-TW: 執行
+  zh-CN: 运行
+  de: Ausführen
+  es: Ejecutar
+  pt-BR: Executar
+  ja: 実行
+  ru: Запустить
+  fr: Exécuter
+  ko: 실행
+  th: เรียกใช้
+run_script.loading:
+  en: "Reading script…"
+  zh-TW: "正在讀取指令碼…"
+  zh-CN: "正在读取脚本…"
+  de: "Skript wird gelesen…"
+  es: "Leyendo el script…"
+  pt-BR: "Lendo o script…"
+  ja: "スクリプトを読み込んでいます…"
+  ru: "Чтение скрипта…"
+  fr: "Lecture du script…"
+  ko: "스크립트를 읽는 중…"
+  th: "กำลังอ่านสคริปต์…"
+run_script.read_failed:
+  en: "Could not read this script: %{error}"
+  zh-TW: "無法讀取這個指令碼：%{error}"
+  zh-CN: "无法读取这个脚本：%{error}"
+  de: "Dieses Skript konnte nicht gelesen werden: %{error}"
+  es: "No se pudo leer este script: %{error}"
+  pt-BR: "Não foi possível ler este script: %{error}"
+  ja: "このスクリプトを読み込めませんでした: %{error}"
+  ru: "Не удалось прочитать этот скрипт: %{error}"
+  fr: "Impossible de lire ce script : %{error}"
+  ko: "이 스크립트를 읽을 수 없습니다: %{error}"
+  th: "ไม่สามารถอ่านสคริปต์นี้ได้: %{error}"
+run_script.truncated:
+  en: "Only part of this script is shown. Running will execute the entire file."
+  zh-TW: "只顯示指令碼的一部分。執行時會執行整個檔案。"
+  zh-CN: "仅显示脚本的一部分。运行时将执行整个文件。"
+  de: "Nur ein Teil dieses Skripts wird angezeigt. Beim Ausführen wird die gesamte Datei ausgeführt."
+  es: "Solo se muestra parte de este script. Al ejecutarlo se ejecutará el archivo completo."
+  pt-BR: "Apenas parte deste script é mostrada. A execução usará o arquivo inteiro."
+  ja: "スクリプトの一部のみ表示しています。実行時はファイル全体が実行されます。"
+  ru: "Показана только часть скрипта. При запуске будет выполнен весь файл."
+  fr: "Une partie seulement de ce script est affichée. L’exécution lancera le fichier entier."
+  ko: "이 스크립트의 일부만 표시합니다. 실행하면 파일 전체가 실행됩니다."
+  th: "แสดงเพียงบางส่วนของสคริปต์นี้ การเรียกใช้จะเรียกใช้ไฟล์ทั้งหมด"
 error.not_on_remote:
   en: Not available for items on a server
   zh-TW: 伺服器上的項目無法使用這項功能

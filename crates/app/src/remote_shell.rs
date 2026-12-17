@@ -2210,6 +2210,12 @@ impl Shell for RemoteShell {
         }
         self.inner.open_terminal(dir)
     }
+    fn run_script(&self, path: &Path) -> Result<(), ShellError> {
+        if remote(path).is_some() {
+            return Err(ShellError::NotOnRemote);
+        }
+        self.inner.run_script(path)
+    }
     fn run_in(&self, command_line: &str, dir: &Path) -> Result<(), ShellError> {
         if remote(dir).is_some() {
             return Err(ShellError::NotOnRemote);

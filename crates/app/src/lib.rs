@@ -120,6 +120,7 @@ mod redraw;
 mod remote_shell;
 mod resident;
 mod resident_service;
+mod run_script;
 mod saved_workspaces;
 mod search_history;
 mod session;
