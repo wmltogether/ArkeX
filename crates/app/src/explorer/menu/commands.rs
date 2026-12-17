@@ -17,6 +17,23 @@ use crate::explorer::{AppEvent, Explorer, ExplorerEvent, Refresh, ViewDetails, s
 use crate::settings::SettingsStore;
 use crate::shell::{SHARE_VERB, ShellError};
 
+/// Which folder the terminal should start in: a selected folder itself, the containing folder
+/// of a selected file, or the current folder for the empty background menu.
+fn terminal_directory(
+    targets: &[(PathBuf, bool)],
+    current: Option<&std::path::Path>,
+) -> Option<PathBuf> {
+    match targets {
+        [] => current.map(PathBuf::from),
+        [(path, true)] => Some(path.clone()),
+        [(path, false)] => path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map(PathBuf::from),
+        _ => None,
+    }
+}
+
 impl Explorer {
     #[expect(
         clippy::too_many_lines,
@@ -528,13 +545,9 @@ impl Explorer {
 
     /// Opens a terminal in the selected folder, or the current one if nothing is selected.
     pub(crate) fn open_terminal(&self, targets: &[(PathBuf, bool)]) {
-        let dir = match targets.first() {
-            Some((p, true)) => p.clone(),
-            Some((_, false)) => return,
-            None => match self.current_path() {
-                Some(p) => p.to_path_buf(),
-                None => return,
-            },
+        let dir = terminal_directory(targets, self.current_path());
+        let Some(dir) = dir else {
+            return;
         };
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();

@@ -1252,6 +1252,47 @@ fn the_terminal_command_opens_a_terminal_in_the_current_folder(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn context_menu_opens_terminal_for_local_file_folder_and_current_folder(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\work", vec![dir("folder"), file("note.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), r"C:\work");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\work"));
+    let label = t!("menu.open_terminal").into_owned();
+
+    // Folders sort first, so row 1 is note.txt. Its containing folder is the terminal's cwd.
+    right_click(&view, cx, Some(1));
+    assert!(menu_labels(&view, cx).unwrap().contains(&label));
+    run_command(&view, cx, MenuCommand::OpenTerminal);
+    wait_shell_in(cx, "terminal for selected file", || {
+        !shell.terminals.lock().is_empty()
+    });
+    assert_eq!(*shell.terminals.lock(), [PathBuf::from(r"C:\work")]);
+
+    shell.terminals.lock().clear();
+    right_click(&view, cx, Some(0));
+    assert!(menu_labels(&view, cx).unwrap().contains(&label));
+    run_command(&view, cx, MenuCommand::OpenTerminal);
+    wait_shell_in(cx, "terminal for selected folder", || {
+        !shell.terminals.lock().is_empty()
+    });
+    assert_eq!(
+        *shell.terminals.lock(),
+        [Path::new(r"C:\work").join("folder")]
+    );
+
+    shell.terminals.lock().clear();
+    right_click(&view, cx, None);
+    assert!(menu_labels(&view, cx).unwrap().contains(&label));
+    run_command(&view, cx, MenuCommand::OpenTerminal);
+    wait_shell_in(cx, "terminal for current folder", || {
+        !shell.terminals.lock().is_empty()
+    });
+    assert_eq!(*shell.terminals.lock(), [PathBuf::from(r"C:\work")]);
+}
+
+#[gpui::test]
 fn the_duplicate_tab_command_opens_this_folder_beside_the_tab(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
