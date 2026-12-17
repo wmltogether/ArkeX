@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::io;
 use std::os::macos::fs::MetadataExt as _;
 use std::os::unix::ffi::OsStrExt as _;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -184,41 +185,18 @@ impl Fs for HomeIndexFs {
         if boundary.stops(path)? {
             return Ok(Box::new(std::iter::empty()));
         }
-        let dir = path.to_path_buf();
-        let current = Arc::clone(&self.boundary);
-        if !boundary.active(&current) {
+        if !boundary.active(&self.boundary) {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        let mut entries = self.fs.read_dir(path)?;
-        let mut policy = boundary;
-        let home = self.home.clone();
-        Ok(Box::new(
-            std::iter::from_fn(move || {
-                loop {
-                    // Check before advancing even a previously opened native iterator.
-                    if !policy.active(&current) {
-                        policy = current.read().clone()?;
-                        if !within_walk(&home, &policy, &dir)
-                            || !matches!(policy.stops(&dir), Ok(false))
-                        {
-                            return None;
-                        }
-                    }
-                    let item = entries.next()?;
-                    if !policy.active(&current) {
-                        return None;
-                    }
-                    let filtered = listed_entry(item, &dir, &policy);
-                    if !policy.active(&current) {
-                        return None;
-                    }
-                    if filtered.is_some() {
-                        return filtered;
-                    }
-                }
-            })
-            .fuse(),
-        ))
+        Ok(Box::new(HomeListing {
+            dir: path.to_path_buf(),
+            home: self.home.clone(),
+            current: Arc::clone(&self.boundary),
+            policy: boundary,
+            identity: listing_identity(path)?,
+            entries: self.fs.read_dir(path)?,
+            finished: false,
+        }))
     }
 
     fn stat(&self, path: &Path) -> io::Result<Entry> {
@@ -279,30 +257,104 @@ impl Fs for HomeIndexFs {
     }
 }
 
-fn listed_entry(
-    item: io::Result<Entry>,
-    directory: &Path,
-    policy: &HomeBoundary,
-) -> Option<io::Result<Entry>> {
-    let entry = match item {
-        Ok(entry) => entry,
-        Err(err) => return Some(Err(err)),
-    };
-    if entry.name.starts_with('.') || entry.has_hidden_attribute() {
-        return None;
+fn listing_identity(path: &Path) -> io::Result<(u64, u64)> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.is_dir() {
+        return Err(io::ErrorKind::Interrupted.into());
     }
-    let visibility = if !entry.finder_visibility_known {
-        visible(&directory.join(&*entry.name), true, policy)
-    } else if entry.kind == EntryKind::Dir {
-        excluded_directory(&directory.join(&*entry.name), &entry, policy).map(|excluded| !excluded)
-    } else {
+    Ok((metadata.dev(), metadata.ino()))
+}
+
+struct HomeListing {
+    dir: PathBuf,
+    home: PathBuf,
+    current: Arc<CurrentBoundary>,
+    policy: Arc<HomeBoundary>,
+    identity: (u64, u64),
+    entries: DirIter,
+    finished: bool,
+}
+
+impl HomeListing {
+    // The journal client has no local watcher. An unchanged shared snapshot alone
+    // cannot authorize another native read, a child metadata probe or publication.
+    fn admitted(&mut self) -> io::Result<bool> {
+        let live = HomeBoundary::refresh(&self.home, &self.current, false)?;
+        if live.media.inside(&self.dir)?
+            || (!Arc::ptr_eq(&self.policy, &live) && live.stops(&self.dir)?)
+        {
+            return Ok(false);
+        }
+        // The open directory can move inside an unchanged media folder.
+        // Verify the original identity only after checking its current ancestors.
+        if listing_identity(&self.dir)? != self.identity {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        self.policy = live;
         Ok(true)
-    };
-    match visibility {
-        Ok(true) => Some(Ok(entry)),
-        Ok(false) => None,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => None,
-        Err(err) => Some(Err(err)),
+    }
+
+    // Scope failures terminate the listing. An individual entry error still lets
+    // the indexer keep readable siblings and mark the result incomplete.
+    fn advance(&mut self) -> io::Result<Option<io::Result<Entry>>> {
+        while self.admitted()? {
+            let Some(item) = self.entries.next() else {
+                break;
+            };
+            if !self.admitted()? {
+                break;
+            }
+            let entry = match item {
+                Ok(entry) => entry,
+                Err(err) => return Ok(Some(Err(err))),
+            };
+            if entry.name.starts_with('.') || entry.has_hidden_attribute() {
+                continue;
+            }
+            if entry.finder_visibility_known && entry.kind != EntryKind::Dir {
+                return Ok(Some(Ok(entry)));
+            }
+            // Retry the pending entry under a changed policy. A second change
+            // during filtering leaves coverage uncertain, never a successful EOF.
+            for retry in [false, true] {
+                let policy = Arc::clone(&self.policy);
+                let path = self.dir.join(&*entry.name);
+                let visibility = if entry.finder_visibility_known {
+                    excluded_directory(&path, &entry, &policy).map(|excluded| !excluded)
+                } else {
+                    visible(&path, true, &policy)
+                };
+                if !self.admitted()? {
+                    return Ok(None);
+                }
+                if !Arc::ptr_eq(&policy, &self.policy) && policy.media != self.policy.media {
+                    if retry {
+                        return Err(io::ErrorKind::Interrupted.into());
+                    }
+                    continue;
+                }
+                match visibility {
+                    Ok(true) => return Ok(Some(Ok(entry))),
+                    Ok(false) => break,
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => break,
+                    Err(err) => return Ok(Some(Err(err))),
+                }
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl Iterator for HomeListing {
+    type Item = io::Result<Entry>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.finished {
+            return None;
+        }
+        let next = self.advance();
+        self.finished = !matches!(next, Ok(Some(_)));
+        next.unwrap_or_else(|err| Some(Err(err)))
     }
 }
 

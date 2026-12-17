@@ -9,11 +9,16 @@ use crate::RealFs;
 struct ProbeFs {
     calls: Mutex<Vec<&'static str>>,
     partial_listing: bool,
+    lazy_listing: Mutex<Option<DirIter>>,
     tree_callback: Mutex<Option<WatchCallback>>,
 }
 
 impl Fs for ProbeFs {
     fn read_dir(&self, path: &Path) -> io::Result<DirIter> {
+        let lazy = self.lazy_listing.lock().take();
+        if let Some(listing) = lazy {
+            return Ok(listing);
+        }
         let entries = RealFs.read_dir(path)?;
         if self.partial_listing {
             let denied = std::iter::once(Err(io::ErrorKind::PermissionDenied.into()));
@@ -519,4 +524,145 @@ fn live_media_redirect_blocks_journal_workers_without_a_local_watch() {
     assert!(view.read_dir(&target).unwrap().next().is_none());
     std::fs::remove_file(home.join("Pictures")).unwrap();
     assert!(view.read_dir(&target).unwrap().next().is_some());
+}
+
+#[test]
+fn pending_listing_without_watch_stops_before_the_next_private_read() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let target = home.join("ordinary");
+    let child = target.join("child");
+    std::fs::create_dir_all(&child).unwrap();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&reads);
+    let backend = Arc::new(ProbeFs::default());
+    *backend.lazy_listing.lock() = Some(Box::new(std::iter::once_with(move || {
+        counter.fetch_add(1, Ordering::Relaxed);
+        RealFs.stat(&child)
+    })));
+    let view = home_index_fs(backend, home.to_owned());
+    let mut listing = view.read_dir(&target).unwrap();
+    std::os::unix::fs::symlink(&target, home.join("Pictures")).unwrap();
+    let result = listing.next();
+    assert_eq!(reads.load(Ordering::Relaxed), 0);
+    assert!(result.is_none());
+}
+
+#[test]
+fn pending_listing_without_watch_drops_a_result_that_became_private_during_next() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let target = home.join("ordinary");
+    let child = target.join("child");
+    std::fs::create_dir_all(&child).unwrap();
+    let entry = RealFs.stat(&child).unwrap();
+    let music = home.join("Music");
+    let backend = Arc::new(ProbeFs::default());
+    let redirect = target.clone();
+    *backend.lazy_listing.lock() = Some(Box::new(std::iter::once_with(move || {
+        std::os::unix::fs::symlink(redirect, music)?;
+        Ok(entry)
+    })));
+    let view = home_index_fs(backend, home.to_owned());
+    let mut listing = view.read_dir(&target).unwrap();
+    assert!(listing.next().is_none());
+}
+
+#[test]
+fn pending_listing_keeps_all_healthy_siblings_during_a_redirect_callback() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let healthy = home.join("healthy");
+    let target = home.join("ordinary");
+    let music = home.join("Music");
+    std::fs::create_dir_all(healthy.join("first")).unwrap();
+    std::fs::write(healthy.join("second"), []).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    let first = RealFs.stat(&healthy.join("first")).unwrap();
+    let second = RealFs.stat(&healthy.join("second")).unwrap();
+    let backend = Arc::new(ProbeFs::default());
+    let view = home_index_fs(Arc::clone(&backend) as Arc<dyn Fs>, home.to_owned());
+    let _watch = view
+        .watch_tree(
+            home,
+            Box::new(|event| {
+                assert!(matches!(event, WatchEvent::Rescan));
+            }),
+        )
+        .unwrap();
+    let notify = backend.tree_callback.lock().take().unwrap();
+    let pending = std::iter::once_with(move || {
+        std::os::unix::fs::symlink(target, &music)?;
+        notify(WatchEvent::Changed(vec![music]));
+        Ok(first)
+    });
+    *backend.lazy_listing.lock() = Some(Box::new(pending.chain([Ok(second)])));
+    let names: Vec<_> = view
+        .read_dir(&healthy)
+        .unwrap()
+        .map(|e| e.unwrap().name.to_string())
+        .collect();
+    assert_eq!(names, ["first", "second"]);
+}
+
+#[test]
+fn pending_listing_reports_unverifiable_scope_once_instead_of_a_complete_empty_listing() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let target = home.join("ordinary");
+    let pending = home.join("pending");
+    let music = home.join("Music");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::create_dir_all(pending.join("child")).unwrap();
+    let backend = Arc::new(ProbeFs::default());
+    let view = home_index_fs(Arc::clone(&backend) as Arc<dyn Fs>, home.to_owned());
+    let _watch = view.watch_tree(home, Box::new(|_| {})).unwrap();
+    let mut listing = view.read_dir(&pending).unwrap();
+    std::fs::rename(&pending, home.join("old")).unwrap();
+    std::os::unix::fs::symlink("pending", &pending).unwrap();
+    std::os::unix::fs::symlink(&target, &music).unwrap();
+    let notify = backend.tree_callback.lock().take().unwrap();
+    notify(WatchEvent::Changed(vec![music]));
+    assert!(matches!(listing.next(), Some(Err(_))));
+    assert!(listing.next().is_none());
+}
+
+#[test]
+fn pending_listing_cannot_use_a_replacement_directory_to_authorize_the_old_iterator() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    assert_replaced_listing_stops(home, &home.join("moved"), Some(home.join("Pictures")));
+}
+
+#[test]
+fn pending_listing_stops_after_a_move_into_an_existing_unchanged_music_folder() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    std::fs::create_dir(home.join("Music")).unwrap();
+    assert_replaced_listing_stops(home, &home.join("Music/ordinary"), None);
+}
+
+fn assert_replaced_listing_stops(home: &Path, moved: &Path, redirect: Option<PathBuf>) {
+    let target = home.join("ordinary");
+    std::fs::create_dir_all(target.join("child")).unwrap();
+    let backend = Arc::new(ProbeFs::default());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let child = moved.join("child");
+    *backend.lazy_listing.lock() = Some(Box::new(std::iter::once_with(move || {
+        tx.send(()).unwrap();
+        RealFs.stat(&child)
+    })));
+    let view = home_index_fs(backend, home.to_owned());
+    let mut listing = view.read_dir(&target).unwrap();
+    std::fs::rename(&target, moved).unwrap();
+    std::fs::create_dir(&target).unwrap();
+    if let Some(link) = redirect {
+        std::os::unix::fs::symlink(moved, link).unwrap();
+    }
+    let result = listing.next();
+    assert!(rx.try_recv().is_err());
+    assert!(matches!(result, Some(Err(_))));
+    assert!(listing.next().is_none());
 }
