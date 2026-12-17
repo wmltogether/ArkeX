@@ -724,7 +724,7 @@ fn collect(
         || path
             .file_name()
             .and_then(|name| name.to_str())
-            .is_some_and(crate::entry::is_macos_metadata)
+            .is_some_and(crate::entry::is_archive_junk)
     {
         return;
     }
@@ -954,6 +954,12 @@ pub struct ArchiveItem {
     pub size: u64,
     /// Folder entry.
     pub is_dir: bool,
+    /// Compressed size in bytes where the format stores it per entry.
+    pub compressed_size: Option<u64>,
+    /// Modified time as seconds since the Unix epoch where the format supplies it.
+    pub modified: Option<i64>,
+    /// The format's own entry ordinal where reading one entry needs it (ZIP).
+    pub entry_index: Option<usize>,
 }
 
 /// Archive contents listing.
@@ -975,13 +981,16 @@ pub struct ArchiveListing {
 impl ArchiveListing {
     /// Counts `item` and keeps it if fewer than `max` are kept.
     fn push(&mut self, item: ArchiveItem, max: usize) {
+        if item.path.split('/').any(crate::entry::is_archive_junk) {
+            return;
+        }
         if item.is_dir {
             self.dirs += 1;
         } else {
             self.files += 1;
             self.size = self.size.saturating_add(item.size);
         }
-        if self.items.len() < max && !item.path.split('/').any(crate::entry::is_macos_metadata) {
+        if self.items.len() < max {
             self.items.push(item);
         }
     }
@@ -1014,6 +1023,9 @@ impl ArchiveListing {
                         path: parent.to_owned(),
                         size: 0,
                         is_dir: true,
+                        compressed_size: None,
+                        modified: None,
+                        entry_index: None,
                     });
                 }
                 end += 1;
@@ -1064,6 +1076,16 @@ fn display_name(raw: &[u8], decode_legacy: &dyn Fn(&[u8]) -> String) -> String {
     name.replace('\\', "/").trim_end_matches('/').to_owned()
 }
 
+/// ZIP states whether a name is UTF-8 or uses the legacy code page in its general-purpose flags.
+fn display_zip_name(raw: &[u8], flags: u16, decode_legacy: &dyn Fn(&[u8]) -> String) -> String {
+    let name = if flags & 0x0800 != 0 {
+        String::from_utf8_lossy(raw).into_owned()
+    } else {
+        decode_legacy(raw)
+    };
+    name.replace('\\', "/").trim_end_matches('/').to_owned()
+}
+
 /// Lists an archive file of any kind without extracting it; see [`list`].
 pub fn list_path(
     kind: ArchiveKind,
@@ -1101,7 +1123,6 @@ pub fn list(
     max: usize,
     decode_legacy: &dyn Fn(&[u8]) -> String,
 ) -> Result<ArchiveListing, ArchiveError> {
-    let name = |raw: &[u8]| display_name(raw, decode_legacy);
     let mut listing = ArchiveListing::default();
     let push = |listing: &mut ArchiveListing, item: ArchiveItem| listing.push(item, max);
     match kind {
@@ -1113,9 +1134,22 @@ pub fn list(
                     .by_index_raw(i)
                     .map_err(|source| ArchiveError::CorruptZip { source })?;
                 let item = ArchiveItem {
-                    path: name(entry.name_raw()),
+                    path: display_zip_name(entry.name_raw(), entry.flags().as_u16(), decode_legacy),
                     size: entry.size(),
                     is_dir: entry.is_dir(),
+                    compressed_size: Some(entry.compressed_size()),
+                    modified: entry.last_modified().and_then(|t| {
+                        let days = crate::time::days_from_civil(
+                            i64::from(t.year()),
+                            i64::from(t.month()),
+                            i64::from(t.day()),
+                        );
+                        days.checked_mul(86_400)?
+                            .checked_add(i64::from(t.hour()) * 3600)
+                            .and_then(|v| v.checked_add(i64::from(t.minute()) * 60))
+                            .and_then(|v| v.checked_add(i64::from(t.second())))
+                    }),
+                    entry_index: Some(i),
                 };
                 push(&mut listing, item);
             }
@@ -1166,6 +1200,13 @@ fn list_tar(
             path: display_name(&entry.path_bytes(), decode_legacy),
             size: entry.header().size().unwrap_or(0),
             is_dir,
+            compressed_size: None,
+            modified: entry
+                .header()
+                .mtime()
+                .ok()
+                .and_then(|time| i64::try_from(time).ok()),
+            entry_index: None,
         };
         listing.push(item, max);
     }
@@ -1178,6 +1219,10 @@ pub fn safe_relative_path(raw: &[u8], decode_legacy: &dyn Fn(&[u8]) -> String) -
         Ok(s) => s.to_owned(),
         Err(_) => decode_legacy(raw),
     };
+    safe_relative_decoded_path(&name)
+}
+
+fn safe_relative_decoded_path(name: &str) -> Option<PathBuf> {
     if name.contains('\0') {
         return None;
     }
@@ -1287,7 +1332,27 @@ impl<'a> Places<'a> {
 
     /// [`safe_relative_path`] of an entry, unless something on the way there is a link.
     fn relative(&self, raw: &[u8], decode_legacy: &dyn Fn(&[u8]) -> String) -> Option<PathBuf> {
-        safe_relative_path(raw, decode_legacy).filter(|rel| self.clear(rel))
+        self.relative_decoded(&display_name(raw, decode_legacy))
+    }
+
+    /// [`Self::relative`] for ZIP entries, whose header states whether the name is UTF-8.
+    fn relative_zip(
+        &self,
+        raw: &[u8],
+        flags: u16,
+        decode_legacy: &dyn Fn(&[u8]) -> String,
+    ) -> Option<PathBuf> {
+        self.relative_decoded(&display_zip_name(raw, flags, decode_legacy))
+    }
+
+    fn relative_decoded(&self, name: &str) -> Option<PathBuf> {
+        safe_relative_decoded_path(name).filter(|rel| {
+            !rel.components().any(|part| {
+                part.as_os_str()
+                    .to_str()
+                    .is_some_and(crate::entry::is_archive_junk)
+            }) && self.clear(rel)
+        })
     }
 
     fn clear(&self, rel: &Path) -> bool {
@@ -1565,7 +1630,8 @@ fn extract_zip(
                 reason = "the number names the methods the crate has no constant for"
             )]
             let method = entry.compression().to_u16();
-            let rel = places.relative(entry.name_raw(), opts.decode_legacy);
+            let rel =
+                places.relative_zip(entry.name_raw(), entry.flags().as_u16(), opts.decode_legacy);
             ZipEntryInfo {
                 encrypted: entry.encrypted() && !entry.is_dir(),
                 method,
@@ -1938,6 +2004,30 @@ mod tests {
         zip.finish().unwrap();
     }
 
+    /// Clears the UTF-8 language flag in both ZIP headers, keeping the name bytes valid UTF-8.
+    fn clear_zip_utf8_flags(path: &Path) {
+        let mut bytes = fs::read(path).unwrap();
+        let mut offset = 0;
+        while offset + 10 <= bytes.len() {
+            let (signature, flag_offset) = match &bytes[offset..offset + 4] {
+                [0x50, 0x4b, 0x03, 0x04] => (&[0x50, 0x4b, 0x03, 0x04][..], 6),
+                [0x50, 0x4b, 0x01, 0x02] => (&[0x50, 0x4b, 0x01, 0x02][..], 8),
+                _ => {
+                    offset += 1;
+                    continue;
+                }
+            };
+            debug_assert_eq!(&bytes[offset..offset + 4], signature);
+            let flags =
+                u16::from_le_bytes([bytes[offset + flag_offset], bytes[offset + flag_offset + 1]]);
+            let cleared = flags & !0x0800;
+            bytes[offset + flag_offset..offset + flag_offset + 2]
+                .copy_from_slice(&cleared.to_le_bytes());
+            offset += 4;
+        }
+        fs::write(path, bytes).unwrap();
+    }
+
     fn unsafe_name(name: &[u8]) -> PathBuf {
         // The zip writer only takes strings; the non-UTF-8 case is tested separately in
         // safe_relative_path.
@@ -2003,7 +2093,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(summary.files, 6);
+        assert_eq!(summary.files, 4);
         assert_eq!(summary.skipped, 0);
         let archive = zip::ZipArchive::new(File::open(dest).unwrap()).unwrap();
         let mut names: Vec<_> = archive
@@ -2015,11 +2105,7 @@ mod tests {
             names,
             [
                 "ordinary/",
-                "ordinary/.Spotlight-V100/",
-                "ordinary/.Spotlight-V100/payload.txt",
                 "ordinary/.file",
-                "ordinary/.fseventsd/",
-                "ordinary/.fseventsd/payload.txt",
                 "ordinary/.nofollow/",
                 "ordinary/.nofollow/payload.txt",
                 "ordinary/.resolve/",
@@ -2067,10 +2153,7 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(
-            summary.files,
-            if cfg!(target_os = "macos") { 5 } else { 11 }
-        );
+        assert_eq!(summary.files, 5);
         assert_eq!(summary.skipped, 0);
         let archive = zip::ZipArchive::new(File::open(dest).unwrap()).unwrap();
         let names: Vec<_> = archive
@@ -2092,17 +2175,25 @@ mod tests {
             ".DS_Store",
             ".localized",
         ] {
-            assert_eq!(
-                names.iter().any(|found| found == name),
-                !cfg!(target_os = "macos")
-            );
+            assert!(!names.iter().any(|found| found == name));
         }
     }
 
     #[test]
-    fn archive_preview_conceals_existing_macos_metadata_without_changing_totals() {
+    fn archive_preview_ignores_macos_and_linux_junk_entries_and_totals() {
         let mut writer = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
-        for name in ["folder/.DS_Store", "folder/.localized", "folder/keep.txt"] {
+        for name in [
+            "__MACOSX/._photo.jpg",
+            "folder/.DS_Store",
+            "folder/.localized",
+            "folder/._photo.jpg",
+            "folder/.directory",
+            "folder/.Trash-1000/deleted.txt",
+            ".Trash/removed.txt",
+            "folder/keep.txt",
+            "folder/.localized.txt",
+            "folder/notes-__MACOSX.txt",
+        ] {
             writer
                 .start_file(name, SimpleFileOptions::default())
                 .unwrap();
@@ -2112,17 +2203,48 @@ mod tests {
             String::from_utf8_lossy(bytes).into_owned()
         })
         .unwrap();
-        assert_eq!(listing.files, 3);
-        assert_eq!(
-            listing.items.len(),
-            if cfg!(target_os = "macos") { 1 } else { 3 }
-        );
+        assert_eq!((listing.files, listing.dirs, listing.size), (3, 0, 21));
+        assert_eq!(listing.items.len(), 3);
         assert!(
             listing
                 .items
                 .iter()
                 .any(|item| item.path == "folder/keep.txt")
         );
+        assert!(
+            listing
+                .items
+                .iter()
+                .any(|item| item.path == "folder/.localized.txt")
+        );
+    }
+
+    #[test]
+    fn junk_filter_covers_metadata_names_without_hiding_similar_user_files() {
+        for name in [
+            ".DS_Store",
+            ".LOCALIZED",
+            "__MACOSX",
+            ".Trash",
+            ".Trash-1000",
+            ".Spotlight-V100",
+            ".fseventsd",
+            ".directory",
+            ".gvfs",
+            "._resource",
+            "Icon\r",
+        ] {
+            assert!(crate::entry::is_archive_junk(name), "{name}");
+        }
+        for name in [
+            ".keep",
+            ".localized.txt",
+            "notes-__MACOSX.txt",
+            "._",
+            "Trash",
+        ] {
+            assert!(!crate::entry::is_archive_junk(name), "{name}");
+        }
     }
 
     #[test]
@@ -2197,6 +2319,9 @@ mod tests {
                     path: path.into(),
                     size: u64::from(!is_dir),
                     is_dir,
+                    compressed_size: None,
+                    modified: None,
+                    entry_index: None,
                 })
                 .collect(),
             dirs: items.iter().filter(|i| i.1).count(),
@@ -2290,16 +2415,75 @@ mod tests {
                 ArchiveItem {
                     path: "dir".into(),
                     size: 0,
-                    is_dir: true
+                    is_dir: true,
+                    compressed_size: Some(0),
+                    modified: Some(315532800),
+                    entry_index: Some(0),
                 },
                 ArchiveItem {
                     path: "dir/report.txt".into(),
                     size: 5,
-                    is_dir: false
+                    is_dir: false,
+                    compressed_size: Some(7),
+                    modified: Some(315532800),
+                    entry_index: Some(1),
                 },
             ]
         );
         assert!(!sb.0.join("dir").exists(), "listing extracts nothing");
+    }
+
+    #[test]
+    fn zip_language_flag_selects_utf8_or_legacy_names_for_listing_and_extraction() {
+        let sb = Sandbox::new("zip-language-flag");
+        let legacy_zip = sb.0.join("legacy.zip");
+        let mut writer = zip::ZipWriter::new(File::create(&legacy_zip).unwrap());
+        writer
+            .start_file("旧.txt", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"legacy").unwrap();
+        writer.finish().unwrap();
+        clear_zip_utf8_flags(&legacy_zip);
+
+        let decode_legacy = |_: &[u8]| "decoded.txt".to_owned();
+        let listing = list(
+            ArchiveKind::Zip,
+            File::open(&legacy_zip).unwrap(),
+            10,
+            &decode_legacy,
+        )
+        .unwrap();
+        assert_eq!(listing.items[0].path, "decoded.txt");
+
+        let destination = sb.0.join("out");
+        let cancel = AtomicBool::new(false);
+        let progress = |_| {};
+        let mut options = opts(&cancel, &progress);
+        options.decode_legacy = &decode_legacy;
+        let summary = extract(&legacy_zip, &destination, ArchiveKind::Zip, &options).unwrap();
+        assert_eq!(summary.files, 1);
+        assert_eq!(
+            fs::read(destination.join("decoded.txt")).unwrap(),
+            b"legacy"
+        );
+
+        let utf8_zip = sb.0.join("utf8.zip");
+        let mut writer = zip::ZipWriter::new(File::create(&utf8_zip).unwrap());
+        writer
+            .start_file("旧.txt", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"utf8").unwrap();
+        writer.finish().unwrap();
+        let reject_legacy =
+            |_: &[u8]| panic!("a UTF-8 flagged entry must not use the legacy table");
+        let listing = list(
+            ArchiveKind::Zip,
+            File::open(&utf8_zip).unwrap(),
+            10,
+            &reject_legacy,
+        )
+        .unwrap();
+        assert_eq!(listing.items[0].path, "旧.txt");
     }
 
     #[test]

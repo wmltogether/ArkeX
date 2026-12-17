@@ -1,0 +1,13 @@
+[package]
+name = "arke-extension-api"
+description = "Compiler-locked Rust interface between ArkeX's extension host and bundled extensions"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+
+[lints]
+workspace = true

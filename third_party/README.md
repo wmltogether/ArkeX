@@ -114,6 +114,13 @@ Commit the manifest and patch series together. Both `prepare-apple` and `check` 
 
 ## gpui-pre-macos 0.3.14
 
+- `0008-native-promise-delivery` retains each file-promise provider until AppKit's asynchronous
+  completion callback finishes and writes directly to the receiver's destination instead of
+  nesting the write inside `NSFileCoordinator`. Receipt compares canonical owning directories so
+  AppKit's `/private/var` alias of the staging directory is accepted without widening the path
+  boundary. Promised drag items use an absolute temporary item URL for drag-image type lookup.
+  Run `cargo test --locked -p gpui-pre-macos --features gpui_platform/test-support --lib
+  retained_delegate` and `... --lib incoming_files` for provider and receipt coverage.
 - `0006-receive-file-promises` captures native promise descriptors during hover and starts
   receipt synchronously inside the accepted AppKit drop callback. A prewarmed private staging
   pool avoids filesystem work on the UI thread. Reader leases outlive cancellation and view
@@ -128,14 +135,15 @@ Commit the manifest and patch series together. Both `prepare-apple` and `check` 
   native pasteboard owner rather than advertising drag-only promise formats.
 
 - `0005-promised-file-drags` offers deferred files and directories through
-  `NSFilePromiseProvider`. Its retained delegate writes on a background operation queue with
-  file coordination. Only a matching in-process source can recover private source locators;
+  `NSFilePromiseProvider`. Its retained delegate writes on a background operation queue; delivery
+  retention and direct destination writing are completed by `0008-native-promise-delivery`. Only
+  a matching in-process source can recover private source locators;
   other applications receive file promises, never remote locators disguised as local URLs.
 - Core patch `0032-promised-file-drags` adds the payload and test-window support. Linux patch
   `0013-decline-file-promises` declines this payload on Wayland, preserving local URL drags.
 - `cargo test --locked -p arke-app -p gpui-pre-macos --features
   gpui_platform/test-support --lib retained_delegate` verifies native delegate retention,
-  coordinated fulfillment, completion errors and exclusive creation. Actual Finder drag-session
+  deferred fulfillment, completion errors and exclusive creation. Actual Finder drag-session
   acceptance remains a separate GUI check; writing a provider to an ordinary private pasteboard
   does not initialize the filename metadata normally supplied by a dragging session.
 - `src/file_drop.rs` and `src/window.rs` accept local `public.file-url` pasteboard items and

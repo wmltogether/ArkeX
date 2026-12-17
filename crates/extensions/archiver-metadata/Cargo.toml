@@ -1,0 +1,15 @@
+[package]
+name = "arkex-plugin-archiver-metadata"
+description = "Compile-time contribution metadata owned by the bundled archive extension"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+arke-core.workspace = true
+arke-extension-api.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

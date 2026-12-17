@@ -44,6 +44,7 @@ mod drag_threshold;
 mod edit_layout;
 mod elevate;
 mod expanded_more_options;
+mod extensions;
 mod external_programs;
 mod extract_queue;
 mod extract_undo;

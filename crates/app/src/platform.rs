@@ -38,6 +38,26 @@ pub(crate) mod takeover;
 pub(crate) mod tray;
 // The neutral parts, from the arke-platform crate.
 pub(crate) use arke_platform::{disc, error, menu_handler, paths, shell_new, types};
+
+/// Decodes an image format that only the platform image stack understands into straight RGBA.
+#[cfg(target_os = "macos")]
+pub(crate) fn load_native_image_rgba(
+    path: &std::path::Path,
+    side: u32,
+    cancelled: &dyn Fn() -> bool,
+) -> std::io::Result<(u32, u32, Vec<u8>)> {
+    arke_platform::macos::images::load_rgba(path, side, cancelled)
+}
+
+/// No platform-native decoder is exposed here on this target.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn load_native_image_rgba(
+    _path: &std::path::Path,
+    _side: u32,
+    _cancelled: &dyn Fn() -> bool,
+) -> std::io::Result<(u32, u32, Vec<u8>)> {
+    Err(std::io::ErrorKind::Unsupported.into())
+}
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]

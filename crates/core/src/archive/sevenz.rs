@@ -58,6 +58,18 @@ pub(super) fn list(
             path: display_name(entry.name.as_bytes(), decode_legacy),
             size: if entry.is_directory { 0 } else { entry.size },
             is_dir: entry.is_directory,
+            compressed_size: None,
+            modified: entry
+                .has_last_modified_date
+                .then(|| {
+                    super::dates::from_filetime(entry.last_modified_date.into()).and_then(|t| {
+                        t.duration_since(std::time::UNIX_EPOCH)
+                            .ok()
+                            .and_then(|d| i64::try_from(d.as_secs()).ok())
+                    })
+                })
+                .flatten(),
+            entry_index: None,
         };
         listing.push(item, max);
     }

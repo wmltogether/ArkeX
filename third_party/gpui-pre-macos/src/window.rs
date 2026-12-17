@@ -2399,7 +2399,9 @@ impl PlatformWindow for MacWindow {
                 .iter()
                 .map(|promise| {
                     (
-                        std::path::PathBuf::from(promise.name.as_str()),
+                        // The item URL only derives the drag image type; AppKit still requires
+                        // an absolute URL for a promised filename.
+                        std::env::temp_dir().join(promise.name.as_str()),
                         promise.is_directory,
                     )
                 })
@@ -2517,6 +2519,10 @@ impl PlatformWindow for MacWindow {
                     promises.iter().map(|item| item.source.clone()).collect(),
                 );
             }
+            log::debug!(
+                "start_external_drag beginning: item_count={count}, promised={}",
+                matches!(payload, ExternalDragPayload::PromisedFiles(_))
+            );
             let session: *mut AnyObject = msg_send![
                 native_view,
                 beginDraggingSessionWithItems: dragging_items,

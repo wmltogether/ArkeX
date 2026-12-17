@@ -661,6 +661,17 @@ const NOT_SURFACES: &[(&str, &str)] = &[
         "dialog-role:properties/view.rs",
         "the Properties window, a window of its own:          properties_window::a_screen_reader_is_in_the_properties_from_the_start",
     ),
+    (
+        "dialog:extension-progress-dialog",
+        "the extension host is a separate accessory window with its own generic UI runtime, not \
+         a Workspace dialog; its modal focus scope and cancel-only command gate are covered by \
+         extension_host tests",
+    ),
+    (
+        "menu:extension_host.rs",
+        "extension-owned context menus are drawn in the separate extension host window, not in \
+         the Workspace tested here",
+    ),
 ];
 
 fn surface(name: &str) -> &'static Surface {

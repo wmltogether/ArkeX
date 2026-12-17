@@ -732,6 +732,18 @@ impl Explorer {
             Some(crate::commands::display("enter", cx).into()),
             C::Open,
         )];
+        if single {
+            for (extension, contribution) in crate::extensions::matching_contributions(cx, path) {
+                entries.push(item(
+                    crate::extensions::contribution_label(extension, contribution, cx),
+                    None,
+                    C::ExtensionContribution {
+                        extension: extension.id,
+                        contribution: contribution.id,
+                    },
+                ));
+            }
+        }
         if single && *is_dir && self.is_package_path(path) {
             entries.push(item(
                 t!("menu.show_package_contents"),

@@ -27,6 +27,7 @@ export ARKE_COMMIT
 ARKE_COMMIT=$(git rev-parse --short=8 HEAD)
 cargo "+$toolchain" run --locked -q -p xtask -- gpui-patches prepare-apple
 cargo "+$toolchain" build --locked --release -p arke-app --bin arkex
+cargo "+$toolchain" build --locked --release -p arkex-plugin-archiver
 stage=$(mktemp -d "$target_dir/.arkex-dmg.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 mkdir "$stage/root"

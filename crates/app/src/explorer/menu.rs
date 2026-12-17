@@ -151,6 +151,11 @@ pub(crate) enum MenuCommand {
     DropDelete,
     DropCancel,
     Open,
+    /// Open the selection through an enabled bundled extension's preview contribution.
+    ExtensionContribution {
+        extension: &'static str,
+        contribution: &'static str,
+    },
     ShowPackageContents,
     OpenInNewTab,
     /// Folder: open it in the other side of a split tab, splitting the tab when it isn't.
@@ -327,6 +332,7 @@ pub(crate) const fn glyph_for(command: MenuCommand) -> Option<Icon> {
     use MenuCommand as C;
     Some(match command {
         C::Open => Icon::Open,
+        C::ExtensionContribution { .. } => Icon::Preview,
         C::OpenInNewTab | C::OpenHitLocationInNewTab => Icon::TabOpen,
         C::OpenInSplit => Icon::Split,
         C::OpenInNewWindow | C::DropShortcut | C::NewShortcut => Icon::External,

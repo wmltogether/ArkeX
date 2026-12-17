@@ -6,6 +6,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const INTERNAL = {
   'arke-formats': [],
+  'arke-extension-api': [],
+  'arkex-plugin-archiver': ['arke-core', 'arke-extension-api', 'arkex-plugin-archiver-metadata'],
+  'arkex-plugin-archiver-metadata': ['arke-core', 'arke-extension-api'],
   'arke-notes': [],
   'arke-core': ['arke-formats'],
   'arke-remote': ['arke-core'],
@@ -14,7 +17,7 @@ const INTERNAL = {
   'arke-indexd': ['arke-core'],
   'arke-video': [],
   'arke-video-host': ['arke-video'],
-  'arke-app': ['arke-core', 'arke-notes', 'arke-platform', 'arke-remote', 'arke-ui', 'arke-indexd', 'arke-video'],
+  'arke-app': ['arke-core', 'arke-extension-api', 'arkex-plugin-archiver-metadata', 'arke-notes', 'arke-platform', 'arke-remote', 'arke-ui', 'arke-indexd', 'arke-video'],
   genfiles: [],
   genicon: [],
   xtask: ['arke-notes'],

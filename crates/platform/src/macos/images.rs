@@ -10,7 +10,9 @@ use objc2_core_foundation::{CGAffineTransform, CGSize};
 use objc2_core_graphics::{CGColorSpace, CGImage, kCGColorSpaceSRGB};
 use objc2_core_image::{CIContext, CIImage, CIRenderDestination, CIRenderDestinationAlphaMode};
 use objc2_core_video::{
-    CVPixelBuffer, CVPixelBufferCreate, kCVPixelBufferIOSurfacePropertiesKey,
+    CVPixelBuffer, CVPixelBufferCreate, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow,
+    CVPixelBufferGetHeight, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress,
+    CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress, kCVPixelBufferIOSurfacePropertiesKey,
     kCVPixelFormatType_32BGRA, kCVReturnSuccess,
 };
 use objc2_foundation::{NSError, NSString, NSURL, NSURLBookmarkResolutionOptions};
@@ -203,6 +205,68 @@ pub fn load(
         return Err(io::ErrorKind::Interrupted.into());
     }
     autoreleasepool(|_| render(&source.image, side))
+}
+
+/// Decodes any image ImageIO understands (including HEIC) into straight RGBA pixels.
+///
+/// The returned buffer is tightly packed, `width * height * 4` bytes, row-major RGBA. The work
+/// runs on the calling worker thread; `side` bounds the largest edge.
+pub fn load_rgba(
+    path: &Path,
+    side: u32,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<(u32, u32, Vec<u8>)> {
+    let buffer = load(path, side, false, cancelled)?;
+    // SAFETY: the returned CVPixelBuffer is live and only read while the read lock is held.
+    unsafe {
+        let status = CVPixelBufferLockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly);
+        if status != kCVReturnSuccess {
+            return Err(io::Error::other(format!(
+                "CoreVideo read lock failed ({status})"
+            )));
+        }
+    }
+    let width = u32::try_from(CVPixelBufferGetWidth(&buffer)).unwrap_or(0);
+    let height = u32::try_from(CVPixelBufferGetHeight(&buffer)).unwrap_or(0);
+    let stride = CVPixelBufferGetBytesPerRow(&buffer);
+    let base = CVPixelBufferGetBaseAddress(&buffer);
+    let mut rgba = Vec::new();
+    let result = if width == 0 || height == 0 || base.is_null() {
+        Err(io::ErrorKind::InvalidData.into())
+    } else {
+        let row_bytes = width as usize * 4;
+        rgba.reserve(row_bytes * height as usize);
+        for y in 0..height as usize {
+            // SAFETY: row y lies within the locked buffer according to its reported stride.
+            let row_pointer = unsafe { base.cast::<u8>().add(y * stride) };
+            // SAFETY: the pointer is within the locked buffer and covers one full row.
+            let row = unsafe { std::slice::from_raw_parts(row_pointer, row_bytes) };
+            for pixel in row.as_chunks::<4>().0 {
+                let (b, g, r, a) = (pixel[0], pixel[1], pixel[2], pixel[3]);
+                if a == 0 {
+                    rgba.extend_from_slice(&[0, 0, 0, 0]);
+                } else if a == 255 {
+                    rgba.extend_from_slice(&[r, g, b, 255]);
+                } else {
+                    let unpremultiply = |value: u8| {
+                        ((u32::from(value) * 255 + u32::from(a) / 2) / u32::from(a)).min(255) as u8
+                    };
+                    rgba.extend_from_slice(&[
+                        unpremultiply(r),
+                        unpremultiply(g),
+                        unpremultiply(b),
+                        a,
+                    ]);
+                }
+            }
+        }
+        Ok(())
+    };
+    // SAFETY: the buffer is still live and was locked for reading above.
+    unsafe {
+        CVPixelBufferUnlockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly);
+    }
+    result.map(|()| (width, height, rgba))
 }
 
 fn render(source: &CGImage, side: u32) -> io::Result<CFRetained<CVPixelBuffer>> {

@@ -35,6 +35,9 @@ pub(super) fn list(file: File, path: &Path, max: usize) -> Result<ArchiveListing
                 path: entry_name(path),
                 size: 0,
                 is_dir: false,
+                compressed_size: None,
+                modified: None,
+                entry_index: None,
             },
             max,
         );

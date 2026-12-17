@@ -722,6 +722,7 @@ fn every_file_drop_asks_the_drop_policy() {
     for (name, path) in workspace_sources() {
         // This file spells out the patterns it looks for.
         if name == "app/tests/source_checks.rs"
+            || name == "app/extension_host.rs"
             || DROP_CODE.contains(&name.as_str())
             || name.starts_with("app/explorer/dnd/")
         {
@@ -779,6 +780,12 @@ fn every_file_drop_asks_the_drop_policy() {
 /// its own, the places it describes to the drop policy (`DropPlace`), and what they are. The
 /// first kind is only for drags that carry no files, which reorder something.
 const DROPS: &[(&str, usize, usize, &str)] = &[
+    (
+        "extension_host.rs",
+        1,
+        0,
+        "an extension window's own drop target; its extension decides what imported files mean",
+    ),
     (
         "explorer/columns.rs",
         0,
@@ -927,6 +934,18 @@ fn every_place_that_takes_a_drop_is_listed() {
 /// not drawn, or drawn and changed only in ways that redraw what shows it. Keys are
 /// `path NAME`; a key covers every static of that name in the file.
 const SHARED_STATE: &[(&str, &str)] = &[
+    (
+        "extensions.rs REGISTRY",
+        "compiled bundled extension manifests and locale tables parsed once; never changes",
+    ),
+    (
+        "extensions.rs HOSTS",
+        "supervisor child-process table used only when launching or activating a host; never read by render",
+    ),
+    (
+        "extension_host.rs ACTIVE_HOSTS",
+        "host-process session registry drained by the app-quit observer to call extension close off the UI thread; never read by render",
+    ),
     (
         "platform/macos/clipboard.rs TRANSFERS",
         "worker notifications only; observe_transfers updates OpCenter through cx and render never reads this channel",
@@ -1994,6 +2013,10 @@ const TEST_HOOKS: &[(&str, &str)] = &[
         SETS_UP,
     ),
     ("app/explorer/elevate.rs run_elevated_for_test", INSIDE),
+    (
+        "app/extensions.rs set_health_for_test",
+        "stands in for supervisor child-process transitions from outside the window; the test reads the repainted health chip through Screen",
+    ),
     ("app/archive_password.rs appears_for_test", MOTION),
     ("app/explorer/confirm.rs confirm_pressed_for_test", DRAWN),
     ("app/explorer/details.rs header_columns_for_test", DRAWN),

@@ -105,6 +105,7 @@ const PAGES: &[&str] = &[
     "settings.shortcuts",
     #[cfg(not(target_os = "macos"))]
     "settings.page_integration",
+    "settings.page_extensions",
     "settings.about",
 ];
 

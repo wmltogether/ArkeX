@@ -21,6 +21,7 @@ deployment_target=$(plutil -extract LSMinimumSystemVersion raw "$source_plist")
 export MACOSX_DEPLOYMENT_TARGET="$deployment_target"
 cargo "+$channel" run --locked -q -p xtask -- gpui-patches prepare-apple
 cargo "+$channel" build --locked -p arke-app --bin arkex
+cargo "+$channel" build --locked -p arkex-plugin-archiver
 bundle="$target_dir/debug/ArkeX.app"
 stage=$(mktemp -d "$target_dir/debug/.arkex-bundle.XXXXXXXX")
 previous="$stage/previous.app"

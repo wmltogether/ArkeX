@@ -34,6 +34,11 @@ impl VirtualDrop {
         };
         let result = (|| {
             let mut received = self.0.receive(|| progress.cancel.load(Ordering::Acquire))?;
+            log::debug!(
+                "virtual drop receipt: paths={:?}, error={:?}",
+                received.paths,
+                received.error
+            );
             extracted.failed = received.error.take().map(PlatformError::from);
             let paths = &received.paths;
             let mut names = std::collections::HashSet::new();
@@ -51,6 +56,11 @@ impl VirtualDrop {
                 }
                 let destination =
                     stage.join(path.file_name().ok_or(std::io::ErrorKind::InvalidData)?);
+                log::debug!(
+                    "virtual drop staging copy: {} -> {}",
+                    path.display(),
+                    destination.display()
+                );
                 arke_platform::macos::fileops::copy_to_staging(path, &destination, progress)?;
                 extracted.top.push(destination);
                 progress.done.fetch_add(1, Ordering::Relaxed);

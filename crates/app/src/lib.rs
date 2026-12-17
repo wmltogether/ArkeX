@@ -76,6 +76,8 @@ mod commands;
 mod crashlog;
 mod disk_turns;
 mod explorer;
+mod extension_host;
+mod extensions;
 mod external;
 mod file_icons;
 mod finish_first;
@@ -217,6 +219,9 @@ pub fn verify_video_for_test() {
 /// Runs Arke with this process's command line: what `arkex.exe` does (its `main` only calls
 /// this). Returns the process's exit code.
 pub fn run() -> std::process::ExitCode {
+    if let Some(code) = extension_host::run_from_args() {
+        return code;
+    }
     text_input::set_edit_labels(edit_label);
     #[cfg(target_os = "macos")]
     arke_core::index::set_available_memory_reader(platform::sys::available_memory);
@@ -579,6 +584,7 @@ fn app_main(mut args: Args) {
             },
             cx,
         );
+        extensions::init(cx);
         // Keys, with the shortcuts changed in Settings
         commands::init(&store, cx);
         // Per-folder views, next to the settings file; benchmarks keep them in memory only

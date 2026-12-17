@@ -201,12 +201,24 @@ pub(super) fn copy_item(
     // SAFETY: Both C strings and the state with its callback context live through the call.
     let copied = result(unsafe { libc::copyfile(from.as_ptr(), to.as_ptr(), raw, flags) });
     if let Some(errno) = context.failure.get() {
+        log::warn!(
+            "macOS copyfile callback failed: errno={errno}, from={}, to={}, directory={directory}, drop_properties={drop_properties}",
+            String::from_utf8_lossy(from.as_bytes()),
+            String::from_utf8_lossy(to.as_bytes())
+        );
         return Err(io::Error::from_raw_os_error(errno));
     }
     if progress.cancel.load(Relaxed) {
         return Err(io::Error::from_raw_os_error(libc::ECANCELED));
     }
-    copied?;
+    if let Err(error) = copied {
+        log::warn!(
+            "macOS copyfile failed: {error}, from={}, to={}, directory={directory}, drop_properties={drop_properties}",
+            String::from_utf8_lossy(from.as_bytes()),
+            String::from_utf8_lossy(to.as_bytes())
+        );
+        return Err(error);
+    }
     if !directory {
         account_file(destination, &context)?;
     }

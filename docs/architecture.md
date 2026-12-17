@@ -11,6 +11,9 @@ it that way. [CONTRIBUTING.md](../CONTRIBUTING.md) has the ground rules for the 
 | `arke-formats` | File formats Arke reads: Office Open XML, Markdown, EXIF, text encodings, highlighting, design files' thumbnails | nothing of Arke |
 | `arke-notes` | The changeset format and the changelogs (app and xtask) | nothing of Arke |
 | `arke-core` | The directory model, sorting, filtering, the index, archives, `wide()` | formats |
+| `arke-extension-api` | Lockstep data model and service traits between the extension host and bundled extension libraries; no GPUI | nothing of Arke |
+| `arkex-plugin-archiver-metadata` | Archive extension manifest, locale resources and target matchers used by the normal application process | core, extension-api |
+| `arkex-plugin-archiver` | Bundled archive previewer library; owns its window composition, search, code pages, extraction and ZIP update policy | core, extension-api, archiver-metadata |
 | `arke-remote` | SFTP, WebDAV and phones behind the `Fs` trait | core |
 | `arke-ui` | The design system and GPUI widgets: theme, icons, motion, text input, popups | core |
 | `arke-platform` | What the app asks of the operating system, behind neutral types | core, remote |
@@ -29,6 +32,11 @@ target-specific declarations. New workspace members need an explicit boundary in
 `arke-video-host` is a separate program, installed beside `arkex` on Linux as `arkex-video-host`:
 it alone links GStreamer, so ArkeX starts where GStreamer is not installed
 (`crates/app/src/video_host.rs`).
+
+Bundled extensions are lockstep dynamic libraries loaded only by the internal `arkex`
+extension-host mode; the normal application process never calls the loader and reads only
+compiled metadata crates. The host owns generic window, image, drag, job and modal-progress
+mechanics, while each extension owns its labels, layout, target claims and domain behavior.
 
 GPUI and its Windows platform are patched copies of the crates.io packages in `third_party/`;
 the changes are kept as patch files there, and `cargo xtask gpui-patches check` compares the

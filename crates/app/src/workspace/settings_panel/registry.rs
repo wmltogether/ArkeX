@@ -14,8 +14,8 @@ use rust_i18n::t;
 
 use super::rows::{group_with, needs};
 use super::{
-    Page, SettingsPanel, about, appearance, arrangement, context_menu, files, general, reset,
-    search, search_page, shortcuts, sorting, startup, tabs_sidebar,
+    Page, SettingsPanel, about, appearance, arrangement, context_menu, extensions, files, general,
+    reset, search, search_page, shortcuts, sorting, startup, tabs_sidebar,
 };
 use crate::assets::Icon;
 use crate::settings::Settings;
@@ -37,6 +37,7 @@ pub(super) enum PageId {
     ContextMenu,
     Shortcuts,
     Integration,
+    Extensions,
     About,
 }
 
@@ -101,6 +102,11 @@ pub(super) const PAGES: &[PageDef] = &[
         id: PageId::Shortcuts,
         title: "settings.shortcuts",
         icon: Icon::Bolt,
+    },
+    PageDef {
+        id: PageId::Extensions,
+        title: "settings.page_extensions",
+        icon: Icon::FtArchive,
     },
     #[cfg(not(target_os = "macos"))]
     PageDef {
@@ -1489,6 +1495,9 @@ pub(super) fn draw_page(
     p: &Page<'_>,
     cx: &mut Context<SettingsPanel>,
 ) -> Vec<AnyElement> {
+    if page == PageId::Extensions {
+        return extensions::draw(p, cx);
+    }
     let mut out = Vec::new();
     for group in GROUPS.iter().filter(|g| g.page == page) {
         let mut members: Vec<&'static Row> = ROWS.iter().filter(|r| r.group == group.id).collect();

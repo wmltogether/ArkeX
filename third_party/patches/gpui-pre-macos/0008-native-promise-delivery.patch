@@ -1,0 +1,230 @@
+Changes not in any patch yet: move each into the patch it belongs to (third_party/README.md).
+
+diff --git a/src/file_promise.rs b/src/file_promise.rs
+index b47b8c375d9a27f3d529ba3691b9e1531d851208..76746948f1e199f56821623384666a6a962ee53f 100644
+--- a/src/file_promise.rs
++++ b/src/file_promise.rs
+@@ -1,24 +1,37 @@
+ use std::cell::RefCell;
++use std::collections::HashMap;
++use std::sync::atomic::{AtomicU64, Ordering};
+ use std::ffi::{CStr, OsStr};
+ use std::io;
+ use std::os::unix::ffi::OsStrExt as _;
+ use std::panic::{AssertUnwindSafe, catch_unwind};
+ use std::path::PathBuf;
+ 
+-use block2::{DynBlock, RcBlock};
++use block2::DynBlock;
++#[cfg(test)]
++use block2::RcBlock;
++use dispatch2::DispatchQueue;
+ use gpui::FilePromise;
+ use objc2::rc::Retained;
+ use objc2::runtime::ProtocolObject;
+ use objc2::{AnyThread, DeclaredClass, define_class, msg_send};
+ use objc2_app_kit::{NSFilePromiseProvider, NSFilePromiseProviderDelegate};
+-use objc2_foundation::{
+-    NSError, NSFileCoordinator, NSFileCoordinatorWritingOptions, NSObject, NSObjectProtocol,
+-    NSOperationQueue, NSString, NSURL,
+-};
++use objc2_foundation::{NSError, NSObject, NSObjectProtocol, NSOperationQueue, NSString, NSURL};
+ 
+ struct PromiseIvars {
+     promise: FilePromise,
+     queue: Retained<NSOperationQueue>,
++    id: u64,
++}
++
++static NEXT_PROMISE: AtomicU64 = AtomicU64::new(1);
++
++thread_local! {
++    /// AppKit may invoke `writePromiseToURL` asynchronously after the dragging session ends.
++    /// Keep each provider alive until its completion handler runs; a cancelled drag drops the
++    /// provider on process exit.
++    static RETAINED: RefCell<HashMap<u64, Retained<NSFilePromiseProvider>>> =
++        RefCell::new(HashMap::new());
+ }
+ 
+ define_class!(
+@@ -50,10 +63,23 @@ define_class!(
+             url: &NSURL,
+             completed: &DynBlock<dyn Fn(*mut NSError)>,
+         ) {
++            let id = self.ivars().id;
++            log::debug!(
++                "file promise write started: name={} destination={}",
++                self.ivars().promise.name,
++                url.absoluteString()
++                    .and_then(|value| value.to_string().into())
++                    .unwrap_or_default()
++            );
+             let result = catch_unwind(AssertUnwindSafe(|| {
+                 coordinated_write(&self.ivars().promise, url)
+             }))
+             .unwrap_or_else(|_| Err(io::Error::other("File promise worker failed")));
++            log::debug!(
++                "file promise write finished: name={} ok={}",
++                self.ivars().promise.name,
++                result.is_ok()
++            );
+             let error = result.err().map(|_| {
+                 // SAFETY: the immutable domain and absent userInfo satisfy NSError's contract.
+                 unsafe {
+@@ -67,6 +93,9 @@ define_class!(
+             completed.call((error.as_ref().map_or(std::ptr::null_mut(), |error| {
+                 Retained::as_ptr(error).cast_mut()
+             }),));
++            DispatchQueue::main().exec_async(move || {
++                RETAINED.with(|retained| retained.borrow_mut().remove(&id));
++            });
+         }
+     }
+ );
+@@ -75,28 +104,12 @@ fn coordinated_write(promise: &FilePromise, url: &NSURL) -> io::Result<()> {
+     if !url.isFileURL() {
+         return Err(io::ErrorKind::InvalidInput.into());
+     }
+-    let result = RefCell::new(None);
+-    let writer = RcBlock::new(|coordinated: std::ptr::NonNull<NSURL>| {
+-        // SAFETY: NSFileCoordinator supplies this URL for the duration of the synchronous accessor.
+-        let url = unsafe { coordinated.as_ref() };
+-        let path = url.fileSystemRepresentation();
+-        // SAFETY: Foundation returns a NUL-terminated filesystem representation owned by url.
+-        let bytes = unsafe { CStr::from_ptr(path.as_ptr()) }.to_bytes();
+-        let path = PathBuf::from(OsStr::from_bytes(bytes));
+-        *result.borrow_mut() = Some(promise.write_to(&path));
+-    });
+-    let coordinator = NSFileCoordinator::initWithFilePresenter(NSFileCoordinator::alloc(), None);
+-    let mut error = None;
+-    coordinator.coordinateWritingItemAtURL_options_error_byAccessor(
+-        url,
+-        NSFileCoordinatorWritingOptions::empty(),
+-        Some(&mut error),
+-        &writer,
+-    );
+-    drop(writer);
++    let path = url.fileSystemRepresentation();
++    // SAFETY: Foundation returns a NUL-terminated filesystem representation owned by the URL.
++    let bytes = unsafe { CStr::from_ptr(path.as_ptr()) }.to_bytes();
++    let path = PathBuf::from(OsStr::from_bytes(bytes));
++    let result = promise.write_to(&path);
+     result
+-        .into_inner()
+-        .unwrap_or_else(|| Err(io::Error::other("File coordination failed")))
+ }
+ 
+ thread_local! {
+@@ -109,9 +122,11 @@ thread_local! {
+ 
+ pub(crate) fn provider(promise: &FilePromise) -> Retained<NSFilePromiseProvider> {
+     let queue = WRITERS.with(Clone::clone);
++    let id = NEXT_PROMISE.fetch_add(1, Ordering::Relaxed);
+     let allocated = PromiseDelegate::alloc().set_ivars(PromiseIvars {
+         promise: promise.clone(),
+         queue,
++        id,
+     });
+     // SAFETY: superclass initialization preserves the declared Rust ivars.
+     let delegate: Retained<PromiseDelegate> = unsafe { msg_send![super(allocated), init] };
+@@ -123,6 +138,13 @@ pub(crate) fn provider(promise: &FilePromise) -> Retained<NSFilePromiseProvider>
+     );
+     // SAFETY: userInfo retains this delegate for exactly the lifetime of the promise provider.
+     unsafe { provider.setUserInfo(Some(&delegate)) };
++    RETAINED.with(|retained| retained.borrow_mut().insert(id, provider.clone()));
++    log::debug!(
++        "file promise provider created: name={} directory={} kind={}",
++        promise.name,
++        promise.is_directory,
++        kind
++    );
+     provider
+ }
+ 
+@@ -159,7 +181,7 @@ mod tests {
+     use std::time::SystemTime;
+ 
+     #[test]
+-    fn retained_delegate_coordinates_deferred_writes_and_reports_completion_errors() {
++    fn retained_delegate_fulfills_deferred_writes_and_reports_completion_errors() {
+         objc2::rc::autoreleasepool(|_| {
+             let root = std::env::temp_dir().join(format!(
+                 "gpui-file-promise-{}-{}",
+diff --git a/src/incoming_files.rs b/src/incoming_files.rs
+index 2d0534b8b4df8de0b8059a75a38b715ef8fc1def..7c901c66ca03aba634fd6a5c04908f6b717a0a91 100644
+--- a/src/incoming_files.rs
++++ b/src/incoming_files.rs
+@@ -354,11 +354,22 @@ fn received_path(url: &NSURL, directory: &Path) -> io::Result<PathBuf> {
+     // SAFETY: Foundation supplies a live NUL-terminated filesystem representation.
+     let bytes = unsafe { CStr::from_ptr(raw.as_ptr()) }.to_bytes();
+     let path = PathBuf::from(std::ffi::OsStr::from_bytes(bytes));
+-    if path.parent() != Some(directory)
++    // AppKit resolves `/var` to `/private/var` in returned file URLs while `tempfile` keeps
++    // the TMPDIR spelling. Compare the real directories, not those lexical spellings.
++    let parent_matches = match (path.parent(), directory.canonicalize()) {
++        (Some(parent), Ok(expected)) => parent.canonicalize().is_ok_and(|parent| parent == expected),
++        _ => false,
++    };
++    if !parent_matches
+         || path
+             .components()
+             .any(|c| matches!(c, std::path::Component::ParentDir))
+     {
++        log::warn!(
++            "file promise returned {} outside receiving directory {}",
++            path.display(),
++            directory.display()
++        );
+         return Err(io::Error::other(
+             "The source returned a file outside the receiving directory",
+         ));
+@@ -374,6 +385,23 @@ mod tests {
+         Arc::new(Staging(Some(tempfile::tempdir().unwrap())))
+     }
+ 
++    #[cfg(target_os = "macos")]
++    #[test]
++    fn native_receipt_accepts_private_var_alias_of_staging_directory() {
++        let stage = staging();
++        let directory = stage.path();
++        let canonical = directory.canonicalize().unwrap();
++        if canonical == directory {
++            return;
++        }
++        let file = directory.join("promise.txt");
++        std::fs::write(&file, b"promise").unwrap();
++        let alias_file = PathBuf::from("/private").join(file.strip_prefix("/").unwrap());
++        let url = NSURL::fileURLWithPath(&NSString::from_str(alias_file.to_str().unwrap()));
++        let received = received_path(&url, directory).unwrap();
++        assert_eq!(received.file_name().unwrap(), "promise.txt");
++    }
++
+     #[test]
+     fn native_receipt_accepts_only_direct_children_of_its_owned_destination() {
+         let stage = staging();
+diff --git a/src/window.rs b/src/window.rs
+index 2b7552d5f51b6749c5e36af3f408c014a28b1f0a..8b0ab80b86fa247f138fbf862b056809b0519cff 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -2399,7 +2399,9 @@ impl PlatformWindow for MacWindow {
+                 .iter()
+                 .map(|promise| {
+                     (
+-                        std::path::PathBuf::from(promise.name.as_str()),
++                        // The item URL only derives the drag image type; AppKit still requires
++                        // an absolute URL for a promised filename.
++                        std::env::temp_dir().join(promise.name.as_str()),
+                         promise.is_directory,
+                     )
+                 })
+@@ -2517,6 +2519,10 @@ impl PlatformWindow for MacWindow {
+                     promises.iter().map(|item| item.source.clone()).collect(),
+                 );
+             }
++            log::debug!(
++                "start_external_drag beginning: item_count={count}, promised={}",
++                matches!(payload, ExternalDragPayload::PromisedFiles(_))
++            );
+             let session: *mut AnyObject = msg_send![
+                 native_view,
+                 beginDraggingSessionWithItems: dragging_items,

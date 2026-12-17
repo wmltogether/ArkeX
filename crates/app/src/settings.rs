@@ -950,6 +950,8 @@ pub(crate) struct Settings {
     pub(crate) density: Density,
     /// Preview pane on the right.
     pub(crate) preview_pane: bool,
+    /// Bundled extension IDs disabled by the user. An ID absent from this list uses its default.
+    pub(crate) disabled_extensions: Vec<String>,
     /// External preview program: Space hands the item to this command line instead of opening
     /// Arke's Quick Look (`external.rs`). Empty: off. Before 0.10 `space_quicklook` (see
     /// `legacy_tools::migrate`).
@@ -1397,6 +1399,7 @@ impl Default for Settings {
             preview_width: None,
             preview_split: None,
             preview_info_hidden: false,
+            disabled_extensions: Vec::new(),
             look_width: None,
             look_height: None,
             video_volume: 100,
@@ -2140,6 +2143,15 @@ fn save_change(path: &Path, settings: &Settings, change: u64, written: &parking_
 /// `%APPDATA%\Arke\settings.json` (string handling only).
 pub(crate) fn default_path() -> Option<PathBuf> {
     crate::paths::settings_file()
+}
+
+/// Disabled extension IDs from the settings file, without writing or migrating it in place.
+///
+/// The extension host polls this read-only snapshot so disabling an extension in the main window
+/// closes its already-running host processes. A missing or unreadable file is unknown, not an
+/// instruction to change enablement.
+pub(crate) fn disabled_extensions_from_disk(path: &Path) -> Option<Vec<String>> {
+    load(path).map(|settings| settings.disabled_extensions)
 }
 
 /// Turns "Open folders in Arke" off in the settings file (for `--restore-explorer`, which runs

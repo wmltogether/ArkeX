@@ -342,6 +342,9 @@ pub(super) fn list(
             path: display_name(&header.name, decode_legacy),
             size: if is_dir { 0 } else { header.size },
             is_dir,
+            compressed_size: None,
+            modified: None,
+            entry_index: None,
         };
         listing.push(item, max);
     }

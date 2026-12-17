@@ -354,11 +354,22 @@ fn received_path(url: &NSURL, directory: &Path) -> io::Result<PathBuf> {
     // SAFETY: Foundation supplies a live NUL-terminated filesystem representation.
     let bytes = unsafe { CStr::from_ptr(raw.as_ptr()) }.to_bytes();
     let path = PathBuf::from(std::ffi::OsStr::from_bytes(bytes));
-    if path.parent() != Some(directory)
+    // AppKit resolves `/var` to `/private/var` in returned file URLs while `tempfile` keeps
+    // the TMPDIR spelling. Compare the real directories, not those lexical spellings.
+    let parent_matches = match (path.parent(), directory.canonicalize()) {
+        (Some(parent), Ok(expected)) => parent.canonicalize().is_ok_and(|parent| parent == expected),
+        _ => false,
+    };
+    if !parent_matches
         || path
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
     {
+        log::warn!(
+            "file promise returned {} outside receiving directory {}",
+            path.display(),
+            directory.display()
+        );
         return Err(io::Error::other(
             "The source returned a file outside the receiving directory",
         ));
@@ -372,6 +383,23 @@ mod tests {
 
     fn staging() -> Arc<Staging> {
         Arc::new(Staging(Some(tempfile::tempdir().unwrap())))
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_receipt_accepts_private_var_alias_of_staging_directory() {
+        let stage = staging();
+        let directory = stage.path();
+        let canonical = directory.canonicalize().unwrap();
+        if canonical == directory {
+            return;
+        }
+        let file = directory.join("promise.txt");
+        std::fs::write(&file, b"promise").unwrap();
+        let alias_file = PathBuf::from("/private").join(file.strip_prefix("/").unwrap());
+        let url = NSURL::fileURLWithPath(&NSString::from_str(alias_file.to_str().unwrap()));
+        let received = received_path(&url, directory).unwrap();
+        assert_eq!(received.file_name().unwrap(), "promise.txt");
     }
 
     #[test]

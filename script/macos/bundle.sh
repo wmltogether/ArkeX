@@ -18,6 +18,13 @@ fi
 contents="$bundle/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$contents/Library/LaunchAgents"
 install -m 755 "$executable" "$contents/MacOS/arkex"
+plugin="$(dirname "$executable")/libarkex_plugin_archiver.dylib"
+if [[ ! -f "$plugin" ]]; then
+    echo "bundle.sh: no $plugin (cargo build -p arkex-plugin-archiver)" >&2
+    exit 1
+fi
+mkdir -p "$contents/Resources/Extensions"
+install -m 755 "$plugin" "$contents/Resources/Extensions/libarkex_plugin_archiver.dylib"
 install -m 644 script/macos/Info.plist "$contents/Info.plist"
 plutil -insert CFBundleVersion -string "$version" "$contents/Info.plist"
 plutil -insert CFBundleShortVersionString -string "$version" "$contents/Info.plist"

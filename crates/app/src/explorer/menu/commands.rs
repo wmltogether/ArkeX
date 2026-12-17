@@ -99,6 +99,20 @@ impl Explorer {
                 }
             }
             C::Open => self.open_targets(&targets, cx),
+            C::ExtensionContribution {
+                extension,
+                contribution,
+            } => {
+                if let Some((path, _)) = targets.first()
+                    && let Some(descriptor) = crate::extensions::find_extension(extension)
+                    && let Some(contribution) = descriptor
+                        .contributions
+                        .iter()
+                        .find(|candidate| candidate.id == contribution)
+                {
+                    crate::extensions::launch_contribution(path, descriptor, contribution, cx);
+                }
+            }
             C::ShowPackageContents => {
                 if let [(path, true)] = targets.as_slice() {
                     self.navigate(path.clone(), arke_core::NavKind::New, cx);

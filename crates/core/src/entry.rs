@@ -116,6 +116,33 @@ pub(crate) fn is_macos_metadata(name: &str) -> bool {
     cfg!(target_os = "macos") && matches!(name, ".DS_Store" | ".localized")
 }
 
+/// Metadata that macOS/Linux tools scatter beside real files. Archives ignore these entries on
+/// every platform: they are not shown, compressed, extracted, or added to an archive.
+pub fn is_archive_junk(name: &str) -> bool {
+    let metadata = matches!(
+        name.to_ascii_lowercase().as_str(),
+        ".ds_store"
+            | ".localized"
+            | "__macosx"
+            | ".trash"
+            | ".spotlight-v100"
+            | ".fseventsd"
+            | ".temporaryitems"
+            | ".appledouble"
+            | ".appledb"
+            | ".appledesktop"
+            | ".documentrevisions-v100"
+            | ".directory"
+            | ".gvfs"
+            | "icon\r"
+    );
+    metadata
+        || name
+            .get(..7)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(".trash-"))
+        || name.strip_prefix("._").is_some_and(|rest| !rest.is_empty())
+}
+
 /// Hidden attribute bit.
 pub(crate) const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
 /// System attribute bit (with Hidden: a protected system file).

@@ -46,6 +46,7 @@ mod arrangement;
 mod backup;
 mod context_menu;
 mod exclude_box;
+mod extensions;
 mod files;
 #[cfg(target_os = "macos")]
 mod finder_shelf;
@@ -887,6 +888,8 @@ impl SettingsPanel {
                 | Stores::FOLDER_VIEWS,
             cx,
         ));
+        subscriptions
+            .push(cx.observe_global::<crate::extensions::ExtensionStatuses>(|_, cx| cx.notify()));
         let shortcuts = shortcuts::Page::new(window, cx);
         let search = search::Search::new(window, cx);
         // List fonts in the background; there can be hundreds.

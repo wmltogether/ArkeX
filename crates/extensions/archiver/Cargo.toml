@@ -1,0 +1,26 @@
+[package]
+name = "arkex-plugin-archiver"
+description = "Bundled ArkeX archive previewer extension library"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "arkex_plugin_archiver"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+arke-core.workspace = true
+arke-extension-api.workspace = true
+arkex-plugin-archiver-metadata.workspace = true
+chardetng.workspace = true
+encoding_rs.workspace = true
+rust-i18n.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

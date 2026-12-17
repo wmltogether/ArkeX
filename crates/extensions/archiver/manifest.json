@@ -1,0 +1,15 @@
+{
+  "id": "arkex-plugin-archiver",
+  "name": "extension.name",
+  "description": "extension.description",
+  "default_enabled": true,
+  "contributions": [
+    {
+      "id": "archive",
+      "label": "preview.action",
+      "default_open": true,
+      "priority": 100,
+      "matcher": "local_archive"
+    }
+  ]
+}

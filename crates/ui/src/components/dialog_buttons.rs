@@ -9,14 +9,18 @@ use crate::theme;
 /// the danger color for a dialog that deletes or removes), both at the dialog size and both Tab
 /// stops, with the ring while one has the keyboard.
 ///
+/// A dialog with no second action, such as a modal progress dialog whose only control is Cancel,
+/// uses [`Self::single`] so its button keeps the same dialog padding, focus and key behavior.
+///
 /// Children given with `.child(...)` go at the start of the row, on the left (a link to another
 /// way of signing in).
 #[derive(IntoElement)]
 #[must_use]
 pub struct DialogButtons {
-    cancel: Button,
-    ok: Button,
+    cancel: Option<Button>,
+    ok: Option<Button>,
     danger: bool,
+    single: bool,
     leading: Vec<AnyElement>,
     refine: StyleRefinement,
 }
@@ -26,9 +30,24 @@ impl DialogButtons {
     /// variant and size are set here.
     pub fn new(cancel: Button, ok: Button) -> Self {
         Self {
-            cancel,
-            ok,
+            cancel: Some(cancel),
+            ok: Some(ok),
             danger: false,
+            single: false,
+            leading: Vec::new(),
+            refine: StyleRefinement::default(),
+        }
+    }
+
+    /// A dialog with one outlined action, such as Cancel in a progress dialog. It sits where
+    /// Cancel and OK would sit, with the same padding, size, Tab stop, keyboard ring and Enter
+    /// handling as the other dialog buttons.
+    pub fn single(action: Button) -> Self {
+        Self {
+            cancel: None,
+            ok: Some(action),
+            danger: false,
+            single: true,
             leading: Vec::new(),
             refine: StyleRefinement::default(),
         }
@@ -59,10 +78,13 @@ impl RenderOnce for DialogButtons {
             cancel,
             ok,
             danger,
+            single,
             leading,
             refine,
         } = self;
-        let ok_variant = if danger {
+        let ok_variant = if single {
+            ButtonVariant::Standard
+        } else if danger {
             ButtonVariant::Danger
         } else {
             ButtonVariant::Primary
@@ -86,13 +108,15 @@ impl RenderOnce for DialogButtons {
             .gap(theme::s_8())
             .children(leading)
             .children(spacer)
-            .child(
+            .children(cancel.map(|cancel| {
                 cancel
                     .variant(ButtonVariant::Standard)
                     .size(ButtonSize::Regular)
-                    .key_stop(),
-            )
-            .child(ok.variant(ok_variant).size(ButtonSize::Regular).key_stop());
+                    .key_stop()
+            }))
+            .children(
+                ok.map(|ok| ok.variant(ok_variant).size(ButtonSize::Regular).key_stop()),
+            );
         el.style().refine(&refine);
         el
     }
@@ -124,5 +148,22 @@ mod tests {
         assert_eq!((cancels.get(), oks.get()), (0, 1));
         click(cx, "ask-cancel");
         assert_eq!((cancels.get(), oks.get()), (1, 1));
+    }
+
+    #[gpui::test]
+    fn a_single_action_is_clickable_as_the_only_dialog_button(cx: &mut TestAppContext) {
+        let clicks = Count::default();
+        let cx = open(cx, {
+            let clicks = clicks.clone();
+            move || {
+                let clicks = clicks.clone();
+                DialogButtons::single(
+                    Button::new("progress-cancel", "Cancel").on_click(move |_, _, _| clicks.hit()),
+                )
+                .into_any_element()
+            }
+        });
+        click(cx, "progress-cancel");
+        assert_eq!(clicks.get(), 1);
     }
 }

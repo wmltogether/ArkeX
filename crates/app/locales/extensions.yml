@@ -1,0 +1,106 @@
+_version: 2
+# Bundled extensions and their settings.
+
+settings.page_extensions:
+  en: Extensions
+  zh-TW: 擴充功能
+  zh-CN: 扩展
+  de: Erweiterungen
+  es: Extensiones
+  pt-BR: Extensões
+  ja: 拡張機能
+  ru: Расширения
+  fr: Extensions
+  ko: 확장
+  th: ส่วนขยาย
+
+extensions.bundled:
+  en: Bundled extensions
+  zh-TW: 內建擴充功能
+  zh-CN: 内置扩展
+  de: Mitgelieferte Erweiterungen
+  es: Extensiones incluidas
+  pt-BR: Extensões incluídas
+  ja: 同梱の拡張機能
+  ru: Встроенные расширения
+  fr: Extensions intégrées
+  ko: 번들 확장
+  th: ส่วนขยายที่มาพร้อมกับแอป
+
+extensions.image_empty:
+  en: No image selected
+  zh-TW: 未選取圖片
+  zh-CN: 未选择图片
+  de: Kein Bild ausgewählt
+  es: No hay ninguna imagen seleccionada
+  pt-BR: Nenhuma imagem selecionada
+  ja: 画像が選択されていません
+  ru: Изображение не выбрано
+  fr: Aucune image sélectionnée
+  ko: 선택한 이미지 없음
+  th: ไม่ได้เลือกรูปภาพ
+
+extensions.image_unavailable:
+  en: This image cannot be displayed
+  zh-TW: 無法顯示此圖片
+  zh-CN: 无法显示此图片
+  de: Dieses Bild kann nicht angezeigt werden
+  es: No se puede mostrar esta imagen
+  pt-BR: Não é possível exibir esta imagem
+  ja: この画像は表示できません
+  ru: Не удаётся показать это изображение
+  fr: Impossible d’afficher cette image
+  ko: 이 이미지를 표시할 수 없습니다
+  th: ไม่สามารถแสดงรูปภาพนี้ได้
+
+extensions.failed:
+  en: The extension stopped unexpectedly
+  zh-TW: 擴充功能意外停止
+  zh-CN: 扩展意外停止
+  de: Die Erweiterung wurde unerwartet beendet
+  es: La extensión se detuvo inesperadamente
+  pt-BR: A extensão foi interrompida inesperadamente
+  ja: 拡張機能が予期せず停止しました
+  ru: Расширение неожиданно остановилось
+  fr: L’extension s’est arrêtée de manière inattendue
+  ko: 확장이 예기치 않게 중지되었습니다
+  th: ส่วนขยายหยุดลงอย่างไม่คาดคิด
+
+extensions.status_ready:
+  en: Ready
+  zh-TW: 就緒
+  zh-CN: 就绪
+  de: Bereit
+  es: Lista
+  pt-BR: Pronto
+  ja: 準備完了
+  ru: Готово
+  fr: Prêt
+  ko: 준비됨
+  th: พร้อม
+
+extensions.status_running:
+  en: Running
+  zh-TW: 執行中
+  zh-CN: 运行中
+  de: Läuft
+  es: En ejecución
+  pt-BR: Em execução
+  ja: 実行中
+  ru: Выполняется
+  fr: En cours
+  ko: 실행 중
+  th: กำลังทำงาน
+
+extensions.status_unavailable:
+  en: Unavailable
+  zh-TW: 無法使用
+  zh-CN: 不可用
+  de: Nicht verfügbar
+  es: No disponible
+  pt-BR: Indisponível
+  ja: 利用不可
+  ru: Недоступно
+  fr: Indisponible
+  ko: 사용할 수 없음
+  th: ไม่พร้อมใช้งาน

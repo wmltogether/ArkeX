@@ -34,6 +34,14 @@ test "$(lipo -archs "$binary")" = "$arch"
 test "$(otool -l "$binary" | awk '$1 == "minos" { print $2 }')" = 13.0
 icon=$(plutil -extract CFBundleIconFile raw "$plist")
 test -s "$app/Contents/Resources/$icon"
+plugin="$app/Contents/Resources/Extensions/libarkex_plugin_archiver.dylib"
+test -x "$plugin"
+test "$(lipo -archs "$plugin")" = "$arch"
+test "$(otool -l "$plugin" | awk '$1 == "minos" { print $2 }')" = 13.0
+case "$(otool -D "$plugin" | tail -n +2)" in
+    @rpath/* | @loader_path/*) ;;
+    *) echo "Extension library has an unbundled install name: $(otool -D "$plugin" | tail -n +2)" >&2; exit 1 ;;
+esac
 agent="$app/Contents/Library/LaunchAgents/com.arkex.app.indexd.plist"
 test "$(plutil -extract Label raw "$agent")" = com.arkex.app.indexd
 test "$(plutil -extract BundleProgram raw "$agent")" = Contents/MacOS/arkex
@@ -46,6 +54,12 @@ grep -F 'Signature=adhoc' <<< "$signature" >/dev/null
 while IFS= read -r library; do
     case "$library" in
         /System/Library/* | /usr/lib/*) ;;
-        *) echo "Unbundled runtime dependency: $library" >&2; exit 1 ;;
+        *) echo "Unbundled runtime dependency in $binary: $library" >&2; exit 1 ;;
     esac
 done < <(otool -L "$binary" | tail -n +2 | awk '{ print $1 }')
+while IFS= read -r library; do
+    case "$library" in
+        /System/Library/* | /usr/lib/*) ;;
+        *) echo "Unbundled runtime dependency in $plugin: $library" >&2; exit 1 ;;
+    esac
+done < <(otool -L "$plugin" | tail -n +3 | awk '{ print $1 }')

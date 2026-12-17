@@ -157,6 +157,10 @@ Left and Right move like Tab, as in File Explorer. Enter presses the dialog's ac
 button the keyboard is on; Esc cancels, and so does a press on the veil unless the choices made
 in the dialog are worth keeping (the conflict dialog).
 
+A dialog with no second action, such as a progress dialog whose only control is Cancel, uses
+`DialogButtons::single`. Its outlined button keeps the same bottom spacing, dialog size, Tab
+stop and keyboard ring as the two-button row.
+
 An error in a dialog is an `error_line`: 12 px danger text after an icon.
 
 ## Menus, dropdowns and flyouts
