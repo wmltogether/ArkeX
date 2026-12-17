@@ -7,7 +7,7 @@ if [[ $(uname -s) != Darwin || $# != 2 ]]; then
 fi
 version=$1
 channel=$2
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(rc|nightly)\.[0-9]+)?$ ]]
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+|-nightly\.[0-9]+(\.[0-9]+)?)?$ ]]
 case "$channel:$version" in
     stable:*-* | rc:*-nightly.* | nightly:*-rc.*) exit 1 ;;
     stable:* | rc:*-rc.* | nightly:*-nightly.*) ;;
