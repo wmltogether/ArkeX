@@ -281,6 +281,30 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn intermediate_media_link_rejects_a_saved_root_before_resolving_a_missing_child() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let parent = temp.path().join("ordinary");
+        fs::create_dir_all(home.join("Music")).unwrap();
+        fs::create_dir_all(parent.join("child")).unwrap();
+        let alias = temp.path().join("alias");
+        std::os::unix::fs::symlink(&parent, &alias).unwrap();
+        let saved = Root::select(&alias.join("child"), &home, &[]).unwrap();
+        fs::rename(&parent, temp.path().join("old")).unwrap();
+        std::os::unix::fs::symlink(home.join("Music"), &parent).unwrap();
+        assert_eq!(
+            saved.verify_scope(&home).err().unwrap().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            Root::select(&alias.join("child"), &home, &[])
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
+    #[test]
     fn media_libraries_and_their_children_are_not_external_index_roots() {
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().join("home");

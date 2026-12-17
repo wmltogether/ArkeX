@@ -458,3 +458,65 @@ fn home_read_methods_delegate_only_after_scope_validation() {
     }
     assert_eq!(*backend.calls.lock(), calls);
 }
+
+#[test]
+fn live_media_redirect_restricts_existing_watcher_workers_and_open_listing_before_rescan() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let target = home.join("ordinary");
+    let healthy = home.join("sibling/note");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::create_dir(home.join("sibling")).unwrap();
+    std::fs::write(&healthy, []).unwrap();
+    let old = target.join("old");
+    std::fs::write(&old, []).unwrap();
+    let backend = Arc::new(ProbeFs::default());
+    let view = home_index_fs(Arc::clone(&backend) as Arc<dyn Fs>, home.to_owned());
+    let pending = Mutex::new(view.read_dir(&target).unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let observer = Arc::downgrade(&view);
+    let _watch = view
+        .watch_tree(
+            home,
+            Box::new(move |event| {
+                if matches!(event, WatchEvent::Rescan) {
+                    assert!(pending.lock().next().is_none());
+                    assert!(observer.upgrade().unwrap().stat(&old).is_err());
+                }
+                tx.send(event).unwrap();
+            }),
+        )
+        .unwrap();
+    let music = home.join("Music");
+    std::os::unix::fs::symlink(&target, &music).unwrap();
+    let notify = backend.tree_callback.lock().take().unwrap();
+    notify(WatchEvent::Changed(vec![music]));
+    assert!(matches!(rx.try_recv().unwrap(), WatchEvent::Rescan));
+    let child = target.join("child");
+    std::fs::write(&child, []).unwrap();
+    notify(WatchEvent::Changed(vec![child.clone(), healthy.clone()]));
+    let WatchEvent::Changed(paths) = rx.try_recv().unwrap() else {
+        panic!("expected sibling notification");
+    };
+    assert_eq!(paths, std::slice::from_ref(&healthy));
+    assert!(view.stat(&child).is_err());
+    assert!(view.read_dir(&target).unwrap().next().is_none());
+    assert!(view.stat(&healthy).is_ok());
+}
+
+#[test]
+fn live_media_redirect_blocks_journal_workers_without_a_local_watch() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let target = home.join("ordinary");
+    let child = target.join("child");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(&child, []).unwrap();
+    let view = home_index_fs(Arc::new(RealFs), home.to_owned());
+    assert!(view.stat(&child).is_ok());
+    std::os::unix::fs::symlink(&target, home.join("Pictures")).unwrap();
+    assert!(view.stat(&child).is_err());
+    assert!(view.read_dir(&target).unwrap().next().is_none());
+    std::fs::remove_file(home.join("Pictures")).unwrap();
+    assert!(view.read_dir(&target).unwrap().next().is_some());
+}

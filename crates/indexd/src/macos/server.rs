@@ -33,16 +33,22 @@ struct Service {
 }
 
 impl Service {
+    fn excluded(&self, path: &Path) -> io::Result<bool> {
+        if path == self.config.home() {
+            return Ok(false);
+        }
+        let media = MediaFolders::for_home(self.config.home())?;
+        Ok(
+            !arke_core::fs::macos::home_index_contains_lexically(self.config.home(), path)
+                || media.inside(path)?
+                || media.stops(path)?
+                || media_library_package(path)?,
+        )
+    }
+
     fn validate_source(&self, root: &Path) -> io::Result<()> {
-        if root != self.config.home() {
-            let media = MediaFolders::for_home(self.config.home())?;
-            if !arke_core::fs::macos::home_index_contains_lexically(self.config.home(), root)
-                || media.inside(root)?
-                || media.stops(root)?
-                || media_library_package(root)?
-            {
-                return Err(io::ErrorKind::PermissionDenied.into());
-            }
+        if self.excluded(root)? {
+            return Err(io::ErrorKind::PermissionDenied.into());
         }
         self.config.validate_root(root)?;
         let entry = self.fs.stat(root)?;
@@ -307,6 +313,11 @@ fn list(service: &Service, root: &Path, stream: &mut UnixStream) -> io::Result<(
         if service.stopped.load(Ordering::Acquire) {
             return Err(io::ErrorKind::Interrupted.into());
         }
+        // A redirect can happen while this directory is queued or its entries
+        // are buffered. Check before canonicalization and again before publication.
+        if service.excluded(&directory)? {
+            continue;
+        }
         service.config.validate_root(&directory)?;
         let before = std::fs::metadata(&directory)?;
         let mut entries = Vec::new();
@@ -318,6 +329,9 @@ fn list(service: &Service, root: &Path, stream: &mut UnixStream) -> io::Result<(
                 }
             }
             entries.push(entry?);
+        }
+        if service.excluded(&directory)? {
+            continue;
         }
         service.config.validate_root(&directory)?;
         let after = std::fs::metadata(&directory)?;
@@ -355,8 +369,7 @@ fn list(service: &Service, root: &Path, stream: &mut UnixStream) -> io::Result<(
             send(stream, &Reply::Listing(batch))?;
         }
     }
-    service.config.validate_root(root)?;
-    Ok(())
+    service.validate_source(root)
 }
 
 fn follow(
@@ -414,6 +427,7 @@ mod tests {
         callbacks: Mutex<Vec<Weak<WatchCallback>>>,
         partial: bool,
         dataless: Option<PathBuf>,
+        redirect_on_entry: Option<PathBuf>,
     }
 
     impl Fs for ControlledFs {
@@ -441,8 +455,13 @@ mod tests {
             }
             let path = path.to_path_buf();
             let dataless = self.dataless.clone();
+            let mut redirect = self.redirect_on_entry.as_deref() == Some(&path);
             Ok(Box::new(arke_core::RealFs.read_dir(&path)?.map(
                 move |item| {
+                    if redirect {
+                        redirect = false;
+                        std::os::unix::fs::symlink(&path, path.parent().unwrap().join("Music"))?;
+                    }
                     item.map(|mut entry| {
                         if dataless
                             .as_ref()
@@ -469,6 +488,90 @@ mod tests {
             self.callbacks.lock().push(Arc::downgrade(&callback));
             Ok(Box::new(callback))
         }
+    }
+
+    #[test]
+    fn live_media_redirect_rearms_journal_with_the_new_boundary_before_a_listing() {
+        let fixture = tempfile::tempdir().unwrap();
+        let home = fixture.path();
+        let config = Config::at(home.to_owned(), home.join(".runtime/socket")).unwrap();
+        let target = home.join("ordinary");
+        std::fs::create_dir(&target).unwrap();
+        let healthy = home.join("sibling/note");
+        std::fs::create_dir(home.join("sibling")).unwrap();
+        std::fs::write(&healthy, []).unwrap();
+        let fs = Arc::new(ControlledFs::default());
+        let view =
+            arke_core::fs::macos::home_index_fs(Arc::clone(&fs) as Arc<dyn Fs>, home.to_owned());
+        let server = Server::bind_with_fs(config, view).unwrap();
+        let service = &server.service;
+        let old = service.cursor(home).unwrap();
+        let music = home.join("Music");
+        std::os::unix::fs::symlink(&target, &music).unwrap();
+        let notify = fs.callbacks.lock().last().unwrap().upgrade().unwrap();
+        notify(WatchEvent::Changed(vec![music]));
+        assert!(matches!(
+            service.log.lock().since(old, home, 10),
+            Since::Lost
+        ));
+        let cursor = service.cursor(home).unwrap();
+        let notify = fs.callbacks.lock().last().unwrap().upgrade().unwrap();
+        let child = target.join("child");
+        std::fs::write(&child, []).unwrap();
+        notify(WatchEvent::Changed(vec![child.clone(), healthy.clone()]));
+        assert!(matches!(
+            service.log.lock().since(cursor, home, 10),
+            Since::Changes(changes, _) if changes.len() == 1 && changes[0].path == healthy
+        ));
+        assert!(service.fs.stat(&child).is_err());
+        assert!(service.fs.read_dir(&target).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn live_media_redirect_during_listing_discards_collected_children_before_publication() {
+        use arke_core::journal::Journal as _;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let home = fixture.path();
+        let config = Config::at(home.to_owned(), home.join(".runtime/socket")).unwrap();
+        let target = home.join("ordinary");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("child"), []).unwrap();
+        let fs = Arc::new(ControlledFs {
+            redirect_on_entry: Some(target),
+            ..ControlledFs::default()
+        });
+        let view = arke_core::fs::macos::home_index_fs(fs, home.to_owned());
+        let client = super::super::client::ServiceJournal::at(config.socket());
+        let server = Server::bind_with_fs(config, view).unwrap();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let signal = Arc::clone(&stopped);
+        let worker = std::thread::spawn(move || server.serve_until(&signal));
+        let mut entries = Vec::new();
+        let result = client.list(home, &mut |batch| {
+            entries.extend(batch);
+            true
+        });
+        stopped.store(true, Ordering::Release);
+        worker.join().unwrap().unwrap();
+        result.unwrap();
+        assert!(entries.iter().any(|entry| entry.name == "ordinary"));
+        assert!(!entries.iter().any(|entry| entry.name == "child"));
+    }
+
+    #[test]
+    fn intermediate_media_link_denies_indexd_source_before_resolving_a_missing_child() {
+        let fixture = tempfile::tempdir().unwrap();
+        let home = fixture.path();
+        let config = Config::at(home.to_owned(), home.join(".runtime/socket")).unwrap();
+        std::fs::create_dir(home.join("Music")).unwrap();
+        std::os::unix::fs::symlink("Music", home.join("alias")).unwrap();
+        let server = Server::bind_with_fs(config, Arc::new(ControlledFs::default())).unwrap();
+        let source = home.join("alias/child");
+        assert_eq!(
+            server.service.validate_source(&source).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
     }
 
     #[test]
