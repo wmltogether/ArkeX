@@ -46,12 +46,18 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           NUMBER: ${{ inputs.number }}
         run: |
-          args=("$CHANNEL")
-          if [[ "$CHANNEL" == rc && -n "$NUMBER" ]]; then
-            [[ "$NUMBER" =~ ^[0-9]+$ ]]
-            args+=(--number "$NUMBER")
-          fi
-          version=$(cargo xtask release-version "${args[@]}")
+          app_version=$(cargo metadata --locked --no-deps --format-version 1 |
+            python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "arke-app"))')
+          [[ "$app_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          case "$CHANNEL" in
+            nightly) version="$app_version-nightly.$(date -u +%Y%m%d)" ;;
+            rc)
+              [[ "$NUMBER" =~ ^[0-9]+$ ]] || exit 1
+              version="$app_version-rc.$NUMBER"
+              ;;
+            stable) version=$(cargo xtask release-version stable) ;;
+            *) exit 1 ;;
+          esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
 
