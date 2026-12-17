@@ -8,7 +8,9 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::entry::macos::{SystemPaths, attributes_from_flags};
+use crate::entry::macos::{
+    SystemPaths, attributes_from_flags, finder_invisible, take_attribute as take,
+};
 use crate::{Entry, EntryKind};
 
 use super::super::DirIter;
@@ -191,12 +193,6 @@ fn invalid_record() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "Invalid getattrlistbulk record")
 }
 
-fn take<const N: usize>(data: &mut &[u8]) -> io::Result<[u8; N]> {
-    let (value, rest) = data.split_first_chunk::<N>().ok_or_else(invalid_record)?;
-    *data = rest;
-    Ok(*value)
-}
-
 fn time(data: &mut &[u8]) -> io::Result<SystemTime> {
     let seconds = i64::from_ne_bytes(take(data)?);
     let nanos = i64::from_ne_bytes(take(data)?);
@@ -288,7 +284,7 @@ fn decode_entry(record: &[u8]) -> io::Result<Entry> {
         return Err(invalid_record());
     }
     let mut attributes = attributes_from_flags(flags);
-    if u16::from_be_bytes([finder[8], finder[9]]) & 0x4000 != 0 {
+    if finder_invisible(&finder) {
         attributes |= crate::entry::FILE_ATTRIBUTE_HIDDEN;
     }
     let mut entry = Entry::new(name, kind, size, Some(modified), attributes)

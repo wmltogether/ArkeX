@@ -1084,3 +1084,59 @@ fn live_visibility_unknown_opaque_external_entries_require_native_evidence() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name.as_ref(), "visible");
 }
+
+#[test]
+fn live_ancestor_checks_read_visibility_with_identity_without_a_second_finder_query() {
+    use crate::entry::macos::FINDER_READS;
+    use std::os::unix::fs::MetadataExt as _;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let dir = home.join("folder");
+    std::fs::create_dir(&dir).unwrap();
+    let media = MediaFolders::for_home(home).unwrap();
+    let metadata = std::fs::symlink_metadata(&dir).unwrap();
+    FINDER_READS.set(0);
+    assert_eq!(
+        listing_identity(&dir, &media).unwrap(),
+        (metadata.dev(), metadata.ino())
+    );
+    assert!(!media.inside(&dir.join("child")).unwrap());
+    service_tests::set_finder_invisible(&dir);
+    assert_eq!(
+        media.inside(&dir.join("child")).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    assert_eq!(FINDER_READS.get(), 0);
+}
+
+#[test]
+fn visible_entry_reuses_directory_identity_only_until_the_next_check() {
+    use crate::entry::macos::INDEX_READS;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let dir = home.join("ordinary");
+    std::fs::create_dir(&dir).unwrap();
+    let boundary = HomeBoundary::refresh(home, &CurrentBoundary::default(), true).unwrap();
+    INDEX_READS.set(0);
+    assert!(visible_entry(&dir, false, &boundary).unwrap().is_some());
+    assert_eq!(INDEX_READS.get(), 0);
+    service_tests::set_finder_invisible(&dir);
+    assert!(visible_entry(&dir, false, &boundary).unwrap().is_none());
+}
+
+#[test]
+fn noindex_suffix_skips_finder_reads_only_for_directories() {
+    use crate::entry::macos::FINDER_READS;
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let dir = home.join("cache.NoInDeX");
+    let file = home.join("file.NoInDeX");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(&file, []).unwrap();
+    let boundary = HomeBoundary::refresh(home, &CurrentBoundary::default(), true).unwrap();
+    FINDER_READS.set(0);
+    assert!(visible_entry(&dir, true, &boundary).unwrap().is_none());
+    assert_eq!(FINDER_READS.get(), 0);
+    assert!(visible_entry(&file, true, &boundary).unwrap().is_some());
+    assert_eq!(FINDER_READS.get(), 1);
+}

@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::ffi::{CStr, CString, OsStr, OsString};
+use std::io;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path};
@@ -182,27 +183,40 @@ pub(crate) fn attributes_from_flags(flags: u32) -> u32 {
     attributes
 }
 
-pub(crate) fn finder_hidden(path: &Path) -> std::io::Result<bool> {
-    #[derive(Default)]
-    #[repr(C)]
-    struct FinderInfo {
-        length: u32,
-        returned: [u32; 5],
-        info: [u8; 32],
-    }
+#[cfg(test)]
+thread_local! {
+    pub(crate) static INDEX_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static FINDER_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
+#[repr(C)]
+struct ScalarAttrs<const N: usize> {
+    length: u32,
+    returned: [u32; 5],
+    fields: [u8; N],
+}
+
+fn scalar_attrs<const N: usize>(
+    path: &Path,
+    common: u32,
+    options: u32,
+) -> io::Result<ScalarAttrs<N>> {
     let name = CString::new(path.as_os_str().as_bytes())
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
     let mut attrs = libc::attrlist {
         bitmapcount: libc::ATTR_BIT_MAP_COUNT,
         reserved: 0,
-        commonattr: libc::ATTR_CMN_RETURNED_ATTRS | libc::ATTR_CMN_FNDRINFO,
+        commonattr: common,
         volattr: 0,
         dirattr: 0,
         fileattr: 0,
         forkattr: 0,
     };
-    let mut buffer = FinderInfo::default();
+    let mut buffer = ScalarAttrs {
+        length: 0,
+        returned: [0; 5],
+        fields: [0; N],
+    };
     // FinderInfo is metadata here: getxattr requires extra access and can trigger TCC
     // when a passive listing encounters Desktop, Documents or Downloads.
     // SAFETY: The path is NUL-terminated; attrlist and the packed result have valid storage.
@@ -213,26 +227,121 @@ pub(crate) fn finder_hidden(path: &Path) -> std::io::Result<bool> {
             (&raw mut attrs).cast(),
             (&raw mut buffer).cast(),
             std::mem::size_of_val(&buffer),
-            libc::FSOPT_NOFOLLOW,
+            libc::FSOPT_NOFOLLOW | options,
         )
     };
     if result < 0 {
-        let error = std::io::Error::last_os_error();
-        return match error.raw_os_error() {
-            Some(libc::ENOATTR | libc::ENOTSUP) => Ok(false),
-            _ => Err(error),
-        };
+        return Err(io::Error::last_os_error());
     }
+    Ok(buffer)
+}
+
+pub(crate) fn finder_invisible(info: &[u8; 32]) -> bool {
+    u16::from_be_bytes([info[8], info[9]]) & 0x4000 != 0
+}
+
+fn unsupported_finder(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(libc::ENOATTR | libc::ENOTSUP))
+}
+
+pub(crate) fn finder_hidden(path: &Path) -> io::Result<bool> {
+    #[cfg(test)]
+    FINDER_READS.update(|n| n + 1);
+    let buffer = match scalar_attrs(
+        path,
+        libc::ATTR_CMN_RETURNED_ATTRS | libc::ATTR_CMN_FNDRINFO,
+        0,
+    ) {
+        Err(error) if unsupported_finder(&error) => return Ok(false),
+        result => result?,
+    };
     if buffer.returned[0] & libc::ATTR_CMN_FNDRINFO == 0 {
         return Ok(false);
     }
-    if buffer.length as usize != std::mem::size_of_val(&buffer) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
+    if buffer.length as usize != size_of_val(&buffer) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
             "Invalid FinderInfo metadata length",
         ));
     }
-    Ok(u16::from_be_bytes([buffer.info[8], buffer.info[9]]) & 0x4000 != 0)
+    Ok(finder_invisible(&buffer.fields))
+}
+
+const INDEX_ATTRS: u32 = libc::ATTR_CMN_RETURNED_ATTRS
+    | libc::ATTR_CMN_DEVID
+    | libc::ATTR_CMN_OBJTYPE
+    | libc::ATTR_CMN_FNDRINFO
+    | libc::ATTR_CMN_FLAGS
+    | libc::ATTR_CMN_FILEID;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct IndexMetadata {
+    pub(crate) id: (u64, u64),
+    pub(crate) is_dir: bool,
+    pub(crate) is_symlink: bool,
+    pub(crate) hidden: bool,
+}
+
+impl IndexMetadata {
+    pub(crate) fn from_metadata(metadata: &std::fs::Metadata) -> Self {
+        use std::os::macos::fs::MetadataExt as _;
+        Self {
+            id: (metadata.dev(), metadata.ino()),
+            is_dir: metadata.is_dir(),
+            is_symlink: metadata.is_symlink(),
+            hidden: metadata.st_flags() & libc::UF_HIDDEN != 0,
+        }
+    }
+
+    pub(crate) fn read(path: &Path) -> io::Result<Self> {
+        #[cfg(test)]
+        INDEX_READS.update(|n| n + 1);
+        // APFS otherwise omits empty FinderInfo and shifts the remaining fields.
+        match scalar_attrs(path, INDEX_ATTRS, libc::FSOPT_PACK_INVAL_ATTRS) {
+            Ok(attrs) => Self::decode(attrs),
+            // Retry the original pair only on volumes without the combined request.
+            Err(error) if unsupported_finder(&error) => {
+                let mut metadata = Self::from_metadata(&std::fs::symlink_metadata(path)?);
+                metadata.hidden = metadata.hidden || finder_hidden(path)?;
+                Ok(metadata)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn decode(attrs: ScalarAttrs<52>) -> io::Result<Self> {
+        // getattrlist(2) packs even the 64-bit file ID on a four-byte boundary.
+        // Packed defaults cannot substitute for a missing returned bit.
+        if attrs.length as usize != size_of_val(&attrs)
+            || attrs.returned != [INDEX_ATTRS, 0, 0, 0, 0]
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut fields = &attrs.fields[..];
+        let device = i32::from_ne_bytes(take_attribute(&mut fields)?);
+        let kind = u32::from_ne_bytes(take_attribute(&mut fields)?);
+        let finder = take_attribute(&mut fields)?;
+        let flags = u32::from_ne_bytes(take_attribute(&mut fields)?);
+        let inode = u64::from_ne_bytes(take_attribute(&mut fields)?);
+        // sys/vnode.h vtype: VREG through VFIFO, including VDIR and VLNK.
+        if inode == 0 || !(1..=7).contains(&kind) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(Self {
+            id: (i64::from(device).cast_unsigned(), inode),
+            is_dir: kind == 2,
+            is_symlink: kind == 5,
+            hidden: flags & libc::UF_HIDDEN != 0 || finder_invisible(&finder),
+        })
+    }
+}
+
+pub(crate) fn take_attribute<const N: usize>(data: &mut &[u8]) -> io::Result<[u8; N]> {
+    let (value, rest) = data
+        .split_first_chunk::<N>()
+        .ok_or(io::ErrorKind::InvalidData)?;
+    *data = rest;
+    Ok(*value)
 }
 
 #[cfg(test)]
@@ -243,6 +352,54 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use crate::{Entry, EntryKind, Fs, RealFs};
+
+    #[test]
+    fn index_metadata_rejects_incomplete_records_and_checks_independent_hidden_bits() {
+        use super::{IndexMetadata, ScalarAttrs};
+        let record = || {
+            let mut fields = [0; 52];
+            fields[..4].copy_from_slice(&42_i32.to_ne_bytes());
+            fields[4..8].copy_from_slice(&2_u32.to_ne_bytes());
+            fields[44..].copy_from_slice(&0x1234_5678_9abc_def0_u64.to_ne_bytes());
+            ScalarAttrs {
+                length: 76,
+                returned: [0x8204_400a, 0, 0, 0, 0],
+                fields,
+            }
+        };
+        let dir = IndexMetadata::decode(record()).unwrap();
+        assert_eq!(dir.id, (42, 0x1234_5678_9abc_def0));
+        assert!(dir.is_dir && !dir.hidden);
+        let mut finder = record();
+        finder.fields[16] = 0x40;
+        assert!(IndexMetadata::decode(finder).unwrap().hidden);
+        let mut bsd = record();
+        bsd.fields[40..44].copy_from_slice(&libc::UF_HIDDEN.to_ne_bytes());
+        assert!(IndexMetadata::decode(bsd).unwrap().hidden);
+        for missing in [
+            libc::ATTR_CMN_FNDRINFO,
+            libc::ATTR_CMN_FLAGS,
+            libc::ATTR_CMN_FILEID,
+            libc::ATTR_CMN_DEVID,
+            libc::ATTR_CMN_OBJTYPE,
+        ] {
+            let mut partial = record();
+            partial.returned[0] &= !missing;
+            assert!(IndexMetadata::decode(partial).is_err());
+        }
+        let mut short = record();
+        short.length = 72;
+        assert!(IndexMetadata::decode(short).is_err());
+        let mut unknown = record();
+        unknown.fields[4..8].fill(0);
+        assert!(IndexMetadata::decode(unknown).is_err());
+        let mut empty_id = record();
+        empty_id.fields[44..].fill(0);
+        assert!(IndexMetadata::decode(empty_id).is_err());
+        let mut extra = record();
+        extra.returned[3] = 1;
+        assert!(IndexMetadata::decode(extra).is_err());
+    }
 
     #[test]
     fn system_paths_are_scoped_to_system_and_verified_volume_roots() {
@@ -333,6 +490,8 @@ mod tests {
 
     #[test]
     fn listings_and_stat_preserve_native_visibility_without_following_links() {
+        use std::os::unix::fs::MetadataExt as _;
+
         let dir = std::env::var_os("ARKEX_VOLUME_TEST_MOUNT")
             .map_or_else(tempfile::tempdir, tempfile::tempdir_in)
             .unwrap();
@@ -370,9 +529,16 @@ mod tests {
 
         for item in RealFs.read_dir(dir.path()).unwrap() {
             let entry = item.unwrap();
-            let stat = RealFs.stat(&dir.path().join(&*entry.name)).unwrap();
+            let path = dir.path().join(&*entry.name);
+            let stat = RealFs.stat(&path).unwrap();
+            let snapshot = super::IndexMetadata::read(&path).unwrap();
+            let native = std::fs::symlink_metadata(&path).unwrap();
+            assert_eq!(snapshot.id, (native.dev(), native.ino()));
+            assert_eq!(snapshot.is_symlink, native.is_symlink());
+            assert_eq!(snapshot.is_dir, native.is_dir());
             let finder_hidden = matches!(&*entry.name, "finder-hidden" | "finder-directory");
             let expected = &*entry.name == "bsd-hidden" || finder_hidden;
+            assert_eq!(snapshot.hidden, expected);
             // HFS+ synchronizes UF_HIDDEN into FinderInfo; APFS need not do so.
             if &*entry.name != "bsd-hidden" {
                 assert_eq!(

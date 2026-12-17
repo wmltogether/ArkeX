@@ -252,12 +252,11 @@ impl IndexListing {
                     if visibility_known {
                         Ok(true)
                     } else {
-                        std::fs::symlink_metadata(&path)
-                            .and_then(|metadata| crate::fs::macos::media::hidden(&path, &metadata))
-                            .map(|hidden| !hidden)
+                        crate::fs::macos::media::hidden(&path).map(|hidden| !hidden)
                     }
                 } else if entry.finder_visibility_known {
-                    excluded_directory(&path, &entry, &policy).map(|excluded| !excluded)
+                    excluded_directory(&path, &entry, || policy.stops(&path))
+                        .map(|excluded| !excluded)
                 } else {
                     visible_entry(&path, true, &policy).map(|entry| entry.is_some())
                 };

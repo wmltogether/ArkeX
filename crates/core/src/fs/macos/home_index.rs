@@ -4,7 +4,6 @@ use std::collections::HashSet;
 use std::io;
 use std::os::macos::fs::MetadataExt as _;
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -69,7 +68,22 @@ impl HomeBoundary {
     }
 
     fn stops(&self, path: &Path) -> io::Result<bool> {
-        Ok(self.mounts.stops(path) || self.media.stops(path)? || index_package(path)?)
+        self.stops_with(path, None)
+    }
+
+    fn stops_with(
+        &self,
+        path: &Path,
+        visible_directory: Option<&std::fs::Metadata>,
+    ) -> io::Result<bool> {
+        if self.mounts.stops(path) {
+            return Ok(true);
+        }
+        let media = match visible_directory {
+            Some(metadata) => self.media.stops_visible_directory(path, metadata)?,
+            None => self.media.stops(path)?,
+        };
+        Ok(media || index_package(path)?)
     }
 }
 
@@ -134,7 +148,7 @@ impl HomeIndexFs {
             return Err(io::ErrorKind::NotFound.into());
         }
         let root = self.fs.stat(&self.home)?;
-        if excluded_directory(&self.home, &root, boundary)? {
+        if excluded_directory(&self.home, &root, || boundary.stops(&self.home))? {
             return Err(io::ErrorKind::NotFound.into());
         }
         let ancestors: Vec<_> = path.ancestors().take_while(|p| *p != self.home).collect();
@@ -264,10 +278,10 @@ impl Fs for HomeIndexFs {
 
 fn listing_identity(path: &Path, media: &MediaFolders) -> io::Result<(u64, u64)> {
     let metadata = media.listing_metadata(path)?;
-    if !metadata.is_dir() {
+    if !metadata.is_dir {
         return Err(io::ErrorKind::Interrupted.into());
     }
-    Ok((metadata.dev(), metadata.ino()))
+    Ok(metadata.id)
 }
 
 mod listing;
@@ -279,6 +293,7 @@ fn visible_entry(
 ) -> io::Result<Option<Entry>> {
     let metadata = std::fs::symlink_metadata(path)?;
     if metadata.st_flags() & libc::UF_HIDDEN != 0
+        || (metadata.is_dir() && has_noindex_suffix(path))
         || (!allow_symlink && metadata.file_type().is_symlink())
     {
         return Ok(None);
@@ -289,7 +304,10 @@ fn visible_entry(
         .ok_or(io::ErrorKind::InvalidData)?;
     let entry =
         Entry::from_metadata_with_link(name, &metadata, || boundary.media.directory_link(path));
-    if excluded_directory(path, &entry, boundary)? || crate::entry::macos::finder_hidden(path)? {
+    if name.starts_with('.')
+        || crate::entry::macos::finder_hidden(path)?
+        || excluded_directory(path, &entry, || boundary.stops_with(path, Some(&metadata)))?
+    {
         return Ok(None);
     }
     Ok(Some(entry))
@@ -304,14 +322,18 @@ pub fn has_noindex_suffix(path: &Path) -> bool {
     })
 }
 
-fn excluded_directory(path: &Path, entry: &Entry, boundary: &HomeBoundary) -> io::Result<bool> {
+fn excluded_directory(
+    path: &Path,
+    entry: &Entry,
+    stopped: impl FnOnce() -> io::Result<bool>,
+) -> io::Result<bool> {
     if entry.kind != EntryKind::Dir {
         return Ok(false);
     }
     if has_noindex_suffix(path) {
         return Ok(true);
     }
-    if entry.is_cloud_placeholder() || boundary.stops(path)? {
+    if entry.is_cloud_placeholder() || stopped()? {
         return Ok(false);
     }
     has_noindex_marker(path)

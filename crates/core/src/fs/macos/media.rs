@@ -1,15 +1,17 @@
 //! Known user folders are searchable entries, not roots for automatic indexing.
 
-use std::ffi::{CStr, OsStr};
+use std::collections::HashMap;
+use std::ffi::{CStr, OsStr, OsString};
 use std::fs;
 use std::io;
-use std::os::macos::fs::MetadataExt as _;
 use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
 use libc::sysdir_search_path_directory_t as Directory;
 use libc::sysdir_search_path_domain_mask_t::SYSDIR_DOMAIN_MASK_USER;
+
+use crate::entry::macos::IndexMetadata;
 
 /// Darwin returns user-domain locations relative to "~". Expand it against the same
 /// authorized home as the indexer, including for standalone indexd instances.
@@ -47,10 +49,23 @@ struct Folder {
     identity: Option<(u64, u64)>,
 }
 
-type Probe<'a> = &'a dyn Fn(&Path) -> io::Result<fs::Metadata>;
+#[derive(Clone, Copy)]
+enum ProbeKind {
+    Identity,
+    Visibility,
+}
 
-fn identity(metadata: &fs::Metadata) -> Option<(u64, u64)> {
-    metadata.is_dir().then(|| (metadata.dev(), metadata.ino()))
+type Probe<'a> = &'a dyn Fn(&Path, ProbeKind) -> io::Result<IndexMetadata>;
+
+fn native_probe(path: &Path, kind: ProbeKind) -> io::Result<IndexMetadata> {
+    match kind {
+        ProbeKind::Identity => Ok(IndexMetadata::from_metadata(&fs::symlink_metadata(path)?)),
+        ProbeKind::Visibility => IndexMetadata::read(path),
+    }
+}
+
+fn identity(metadata: &IndexMetadata) -> Option<(u64, u64)> {
+    metadata.is_dir.then_some(metadata.id)
 }
 
 // Path components omit a final slash or dot, but lstat would follow the
@@ -60,12 +75,13 @@ pub(super) fn ambiguous_request(path: &Path) -> bool {
     raw.len() > 1 && (raw.ends_with(b"/") || raw.ends_with(b"/."))
 }
 
-pub(super) fn hidden(path: &Path, metadata: &fs::Metadata) -> io::Result<bool> {
-    Ok(path
-        .file_name()
+fn dot_name(path: &Path) -> bool {
+    path.file_name()
         .is_some_and(|name| name.as_bytes().starts_with(b"."))
-        || metadata.st_flags() & libc::UF_HIDDEN != 0
-        || crate::entry::macos::finder_hidden(path)?)
+}
+
+pub(super) fn hidden(path: &Path) -> io::Result<bool> {
+    Ok(dot_name(path) || IndexMetadata::read(path)?.hidden)
 }
 
 fn destination(path: &Path) -> io::Result<PathBuf> {
@@ -79,9 +95,9 @@ impl Folder {
     fn locate(home: &Path, directory: Directory, probe: Probe<'_>) -> io::Result<Self> {
         let path = user_folder(home, directory)?;
         // Bind both entries without following either link. One can point into the other.
-        let metadata = probe(&path);
+        let metadata = probe(&path, ProbeKind::Identity);
         let target = match &metadata {
-            Ok(entry) if entry.is_symlink() => destination(&path).ok(),
+            Ok(entry) if entry.is_symlink => destination(&path).ok(),
             Err(err) if err.kind() != io::ErrorKind::NotFound => destination(&path).ok(),
             _ => None,
         };
@@ -107,6 +123,9 @@ struct Resolution<'a> {
     probe: Probe<'a>,
     remaining: u8,
     binding: bool,
+    // A single link chain can revisit the same parents. Only cache fully
+    // visible directories, keyed by the exact spelling, within this walk.
+    visible: HashMap<OsString, IndexMetadata>,
 }
 
 impl<'a> Resolution<'a> {
@@ -115,6 +134,7 @@ impl<'a> Resolution<'a> {
             probe,
             remaining: LINK_LIMIT,
             binding: false,
+            visible: HashMap::new(),
         }
     }
     fn binding(probe: Probe<'a>) -> Self {
@@ -128,7 +148,7 @@ impl<'a> Resolution<'a> {
 impl MediaFolders {
     /// Resolve only the directory entries, never any children.
     pub fn for_home(home: &Path) -> io::Result<Self> {
-        Self::locate(home, &|p| fs::symlink_metadata(p))
+        Self::locate(home, &native_probe)
     }
 
     fn locate(home: &Path, probe: Probe<'_>) -> io::Result<Self> {
@@ -161,25 +181,45 @@ impl MediaFolders {
 
     // Darwin hides several entry points to ordinary directories. Recognize the
     // actual entries, including aliases of an already authorized home prefix.
-    fn trusted_prefix(&self, found: &fs::Metadata) -> bool {
+    fn trusted_prefix(&self, found: &IndexMetadata) -> bool {
         self.home
             .ancestors()
             .chain(["/private", "/Volumes", "/tmp", "/var"].map(Path::new))
             .any(|prefix| {
-                fs::symlink_metadata(prefix)
-                    .is_ok_and(|m| m.dev() == found.dev() && m.ino() == found.ino())
+                fs::symlink_metadata(prefix).is_ok_and(|m| (m.dev(), m.ino()) == found.id)
             })
     }
 
-    fn visible_metadata(&self, path: &Path, lookup: &Resolution<'_>) -> io::Result<fs::Metadata> {
-        let metadata = (lookup.probe)(path)?;
-        // A hidden link can bind Music to an otherwise visible folder. Inspect
-        // the link itself while binding, but never enter a hidden directory.
-        if self.home.starts_with(path) || (lookup.binding && metadata.is_symlink()) {
-            return Ok(metadata);
+    fn visible_metadata(
+        &self,
+        path: &Path,
+        lookup: &mut Resolution<'_>,
+    ) -> io::Result<IndexMetadata> {
+        if self.home.starts_with(path) {
+            return (lookup.probe)(path, ProbeKind::Identity);
         }
-        if hidden(path, &metadata)? && !self.trusted_prefix(&metadata) {
-            return Err(io::ErrorKind::PermissionDenied.into());
+        if let Some(entry) = lookup.visible.get(path.as_os_str()) {
+            return Ok(*entry);
+        }
+        // Binding must recognize a redirect through a hidden link even when
+        // its Finder metadata is unavailable. Never enter a hidden directory.
+        let metadata = if lookup.binding {
+            let mut entry = (lookup.probe)(path, ProbeKind::Identity)?;
+            if entry.is_symlink {
+                return Ok(entry);
+            }
+            entry.hidden =
+                entry.hidden || dot_name(path) || crate::entry::macos::finder_hidden(path)?;
+            entry
+        } else {
+            (lookup.probe)(path, ProbeKind::Visibility)?
+        };
+        if metadata.hidden || dot_name(path) {
+            if !self.trusted_prefix(&metadata) {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+        } else if !lookup.binding && lookup.remaining < LINK_LIMIT && metadata.is_dir {
+            lookup.visible.insert(path.as_os_str().to_owned(), metadata);
         }
         Ok(metadata)
     }
@@ -188,14 +228,14 @@ impl MediaFolders {
     /// resolve a child under a hidden or excluded parent.
     pub fn excludes_root(&self, path: &Path) -> io::Result<bool> {
         let normalized: PathBuf = path.components().collect();
-        let mut lookup = Resolution::walk(&|p| fs::symlink_metadata(p));
+        let mut lookup = Resolution::walk(&native_probe);
         Ok(self.inside_with(&normalized, &mut lookup)?
             || self.stops_with(&normalized, &mut lookup)?
             || super::index_package(&normalized)?)
     }
 
-    pub(super) fn listing_metadata(&self, path: &Path) -> io::Result<fs::Metadata> {
-        self.visible_metadata(path, &Resolution::walk(&|p| fs::symlink_metadata(p)))
+    pub(super) fn listing_metadata(&self, path: &Path) -> io::Result<IndexMetadata> {
+        self.visible_metadata(path, &mut Resolution::walk(&native_probe))
     }
 
     /// Check the entry itself after its ancestors have been admitted.
@@ -203,15 +243,33 @@ impl MediaFolders {
         if ambiguous_request(path) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        self.stops_with(path, &mut Resolution::walk(&|p| fs::symlink_metadata(p)))
+        self.stops_with(path, &mut Resolution::walk(&native_probe))
+    }
+
+    fn known_path(&self, path: &Path) -> bool {
+        self.folders
+            .iter()
+            .any(|f| path == f.path || f.target.as_deref() == Some(path))
+    }
+
+    fn known_identity(&self, id: (u64, u64)) -> bool {
+        self.folders.iter().any(|f| f.identity == Some(id))
+    }
+
+    // Only used after checking visibility on this very directory entry.
+    pub(super) fn stops_visible_directory(
+        &self,
+        path: &Path,
+        metadata: &fs::Metadata,
+    ) -> io::Result<bool> {
+        if ambiguous_request(path) || !metadata.is_dir() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(self.known_path(path) || self.known_identity((metadata.dev(), metadata.ino())))
     }
 
     fn stops_with(&self, path: &Path, lookup: &mut Resolution<'_>) -> io::Result<bool> {
-        if self
-            .folders
-            .iter()
-            .any(|f| path == f.path || f.target.as_deref() == Some(path))
-        {
+        if self.known_path(path) {
             return Ok(true);
         }
         let metadata = match self.visible_metadata(path, lookup) {
@@ -219,12 +277,11 @@ impl MediaFolders {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error),
         };
-        if metadata.is_symlink() {
+        if metadata.is_symlink {
             let target = destination(path)?;
             return Ok(self.resolve(&target, lookup)?.is_none());
         }
-        Ok(identity(&metadata)
-            .is_some_and(|id| self.folders.iter().any(|f| f.identity == Some(id))))
+        Ok(identity(&metadata).is_some_and(|id| self.known_identity(id)))
     }
 
     // Classify every parent before probing the link destination itself. Canonicalizing
@@ -233,7 +290,7 @@ impl MediaFolders {
         &self,
         path: &Path,
         lookup: &mut Resolution<'_>,
-    ) -> io::Result<Option<fs::Metadata>> {
+    ) -> io::Result<Option<IndexMetadata>> {
         lookup.remaining = lookup
             .remaining
             .checked_sub(1)
@@ -245,11 +302,10 @@ impl MediaFolders {
             return Ok(None);
         }
         let metadata = self.visible_metadata(path, lookup)?;
-        if metadata.is_symlink() {
+        if metadata.is_symlink {
             return self.resolve(&destination(path)?, lookup);
         }
-        if identity(&metadata).is_some_and(|id| self.folders.iter().any(|f| f.identity == Some(id)))
-        {
+        if identity(&metadata).is_some_and(|id| self.known_identity(id)) {
             return Ok(None);
         }
         Ok(Some(metadata))
@@ -257,13 +313,13 @@ impl MediaFolders {
 
     // Protected and unavailable targets remain links without a directory classification.
     pub(super) fn directory_link(&self, path: &Path) -> bool {
-        self.directory_link_with(path, &|p| fs::symlink_metadata(p))
+        self.directory_link_with(path, &native_probe)
     }
 
     fn directory_link_with(&self, path: &Path, probe: Probe<'_>) -> bool {
         destination(path)
             .and_then(|target| self.resolve(&target, &mut Resolution::walk(probe)))
-            .is_ok_and(|target| target.is_some_and(|metadata| metadata.is_dir()))
+            .is_ok_and(|target| target.is_some_and(|metadata| metadata.is_dir))
     }
 
     /// Check ancestors from the outside in, before touching the candidate itself.
@@ -271,7 +327,7 @@ impl MediaFolders {
         if ambiguous_request(path) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        self.inside_with(path, &mut Resolution::walk(&|p| fs::symlink_metadata(p)))
+        self.inside_with(path, &mut Resolution::walk(&native_probe))
     }
 
     fn inside_with(&self, path: &Path, lookup: &mut Resolution<'_>) -> io::Result<bool> {
@@ -299,6 +355,36 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     #[test]
+    fn recursive_redirect_reuses_parents_only_within_one_resolution() {
+        use std::cell::Cell;
+        let fixture = tempfile::tempdir().unwrap();
+        let home = fixture.path();
+        let parent = home.join("ordinary");
+        let alias = parent.join("alias");
+        let link = home.join("link");
+        let hidden_child = home.join("Music/child");
+        fs::create_dir_all(parent.join("target")).unwrap();
+        fs::create_dir_all(&hidden_child).unwrap();
+        symlink("target", &alias).unwrap();
+        symlink("ordinary/alias", &link).unwrap();
+        let media = MediaFolders::for_home(home).unwrap();
+        let reads = Cell::new(0);
+        let probe = |p: &Path, kind| {
+            assert_ne!(p, hidden_child);
+            if p == parent {
+                reads.update(|count| count + 1);
+            }
+            native_probe(p, kind)
+        };
+        assert!(media.directory_link_with(&link, &probe));
+        assert_eq!(reads.get(), 1);
+        fs::remove_file(&alias).unwrap();
+        symlink(&hidden_child, &alias).unwrap();
+        assert!(!media.directory_link_with(&link, &probe));
+        assert_eq!(reads.get(), 2);
+    }
+
+    #[test]
     fn live_visibility_public_alias_checks_stop_before_hidden_child_metadata() {
         let fixture = tempfile::tempdir().unwrap();
         let home = fixture.path();
@@ -307,9 +393,9 @@ mod tests {
         let alias = home.join("alias");
         symlink(&child, &alias).unwrap();
         let media = MediaFolders::for_home(home).unwrap();
-        let probe = |p: &Path| {
+        let probe = |p: &Path, kind| {
             assert_ne!(p, child);
-            fs::symlink_metadata(p)
+            native_probe(p, kind)
         };
         assert!(
             media
@@ -334,13 +420,13 @@ mod tests {
             for (i, suffix) in ["/", "/."].into_iter().enumerate() {
                 let link = home.join(format!("link-{name}-{i}"));
                 symlink(format!("alias-{name}{suffix}"), &link).unwrap();
-                assert!(!media.directory_link_with(&link, &|p| {
+                assert!(!media.directory_link_with(&link, &|p, kind| {
                     assert_ne!(p, child);
                     assert_eq!(
                         p.as_os_str(),
                         p.components().collect::<PathBuf>().as_os_str()
                     );
-                    fs::symlink_metadata(p)
+                    native_probe(p, kind)
                 }));
             }
         }
@@ -354,9 +440,9 @@ mod tests {
         fs::create_dir_all(&child).unwrap();
         symlink(&child, home.join("alias")).unwrap();
         symlink("alias/.", home.join("Music")).unwrap();
-        let media = MediaFolders::locate(home, &|path| {
+        let media = MediaFolders::locate(home, &|path, kind| {
             assert_ne!(path, child);
-            fs::symlink_metadata(path)
+            native_probe(path, kind)
         })
         .unwrap();
         assert!(media.folders[1].identity.is_none());
@@ -371,10 +457,10 @@ mod tests {
         let alias = home.join("alias");
         symlink("Music", &alias).unwrap();
         let media = MediaFolders::for_home(home).unwrap();
-        let probe = |path: &Path| {
+        let probe = |path: &Path, kind| {
             assert_ne!(path, alias.join("child"));
             assert_ne!(path, music.join("child"));
-            fs::symlink_metadata(path)
+            native_probe(path, kind)
         };
         assert!(
             media
@@ -391,9 +477,9 @@ mod tests {
         let child = home.join("Pictures/child");
         fs::create_dir_all(&child).unwrap();
         symlink("Pictures/child", home.join("Music")).unwrap();
-        let media = MediaFolders::locate(home, &|path| {
+        let media = MediaFolders::locate(home, &|path, kind| {
             assert_ne!(path, child);
-            fs::symlink_metadata(path)
+            native_probe(path, kind)
         })
         .unwrap();
         assert!(media.folders[1].identity.is_none());
