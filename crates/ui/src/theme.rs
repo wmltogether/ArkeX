@@ -883,6 +883,32 @@ pub fn accent_from_hue(hue: f32) -> u32 {
     pack(in_gamut(0.62, 0.16, hue))
 }
 
+/// Restore both palette variants after a test that applies a system accent to a window.
+#[cfg(feature = "test-support")]
+pub fn preserve_accent_for_test() -> impl Drop {
+    struct Restore([u32; 4], [u32; 2]);
+
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            for (slot, value) in ACCENT
+                .iter()
+                .zip(self.0)
+                .chain(ACCENT_WASH.iter().zip(self.1))
+            {
+                slot.store(value, Ordering::Relaxed);
+            }
+            LOOK.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    Restore(
+        ACCENT.each_ref().map(|slot| slot.load(Ordering::Relaxed)),
+        ACCENT_WASH
+            .each_ref()
+            .map(|slot| slot.load(Ordering::Relaxed)),
+    )
+}
+
 /// Sets the accent (`None` restores Arke orange). Returns whether it changed; windows must repaint if so.
 pub fn set_accent(color: Option<u32>) -> bool {
     let values = match color {

@@ -979,11 +979,11 @@ impl GlobalSearch {
     }
 
     /// Rewalk everything ("Rebuild").
-    pub(crate) fn rebuild(&self) {
+    pub(crate) fn rebuild(&mut self, cx: &mut Context<Self>) {
         #[cfg(target_os = "macos")]
-        for service in self.external.services() {
-            service.rebuild();
-        }
+        self.external.rebuild(cx);
+        #[cfg(not(target_os = "macos"))]
+        let _ = cx;
         if let Some(service) = &self.service {
             service.rebuild();
         }

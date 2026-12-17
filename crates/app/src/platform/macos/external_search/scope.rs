@@ -5,7 +5,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use arke_core::fs::macos::{has_noindex_marker, has_noindex_suffix};
+use arke_core::fs::macos::{
+    MediaFolders, has_noindex_marker, has_noindex_suffix, media_library_package,
+};
 use arke_core::fs::{DirIter, WatchCallback, WatchEvent};
 use arke_core::{Entry, Fs};
 
@@ -15,6 +17,7 @@ pub(super) struct Scope {
     fs: Arc<dyn Fs>,
     pub(super) root: Root,
     pub(super) volume: MountedVolume,
+    pub(super) media: MediaFolders,
     nested: Vec<std::path::PathBuf>,
     pub(super) cancel: Arc<AtomicBool>,
     changes: Arc<Changes>,
@@ -28,6 +31,7 @@ impl Scope {
         fs: Arc<dyn Fs>,
         root: Root,
         volume: MountedVolume,
+        media: MediaFolders,
         mounts: &[MountedVolume],
         cancel: Arc<AtomicBool>,
         changes: Arc<Changes>,
@@ -43,6 +47,7 @@ impl Scope {
             fs,
             root,
             volume,
+            media,
             nested,
             cancel,
             changes,
@@ -69,15 +74,31 @@ impl Scope {
         if self.nested.iter().any(|mount| path.starts_with(mount))
             || self.root.excluded.iter().any(|p| path.starts_with(p))
             || has_noindex_suffix(path)
-            || !self.root.permits(path, &self.volume)?
-            || has_noindex_marker(path)?
+            || self.media.inside(path)?
+            || self.media.stops(path)?
         {
+            return Ok(Box::new(std::iter::empty()));
+        }
+        let Some(identity) = self.root.listing_identity(path, &self.volume)? else {
+            return Ok(Box::new(std::iter::empty()));
+        };
+        if media_library_package(path)? || has_noindex_marker(path)? {
             return Ok(Box::new(std::iter::empty()));
         }
         if self.cancel.load(Ordering::Acquire) {
             return Err(io::ErrorKind::Interrupted.into());
         }
         let entries = self.fs.read_dir(path)?;
+        // Fs opens by path. Do not publish its iterator if the directory or policy changed.
+        if self.cancel.load(Ordering::Acquire)
+            || self.media.inside(path)?
+            || self.media.stops(path)?
+            || self.root.listing_identity(path, &self.volume)? != Some(identity)
+            || media_library_package(path)?
+            || has_noindex_marker(path)?
+        {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         let partial = Arc::clone(&self.partial);
         let cancel = Arc::clone(&self.cancel);
         Ok(Box::new(
@@ -121,15 +142,28 @@ impl Fs for Scope {
     fn watch(&self, path: &Path, callback: WatchCallback) -> io::Result<Box<dyn Send>> {
         let cancel = Arc::clone(&self.cancel);
         let changes = Arc::clone(&self.changes);
+        let root = self.root.path.clone();
+        let media = self.media.clone();
         self.stat(path)
             .and_then(|_| {
                 self.fs.watch_tree(
                     path,
                     Box::new(move |event| {
-                        if !cancel.load(Ordering::Acquire) {
-                            match event {
-                                WatchEvent::Partial => callback(event),
-                                WatchEvent::Changed(_) | WatchEvent::Rescan => changes.invalidate(),
+                        if cancel.load(Ordering::Acquire) {
+                            return;
+                        }
+                        match event {
+                            WatchEvent::Partial => callback(event),
+                            WatchEvent::Rescan => changes.invalidate(),
+                            WatchEvent::Changed(paths) => {
+                                if paths.is_empty()
+                                    || paths.iter().any(|path| {
+                                        !path.starts_with(&root)
+                                            || !matches!(media.inside(path), Ok(true))
+                                    })
+                                {
+                                    changes.invalidate();
+                                }
                             }
                         }
                     }),

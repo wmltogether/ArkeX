@@ -25,14 +25,11 @@ struct FolderSizeFs {
     home: Option<PathBuf>,
 }
 
-fn library_package(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| {
-        ext.eq_ignore_ascii_case("photoslibrary") || ext.eq_ignore_ascii_case("musiclibrary")
-    })
-}
-
 fn private_library(path: &Path, home: Option<&Path>) -> bool {
-    if path.ancestors().any(library_package) {
+    if path
+        .ancestors()
+        .any(arke_core::fs::macos::media_library_name)
+    {
         return true;
     }
     let Some(relative) = home.and_then(|root| path.strip_prefix(root).ok()) else {

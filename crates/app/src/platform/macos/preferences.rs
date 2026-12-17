@@ -83,8 +83,32 @@ mod tests {
     use crate::theme;
     use crate::workspace::chosen_accent;
 
+    struct PreferenceFixture {
+        prior: UiPreferences,
+        _lock: parking_lot::MutexGuard<'static, ()>,
+    }
+
+    impl PreferenceFixture {
+        fn new() -> Self {
+            static WRITERS: Mutex<()> = Mutex::new(());
+            let lock = WRITERS.lock();
+            Self {
+                prior: *CURRENT.lock(),
+                _lock: lock,
+            }
+        }
+    }
+
+    impl Drop for PreferenceFixture {
+        fn drop(&mut self) {
+            publish(self.prior);
+        }
+    }
+
     #[gpui::test]
     fn open_workspace_reapplies_only_the_selected_system_accent(cx: &mut TestAppContext) {
+        let _preferences = PreferenceFixture::new();
+        let _accent = theme::preserve_accent_for_test();
         let fs = FakeFs::new();
         fs.insert_dir("/fixture", vec![]);
         let (_workspace, cx) = crate::tests::setup_workspace(cx, fs, "/fixture");
@@ -119,6 +143,7 @@ mod tests {
 
     #[test]
     fn consumers_follow_the_initial_and_updated_snapshot() {
+        let _preferences = PreferenceFixture::new();
         let initial = UiPreferences {
             double_click: Duration::from_millis(750),
             reduce_motion: true,

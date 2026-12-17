@@ -88,6 +88,245 @@ fn hits() -> Vec<PathBuf> {
     paths
 }
 
+struct SwappingFs;
+
+impl Fs for SwappingFs {
+    fn read_dir(&self, path: &Path) -> io::Result<arke_core::fs::DirIter> {
+        match path.file_name().and_then(|name| name.to_str()) {
+            Some("alias") => {
+                std::fs::remove_dir(path)?;
+                std::os::unix::fs::symlink(path.parent().unwrap().with_file_name("Beta"), path)?;
+            }
+            Some("replaced") => {
+                std::fs::rename(path, path.parent().unwrap().with_file_name("original"))?;
+                std::fs::create_dir(path)?;
+                std::fs::write(path.join("needle-replacement"), [])?;
+            }
+            Some("marked") => std::fs::write(path.join(".noindex"), [])?,
+            _ => (),
+        }
+        RealFs.read_dir(path)
+    }
+
+    fn stat(&self, path: &Path) -> io::Result<arke_core::Entry> {
+        RealFs.stat(path)
+    }
+
+    fn watch(&self, _: &Path, _: arke_core::fs::WatchCallback) -> io::Result<Box<dyn Send>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    fn read(&self, _: &Path, _: u64) -> io::Result<Vec<u8>> {
+        panic!("unexpected content read")
+    }
+
+    fn read_head(&self, _: &Path, _: u64) -> io::Result<Vec<u8>> {
+        panic!("unexpected content read")
+    }
+}
+
+#[gpui::test]
+fn external_selection_preserves_disabled_home_search(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().canonicalize().unwrap().join("selected");
+    std::fs::create_dir(&folder).unwrap();
+    let fs = FakeFs::new();
+    let global = cx.update(|cx| {
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|s| s.global_search = false, cx);
+        });
+        let global = GlobalSearch::init(
+            Arc::clone(&fs) as Arc<dyn Fs>,
+            Arc::new(crate::platform::SystemShell),
+            Roots::Fixed(vec![temp.path().join("unselected")]),
+            None,
+            cx,
+        );
+        add(folder.clone(), None, cx);
+        global
+    });
+    let until = Instant::now() + Duration::from_secs(5);
+    while global.read_with(cx, |g, _| g.external.pending) {
+        cx.run_until_parked();
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cx.run_until_parked();
+    global.update(cx, |g, cx| {
+        let settings = &SettingsStore::global(cx).read(cx).settings;
+        assert_eq!(settings.search_external_roots[0].path, folder);
+        assert!(!settings.global_search);
+        assert!(!g.enabled());
+        assert!(g.external.slots.is_empty());
+    });
+    assert_eq!(fs.read_dir_calls(), 0);
+}
+
+#[gpui::test]
+fn redirected_known_media_folders_remain_leaves_inside_external_roots(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx, Arc::new(RealFs));
+    let mut expected = Vec::new();
+    for name in ["Music", "Pictures"] {
+        let target = f.a.path.join(format!("needle-{name}"));
+        std::fs::create_dir_all(target.join("child")).unwrap();
+        std::fs::write(target.join("needle-private"), []).unwrap();
+        std::os::unix::fs::symlink(&target, f.home.join(name)).unwrap();
+        expected.push(target);
+    }
+    let mounts = std::slice::from_ref(&f.mount);
+    f.apply(cx, std::slice::from_ref(&f.a), mounts);
+    f.wait(cx, |g| g.external.services().count() == 1);
+    assert_eq!(hits(), expected);
+    for target in expected {
+        assert!(Root::select(&target, &f.home, &[]).is_err());
+        assert!(Root::select(&target.join("child"), &f.home, &[]).is_err());
+    }
+    f.apply(cx, &[], mounts);
+}
+
+#[gpui::test]
+fn external_media_libraries_are_searchable_leaves(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx, Arc::new(RealFs));
+    for name in [
+        "needle.photoslibrary",
+        "needle.musiclibrary",
+        "Music",
+        "Pictures",
+    ] {
+        let folder = f.a.path.join(name);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("needle-child"), []).unwrap();
+    }
+    let mounts = std::slice::from_ref(&f.mount);
+    f.apply(cx, std::slice::from_ref(&f.a), mounts);
+    f.wait(cx, |g| g.external.services().count() == 1);
+    assert_eq!(
+        hits(),
+        [
+            f.a.path.join("Music/needle-child"),
+            f.a.path.join("Pictures/needle-child"),
+            f.a.path.join("needle.musiclibrary"),
+            f.a.path.join("needle.photoslibrary"),
+        ]
+    );
+    f.apply(cx, &[], mounts);
+}
+
+#[test]
+fn external_watch_ignores_media_library_contents_but_keeps_sibling_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().canonicalize().unwrap();
+    let home = base.join("home");
+    let folder = base.join("selected");
+    std::fs::create_dir(&home).unwrap();
+    std::fs::create_dir_all(folder.join("Album.photoslibrary")).unwrap();
+    let root = Root::select(&folder, &home, &[]).unwrap();
+    let mount = mounted_volume(&folder).unwrap();
+    let fs = FakeFs::new();
+    fs.insert_dir(&folder, vec![]);
+    let (updates, received) = flume::unbounded();
+    let (wake, _) = flume::bounded(1);
+    let changes = Arc::new(Changes {
+        sample: Arc::default(),
+        updates: parking_lot::Mutex::new(Some(updates.downgrade())),
+        wake,
+    });
+    let scope = scope::Scope::new(
+        Arc::clone(&fs) as Arc<dyn Fs>,
+        root,
+        mount.clone(),
+        arke_core::fs::macos::MediaFolders::for_home(&home).unwrap(),
+        std::slice::from_ref(&mount),
+        Arc::default(),
+        changes,
+    );
+    let _watch = scope.watch(&folder, Box::new(|_| unreachable!())).unwrap();
+    fs.emit_changed(&folder, &["Album.photoslibrary/file"]);
+    assert!(received.is_empty());
+    fs.emit_changed(&folder, &["Album.photoslibrary/file", "other"]);
+    assert!(matches!(
+        received.try_recv().unwrap().state,
+        State::Building(_)
+    ));
+}
+
+#[gpui::test]
+fn changed_listings_are_discarded_before_publication_without_a_watch(cx: &mut TestAppContext) {
+    let f = Fixture::new(cx, Arc::new(SwappingFs));
+    for dir in ["alias", "replaced", "marked", "healthy"] {
+        std::fs::create_dir(f.a.path.join(dir)).unwrap();
+    }
+    std::fs::write(f.b.path.join("needle-outside"), []).unwrap();
+    std::fs::write(f.a.path.join("marked/needle-hidden"), []).unwrap();
+    let healthy = f.a.path.join("healthy/needle");
+    std::fs::write(&healthy, []).unwrap();
+    let mounts = std::slice::from_ref(&f.mount);
+    f.apply(cx, std::slice::from_ref(&f.a), mounts);
+    f.wait(
+        cx,
+        |g| matches!(g.external.state(&f.a.path), Some(State::Ready(s)) if s.partial),
+    );
+    assert!(f.a.path.join("alias").is_symlink());
+    assert!(f.a.path.join("replaced/needle-replacement").exists());
+    assert!(f.a.path.join("marked/.noindex").exists());
+    assert_eq!(hits(), [healthy]);
+    f.apply(cx, &[], mounts);
+}
+
+#[gpui::test]
+fn explicit_rebuild_retries_terminal_slots_with_fresh_identity(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let f = Fixture::new(cx, Arc::clone(&fs) as Arc<dyn Fs>);
+    for root in [&f.a, &f.b] {
+        fs.insert_dir(&root.path, vec![]);
+        fs.add_file(&root.path, "needle", 1);
+    }
+    let mounts = std::slice::from_ref(&f.mount);
+    let original = f.a.path.with_file_name("original");
+    std::fs::rename(&f.a.path, &original).unwrap();
+    f.apply(cx, &[f.a.clone(), f.b.clone()], mounts);
+    f.wait(cx, |g| {
+        g.external.state(&f.a.path) == Some(State::Offline) && g.external.services().count() == 1
+    });
+    let (old, sibling) = f.global.read_with(cx, |g, _| {
+        (
+            Arc::clone(&g.external.slots[0].cancel),
+            Arc::clone(&g.external.slots[1].cancel),
+        )
+    });
+    std::fs::rename(&original, &f.a.path).unwrap();
+    fs.fail(&f.a.path, io::ErrorKind::PermissionDenied);
+    f.global.update(cx, |g, cx| {
+        g.rebuild(cx);
+        assert!(old.load(Ordering::Acquire));
+        assert!(!g.external.receive(&old, Update::revoked(State::Changed)));
+    });
+    f.wait(cx, |g| g.external.state(&f.a.path) == Some(State::Failed));
+    fs.stop_failing(&f.a.path);
+    f.global.update(cx, GlobalSearch::rebuild);
+    f.wait(cx, |g| g.external.services().count() == 2);
+    assert_eq!(hits(), [f.a.path.join("needle"), f.b.path.join("needle")]);
+    fs.fail(&f.a.path, io::ErrorKind::PermissionDenied);
+    f.global.update(cx, GlobalSearch::rebuild);
+    f.wait(cx, |g| g.external.state(&f.a.path) == Some(State::Failed));
+    fs.stop_failing(&f.a.path);
+    std::fs::rename(&f.a.path, &original).unwrap();
+    std::fs::create_dir(&f.a.path).unwrap();
+    f.global.update(cx, GlobalSearch::rebuild);
+    f.wait(cx, |g| {
+        g.external.state(&f.a.path) == Some(State::Changed) && g.external.services().count() == 1
+    });
+    f.global.update(cx, |g, cx| {
+        g.rebuild(cx);
+        assert_eq!(g.external.state(&f.a.path), Some(State::Changed));
+        assert!(Arc::ptr_eq(&sibling, &g.external.slots[1].cancel));
+    });
+    f.wait(cx, |g| g.external.services().count() == 1);
+    assert_eq!(hits(), [f.b.path.join("needle")]);
+    f.apply(cx, &[], mounts);
+}
+
 #[gpui::test]
 fn explicit_selection_matches_traversal_without_mount_or_marker_crawl(cx: &mut TestAppContext) {
     let mut f = Fixture::new(cx, Arc::new(RealFs));
@@ -321,7 +560,7 @@ fn failed_rebuild_revokes_the_previous_snapshot(cx: &mut TestAppContext) {
     f.wait(cx, |g| g.external.services().count() == 1);
     assert_eq!(hits().len(), 1);
     fs.crash(&f.a.path);
-    f.global.read_with(cx, |g, _| g.rebuild());
+    f.global.update(cx, GlobalSearch::rebuild);
     f.wait(cx, |g| g.external.state(&f.a.path) == Some(State::Failed));
     assert!(hits().is_empty());
 }

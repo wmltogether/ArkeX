@@ -39,6 +39,14 @@ ArkeX waits up to 30 seconds for removal to complete. A timeout does not cancel 
 operation: further changes report busy until its completion arrives, while status queries remain
 available. If the system drops the completion entirely, relaunch ArkeX before retrying.
 
+Adding an external folder saves its selection without turning on This Mac search. When
+search is enabled, the app walks those folders separately from the home index. Automatic
+indexing in the app and the background service lists the user's system Pictures and Music
+folders by name and skips everything inside them. This includes redirected targets. Native
+Photos and Music library packages elsewhere are also searchable only by name. Unrelated
+folders with the same names stay in scope. You can still browse these folders manually.
+macOS may request access when you open protected locations.
+
 The daemon lists metadata in the same visible-home scope used by This Mac search and does not
 read file contents. Its private socket is under the user's ArkeX cache directory. The bounded
 change journal stays in memory while the process runs; an event gap or daemon restart requires

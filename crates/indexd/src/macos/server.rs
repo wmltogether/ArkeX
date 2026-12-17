@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use arke_core::fs::macos::{MediaFolders, media_library_package};
 use arke_core::fs::{Fs, WatchEvent};
 use arke_core::journal::{Change, Cursor, LISTED_ROOT, Listed};
 use parking_lot::{Condvar, Mutex};
@@ -33,6 +34,16 @@ struct Service {
 
 impl Service {
     fn validate_source(&self, root: &Path) -> io::Result<()> {
+        if root != self.config.home() {
+            let media = MediaFolders::for_home(self.config.home())?;
+            if !arke_core::fs::macos::home_index_contains_lexically(self.config.home(), root)
+                || media.inside(root)?
+                || media.stops(root)?
+                || media_library_package(root)?
+            {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+        }
         self.config.validate_root(root)?;
         let entry = self.fs.stat(root)?;
         if entry.kind != arke_core::EntryKind::Dir
@@ -523,11 +534,20 @@ mod tests {
     }
 
     #[test]
-    fn listing_honors_noindex_suffixes_and_markers() {
+    fn listing_honors_noindex_suffixes_and_markers_and_media_libraries() {
         use arke_core::journal::Journal as _;
 
         let fixture = tempfile::tempdir().unwrap();
-        for name in ["Cache.noindex", "marked", "visible"] {
+        let libraries = [
+            "Album.photoslibrary",
+            "Collection.musiclibrary",
+            "Pictures",
+            "Music",
+        ];
+        for name in ["Cache.noindex", "marked", "visible"]
+            .into_iter()
+            .chain(libraries)
+        {
             std::fs::create_dir(fixture.path().join(name)).unwrap();
             std::fs::write(fixture.path().join(name).join("note.txt"), "fixture").unwrap();
         }
@@ -539,6 +559,15 @@ mod tests {
         .unwrap();
         let client = super::super::client::ServiceJournal::at(config.socket());
         let server = Server::bind(config).unwrap();
+        for library in libraries {
+            let folder = fixture.path().join(library);
+            for path in [&folder, &folder.join("note.txt")] {
+                assert_eq!(
+                    server.service.validate_source(path).unwrap_err().kind(),
+                    io::ErrorKind::PermissionDenied
+                );
+            }
+        }
         let stopped = Arc::new(AtomicBool::new(false));
         let signal = Arc::clone(&stopped);
         let worker = std::thread::spawn(move || server.serve_until(&signal));
@@ -551,6 +580,16 @@ mod tests {
         worker.join().unwrap().unwrap();
         result.unwrap();
         assert!(entries.iter().any(|entry| entry.name == "visible"));
+        for library in libraries {
+            assert!(entries.iter().any(|entry| entry.name == library));
+        }
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.name == "note.txt")
+                .count(),
+            1
+        );
         assert!(
             !entries
                 .iter()

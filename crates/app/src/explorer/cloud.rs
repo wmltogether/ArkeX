@@ -67,6 +67,44 @@ pub(crate) struct ScanRevision {
     serial: u64,
 }
 
+struct ScanReply {
+    tx: flume::Sender<AppEvent>,
+    revision: ScanRevision,
+    complete: bool,
+}
+
+impl Drop for ScanReply {
+    fn drop(&mut self) {
+        if !self.complete {
+            let _ = self.tx.send(AppEvent::CloudScanFailed(self.revision));
+        }
+    }
+}
+
+fn scan_worker(
+    tx: flume::Sender<AppEvent>,
+    revision: ScanRevision,
+    scan: impl FnOnce() -> (PathBuf, CloudActions, CloudScan),
+) -> impl FnOnce() {
+    // The dispatcher may drop the closure before the worker ever starts.
+    let reply = ScanReply {
+        tx,
+        revision,
+        complete: false,
+    };
+    move || {
+        let mut reply = reply;
+        let (dir, actions, scan) = scan();
+        let _ = reply.tx.send(AppEvent::CloudScan {
+            dir,
+            revision,
+            actions,
+            scan,
+        });
+        reply.complete = true;
+    }
+}
+
 /// Frozen when the menu opens, independent of subsequent selection changes.
 pub(super) struct CloudDownloads {
     pub(super) revision: ScanRevision,
@@ -545,37 +583,43 @@ impl Explorer {
         let tx = self.events_tx.clone();
         // The folder's first scan of this visit: what it holds goes in the log (#319).
         let first = self.cloud.visit_rule.due;
-        spawn_thread("cloud-scan", move || {
-            let items: Vec<Arc<str>> = entries
-                .iter()
-                .filter(|e| e.wants_sync_check())
-                .map(|e| Arc::clone(&e.name))
-                .collect();
-            let mut scan = shell.cloud_scan(&path, &items);
-            if scan.sync_root {
-                // What the attributes call not synced, checked with the items themselves: a
-                // placeholder can list as a plain item (#319).
-                let plain = unsynced_by_attributes(&entries);
-                let (not_synced, syncing) = if plain.is_empty() {
-                    (plain, Vec::new())
-                } else {
-                    shell.cloud_verify(&path, plain)
-                };
-                scan.not_synced = not_synced;
-                scan.syncing.extend(syncing);
-                if first {
-                    let counts = CloudCounts::of(entries.iter());
-                    log::info!("cloud folder {} listed: {counts}", path.display());
+        spawn_thread(
+            "cloud-scan",
+            scan_worker(tx, revision, move || {
+                let items: Vec<Arc<str>> = entries
+                    .iter()
+                    .filter(|e| e.wants_sync_check())
+                    .map(|e| Arc::clone(&e.name))
+                    .collect();
+                let mut scan = shell.cloud_scan(&path, &items);
+                if scan.sync_root {
+                    // What the attributes call not synced, checked with the items themselves: a
+                    // placeholder can list as a plain item (#319).
+                    let plain = unsynced_by_attributes(&entries);
+                    let (not_synced, syncing) = if plain.is_empty() {
+                        (plain, Vec::new())
+                    } else {
+                        shell.cloud_verify(&path, plain)
+                    };
+                    scan.not_synced = not_synced;
+                    scan.syncing.extend(syncing);
+                    if first {
+                        let counts = CloudCounts::of(entries.iter());
+                        log::info!("cloud folder {} listed: {counts}", path.display());
+                    }
                 }
-            }
-            let actions = cloud_actions(shell.as_ref(), &path, &entries);
-            let _ = tx.send(AppEvent::CloudScan {
-                dir: path,
-                revision,
-                actions,
-                scan,
-            });
-        });
+                let actions = cloud_actions(shell.as_ref(), &path, &entries);
+                (path, actions, scan)
+            }),
+        );
+    }
+
+    pub(super) fn cloud_scan_failed(&mut self, revision: ScanRevision, cx: &mut Context<Self>) {
+        if self.cloud.inflight && self.cloud.revision == Some(revision) {
+            self.invalidate_cloud_actions();
+            self.cloud.last_scan = Some(Instant::now());
+            cx.notify();
+        }
     }
 
     pub(super) fn handle_cloud_scan(
@@ -955,6 +999,56 @@ fn items_changed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn lost_scan_worker_retries_the_live_listing_after_drop_or_unwind(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::tests::{cloud_fixture, wait_until};
+        let (view, cx, shell, dir) = cloud_fixture(cx);
+        for unwind in [false, true] {
+            let (revision, tx) = view.update(cx, |pane, _| {
+                let mut revision = pane.cloud.revision.unwrap();
+                pane.cloud.serial += 1;
+                revision.serial = pane.cloud.serial;
+                pane.invalidate_cloud_actions();
+                pane.cloud.revision = Some(revision);
+                pane.cloud.inflight = true;
+                (revision, pane.events_tx.clone())
+            });
+            let worker = scan_worker(tx.clone(), revision, || panic!("metadata worker stopped"));
+            if unwind {
+                assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(worker)).is_err());
+            } else {
+                drop(worker);
+            }
+            cx.run_until_parked();
+            view.update(cx, |pane, cx| {
+                assert!(!pane.cloud.inflight);
+                assert!(pane.cloud.revision.is_none());
+                assert!(pane.cloud.last_scan.is_some());
+                assert!(pane.cloud.rescan.is_some());
+                pane.cloud.last_scan = Instant::now().checked_sub(RESCAN_GAP);
+                cx.notify();
+            });
+            wait_until(cx, &view, "same generation retry", |pane| {
+                pane.cloud.action_of("a").is_some()
+            });
+            let current = view.update(cx, |pane, _| pane.cloud.revision.unwrap());
+            assert_eq!(current.generation, revision.generation);
+            assert_ne!(current.serial, revision.serial);
+            drop(scan_worker(tx.clone(), revision, || unreachable!()));
+            scan_worker(tx, revision, || {
+                (dir.clone(), CloudActions::new(), CloudScan::default())
+            })();
+            cx.run_until_parked();
+            view.update(cx, |pane, _| {
+                assert_eq!(pane.cloud.revision, Some(current));
+                assert!(pane.cloud.action_of("a").is_some());
+            });
+        }
+        assert!(shell.cloud_requests.lock().is_empty());
+    }
 
     #[gpui::test]
     fn cloud_download_scan_from_a_previous_visit_cannot_replace_live_actions(

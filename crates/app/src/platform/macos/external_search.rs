@@ -36,6 +36,8 @@ pub(crate) struct External {
 
 struct Slot {
     root: Root,
+    fs: Arc<dyn Fs>,
+    home: Option<PathBuf>,
     mounts: Option<Vec<MountedVolume>>,
     skip_build_dirs: bool,
     state: State,
@@ -85,6 +87,20 @@ impl External {
             .iter()
             .filter(|s| matches!(s.state, State::Ready(_)))
             .filter_map(|slot| slot.service.as_ref())
+    }
+
+    pub(crate) fn rebuild(&mut self, cx: &mut Context<GlobalSearch>) {
+        for slot in &mut self.slots {
+            match slot.state {
+                State::Ready(_) => {
+                    if let Some(service) = &slot.service {
+                        service.rebuild();
+                    }
+                }
+                State::Offline | State::Failed => slot.start(cx),
+                State::Building(_) | State::Changed => (),
+            }
+        }
     }
 
     pub(crate) fn coverage(&self, status: &mut IndexStatus) -> bool {
@@ -155,6 +171,8 @@ impl External {
             }
             let mut slot = Slot {
                 root: root.clone(),
+                fs: Arc::clone(fs),
+                home: home.map(Path::to_owned),
                 mounts: root.topology(mounts),
                 skip_build_dirs: skip,
                 state: State::Offline,
@@ -165,9 +183,7 @@ impl External {
                 #[cfg(test)]
                 sample: Arc::default(),
             };
-            if let (Some(topology), Some(home)) = (slot.mounts.clone(), home) {
-                slot.start(Arc::clone(fs), topology, home.to_owned(), cx);
-            }
+            slot.start(cx);
             self.slots.push(slot);
             changed = true;
         }
@@ -208,13 +224,14 @@ impl External {
 }
 
 impl Slot {
-    fn start(
-        &mut self,
-        fs: Arc<dyn Fs>,
-        mounts: Vec<MountedVolume>,
-        home: PathBuf,
-        cx: &mut Context<GlobalSearch>,
-    ) {
+    fn start(&mut self, cx: &mut Context<GlobalSearch>) {
+        let (Some(mounts), Some(home)) = (self.mounts.clone(), self.home.clone()) else {
+            return;
+        };
+        self.cancel.store(true, Ordering::Release);
+        self.cancel = Arc::default();
+        self.generation = 0;
+        let fs = Arc::clone(&self.fs);
         let (tx, rx) = flume::unbounded();
         let root = self.root.clone();
         let skip = self.skip_build_dirs;
@@ -222,10 +239,11 @@ impl Slot {
         #[cfg(test)]
         let sample = Arc::clone(&self.sample);
         self.state = State::Building(IndexStatus::default());
+        cx.notify();
         crate::platform::spawn_thread("external-index", move || {
             while !token.load(Ordering::Acquire) && !tx.is_disconnected() {
-                let volume = match root.verify(&home) {
-                    Ok(volume) if mounts.contains(&volume) => volume,
+                let (volume, media) = match root.verify_scope(&home) {
+                    Ok((volume, media)) if mounts.contains(&volume) => (volume, media),
                     Ok(_) => {
                         let _ = tx.send(Update::revoked(State::Changed));
                         return;
@@ -249,6 +267,7 @@ impl Slot {
                     Arc::clone(&fs),
                     root.clone(),
                     volume,
+                    media,
                     &mounts,
                     Arc::clone(&token),
                     Arc::clone(&changes),
@@ -361,8 +380,13 @@ fn monitor(
         if scope.cancel.load(Ordering::Acquire) {
             return Some(State::Offline);
         }
-        match scope.root.verify(home) {
-            Ok(current) if scope.volume == current => (),
+        match scope.root.verify_scope(home) {
+            Ok((current, media)) if scope.volume == current => {
+                if scope.media != media {
+                    changes.invalidate();
+                    return None;
+                }
+            }
             Ok(_) => return Some(State::Changed),
             Err(error) => return Some(unavailable(&error)),
         }
@@ -492,13 +516,7 @@ pub(crate) fn add(path: PathBuf, exclude_from: Option<PathBuf>, cx: &mut App) {
                         if store.settings.global_search == enabled
                             && store.settings.search_external_roots == original
                         {
-                            store.update(
-                                |s| {
-                                    s.search_external_roots = next;
-                                    s.global_search = true;
-                                },
-                                cx,
-                            );
+                            store.update(|s| s.search_external_roots = next, cx);
                             g.external.failed = false;
                         }
                     });

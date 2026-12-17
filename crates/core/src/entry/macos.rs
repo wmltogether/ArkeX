@@ -14,7 +14,7 @@ pub(super) const fn dotfile_rule(_: bool) -> bool {
     true
 }
 
-pub(super) fn is_package(path: &Path) -> Option<bool> {
+pub(crate) fn is_package(path: &Path) -> Option<bool> {
     use objc2_core_foundation::{CFBoolean, CFRetained, CFType, CFURL, kCFURLIsPackageKey};
 
     let url = CFURL::from_file_path(path)?;

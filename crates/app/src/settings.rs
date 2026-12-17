@@ -3124,6 +3124,40 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn portable_settings_keep_external_selections_and_session_leases_local() {
+        use crate::platform::external_search::Root;
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        let local = temp.path().join("local");
+        let foreign = temp.path().join("foreign");
+        for path in [&home, &local, &foreign] {
+            std::fs::create_dir(path).unwrap();
+        }
+        let mine = Settings {
+            search_external_roots: vec![Root::session_fixture(&local, &home).unwrap()],
+            ..Settings::default()
+        };
+        let exported: serde_json::Value =
+            serde_json::from_slice(&export_json(&mine).unwrap()).unwrap();
+        assert!(exported.get("search_external_roots").is_none());
+        let other = Settings {
+            search_external_roots: vec![Root::select(&foreign, &home, &[]).unwrap()],
+            ..Settings::default()
+        };
+        let incoming = parse_export(&serde_json::to_vec(&other).unwrap()).unwrap();
+        assert_ne!(incoming.search_external_roots, mine.search_external_roots);
+        assert_eq!(
+            incoming.search_external_roots[0].path,
+            other.search_external_roots[0].path
+        );
+        let applied = mine.imported(incoming);
+        assert_eq!(applied.search_external_roots, mine.search_external_roots);
+        applied.search_external_roots[0].verify(&home).unwrap();
+    }
+
     #[test]
     fn export_and_import_round_trip() {
         let mut mine = Settings {

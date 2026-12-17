@@ -1,0 +1,11 @@
+---
+default: patch
+---
+
+On macOS, adding a search folder keeps your This Mac search setting unchanged. Automatic indexing skips the contents of your system Pictures and Music folders and any Photos or Music libraries stored elsewhere.
+
+<!-- zh-TW -->
+在 macOS 上，新增搜尋檔案夾會保留「搜尋這台 Mac」的原有設定。自動建立索引時，會略過系統「圖片」和「音樂」檔案夾內的所有項目，以及其他位置的「照片」和「音樂」資料庫內容。
+
+<!-- zh-CN -->
+在 macOS 上，添加搜索文件夹会保留“搜索这台 Mac”的原有设置。自动建立索引时，会跳过系统“图片”和“音乐”文件夹中的所有项目，以及其他位置的“照片”和“音乐”资料库内容。

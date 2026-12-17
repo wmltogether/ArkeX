@@ -5,8 +5,11 @@ use std::io;
 use std::os::macos::fs::MetadataExt as _;
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
+use parking_lot::RwLock;
+
+use super::{MediaFolders, media_library_package};
 use crate::fs::boundary::Boundary;
 use crate::fs::{DirIter, Fs, ReadSeek, WatchCallback, WatchEvent};
 use crate::{Entry, EntryKind};
@@ -17,36 +20,68 @@ pub fn home_index_fs(fs: Arc<dyn Fs>, home: PathBuf) -> Arc<dyn Fs> {
     Arc::new(HomeIndexFs {
         fs,
         home,
-        boundary: OnceLock::new(),
+        boundary: Arc::default(),
     })
 }
 
 struct HomeIndexFs {
     fs: Arc<dyn Fs>,
     home: PathBuf,
-    boundary: OnceLock<Arc<Boundary>>,
+    boundary: Arc<RwLock<Option<Arc<HomeBoundary>>>>,
 }
 
-fn within_walk(home: &Path, boundary: &Boundary, path: &Path) -> bool {
+struct HomeBoundary {
+    mounts: Boundary,
+    media: MediaFolders,
+}
+
+impl HomeBoundary {
+    fn stops(&self, path: &Path) -> io::Result<bool> {
+        Ok(self.mounts.stops(path) || self.media.stops(path)? || media_library_package(path)?)
+    }
+}
+
+fn within_walk(home: &Path, boundary: &HomeBoundary, path: &Path) -> bool {
     home_index_contains_lexically(home, path)
+        && matches!(boundary.media.inside(path), Ok(false))
         && path
             .ancestors()
             .skip(1)
             .take_while(|part| *part != home)
-            .all(|part| !boundary.stops(part))
+            .all(|part| !boundary.mounts.stops(part))
 }
 
 impl HomeIndexFs {
-    fn boundary(&self) -> &Arc<Boundary> {
-        self.boundary
-            .get_or_init(|| Arc::new(Boundary::of(std::slice::from_ref(&self.home))))
+    fn refresh_boundary(&self) -> io::Result<Arc<HomeBoundary>> {
+        let boundary = Arc::new(HomeBoundary {
+            media: MediaFolders::for_home(&self.home)?,
+            mounts: Boundary::of(std::slice::from_ref(&self.home)),
+        });
+        *self.boundary.write() = Some(Arc::clone(&boundary));
+        Ok(boundary)
+    }
+
+    fn boundary(&self) -> io::Result<Arc<HomeBoundary>> {
+        let cached = self.boundary.read().clone();
+        if let Some(current) = cached {
+            return Ok(current);
+        }
+        self.refresh_boundary()
     }
 
     fn scoped_callback(&self, callback: WatchCallback) -> WatchCallback {
         let home = self.home.clone();
-        let boundary = Arc::clone(self.boundary());
+        let current = Arc::clone(&self.boundary);
         Box::new(move |event| match event {
             WatchEvent::Changed(paths) => {
+                let Some(boundary) = current.read().clone() else {
+                    return callback(WatchEvent::Rescan);
+                };
+                if paths.iter().any(|path| path.parent() == Some(&home))
+                    && !MediaFolders::for_home(&home).is_ok_and(|media| media == boundary.media)
+                {
+                    return callback(WatchEvent::Rescan);
+                }
                 let mut seen = HashSet::new();
                 let paths: Vec<_> = paths
                     .into_iter()
@@ -55,6 +90,11 @@ impl HomeIndexFs {
                             .file_name()
                             .is_some_and(|name| name.as_bytes().eq_ignore_ascii_case(b".noindex"));
                         let scope = if marker || (path != home && has_noindex_suffix(&path)) {
+                            if !path.starts_with(&home)
+                                || !matches!(boundary.media.inside(&path), Ok(false))
+                            {
+                                return None;
+                            }
                             path.parent()?.to_path_buf()
                         } else {
                             path
@@ -74,12 +114,12 @@ impl HomeIndexFs {
 
     fn validate_watch_root(&self, path: &Path) -> io::Result<()> {
         // Keep observing the home root so removing its marker can re-enable indexing.
-        if path == self.home {
-            self.fs.stat(path)?;
+        let entry = if path == self.home {
+            self.fs.stat(path)?
         } else {
-            self.stat(path)?;
-        }
-        if self.boundary().stops(path) {
+            self.stat(path)?
+        };
+        if entry.kind != EntryKind::Dir || self.boundary()?.stops(path)? {
             return Err(io::ErrorKind::Unsupported.into());
         }
         Ok(())
@@ -101,12 +141,18 @@ pub fn home_index_contains_lexically(home: &Path, path: &Path) -> bool {
 
 impl Fs for HomeIndexFs {
     fn read_dir(&self, path: &Path) -> io::Result<DirIter> {
-        self.stat(path)?;
-        if self.boundary().stops(path) {
+        let boundary = if path == self.home {
+            self.refresh_boundary()?
+        } else {
+            self.boundary()?
+        };
+        if self.stat(path)?.kind != EntryKind::Dir {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+        if boundary.stops(path)? {
             return Ok(Box::new(std::iter::empty()));
         }
         let dir = path.to_path_buf();
-        let boundary = Arc::clone(self.boundary());
         Ok(Box::new(self.fs.read_dir(path)?.filter_map(move |item| {
             let entry = match item {
                 Ok(entry) => entry,
@@ -135,16 +181,17 @@ impl Fs for HomeIndexFs {
     }
 
     fn stat(&self, path: &Path) -> io::Result<Entry> {
-        if !within_walk(&self.home, self.boundary(), path) {
+        let boundary = self.boundary()?;
+        if !within_walk(&self.home, &boundary, path) {
             return Err(io::ErrorKind::NotFound.into());
         }
         let root = self.fs.stat(&self.home)?;
-        if excluded_directory(&self.home, &root, self.boundary())? {
+        if excluded_directory(&self.home, &root, &boundary)? {
             return Err(io::ErrorKind::NotFound.into());
         }
         let ancestors: Vec<_> = path.ancestors().take_while(|p| *p != self.home).collect();
         for part in ancestors.into_iter().rev() {
-            if !visible(part, part == path, self.boundary())? {
+            if !visible(part, part == path, &boundary)? {
                 return Err(io::ErrorKind::NotFound.into());
             }
         }
@@ -204,7 +251,7 @@ impl Fs for HomeIndexFs {
     }
 }
 
-fn visible(path: &Path, allow_symlink: bool, boundary: &Boundary) -> io::Result<bool> {
+fn visible(path: &Path, allow_symlink: bool, boundary: &HomeBoundary) -> io::Result<bool> {
     let metadata = std::fs::symlink_metadata(path)?;
     if metadata.st_flags() & libc::UF_HIDDEN != 0
         || (!allow_symlink && metadata.file_type().is_symlink())
@@ -227,14 +274,14 @@ pub fn has_noindex_suffix(path: &Path) -> bool {
     })
 }
 
-fn excluded_directory(path: &Path, entry: &Entry, boundary: &Boundary) -> io::Result<bool> {
+fn excluded_directory(path: &Path, entry: &Entry, boundary: &HomeBoundary) -> io::Result<bool> {
     if entry.kind != EntryKind::Dir {
         return Ok(false);
     }
     if has_noindex_suffix(path) {
         return Ok(true);
     }
-    if entry.is_cloud_placeholder() || boundary.stops(path) {
+    if entry.is_cloud_placeholder() || boundary.stops(path)? {
         return Ok(false);
     }
     has_noindex_marker(path)

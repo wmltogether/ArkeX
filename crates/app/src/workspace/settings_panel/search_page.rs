@@ -390,7 +390,11 @@ pub(super) fn external_roots(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> A
     }
     let mut exclusion_id = 0;
     for (ix, root) in p.s.search_external_roots.iter().enumerate() {
-        let state = external_status(external.and_then(|s| s.state(&root.path)));
+        let state = if p.s.global_search {
+            external_status(external.and_then(|s| s.state(&root.path)))
+        } else {
+            t!("settings.index_status_off").into_owned()
+        };
         let path = root.path.clone();
         let remove = path.clone();
         let controls = div()

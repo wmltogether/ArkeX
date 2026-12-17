@@ -124,6 +124,21 @@ impl Explorer {
     ) {
         self.running.start();
         self.running.progress = Some((Arc::clone(&progress), VERB));
+        // Timeout can release the pane while the provider still holds its sender. The
+        // subscription belongs to this job alone. Taking it claims the single finish.
+        let pending = std::rc::Rc::new(std::cell::Cell::new(None));
+        let weak = std::rc::Rc::downgrade(&pending);
+        pending.set(Some(cx.observe_global::<OpCenter>(move |pane, cx| {
+            if !OpCenter::jobs(cx)
+                .iter()
+                .any(|j| j.id == job && j.running())
+                && let Some(pending) = weak.upgrade()
+                && pending.take().is_some()
+            {
+                pane.running.finish();
+                cx.notify();
+            }
+        })));
         cx.spawn(async move |this, cx| {
             let mut failed = Vec::new();
             let terminal = loop {
@@ -139,7 +154,11 @@ impl Explorer {
             let result = batch_result(terminal, failed);
             // Hold progress until finish so the operation center cannot treat a closed
             // pane and a disconnected worker as an orphaned successful job.
+            let finish_pane = pending.take().is_some();
             cx.update(|cx| OpCenter::finish(cx, job, VERB, &result));
+            if !finish_pane {
+                return;
+            }
             let count = progress.done.load(Ordering::Relaxed);
             let _ = this.update(cx, |this, cx| {
                 this.running.finish();
@@ -167,6 +186,67 @@ impl Explorer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn cloud_download_timeout_releases_the_open_pane_once(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _, dir) = crate::tests::cloud_fixture(cx);
+        let start = |pane: &mut Explorer, cx: &mut Context<Explorer>| {
+            let revision = pane
+                .cloud_downloads(&[(dir.join("a"), false)])
+                .unwrap()
+                .revision;
+            let (job, progress) = OpCenter::begin(cx, VERB, None);
+            progress.done.store(1, Ordering::Relaxed);
+            let (send, receive) = flume::bounded(16);
+            pane.follow_cloud_requests(revision, job, progress, receive, cx);
+            (job, send)
+        };
+        let (first, stalled) = view.update(cx, start);
+        let fail = |name: &str| {
+            let item = ItemFailure::new(name.into(), FailReason::Other, "offline".into());
+            stalled.send(RequestEvent::Failed(item)).unwrap();
+        };
+        fail("early");
+        cx.run_until_parked();
+        cx.update(|_, cx| OpCenter::assert_cancel_timeout(cx, first));
+        cx.run_until_parked();
+        view.update(cx, |pane, _| {
+            assert_eq!(pane.running.count(), 0);
+            assert!(pane.running.progress.is_none());
+        });
+        let (second, current) = view.update(cx, start);
+        fail("late");
+        stalled
+            .send(RequestEvent::Finished(Ok(OpOutcome::Done)))
+            .unwrap();
+        cx.run_until_parked();
+        view.update(cx, |pane, cx| {
+            let jobs = OpCenter::jobs(cx);
+            let old = jobs.iter().find(|job| job.id == first).unwrap();
+            assert_eq!(old.state, crate::op_center::JobState::Cancelled);
+            assert_eq!(old.done_items(), 1);
+            assert_eq!(old.visible_failures().unwrap().lines.len(), 2);
+            assert_eq!(pane.running.count(), 1);
+            let active = jobs.iter().find(|job| job.id == second).unwrap();
+            assert!(active.running());
+            assert!(Arc::ptr_eq(
+                &pane.running.progress.as_ref().unwrap().0,
+                &active.progress
+            ));
+        });
+        current
+            .send(RequestEvent::Finished(Ok(OpOutcome::Done)))
+            .unwrap();
+        cx.run_until_parked();
+        view.update(cx, |pane, cx| {
+            assert_eq!(pane.running.count(), 0);
+            assert!(pane.running.progress.is_none());
+            assert!(matches!(
+                OpCenter::jobs(cx).last().unwrap().state,
+                crate::op_center::JobState::Done { .. }
+            ));
+        });
+    }
 
     #[gpui::test]
     fn cloud_download_closed_pane_keeps_worker_failure_and_disconnect(

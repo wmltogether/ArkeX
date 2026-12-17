@@ -1468,6 +1468,7 @@ fn external_search_picker_adds_excludes_restores_and_removes_a_folder(cx: &mut T
     click_drawn(cx, "search-external-add");
     choose(cx, &folder);
     assert_eq!(settings(cx).search_external_roots[0].path, folder);
+    assert!(settings(cx).global_search);
     let press = |cx: &mut VisualTestContext, path: &Path, label: &str| {
         press_as(cx, "Button", &format!("{}, {label}", path.display()));
     };

@@ -2182,6 +2182,7 @@ const TEST_HOOKS: &[(&str, &str)] = &[
     ("ui/splitter.rs hover_color_for_test", DRAWN),
     ("ui/splitter.rs painted_for_test", DRAWN),
     ("ui/text_input.rs bounds_for_test", DRAWN),
+    ("ui/theme.rs preserve_accent_for_test", SETS_UP),
 ];
 
 /// Tests check what the user is shown and does, through the window (`tests/screen.rs`, real

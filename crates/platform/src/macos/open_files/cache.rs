@@ -138,7 +138,7 @@ impl CacheEntry<'_> {
         depth: usize,
         left: &mut usize,
         remove: bool,
-        open: &mut dyn FnMut(Identity) -> bool,
+        open: &mut dyn FnMut(&CacheEntry<'_>) -> bool,
     ) -> io::Result<()> {
         if *left == 0 || depth > MAX_DEPTH {
             return Err(io::ErrorKind::InvalidData.into());
@@ -155,7 +155,7 @@ impl CacheEntry<'_> {
             } else {
                 self.verify()?;
             }
-        } else if self.kind().is_file() && open(self.id()) {
+        } else if self.kind().is_file() && open(self) {
             return Err(io::ErrorKind::ResourceBusy.into());
         } else if remove {
             self.verify()?;
@@ -167,10 +167,13 @@ impl CacheEntry<'_> {
     /// Only a complete descriptor snapshot can authorize a cleanup traversal.
     pub fn cleanup_use(&self, files: &OpenFiles) -> Option<bool> {
         files.cleanup_usage(|| {
+            if self.kind().is_file() {
+                return Some(files.visible.contains(&self.id()));
+            }
             let mut found = false;
             let mut left = MAX_ITEMS;
-            let result = self.walk(0, &mut left, false, &mut |id| {
-                found = files.visible.contains(&id);
+            let result = self.walk(0, &mut left, false, &mut |entry| {
+                found = files.visible.contains(&entry.id());
                 found
             });
             if found {
@@ -230,7 +233,8 @@ pub fn prune_remote_cache(
             if stale && in_use(item) == Some(false) {
                 item.verify()?;
                 let mut left = MAX_ITEMS;
-                item.walk(0, &mut left, true, &mut |_| false)?;
+                // A known-open file may have moved into a nested directory since preflight.
+                item.walk(0, &mut left, true, &mut |file| in_use(file) != Some(false))?;
             }
             Ok(())
         })?;
@@ -251,6 +255,55 @@ mod tests {
     use std::os::unix::fs::{MetadataExt as _, symlink};
 
     use super::*;
+
+    #[test]
+    fn unknown_file_use_during_removal_keeps_the_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = temp.path().join("ArkeX/remote");
+        let file = cache.join("staged/1-0/nested/data");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, []).unwrap();
+        let result = prune_remote_cache(
+            &cache,
+            |_| false,
+            |_, _| true,
+            |entry| entry.kind().is_dir().then_some(false),
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::ResourceBusy);
+        assert!(file.exists());
+    }
+
+    #[test]
+    fn removal_rechecks_an_open_inode_moved_into_a_nested_stage_after_preflight() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = temp.path().join("ArkeX/remote");
+        let nested = cache.join("staged/1-0/nested");
+        fs::create_dir_all(&nested).unwrap();
+        let original = temp.path().join("reader");
+        fs::write(&original, b"fixture").unwrap();
+        let reader = fs::File::open(&original).unwrap();
+        let held = reader.metadata().unwrap();
+        let files = std::cell::LazyCell::new(|| OpenFiles {
+            visible: [(held.dev(), held.ino())].into(),
+            complete: true,
+        });
+        let moved = nested.join("reader");
+        let result = prune_remote_cache(
+            &cache,
+            |_| false,
+            |_, _| true,
+            |entry| {
+                let usage = entry.cleanup_use(&files);
+                if entry.name == c"1-0" {
+                    assert_eq!(usage, Some(false));
+                    fs::rename(&original, &moved).unwrap();
+                }
+                usage
+            },
+        );
+        assert!(moved.exists());
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::ResourceBusy);
+    }
 
     #[test]
     fn swapped_cache_ancestor_or_candidate_cannot_redirect_deletion() {

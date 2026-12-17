@@ -148,6 +148,7 @@ impl Explorer {
             } => {
                 self.handle_cloud_scan(dir, revision, actions, scan, cx);
             }
+            AppEvent::CloudScanFailed(revision) => self.cloud_scan_failed(revision, cx),
             AppEvent::CloudFolderHint(dir) => self.cloud_folder_hint(&dir),
             AppEvent::CloudItems {
                 dir,

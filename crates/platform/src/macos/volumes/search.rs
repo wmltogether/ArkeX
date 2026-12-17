@@ -6,6 +6,7 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use arke_core::fs::macos::{MediaFolders, inside_media_library, media_library_package};
 use arke_core::{Fs as _, RealFs};
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +32,24 @@ pub struct Root {
 #[derive(Clone, Debug)]
 struct Session(Arc<File>);
 
+impl Session {
+    fn open(path: &Path) -> io::Result<Self> {
+        let file = File::options()
+            .read(true)
+            .custom_flags(libc::O_EVTONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(path)?;
+        Ok(Self(Arc::new(file)))
+    }
+}
+
+/// Worker-local identity at a directory listing boundary.
+#[derive(PartialEq, Eq)]
+pub struct ListingIdentity {
+    device: u64,
+    inode: u64,
+    change_time: (i64, i64),
+}
+
 impl PartialEq for Session {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
@@ -41,6 +60,9 @@ impl Eq for Session {}
 
 fn canonical(path: &Path) -> io::Result<PathBuf> {
     validate_local_path(path)?;
+    if inside_media_library(path)? {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     if path.to_str().is_none() {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -96,7 +118,15 @@ fn directory(path: &Path) -> io::Result<fs::Metadata> {
 impl Root {
     /// Bind a user-selected directory outside the home index. Worker only.
     pub fn select(path: &Path, home: &Path, selected: &[Self]) -> io::Result<Self> {
+        validate_local_path(path)?;
+        let media = MediaFolders::for_home(home)?;
+        if media.inside(path)? || media.stops(path)? {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         let path = canonical(path)?;
+        if media.inside(&path)? || media.stops(&path)? {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         for existing in selected {
             match overlaps(&path, &existing.path) {
                 Ok(false) => (),
@@ -115,11 +145,7 @@ impl Root {
             .ok()
             .filter(|time| *time >= std::time::UNIX_EPOCH);
         let session = if uuid.is_none() || created.is_none() || meta.ino() == 0 {
-            let file = File::options()
-                .read(true)
-                .custom_flags(libc::O_EVTONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW)
-                .open(&path)?;
-            Some(Session(Arc::new(file)))
+            Some(Session::open(&path)?)
         } else {
             None
         };
@@ -136,12 +162,33 @@ impl Root {
         Ok(root)
     }
 
+    /// Exercise session-only selection even on a fixture volume with a persistent UUID.
+    #[cfg(feature = "test-support")]
+    pub fn session_fixture(path: &Path, home: &Path) -> io::Result<Self> {
+        let mut root = Self::select(path, home, &[])?;
+        root.created = None;
+        root.session = Some(Session::open(&root.path)?);
+        root.verify(home)?;
+        Ok(root)
+    }
+
     /// Check the current mount, directory identity and home boundary. Worker only.
     pub fn verify(&self, home: &Path) -> io::Result<MountedVolume> {
-        if canonical(&self.path)? != self.path || overlaps(&self.path, &canonical(home)?)? {
+        Ok(self.verify_scope(home)?.0)
+    }
+
+    /// Bind a walk to both the selected volume and the current media-folder identities.
+    pub fn verify_scope(&self, home: &Path) -> io::Result<(MountedVolume, MediaFolders)> {
+        let media = MediaFolders::for_home(home)?;
+        if media.inside(&self.path)?
+            || media.stops(&self.path)?
+            || canonical(&self.path)? != self.path
+            || media_library_package(&self.path)?
+            || overlaps(&self.path, &canonical(home)?)?
+        {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        self.current_mount()
+        Ok((self.current_mount()?, media))
     }
 
     fn current_mount(&self) -> io::Result<MountedVolume> {
@@ -168,6 +215,15 @@ impl Root {
 
     /// Validate a descendant before descending or accepting a change. Worker only.
     pub fn permits(&self, path: &Path, expected: &MountedVolume) -> io::Result<bool> {
+        Ok(self.listing_identity(path, expected)?.is_some())
+    }
+
+    /// Check scope and volume before and after acquiring an iterator from a path-based Fs.
+    pub fn listing_identity(
+        &self,
+        path: &Path,
+        expected: &MountedVolume,
+    ) -> io::Result<Option<ListingIdentity>> {
         if !path.starts_with(&self.path)
             || canonical(path)? != path
             || self.current_mount()? != *expected
@@ -175,16 +231,25 @@ impl Root {
             return Err(io::ErrorKind::InvalidData.into());
         }
         if path != self.path && mounted_volume(path)? != *expected {
-            return Ok(false);
+            return Ok(None);
         }
-        directory(path)?;
-        Ok(true)
+        let meta = directory(path)?;
+        Ok(Some(ListingIdentity {
+            device: meta.dev(),
+            inode: meta.ino(),
+            change_time: (meta.ctime(), meta.ctime_nsec()),
+        }))
     }
 
     /// Canonicalize an exclusion within this root on its own volume. Worker only.
     pub fn exclusion(&self, path: &Path, home: &Path) -> io::Result<PathBuf> {
+        let (volume, media) = self.verify_scope(home)?;
+        validate_local_path(path)?;
+        if media.inside(path)? {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         let path = canonical(path)?;
-        if path == self.path || !self.permits(&path, &self.verify(home)?)? {
+        if path == self.path || media.inside(&path)? || !self.permits(&path, &volume)? {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         Ok(path)
@@ -214,6 +279,20 @@ impl Root {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn media_libraries_and_their_children_are_not_external_index_roots() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        for name in ["Photos.photoslibrary", "Music.musiclibrary"] {
+            let library = temp.path().join(name);
+            let child = library.join("child");
+            std::fs::create_dir_all(&child).unwrap();
+            assert!(Root::select(&library, &home, &[]).is_err());
+            assert!(Root::select(&child, &home, &[]).is_err());
+        }
+    }
 
     #[test]
     fn rejects_alias_overlap_and_home_in_both_directions() {

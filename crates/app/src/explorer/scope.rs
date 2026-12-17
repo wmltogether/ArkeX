@@ -607,7 +607,7 @@ impl Explorer {
             }
             PanelItem::IndexRebuild => {
                 if let Some(global) = GlobalSearch::global(cx) {
-                    global.read(cx).rebuild();
+                    global.update(cx, GlobalSearch::rebuild);
                 }
             }
         }
@@ -1532,7 +1532,7 @@ fn index_controls(cursor: Option<PanelItem>, cx: &mut Context<Explorer>) -> Vec<
                 false,
                 cursor == Some(PanelItem::IndexRebuild),
             )
-            .on_click(move |_: &ClickEvent, _, cx| global.read(cx).rebuild())
+            .on_click(move |_: &ClickEvent, _, cx| global.update(cx, GlobalSearch::rebuild))
             .into_any_element(),
         );
     }

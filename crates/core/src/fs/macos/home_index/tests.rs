@@ -73,6 +73,149 @@ impl Fs for ProbeFs {
 }
 
 #[test]
+fn unresolved_known_media_folders_keep_healthy_siblings_and_rebind_on_rebuild() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let music = home.join("Music");
+    let target = home.join("redirected");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("child"), []).unwrap();
+    std::fs::write(home.join("healthy"), []).unwrap();
+    std::os::unix::fs::symlink("Music", &music).unwrap();
+    let view = home_index_fs(Arc::new(RealFs), home.to_owned());
+    assert!(
+        view.read_dir(home)
+            .unwrap()
+            .any(|entry| entry.is_ok_and(|e| &*e.name == "healthy"))
+    );
+    assert!(view.stat(&music.join("child")).is_err());
+    std::fs::remove_file(&music).unwrap();
+    std::os::unix::fs::symlink(&target, &music).unwrap();
+    assert!(
+        view.read_dir(home)
+            .unwrap()
+            .any(|entry| entry.unwrap().name.as_ref() == "healthy")
+    );
+    assert!(view.read_dir(&target).unwrap().next().is_none());
+    assert!(view.stat(&target.join("child")).is_err());
+}
+
+#[test]
+fn known_media_folders_block_home_walk_marker_probes_and_watch_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let backend = Arc::new(ProbeFs::default());
+    let view = home_index_fs(Arc::clone(&backend) as Arc<dyn Fs>, home.to_owned());
+    for name in ["Pictures", "Music"] {
+        let folder = home.join(name);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join(".noindex"), []).unwrap();
+        std::fs::write(folder.join("child"), []).unwrap();
+        let other = home.join("Other").join(name);
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("child"), []).unwrap();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _watch = view
+        .watch_tree(home, Box::new(move |event| tx.send(event).unwrap()))
+        .unwrap();
+    for name in ["Pictures", "Music"] {
+        let folder = home.join(name);
+        assert!(
+            view.read_dir(home)
+                .unwrap()
+                .any(|e| e.unwrap().name.as_ref() == name)
+        );
+        assert!(view.stat(&folder).is_ok());
+        assert!(view.read_dir(&folder).unwrap().next().is_none());
+        assert!(view.stat(&folder.join("child")).is_err());
+        assert!(view.watch_tree(&folder, Box::new(|_| {})).is_err());
+        assert!(RealFs.read_dir(&folder).unwrap().next().is_some());
+        let other = home.join("Other").join(name);
+        assert!(view.stat(&other.join("child")).is_ok());
+        assert!(view.read_dir(&other).unwrap().next().is_some());
+        backend.tree_callback.lock().as_ref().unwrap()(WatchEvent::Changed(vec![
+            folder.join("child"),
+            folder.join(".noindex"),
+            other.join("child"),
+        ]));
+        let WatchEvent::Changed(paths) = rx.try_recv().unwrap() else {
+            panic!("expected sibling notification");
+        };
+        assert_eq!(paths, [other.join("child")]);
+    }
+}
+
+#[test]
+fn redirected_known_media_folders_also_hide_the_target_contents() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let target = home.join("redirected");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("child"), []).unwrap();
+    std::os::unix::fs::symlink(&target, home.join("Music")).unwrap();
+    let view = home_index_fs(Arc::new(RealFs), home.to_owned());
+    assert!(view.stat(&target).is_ok());
+    assert!(view.read_dir(&target).unwrap().next().is_none());
+    assert!(view.stat(&target.join("child")).is_err());
+}
+
+#[test]
+fn media_libraries_stay_visible_but_the_home_index_never_enters_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let backend = Arc::new(ProbeFs::default());
+    let view = home_index_fs(Arc::clone(&backend) as Arc<dyn Fs>, home.to_owned());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let _watch = view
+        .watch_tree(home, Box::new(move |event| tx.send(event).unwrap()))
+        .unwrap();
+    for name in ["Moved/Album.photoslibrary", "Moved/Collection.musiclibrary"] {
+        let package = home.join(name);
+        std::fs::create_dir_all(&package).unwrap();
+        let hidden = package.join("child");
+        std::fs::write(&hidden, []).unwrap();
+        let marker = package.join(".noindex");
+        std::fs::write(&marker, []).unwrap();
+        let mut siblings = view.read_dir(package.parent().unwrap()).unwrap();
+        assert!(siblings.any(|e| e.unwrap().name.as_ref() == package.file_name().unwrap()));
+        assert!(view.stat(&package).is_ok());
+        assert!(view.read_dir(&package).unwrap().next().is_none());
+        assert!(view.stat(&hidden).is_err());
+        assert!(view.watch_tree(&package, Box::new(|_| {})).is_err());
+        backend.tree_callback.lock().as_ref().unwrap()(WatchEvent::Changed(vec![
+            hidden,
+            marker,
+            package.join("child.noindex"),
+        ]));
+        assert!(rx.try_recv().is_err());
+        backend.tree_callback.lock().as_ref().unwrap()(WatchEvent::Changed(vec![package.clone()]));
+        let WatchEvent::Changed(changes) = rx.try_recv().unwrap() else {
+            panic!("package entry notification expected")
+        };
+        assert_eq!(changes, [package]);
+    }
+    let file = home.join("ordinary.musiclibrary");
+    std::fs::write(&file, []).unwrap();
+    assert!(!media_library_package(&file).unwrap());
+    let link = home.join("link.photoslibrary");
+    std::os::unix::fs::symlink(home.join("Moved/Album.photoslibrary"), &link).unwrap();
+    assert!(!media_library_package(&link).unwrap());
+    assert!(view.read_dir(&link).is_err());
+    assert!(view.watch_tree(&link, Box::new(|_| {})).is_err());
+    for name in [
+        "Other/Pictures/ordinary",
+        "Other/Music/Music",
+        "Album.photoslibrary.backup",
+    ] {
+        let folder = home.join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("visible"), []).unwrap();
+        assert!(view.read_dir(&folder).unwrap().next().is_some());
+    }
+}
+
+#[test]
 fn home_scope_excludes_dot_components_parent_traversal_and_other_roots() {
     let home = Path::new("/Users/test");
     for (path, included) in [

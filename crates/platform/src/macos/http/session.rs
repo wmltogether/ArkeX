@@ -365,11 +365,15 @@ mod tests {
             assert!(events.send(Event::Finish(Ok(()))).is_err());
             done.send(()).unwrap();
         });
-        let mut progress = |_, _| {
+        let mut progress = |done, _| {
+            if done == 0 {
+                return true;
+            }
             blocked.recv_timeout(Duration::from_secs(2)).unwrap();
             false
         };
         let mut download = Download::new(&mut file, &mut progress).unwrap();
+        download.poll().unwrap();
         let result = consume(receive, &mut download, Duration::from_secs(2));
         assert!(matches!(result, Err(HttpError::Stopped)));
         finished.recv_timeout(Duration::from_secs(2)).unwrap();

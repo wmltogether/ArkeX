@@ -594,6 +594,7 @@ pub(crate) enum AppEvent {
         actions: cloud::CloudActions,
         scan: crate::shell::CloudScan,
     },
+    CloudScanFailed(cloud::ScanRevision),
     /// The shell hints that the items of this folder changed (`explorer/cloud.rs`).
     CloudFolderHint(PathBuf),
     /// What the sync client says of the items `checked` of `dir` (the flag: a folder) beyond their
