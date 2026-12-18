@@ -323,8 +323,59 @@ mod tests {
             let library = temp.path().join(name);
             let child = library.join("child");
             std::fs::create_dir_all(&child).unwrap();
-            assert!(Root::select(&library, &home, &[]).is_err());
-            assert!(Root::select(&child, &home, &[]).is_err());
+            // Launch Services registrations vary by host. kHasBundle makes this an actual
+            // native package instead of assuming that the extension identifies one.
+            assert!(
+                std::process::Command::new("/usr/bin/xattr")
+                    .args([
+                        "-wx",
+                        "com.apple.FinderInfo",
+                        "0000000000000000200000000000000000000000000000000000000000000000",
+                    ])
+                    .arg(&library)
+                    .status()
+                    .unwrap()
+                    .success(),
+                "mark owned {name} fixture as a native package"
+            );
+            assert!(
+                arke_core::fs::macos::index_package(&library).unwrap(),
+                "native package fixture: {name}"
+            );
+            assert!(
+                Root::select(&library, &home, &[]).is_err(),
+                "native package root: {name}"
+            );
+            assert!(
+                Root::select(&child, &home, &[]).is_err(),
+                "{name}: package child"
+            );
+        }
+    }
+
+    #[test]
+    fn media_library_named_links_to_ordinary_directories_remain_selectable() {
+        let fixture = tempfile::tempdir().unwrap();
+        let home = fixture.path().join("home");
+        let ordinary = fixture.path().join("ordinary");
+        fs::create_dir(&home).unwrap();
+        fs::create_dir_all(ordinary.join("child")).unwrap();
+        for name in [
+            "Alias.photoslibrary",
+            "Alias.musiclibrary",
+            "Alias.app",
+            "Alias.bundle",
+        ] {
+            let alias = fixture.path().join(name);
+            std::os::unix::fs::symlink(&ordinary, &alias).unwrap();
+            assert_eq!(
+                Root::select(&alias, &home, &[]).unwrap().path,
+                ordinary.canonicalize().unwrap()
+            );
+            assert_eq!(
+                Root::select(&alias.join("child"), &home, &[]).unwrap().path,
+                ordinary.join("child").canonicalize().unwrap()
+            );
         }
     }
 

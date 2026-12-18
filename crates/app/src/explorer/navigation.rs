@@ -464,7 +464,8 @@ impl Explorer {
                     p.kind,
                     crate::shell::PlaceKind::Drive {
                         remote: false,
-                        space: Some(_)
+                        space: Some(_),
+                        ..
                     }
                 )
             })

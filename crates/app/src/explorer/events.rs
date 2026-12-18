@@ -37,7 +37,8 @@ impl Explorer {
                         place.kind,
                         PlaceKind::Drive {
                             remote: true,
-                            space: None
+                            space: None,
+                            ..
                         }
                     ) {
                         continue;
@@ -46,6 +47,7 @@ impl Explorer {
                         PlaceKind::Drive {
                             remote: true,
                             space: Some(known),
+                            ..
                         } if old.path == place.path => Some(known),
                         _ => None,
                     });

@@ -2301,7 +2301,9 @@ const fn place_hue(icon: Icon) -> Option<(f32, f32)> {
         Icon::KfMusic => (180., 1.),
         Icon::KfVideos => (10., 1.),
         Icon::Cloud => (235., 1.),
-        Icon::Drive | Icon::NetDrive | Icon::Terminal => (250., 0.4),
+        Icon::Drive | Icon::Disc | Icon::MemoryCard | Icon::NetDrive | Icon::Terminal => {
+            (250., 0.4)
+        }
         _ => return None,
     })
 }

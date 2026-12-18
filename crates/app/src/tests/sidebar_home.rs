@@ -258,6 +258,7 @@ fn a_drive_plugged_in_shows_in_the_sidebar(cx: &mut TestAppContext) {
         kind: PlaceKind::Drive {
             remote: false,
             space: None,
+            media: crate::shell::DriveMedia::Disk,
         },
     });
     cx.cx.update(crate::workspace::reload_places_everywhere);

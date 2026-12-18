@@ -565,8 +565,8 @@ impl Sidebar {
                     cx,
                 ))
                 .child(match icon {
-                    TreeIcon::Place(Icon::Drive) => crate::assets::drive_icon(
-                        Icon::Drive,
+                    TreeIcon::Place(icon @ (Icon::Drive | Icon::Disc | Icon::MemoryCard)) => crate::assets::drive_icon(
+                        icon,
                         theme::icon(),
                         theme::text_muted(),
                         path,
@@ -1729,6 +1729,7 @@ mod tests {
             PlaceKind::Drive {
                 remote,
                 space: None,
+                media: crate::shell::DriveMedia::Disk,
             },
         )
     }

@@ -4,8 +4,9 @@
 
 use arke_platform::macos::system_info::{PackageCount, SystemInfo};
 use gpui::{
-    AnyElement, App, Bounds, Context, FocusHandle, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Point, Window, WindowBounds, WindowKind, WindowOptions, div, prelude::*, size,
+    AnyElement, App, Bounds, Context, FocusHandle, KeyBinding, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Point, Window, WindowBounds, WindowKind, WindowOptions, actions,
+    div, prelude::*, size,
 };
 use rust_i18n::t;
 
@@ -16,6 +17,15 @@ use crate::components::{Button, ButtonSize, ButtonVariant};
 use crate::theme::{self, UiFont as _};
 
 const CONTEXT: &str = "SystemInfo";
+
+actions!(system_info, [NextControl, PrevControl]);
+
+pub(crate) fn bind_keys(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("tab", NextControl, Some(CONTEXT)),
+        KeyBinding::new("shift-tab", PrevControl, Some(CONTEXT)),
+    ]);
+}
 
 /// What the window shows, collected on a worker before the window opens.
 pub(crate) struct SystemInformationView {
@@ -233,7 +243,8 @@ fn row(label: String, value: String, first: bool) -> AnyElement {
 }
 
 impl Render for SystemInformationView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::a11y::sync(window);
         let rows = rows_for(&self.info);
         let title = t!("system_info.title").into_owned();
         let close = t!("props.close").into_owned();
@@ -260,6 +271,8 @@ impl Render for SystemInformationView {
             .on_action(
                 cx.listener(|_, _: &CloseSystemInformation, window, _| window.remove_window()),
             )
+            .on_action(cx.listener(|_, _: &NextControl, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &PrevControl, window, cx| window.focus_prev(cx)))
             .size_full()
             .flex()
             .flex_col()
@@ -380,5 +393,58 @@ mod tests {
         cx.dispatch_action(handle.into(), CloseSystemInformation);
         cx.run_until_parked();
         assert_eq!(cx.update(|cx| cx.windows().len()), 0);
+    }
+
+    #[gpui::test]
+    fn system_information_window_is_keyboard_accessible(cx: &mut gpui::TestAppContext) {
+        use crate::tests::screen::{self, Screen};
+
+        cx.update(|cx| {
+            let store = crate::settings::SettingsStore::init(None, cx);
+            crate::commands::init(&store, cx);
+            super::super::app_menu::bind_keys(cx);
+        });
+        for key in ["escape", "cmd-w", "enter", "space"] {
+            let handle = cx
+                .update(|cx| open_window(sample(), cx))
+                .expect("System Information window opens");
+            let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
+            screen::connect(&mut visual);
+            let screen = Screen::read(&mut visual);
+            let root = screen.with_role("Dialog").next().expect("dialog role");
+            assert_eq!(root.label(), t!("system_info.title"));
+            let focused = screen.focused().expect("initial keyboard focus");
+            assert!(
+                root.id() == focused.id()
+                    || root
+                        .descendants()
+                        .iter()
+                        .any(|node| node.id() == focused.id())
+            );
+            assert_eq!(screen.labels("Button"), [t!("props.close").into_owned()]);
+            for step in ["tab", "shift-tab"] {
+                visual.simulate_keystrokes(step);
+                let screen = Screen::read(&mut visual);
+                let focused = screen.focused().expect("Tab keeps keyboard focus");
+                assert_eq!(focused.role(), "Button");
+                assert_eq!(focused.label(), t!("props.close"));
+            }
+            visual.simulate_keystrokes(key);
+            if matches!(key, "enter" | "space") {
+                let keystroke = gpui::Keystroke::parse(key).unwrap();
+                visual.update(|window, cx| {
+                    window.dispatch_event(
+                        gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                        cx,
+                    );
+                });
+            }
+            visual.run_until_parked();
+            assert_eq!(
+                cx.update(|cx| cx.windows().len()),
+                0,
+                "{key} closes the window"
+            );
+        }
     }
 }

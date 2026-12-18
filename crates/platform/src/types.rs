@@ -1002,6 +1002,18 @@ pub struct FilterDriver {
     pub disabled: bool,
 }
 
+/// Storage medium reported by a mounted volume's native device metadata.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DriveMedia {
+    /// A hard disk, SSD or volume whose medium is not identified more specifically.
+    #[default]
+    Disk,
+    /// CD, DVD or Blu-ray media, including mounted optical disc images.
+    Optical,
+    /// A memory card positively identified by the storage device or transport.
+    MemoryCard,
+}
+
 /// A drive letter, as a problem report describes it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DriveReport {

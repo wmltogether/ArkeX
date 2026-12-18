@@ -1081,6 +1081,7 @@ fn disk_space_updates_after_file_operations(cx: &mut TestAppContext) {
             kind: PlaceKind::Drive {
                 remote: false,
                 space: Some((10, 100)),
+                media: crate::shell::DriveMedia::Disk,
             },
         },
         Place {
@@ -1089,6 +1090,7 @@ fn disk_space_updates_after_file_operations(cx: &mut TestAppContext) {
             kind: PlaceKind::Drive {
                 remote: true,
                 space: None,
+                media: crate::shell::DriveMedia::Disk,
             },
         },
     ]);
@@ -1113,6 +1115,7 @@ fn disk_space_updates_after_file_operations(cx: &mut TestAppContext) {
             == Some(PlaceKind::Drive {
                 remote: false,
                 space: Some((60, 100)),
+                media: crate::shell::DriveMedia::Disk,
             })
     });
     // A network drive is asked on a thread of its own, which a slow server can't hold up (#1082).
@@ -1121,6 +1124,7 @@ fn disk_space_updates_after_file_operations(cx: &mut TestAppContext) {
             == Some(PlaceKind::Drive {
                 remote: true,
                 space: Some((1, 2)),
+                media: crate::shell::DriveMedia::Disk,
             })
     });
 }

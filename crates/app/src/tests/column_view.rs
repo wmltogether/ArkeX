@@ -691,6 +691,7 @@ fn drive(label: &str, root: &str, remote: bool) -> Place {
         kind: PlaceKind::Drive {
             remote,
             space: None,
+            media: crate::shell::DriveMedia::Disk,
         },
     }
 }

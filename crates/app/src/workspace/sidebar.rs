@@ -829,7 +829,11 @@ pub(crate) const fn place_icon(kind: PlaceKind) -> Icon {
         #[cfg(target_os = "macos")]
         PlaceKind::Applications => Icon::ViewGrid,
         PlaceKind::Drive { remote: true, .. } => Icon::NetDrive,
-        PlaceKind::Drive { .. } => Icon::Drive,
+        PlaceKind::Drive { media, .. } => match media {
+            crate::shell::DriveMedia::Disk => Icon::Drive,
+            crate::shell::DriveMedia::Optical => Icon::Disc,
+            crate::shell::DriveMedia::MemoryCard => Icon::MemoryCard,
+        },
         PlaceKind::Wsl => Icon::Terminal,
         PlaceKind::Phone => Icon::Phone,
         PlaceKind::Cloud => Icon::Cloud,

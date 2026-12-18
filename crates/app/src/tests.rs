@@ -100,7 +100,7 @@ mod remote;
 mod row_marquee;
 mod run_script;
 mod scale;
-mod screen;
+pub(crate) mod screen;
 mod search_columns;
 mod search_select;
 mod settings_reset;
@@ -753,6 +753,7 @@ impl FakeShell {
             kind: PlaceKind::Drive {
                 remote,
                 space: None,
+                media: crate::shell::DriveMedia::Disk,
             },
         });
     }

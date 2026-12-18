@@ -28,6 +28,7 @@ fn drive(letter: char) -> Place {
         kind: PlaceKind::Drive {
             remote: false,
             space: None,
+            media: crate::shell::DriveMedia::Disk,
         },
     }
 }

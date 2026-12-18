@@ -93,7 +93,10 @@ fn more_options_rows(cx: &mut VisualTestContext) -> Vec<String> {
     rows
 }
 
-fn rows_above_more_options(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Vec<String> {
+pub(super) fn rows_above_more_options(
+    view: &Entity<Explorer>,
+    cx: &mut VisualTestContext,
+) -> Vec<String> {
     let more_options = format!("{} ›", t!("menu.more_options"));
     let labels = menu_labels(view, cx).unwrap_or_default();
     let more = labels.iter().position(|l| *l == more_options).unwrap_or(0);
@@ -255,9 +258,9 @@ fn shift_and_the_menu_key_read_the_extended_windows_menu(cx: &mut TestAppContext
     assert_eq!(*shell.menu_extended.lock(), [false, true]);
 }
 
-const TERMINAL: &str = "{9F156763-7844-4DC4-B2B1-901F640F5155}";
+const PACKAGED_COMMAND: &str = "{11111111-2222-3333-4444-555555555555}";
 
-/// A registry command (Git Bash) and a packaged app's command (Terminal), both in the whole
+/// A registry command (Git Bash) and a packaged app's command (a scanner), both in the whole
 /// Windows menu with their canonical verbs, and each readable on its own.
 fn shell_with_commands() -> Arc<FakeShell> {
     let shell = shell_with_extensions();
@@ -273,7 +276,7 @@ fn shell_with_commands() -> Arc<FakeShell> {
     };
     *shell.extra_menu.lock() = vec![
         item(20, "Open Git Bash here", "git_shell"),
-        item(21, "Open in Terminal", TERMINAL),
+        item(21, "Scan with the scanner", PACKAGED_COMMAND),
     ];
     shell.extensions.lock().extend([
         (
@@ -287,11 +290,11 @@ fn shell_with_commands() -> Arc<FakeShell> {
             vec![item(1, "Open Git Bash here", "git_shell")],
         ),
         (
-            MenuHandler::command(TERMINAL),
-            vec![item(1, "Open in Terminal", TERMINAL)],
+            MenuHandler::command(PACKAGED_COMMAND),
+            vec![item(1, "Scan with the scanner", PACKAGED_COMMAND)],
         ),
     ]);
-    *shell.packaged_types.lock() = vec![(TERMINAL.into(), vec!["Directory".into()])];
+    *shell.packaged_types.lock() = vec![(PACKAGED_COMMAND.into(), vec!["Directory".into()])];
     shell
 }
 
@@ -316,7 +319,7 @@ fn registry_and_packaged_commands_show_and_run_on_their_own(cx: &mut TestAppCont
     let shell = shell_with_commands();
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
-    pin(cx, &["Open Git Bash here", "Open in Terminal"]);
+    pin(cx, &["Open Git Bash here", "Scan with the scanner"]);
 
     // First menu: learned from the verbs alone.
     right_click(&view, cx, Some(0));
@@ -331,19 +334,19 @@ fn registry_and_packaged_commands_show_and_run_on_their_own(cx: &mut TestAppCont
         learned.get("Open Git Bash here").map(String::as_str),
         Some("verb:git_shell")
     );
-    let terminal = format!("command:{TERMINAL}");
+    let packaged = format!("command:{PACKAGED_COMMAND}");
     assert_eq!(
-        learned.get("Open in Terminal").map(String::as_str),
-        Some(terminal.as_str())
+        learned.get("Scan with the scanner").map(String::as_str),
+        Some(packaged.as_str())
     );
     // The manifest's type, and the kind of item it showed for (the fake's files are `.txt`).
     let deadline = Instant::now() + Duration::from_secs(20);
-    while pin_types(cx).get(&terminal).is_none_or(|t| t.len() < 2) {
+    while pin_types(cx).get(&packaged).is_none_or(|t| t.len() < 2) {
         assert!(Instant::now() < deadline, "item kinds not learned");
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(pin_types(cx)[&terminal], ["Directory", ".txt"]);
+    assert_eq!(pin_types(cx)[&packaged], ["Directory", ".txt"]);
     assert!(
         shell.extensions_read.lock().is_empty(),
         "no extension read to learn"
@@ -358,7 +361,7 @@ fn registry_and_packaged_commands_show_and_run_on_their_own(cx: &mut TestAppCont
     *shell.part_gate.lock() = Some(parts_gate);
     right_click(&view, cx, Some(0));
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !["Open Git Bash here", "Open in Terminal"]
+    while !["Open Git Bash here", "Scan with the scanner"]
         .iter()
         .all(|l| rows_above_more_options(&view, cx).contains(&(*l).to_owned()))
     {
@@ -367,7 +370,10 @@ fn registry_and_packaged_commands_show_and_run_on_their_own(cx: &mut TestAppCont
         std::thread::sleep(Duration::from_millis(5));
     }
     let rows = rows_above_more_options(&view, cx);
-    assert!(rows.contains(&"Open in Terminal".to_owned()), "{rows:?}");
+    assert!(
+        rows.contains(&"Scan with the scanner".to_owned()),
+        "{rows:?}"
+    );
     // Chosen before its source answered: nothing runs yet.
     super::popup_menus::highlight_row(cx, "Open Git Bash here");
     cx.simulate_keystrokes("enter");
@@ -476,10 +482,10 @@ fn a_pinned_command_of_an_uninstalled_app_goes_away(cx: &mut TestAppContext) {
     let shell = shell_with_commands();
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
-    pin(cx, &["Open in Terminal"]);
+    pin(cx, &["Scan with the scanner"]);
     right_click(&view, cx, Some(0));
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !owners(cx).contains_key("Open in Terminal") || pin_types(cx).is_empty() {
+    while !owners(cx).contains_key("Scan with the scanner") || pin_types(cx).is_empty() {
         assert!(Instant::now() < deadline, "owner not learned");
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
@@ -508,7 +514,10 @@ fn a_pinned_command_of_an_uninstalled_app_goes_away(cx: &mut TestAppContext) {
         "the whole menu is still loading"
     );
     let rows = rows_above_more_options(&view, cx);
-    assert!(!rows.contains(&"Open in Terminal".to_owned()), "{rows:?}");
+    assert!(
+        !rows.contains(&"Scan with the scanner".to_owned()),
+        "{rows:?}"
+    );
     let _ = open_whole.send(());
     *shell.menu_gate.lock() = None;
 }

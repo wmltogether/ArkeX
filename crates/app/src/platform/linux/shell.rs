@@ -138,7 +138,11 @@ fn drive_places(all: &[Mount], home: &Path) -> Vec<Place> {
             Place {
                 label,
                 path: mount.point.clone(),
-                kind: PlaceKind::Drive { remote, space },
+                kind: PlaceKind::Drive {
+                    remote,
+                    space,
+                    media: arke_platform::linux::udisks::drive_media(mount),
+                },
             }
         })
         .collect()

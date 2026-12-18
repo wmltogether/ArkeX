@@ -134,6 +134,7 @@ fn window_following(
         kind: crate::shell::PlaceKind::Drive {
             remote: false,
             space: None,
+            media: crate::shell::DriveMedia::Disk,
         },
     });
     let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\w");

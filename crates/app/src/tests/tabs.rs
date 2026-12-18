@@ -2292,6 +2292,7 @@ fn the_collapsed_sidebar_has_pins_and_drives(cx: &mut TestAppContext) {
         kind: crate::shell::PlaceKind::Drive {
             remote: false,
             space: None,
+            media: crate::shell::DriveMedia::Disk,
         },
     });
     let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\a");
@@ -2569,6 +2570,7 @@ fn sidebar_with_tabs(
             kind: crate::shell::PlaceKind::Drive {
                 remote: false,
                 space: None,
+                media: crate::shell::DriveMedia::Disk,
             },
         }));
     let (ws, cx) = setup_workspace_with(cx, fs, shell, &paths[0]);

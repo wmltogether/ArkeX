@@ -1643,6 +1643,7 @@ mod tests {
                 PlaceKind::Drive {
                     remote: false,
                     space: None,
+                    media: crate::shell::DriveMedia::Disk,
                 },
             ),
             place(r"C:\Users\me", PlaceKind::Folder(KnownFolder::Profile)),
@@ -1702,6 +1703,7 @@ mod tests {
             kind: PlaceKind::Drive {
                 remote: false,
                 space: None,
+                media: crate::shell::DriveMedia::Disk,
             },
         };
         let places = [drive(r"C:\"), drive(r"E:\")];

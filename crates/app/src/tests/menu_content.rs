@@ -98,7 +98,7 @@ fn count(rows: &[String], label: &str) -> usize {
     rows.iter().filter(|r| *r == label).count()
 }
 
-/// #702, #735: under "More options", Windows' Open in Terminal goes from a folder's menu (Arke
+/// #702, #735: under "More options", Windows' Open in Terminal goes from a file's or folder's menu (Arke
 /// has its own), also when it comes as a packaged command read on its own (#809), and so does
 /// Windows' "New". Windows' "Open with" goes from a file's menu, which has Arke's "Open with"
 /// submenu (#821), and stays elsewhere.
@@ -155,12 +155,20 @@ fn windows_rows_arke_has_leave_more_options(cx: &mut TestAppContext) {
     assert_eq!(count(&rows, "Open with ›"), 1, "{rows:?}");
     cx.simulate_keystrokes("escape");
 
-    // A file: Arke's "Open with" submenu takes the place of Windows'.
+    // A file: Arke owns both Open with and Open in Terminal.
     right_click(&view, cx, Some(0));
     wait_whole(&view, cx);
     let rows = more_options(&view, cx);
     assert_eq!(count(&rows, "Open with ›"), 0, "{rows:?}");
-    assert_eq!(count(&rows, "Open in Terminal"), 1, "{rows:?}");
+    assert_eq!(count(&rows, "Open in Terminal"), 0, "{rows:?}");
+    assert_eq!(
+        count(
+            &super::menu_parts::rows_above_more_options(&view, cx),
+            &t!("menu.open_terminal")
+        ),
+        1,
+        "the app-owned terminal entry stays available once"
+    );
 }
 
 /// What the fake registry has for "New": a zip's bytes, Word's template, the text document, and
@@ -436,13 +444,21 @@ fn packaged_commands_come_once_and_blocked_ones_stay_out(cx: &mut TestAppContext
             .as_ref()
             .is_some_and(|m| m.more_options_command("Left out").is_some())
     });
-    // Terminal's read on its own too, then left out as the whole menu has it.
+    // Terminal is also read on its own; both shell sources defer to Arke's entry.
     wait_shell_in(cx, "terminal read", || {
         shell.extensions_read.lock().contains(&TERMINAL.to_owned())
     });
     let rows = more_options(&view, cx);
     assert_eq!(count(&rows, "Scan with the scanner"), 1, "{rows:?}");
-    assert_eq!(count(&rows, "Open in Terminal"), 1, "{rows:?}");
+    assert_eq!(count(&rows, "Open in Terminal"), 0, "{rows:?}");
+    assert_eq!(
+        count(
+            &super::menu_parts::rows_above_more_options(&view, cx),
+            &t!("menu.open_terminal")
+        ),
+        1,
+        "the app-owned terminal entry stays available once"
+    );
     assert_eq!(count(&rows, "Ask Copilot"), 0, "{rows:?}");
     assert!(!shell.extensions_read.lock().contains(&COPILOT.to_owned()));
     assert!(

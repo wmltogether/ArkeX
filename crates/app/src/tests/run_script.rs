@@ -204,3 +204,87 @@ fn enter_on_the_default_cancel_button_never_runs_the_script(cx: &mut TestAppCont
     wait_for_dialog_closed(&ws, cx);
     assert!(shell.scripts.lock().is_empty());
 }
+
+#[cfg(target_os = "macos")]
+fn tab_to(cx: &mut VisualTestContext, label: &str) {
+    for _ in 0..8 {
+        if Screen::read(cx)
+            .focused()
+            .is_some_and(|node| node.role() == "Button" && node.label() == label)
+        {
+            return;
+        }
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+    }
+    panic!("Tab never reaches {label}");
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn script_dialog_is_reachable_and_activated_by_keyboard(cx: &mut TestAppContext) {
+    let (_guard, path, ws, view, shell, cx) = setup(cx, "keyboard", "script.sh", "echo keyboard\n");
+    let expected: std::collections::BTreeSet<String> = [
+        t!("confirm.cancel").into_owned(),
+        t!("run_script.run").into_owned(),
+        t!("run_script.show_preview").into_owned(),
+    ]
+    .into_iter()
+    .collect();
+    for key in ["enter", "space"] {
+        right_click(&view, cx, Some(0));
+        run_command(&view, cx, MenuCommand::RunScript);
+        wait_for_dialog(&ws, cx, true);
+        for step in ["tab", "shift-tab"] {
+            let mut reached = std::collections::BTreeSet::new();
+            for _ in 0..6 {
+                let screen = Screen::read(cx);
+                let root = screen.with_role("AlertDialog").next().unwrap();
+                let focused = screen.focused().expect("dialog keeps keyboard focus");
+                assert!(
+                    root.descendants()
+                        .iter()
+                        .any(|node| node.id() == focused.id()),
+                    "{step} leaves the dialog"
+                );
+                reached.insert(focused.label().to_owned());
+                cx.simulate_keystrokes(step);
+                cx.run_until_parked();
+            }
+            assert_eq!(reached, expected, "{step} reaches every dialog control");
+        }
+        tab_to(cx, &t!("run_script.show_preview"));
+        press_key(cx, key);
+        assert!(cx.debug_bounds("run-script-preview").is_some());
+        assert!(
+            Screen::read(cx)
+                .focused()
+                .is_some_and(|node| node.expanded() == Some(true))
+        );
+        press_key(cx, key);
+        assert!(cx.debug_bounds("run-script-preview").is_none());
+        assert!(shell.scripts.lock().is_empty());
+        tab_to(cx, &t!("run_script.run"));
+        press_key(cx, key);
+        wait_for_dialog_closed(&ws, cx);
+        wait_shell_in(cx, "script dispatched", || !shell.scripts.lock().is_empty());
+        assert_eq!(shell.scripts.lock().as_slice(), std::slice::from_ref(&path));
+        shell.scripts.lock().clear();
+
+        right_click(&view, cx, Some(0));
+        run_command(&view, cx, MenuCommand::RunScript);
+        wait_for_dialog(&ws, cx, true);
+        // The default Cancel is activated by either key without running the script.
+        press_key(cx, key);
+        wait_for_dialog_closed(&ws, cx);
+        assert!(shell.scripts.lock().is_empty());
+    }
+    right_click(&view, cx, Some(0));
+    run_command(&view, cx, MenuCommand::RunScript);
+    wait_for_dialog(&ws, cx, true);
+    tab_to(cx, &t!("run_script.show_preview"));
+    press_key(cx, "escape");
+    wait_for_dialog_closed(&ws, cx);
+    assert!(Screen::read(cx).focused().is_some());
+    assert!(shell.scripts.lock().is_empty());
+}

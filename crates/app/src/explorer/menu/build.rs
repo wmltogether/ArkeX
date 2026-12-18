@@ -811,11 +811,8 @@ impl Explorer {
         }
         if single && !*is_dir && path.parent().is_some() {
             entries.push(MenuEntry::Separator);
-            entries.push(item(
-                lab("terminal", t!("menu.open_terminal")),
-                None,
-                C::OpenTerminal,
-            ));
+            // The single-file entry leaves Cut's access key available.
+            entries.push(item(t!("menu.open_terminal"), None, C::OpenTerminal));
         }
         let name = path
             .file_name()

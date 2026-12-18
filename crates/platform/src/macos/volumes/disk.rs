@@ -13,6 +13,9 @@ use std::ptr::NonNull;
 
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFRetained, CFString, CFType};
 
+mod media;
+pub(super) use media::drive_media;
+
 /// Main IOKit port constant (`kIOMainPortDefault` == `MACH_PORT_NULL` == 0 on macOS 12+).
 const K_IO_MAIN_PORT_DEFAULT: libc::mach_port_t = 0;
 /// Maximum parent hops while walking IOKit's `IOService` plane from a leaf `IOMedia`.
@@ -254,16 +257,19 @@ fn network_server_key(source: &str) -> Option<String> {
     (!host.is_empty()).then(|| format!("net:{}", host.to_ascii_lowercase()))
 }
 
-fn query_iokit_bsd_disk(bsd_name: &str) -> Option<IokitDiskInfo> {
-    let c_name = CString::new(bsd_name).ok()?;
-    // SAFETY: `c_name` is NUL-terminated; `IOBSDNameMatching` returns a retained matching dict or null.
+fn bsd_service(c_name: &CStr) -> Option<IoObject> {
+    // SAFETY: `c_name` is NUL-terminated; IOBSDNameMatching returns a retained dictionary or null.
     let matching = unsafe { IOBSDNameMatching(K_IO_MAIN_PORT_DEFAULT, 0, c_name.as_ptr()) };
     if matching.is_null() {
         return None;
     }
-    // SAFETY: `IOServiceGetMatchingService` consumes one reference to the non-null `matching` dict.
-    let service =
-        IoObject::new(unsafe { IOServiceGetMatchingService(K_IO_MAIN_PORT_DEFAULT, matching) })?;
+    // SAFETY: IOServiceGetMatchingService consumes the matching dictionary's retained reference.
+    IoObject::new(unsafe { IOServiceGetMatchingService(K_IO_MAIN_PORT_DEFAULT, matching) })
+}
+
+fn query_iokit_bsd_disk(bsd_name: &str) -> Option<IokitDiskInfo> {
+    let c_name = CString::new(bsd_name).ok()?;
+    let service = bsd_service(&c_name)?;
 
     let mut visited = HashSet::new();
     let mut rotational: Option<bool> = None;
@@ -397,6 +403,42 @@ fn medium_type_rotational(entry: &IoObject) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "native media lookup benchmark; optionally uses ARKEX_ISO_TEST_MOUNT"]
+    fn macos_media_lookup_latency() {
+        use std::io::Write as _;
+        let mut roots = vec![std::path::PathBuf::from("/")];
+        if let Some(root) = std::env::var_os("ARKEX_ISO_TEST_MOUNT") {
+            roots.push(root.into());
+        }
+        for (index, root) in roots.iter().enumerate() {
+            let record = super::super::read_volume_record(root).unwrap();
+            for _ in 0..10 {
+                std::hint::black_box(drive_media(&record));
+            }
+            for cold in [false, true] {
+                let mut samples = Vec::with_capacity(200);
+                for _ in 0..200 {
+                    if cold {
+                        media::clear_cache();
+                    }
+                    let start = std::time::Instant::now();
+                    std::hint::black_box(drive_media(&record));
+                    samples.push(start.elapsed().as_nanos());
+                }
+                samples.sort_unstable();
+                writeln!(
+                    std::io::stdout().lock(),
+                    "media_lookup mount={index} cold={cold} samples={} p50_ns={} p95_ns={}",
+                    samples.len(),
+                    samples[100],
+                    samples[190]
+                )
+                .unwrap();
+            }
+        }
+    }
 
     #[test]
     fn bsd_disk_parsing_handles_apfs_snapshots_and_rejects_non_disks() {

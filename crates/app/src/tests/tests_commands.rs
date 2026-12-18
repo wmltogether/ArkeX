@@ -1339,6 +1339,15 @@ fn context_menu_opens_terminal_for_local_file_folder_and_current_folder(cx: &mut
     // Folders sort first, so row 1 is note.txt. Its containing folder is the terminal's cwd.
     right_click(&view, cx, Some(1));
     assert!(menu_labels(&view, cx).unwrap().contains(&label));
+    assert_eq!(
+        view.update(cx, |v, _| v
+            .context_menu
+            .open
+            .as_ref()
+            .unwrap()
+            .key_of(&label)),
+        None
+    );
     run_command(&view, cx, MenuCommand::OpenTerminal);
     wait_shell_in(cx, "terminal for selected file", || {
         !shell.terminals.lock().is_empty()
@@ -1348,6 +1357,16 @@ fn context_menu_opens_terminal_for_local_file_folder_and_current_folder(cx: &mut
     shell.terminals.lock().clear();
     right_click(&view, cx, Some(0));
     assert!(menu_labels(&view, cx).unwrap().contains(&label));
+    assert_eq!(
+        view.update(cx, |v, _| v
+            .context_menu
+            .open
+            .as_ref()
+            .unwrap()
+            .key_of(&label)
+            .map(|(key, _)| key)),
+        Some('T')
+    );
     run_command(&view, cx, MenuCommand::OpenTerminal);
     wait_shell_in(cx, "terminal for selected folder", || {
         !shell.terminals.lock().is_empty()
@@ -1360,6 +1379,16 @@ fn context_menu_opens_terminal_for_local_file_folder_and_current_folder(cx: &mut
     shell.terminals.lock().clear();
     right_click(&view, cx, None);
     assert!(menu_labels(&view, cx).unwrap().contains(&label));
+    assert_eq!(
+        view.update(cx, |v, _| v
+            .context_menu
+            .open
+            .as_ref()
+            .unwrap()
+            .key_of(&label)
+            .map(|(key, _)| key)),
+        Some('T')
+    );
     run_command(&view, cx, MenuCommand::OpenTerminal);
     wait_shell_in(cx, "terminal for current folder", || {
         !shell.terminals.lock().is_empty()

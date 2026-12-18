@@ -1,5 +1,32 @@
 use super::*;
 
+#[test]
+fn macos_desktop_media_does_not_promote_ordinary_named_folders_to_devices() {
+    let fixture = tempfile::tempdir().unwrap();
+    let parent = desktop_volume(fixture.path()).unwrap();
+    for name in ["SD_CARD", "disc.iso", "Volumes/Optical Disc"] {
+        let lookalike = fixture.path().join(name);
+        std::fs::create_dir_all(&lookalike).unwrap();
+        let actual = desktop_volume(&lookalike).unwrap();
+        assert_eq!(actual.root, parent.root);
+        assert_eq!(actual.media, parent.media);
+    }
+}
+
+#[test]
+#[ignore = "requires an externally attached owned ISO fixture"]
+fn macos_desktop_owned_iso_reports_optical_media() {
+    let root = PathBuf::from(std::env::var_os("ARKEX_ISO_TEST_MOUNT").expect("owned ISO mount"));
+    assert_eq!(
+        std::fs::read(root.join("README.txt")).unwrap(),
+        b"ArkeX owned ISO mount acceptance fixture.\n"
+    );
+    let volume = desktop_volume(&root).unwrap();
+    assert_eq!(volume.root, root);
+    assert_eq!(volume.media, crate::types::DriveMedia::Optical);
+    assert!(super::super::volume_info(&root).unwrap().read_only);
+}
+
 fn fixture(root: &str, uuid: Option<&str>) -> VolumeRecord {
     VolumeRecord {
         queried_path: root.into(),
@@ -12,6 +39,7 @@ fn fixture(root: &str, uuid: Option<&str>) -> VolumeRecord {
             },
             space: None,
             local: true,
+            media: crate::types::DriveMedia::Disk,
             ejectable: false,
         },
         identity: uuid.map(|uuid| VolumeIdentity {

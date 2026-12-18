@@ -30,7 +30,8 @@ pub(crate) fn candidates(places: &[Place]) -> Vec<PathBuf> {
                 p.kind,
                 PlaceKind::Drive {
                     remote: false,
-                    space: None
+                    space: None,
+                    ..
                 }
             )
         })
@@ -68,7 +69,11 @@ mod tests {
         Place {
             label: path.to_owned(),
             path: PathBuf::from(path),
-            kind: PlaceKind::Drive { remote, space },
+            kind: PlaceKind::Drive {
+                remote,
+                space,
+                media: crate::shell::DriveMedia::Disk,
+            },
         }
     }
 

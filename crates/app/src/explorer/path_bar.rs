@@ -543,7 +543,7 @@ impl Explorer {
         }
         let mut group = true;
         for place in self.places.iter() {
-            let PlaceKind::Drive { remote, space } = place.kind else {
+            let PlaceKind::Drive { space, .. } = place.kind else {
                 continue;
             };
             let detail = space.filter(|&(_, total)| total > 0).map(|(free, total)| {
@@ -555,7 +555,7 @@ impl Explorer {
                 .into_owned()
             });
             items.push(PopupItem {
-                icon: Some(if remote { Icon::NetDrive } else { Icon::Drive }),
+                icon: Some(crate::workspace::place_icon(place.kind)),
                 detail,
                 group: std::mem::take(&mut group),
                 ..PopupItem::folder(

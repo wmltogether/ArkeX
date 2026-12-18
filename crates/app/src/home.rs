@@ -323,7 +323,7 @@ fn usage_bar(used: f32) -> gpui::Div {
 )]
 fn drive_card_space(place: &Place, network_hidden: bool) -> Option<Option<(u64, u64)>> {
     match place.kind {
-        PlaceKind::Drive { remote, space } if !remote || network_hidden => Some(space),
+        PlaceKind::Drive { remote, space, .. } if !remote || network_hidden => Some(space),
         _ => None,
     }
 }
@@ -1433,7 +1433,7 @@ impl HomePage {
         });
         // A locked BitLocker drive wears a lock (#623).
         let visual = match (&menu_path, icon) {
-            (Some(root), Icon::Drive) => {
+            (Some(root), Icon::Drive | Icon::Disc | Icon::MemoryCard) => {
                 crate::assets::drive_icon(icon, card_icon(), theme::text_muted(), root)
             }
             _ => crate::assets::tinted(icon, card_icon(), theme::text_muted()),
@@ -1917,7 +1917,7 @@ impl Render for HomePage {
                 let card = Self::place_card(
                     id,
                     self.card_picked(id),
-                    Icon::Drive,
+                    crate::workspace::place_icon(p.kind),
                     CardName::Text(p.label.clone()),
                     None,
                     space,
@@ -2246,6 +2246,7 @@ mod tests {
                 PlaceKind::Drive {
                     remote: false,
                     space: None,
+                    media: crate::shell::DriveMedia::Disk,
                 },
             ),
         ];

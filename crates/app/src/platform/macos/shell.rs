@@ -235,6 +235,7 @@ impl Shell for MacShell {
                     kind: PlaceKind::Drive {
                         remote: !volume.local,
                         space: volume.space,
+                        media: volume.media,
                     },
                 })
                 .collect(),
@@ -1158,7 +1159,7 @@ mod tests {
         let places = shell.load_places();
         assert!(places.iter().any(|place| {
             place.path == Path::new("/")
-                && matches!(place.kind, PlaceKind::Drive { remote: false, space: Some((_, total)) } if total > 0)
+                && matches!(place.kind, PlaceKind::Drive { remote: false, space: Some((_, total)), .. } if total > 0)
         }), "places: {places:?}; native snapshot: {:?}", arke_platform::macos::volumes::desktop_volumes());
         if let Some(home) = MacShell::home_directory() {
             assert!(places.iter().any(|place| {

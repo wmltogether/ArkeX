@@ -1006,7 +1006,15 @@ impl Shell for WinShell {
             let place = Place {
                 label: format!("{label} ({letter}:)"),
                 path: PathBuf::from(root),
-                kind: PlaceKind::Drive { remote, space },
+                kind: PlaceKind::Drive {
+                    remote,
+                    space,
+                    media: if drive_type == DRIVE_CDROM {
+                        crate::shell::DriveMedia::Optical
+                    } else {
+                        crate::shell::DriveMedia::Disk
+                    },
+                },
             };
             // Optical drives after the others, whatever their letters (#1100).
             if drive_type == DRIVE_CDROM {
@@ -3959,6 +3967,7 @@ fn read_network_shortcuts(
             kind: PlaceKind::Drive {
                 remote: true,
                 space: None,
+                media: crate::shell::DriveMedia::Disk,
             },
         });
     }
@@ -4069,6 +4078,7 @@ mod network_shortcut_tests {
             PlaceKind::Drive {
                 remote: true,
                 space: None,
+                media: crate::shell::DriveMedia::Disk,
             }
         );
         assert_eq!(places[1].label, "NAS Share");
@@ -4078,6 +4088,7 @@ mod network_shortcut_tests {
             PlaceKind::Drive {
                 remote: true,
                 space: None,
+                media: crate::shell::DriveMedia::Disk,
             }
         );
     }

@@ -316,6 +316,7 @@ mod tests {
             kind: PlaceKind::Drive {
                 remote: true,
                 space: None,
+                media: crate::shell::DriveMedia::Disk,
             },
         };
         assert_eq!(drive_default_name(&place), r"docs (\\nas)");

@@ -62,6 +62,7 @@ fn window_on(
             kind: PlaceKind::Drive {
                 remote: false,
                 space: None,
+                media: crate::shell::DriveMedia::Disk,
             },
         },
         Place {
@@ -70,6 +71,7 @@ fn window_on(
             kind: PlaceKind::Drive {
                 remote: true,
                 space: None,
+                media: crate::shell::DriveMedia::Disk,
             },
         },
     ]);
@@ -293,6 +295,7 @@ fn a_share_with_a_network_shortcut_is_listed_once(cx: &mut TestAppContext) {
         kind: PlaceKind::Drive {
             remote: true,
             space: None,
+            media: crate::shell::DriveMedia::Disk,
         },
     };
     let (_ws, cx) = window_with(cx, vec![shortcut]);
@@ -617,6 +620,7 @@ fn a_place_says_what_could_not_be_opened(cx: &mut TestAppContext) {
         kind: PlaceKind::Drive {
             remote: false,
             space: None,
+            media: crate::shell::DriveMedia::Disk,
         },
     };
     let (ws, cx) = window_on(cx, Arc::clone(&shell), vec![data]);
@@ -895,6 +899,7 @@ fn a_disc_menu_has_no_format_or_disk_cleanup(cx: &mut TestAppContext) {
         kind: PlaceKind::Drive {
             remote: false,
             space: None,
+            media: crate::shell::DriveMedia::Disk,
         },
     });
     shell.blank_discs.lock().push(PathBuf::from(r"E:\"));
@@ -931,6 +936,7 @@ fn macos_mounted_share_menu_keeps_disconnect_without_the_inactive_search_toggle(
         kind: PlaceKind::Drive {
             remote: true,
             space: None,
+            media: crate::shell::DriveMedia::Disk,
         },
     };
     let (_ws, cx) = window_with(cx, vec![share]);
@@ -1130,6 +1136,7 @@ fn open_sidebar_removal_command_cannot_add_a_replacement(cx: &mut TestAppContext
         kind: PlaceKind::Drive {
             remote: true,
             space: None,
+            media: crate::shell::DriveMedia::Disk,
         },
     };
     let (_ws, cx) = window_with(cx, vec![share]);

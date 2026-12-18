@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+use std::os::unix::fs::FileTypeExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -495,6 +496,22 @@ pub fn is_optical(root: &Path) -> bool {
     class_at(root).is_some_and(|c| c.optical)
 }
 
+/// Media for an already observed mount, without rereading the mount table or probing seek costs.
+pub fn drive_media(mount: &Mount) -> crate::types::DriveMedia {
+    let optical = !mount.is_network()
+        && std::fs::canonicalize(&mount.source).is_ok_and(|device| {
+            device
+                .file_name()
+                .is_some_and(|name| is_optical_name(&name.to_string_lossy()))
+                && std::fs::metadata(&device).is_ok_and(|meta| meta.file_type().is_block_device())
+        });
+    if optical {
+        crate::types::DriveMedia::Optical
+    } else {
+        crate::types::DriveMedia::Disk
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
@@ -502,6 +519,20 @@ mod tests {
     use super::{Action, Block, DriveInfo, Model, Plan, is_optical_name};
     use crate::disc::DiscMedia;
     use crate::error::EjectError;
+
+    #[test]
+    fn media_classification_rejects_regular_files_named_like_optical_devices() {
+        let fixture = tempfile::tempdir().unwrap();
+        let source = fixture.path().join("sr0");
+        std::fs::write(&source, []).unwrap();
+        let mount = super::Mount {
+            point: fixture.path().into(),
+            fs_type: "iso9660".into(),
+            source: source.to_string_lossy().into_owned(),
+            options: Vec::new(),
+        };
+        assert_eq!(super::drive_media(&mount), crate::types::DriveMedia::Disk);
+    }
 
     fn drive(path: &str, id: &str) -> DriveInfo {
         DriveInfo {

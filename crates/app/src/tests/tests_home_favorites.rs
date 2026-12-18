@@ -462,6 +462,7 @@ fn a_failed_eject_from_home_is_said_on_home(cx: &mut TestAppContext) {
         kind: PlaceKind::Drive {
             remote: false,
             space: Some((1, 2)),
+            media: crate::shell::DriveMedia::Disk,
         },
     });
     shell.ejectable.lock().push(PathBuf::from(r"E:\"));
@@ -531,6 +532,7 @@ fn a_drive_in_use_offers_only_retry_without_a_system_eject(cx: &mut TestAppConte
         kind: PlaceKind::Drive {
             remote: false,
             space: Some((1, 2)),
+            media: crate::shell::DriveMedia::Disk,
         },
     });
     shell.ejectable.lock().push(PathBuf::from(r"E:\"));

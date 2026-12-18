@@ -277,6 +277,7 @@ fn a_click_during_the_drop_in_still_lands(cx: &mut TestAppContext) {
         kind: crate::shell::PlaceKind::Drive {
             remote: false,
             space: None,
+            media: crate::shell::DriveMedia::Disk,
         },
     });
     let (ws, cx) = setup_workspace_with(cx, fs, shell, r"C:\w");

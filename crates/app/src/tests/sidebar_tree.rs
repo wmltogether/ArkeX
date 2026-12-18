@@ -49,6 +49,7 @@ fn window_following<'a>(
         kind: PlaceKind::Drive {
             remote: false,
             space: None,
+            media: crate::shell::DriveMedia::Disk,
         },
     });
     let (ws, cx) = setup_workspace_with(cx, fs, shell, start);
@@ -664,6 +665,7 @@ fn a_drives_usage_bar_stays_inside_its_row(cx: &mut TestAppContext) {
         kind: PlaceKind::Drive {
             remote: false,
             space: Some((40, 100)),
+            media: crate::shell::DriveMedia::Disk,
         },
     });
     let (ws, cx) = setup_workspace_with(cx, fs(), shell, r"C:\work");

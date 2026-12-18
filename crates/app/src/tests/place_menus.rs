@@ -99,6 +99,7 @@ fn window(
             kind: PlaceKind::Drive {
                 remote: false,
                 space: None,
+                media: crate::shell::DriveMedia::Disk,
             },
         },
         Place {
@@ -383,6 +384,7 @@ fn paste_is_offered_wherever_files_can_go(cx: &mut TestAppContext) {
             kind: PlaceKind::Drive {
                 remote: false,
                 space: None,
+                media: crate::shell::DriveMedia::Disk,
             },
         },
         Place {

@@ -47,6 +47,7 @@ impl Global for Installed {}
 /// work across focused controls (including text inputs) and populate AppKit menu
 /// key equivalents.
 pub(crate) fn bind_keys(cx: &mut App) {
+    super::system_info::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-h", Hide, None),

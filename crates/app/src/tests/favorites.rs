@@ -1677,6 +1677,79 @@ fn the_collapsed_sidebar_keeps_the_icons_of_pinned_known_folders(cx: &mut TestAp
     assert!(drawn(cx, "rail-pin-icon plain Some(Folder)"));
 }
 
+#[gpui::test]
+fn pinned_volume_icons_follow_media_refresh_and_preserve_network_identity(cx: &mut TestAppContext) {
+    use crate::shell::DriveMedia;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let fs = FakeFs::new();
+    fs.insert_dir(fixture.path(), Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    let media = [
+        ("disk", DriveMedia::Disk, false, "Drive"),
+        ("disc", DriveMedia::Optical, false, "Disc"),
+        ("card", DriveMedia::MemoryCard, false, "MemoryCard"),
+        ("network", DriveMedia::MemoryCard, true, "NetDrive"),
+    ];
+    for (name, media, remote, _) in media {
+        let path = fixture.path().join(name);
+        fs.insert_dir(&path, Vec::new());
+        shell.extra_places.lock().push(Place {
+            label: name.into(),
+            path,
+            kind: PlaceKind::Drive {
+                remote,
+                space: None,
+                media,
+            },
+        });
+    }
+    let (ws, cx) =
+        setup_workspace_with(cx, fs, Arc::clone(&shell), fixture.path().to_str().unwrap());
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    let disc = fixture.path().join("disc");
+    wait_until(cx, &view, "mounted volume metadata", |v| {
+        v.places.iter().any(|p| p.path == disc)
+    });
+    cx.simulate_resize(gpui::size(px(1200.), px(900.)));
+    let pinned = media
+        .iter()
+        .map(|(name, ..)| fixture.path().join(name))
+        .collect();
+    change(cx, move |st| {
+        st.pinned = pinned;
+        st.sidebar_collapsed = true;
+    });
+    refresh(cx);
+    for (name, _, _, icon) in media {
+        assert!(
+            drawn(cx, &format!("rail-pin-icon {name} Some({icon})")),
+            "{name}"
+        );
+    }
+    shell.extra_places.lock()[1].kind = PlaceKind::Drive {
+        remote: false,
+        space: None,
+        media: DriveMedia::Disk,
+    };
+    cx.cx.update(crate::workspace::reload_places_everywhere);
+    wait_until(cx, &view, "replacement volume metadata", |v| {
+        v.places.iter().any(|p| {
+            p.path == disc
+                && matches!(
+                    p.kind,
+                    PlaceKind::Drive {
+                        media: DriveMedia::Disk,
+                        ..
+                    }
+                )
+        })
+    });
+    refresh(cx);
+    assert!(drawn(cx, "rail-pin-icon disc Some(Drive)"));
+    assert!(!drawn(cx, "rail-pin-icon disc Some(Disc)"));
+}
+
 /// #807: a space typed in a favorite's rename box is part of the name; it doesn't open the row,
 /// as Space does in the sidebar otherwise.
 #[gpui::test]

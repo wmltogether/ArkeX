@@ -735,6 +735,7 @@ fn the_path_bar_lists_the_drives_before_the_first_segment(cx: &mut TestAppContex
             kind: PlaceKind::Drive {
                 remote: false,
                 space: Some((10 << 30, 100 << 30)),
+                media: crate::shell::DriveMedia::Disk,
             },
         },
         Place {
@@ -743,6 +744,7 @@ fn the_path_bar_lists_the_drives_before_the_first_segment(cx: &mut TestAppContex
             kind: PlaceKind::Drive {
                 remote: false,
                 space: None,
+                media: crate::shell::DriveMedia::Disk,
             },
         },
     ]);
@@ -1114,6 +1116,17 @@ fn icon_buttons_show_their_key_beside_the_icon_only_with_the_underlines(cx: &mut
 
     // Opened with the mouse: the labels alone, and no key drawn.
     right_click(&view, cx, Some(0));
+    view.update(cx, |v, _| {
+        let menu = v.context_menu.open.as_ref().unwrap();
+        let terminal = t!("menu.open_terminal");
+        assert!(menu.labels().iter().any(|label| label == terminal.as_ref()));
+        assert_eq!(
+            menu.key_of(&terminal),
+            None,
+            "the single-file terminal row has no access key"
+        );
+        assert_eq!(menu.shortcut_of(&terminal), None);
+    });
     assert_eq!(icon_row(&view, cx), with([None; 4]));
     assert!(
         icon_row(&view, cx)

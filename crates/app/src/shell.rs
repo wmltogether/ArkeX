@@ -31,10 +31,10 @@ pub(crate) use crate::platform::types::AssocApp;
 pub(crate) use crate::platform::types::Holder;
 pub(crate) use crate::platform::types::{
     Access, ClipboardData, ClipboardFiles, CloudAction, CloudScan, CloudThumb, DragImage,
-    DragImageRequest, DragOffers, FileDetails, FileOp, FolderVisit, Found, ItemFailure, Landing,
-    NetConnect, OpOutcome, OpProgress, OsError, PdfRender, PickRequest, Placed, PosixPermissions,
-    PosixPermissionsUnsupported, PutBack, RecycleIds, RecycledItem, Seen, SettledOp, ShellMenu,
-    ShellMenuEntry, TypeApp, Undo, VolumeInfo, WindowRef, tidy_separators,
+    DragImageRequest, DragOffers, DriveMedia, FileDetails, FileOp, FolderVisit, Found, ItemFailure,
+    Landing, NetConnect, OpOutcome, OpProgress, OsError, PdfRender, PickRequest, Placed,
+    PosixPermissions, PosixPermissionsUnsupported, PutBack, RecycleIds, RecycledItem, Seen,
+    SettledOp, ShellMenu, ShellMenuEntry, TypeApp, Undo, VolumeInfo, WindowRef, tidy_separators,
 };
 
 /// The system window GPUI draws `window` in, where the platform has one.
@@ -827,6 +827,7 @@ pub(crate) enum PlaceKind {
     Drive {
         remote: bool,
         space: Option<(u64, u64)>,
+        media: DriveMedia,
     },
     /// A WSL distro (`\\wsl.localhost\<name>`). WSL only starts when it is opened.
     #[cfg_attr(

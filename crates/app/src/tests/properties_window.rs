@@ -820,6 +820,7 @@ fn posix_mounted_volume_properties_show_capacity_and_protect_the_mount_root(
         kind: PlaceKind::Drive {
             remote: false,
             space: Some((40, 100)),
+            media: crate::shell::DriveMedia::Disk,
         },
     });
     shell
@@ -848,6 +849,7 @@ fn volume_properties_do_not_report_unknown_capacity_as_zero(cx: &mut TestAppCont
         kind: PlaceKind::Drive {
             remote: false,
             space: None,
+            media: crate::shell::DriveMedia::Disk,
         },
     });
     let (view, cx) = props(cx, &fs, &shell, &[("/Volumes/Image", true)]);

@@ -31,6 +31,8 @@ pub struct DesktopVolume {
     pub space: Option<(u64, u64)>,
     /// Darwin reports that the mounted filesystem is local.
     pub local: bool,
+    /// Native storage medium, collected with the mounted volume on a worker.
+    pub media: crate::types::DriveMedia,
     /// The current metadata permits ejection and includes a stable volume identity.
     pub ejectable: bool,
 }
@@ -249,6 +251,7 @@ fn read_desktop_record(path: &Path) -> Result<VolumeRecord, PlatformError> {
         let values = url
             .resourceValuesForKeys_error(&keys.array())
             .map_err(|error| native_io_error(&error))?;
+        let media = super::disk::drive_media(&stat);
         let confirmed = super::read_volume_record(&root)?;
         if !genuine_root(&root, &super::record_info(&confirmed)?.mount_point)
             || fsid(&stat) != fsid(&confirmed)
@@ -276,6 +279,7 @@ fn read_desktop_record(path: &Path) -> Result<VolumeRecord, PlatformError> {
                     number_value(&values, keys.total),
                 ),
                 local: info.local,
+                media,
                 ejectable: false,
             },
             identity: uuid

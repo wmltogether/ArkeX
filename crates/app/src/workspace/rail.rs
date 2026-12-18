@@ -1129,10 +1129,13 @@ impl Sidebar {
                         .into_any_element(),
                     None,
                 ),
-                (None, Some(PlaceKind::Drive { .. })) => (
-                    crate::assets::drive_icon(Icon::Drive, theme::icon(), color, &path),
-                    Some(Icon::Drive),
-                ),
+                (None, Some(kind @ PlaceKind::Drive { .. })) => {
+                    let icon = place_icon(kind);
+                    (
+                        crate::assets::drive_icon(icon, theme::icon(), color, &path),
+                        Some(icon),
+                    )
+                }
                 (None, Some(kind)) => {
                     let icon = place_icon(kind);
                     (

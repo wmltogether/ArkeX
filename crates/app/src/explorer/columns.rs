@@ -474,11 +474,7 @@ impl Explorer {
                 .enumerate()
                 .filter(|(ix, _)| range.contains(ix))
                 .map(|(_, place)| {
-                    let icon = if matches!(place.kind, PlaceKind::Drive { remote: true, .. }) {
-                        Icon::NetDrive
-                    } else {
-                        Icon::Drive
-                    };
+                    let icon = crate::workspace::place_icon(place.kind);
                     let current = here.is_some_and(|h| super::same_folder(&place.path, h));
                     let label = crate::place_names::place_label(&self.display.place_names, place);
                     (place.path.clone(), label.into(), icon, current)

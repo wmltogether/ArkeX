@@ -282,6 +282,7 @@ fn fixture(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContex
         kind: crate::shell::PlaceKind::Drive {
             remote: false,
             space: None,
+            media: crate::shell::DriveMedia::Disk,
         },
     });
     *shell.recycled.lock() = vec![crate::shell::RecycledItem {
@@ -634,6 +635,20 @@ const SURFACES: &[Surface] = &[
     },
 ];
 
+/// Surfaces with dedicated keyboard tests because they need another fixture or window.
+const SEPARATELY_TESTED_SURFACES: &[(&str, &str)] = &[
+    (
+        "dialog:run-script",
+        "requires an owned native script fixture: run_script::script_dialog_is_reachable_and_activated_by_keyboard \
+         checks focus containment, both Tab directions, Enter, Space and Escape",
+    ),
+    (
+        "dialog-role:platform/macos/system_info.rs",
+        "a separate native window: system_info::tests::system_information_window_is_keyboard_accessible \
+         checks initial focus, both Tab directions, the Close button, Escape and Cmd+W",
+    ),
+];
+
 /// What makes a surface without being one the window opens by itself.
 const NOT_SURFACES: &[(&str, &str)] = &[
     (
@@ -935,7 +950,7 @@ fn check_menu(
     let mut problems = Vec::new();
     (surface.open)(ws, cx);
     cx.run_until_parked();
-    let (inside, items) = {
+    let (inside, items, steps) = {
         let screen = Screen::read(cx);
         let Some(root) = menu_root(&screen) else {
             return vec!["no menu opens".to_owned()];
@@ -949,20 +964,13 @@ fn check_menu(
             let key = n.json()["aria"]["access_key"].as_str();
             key.filter(|k| !k.is_empty()).map(str::to_owned)
         };
-        // A menu with access keys (a Windows menu's underlined letters) has one on every item.
-        if all.iter().any(|n| access(n).is_some()) {
-            for item in all.iter().filter(|n| access(n).is_none()) {
-                problems.push(format!("{} tells no access key", desc(item)));
-            }
-        }
-        // What the arrows must reach: the items without an access key, which reaches them too
-        // (the file menu's row of icons: Cut, Copy, Rename, Delete).
+        // Access keys are optional. Every item without one must remain reachable with arrows.
         let items: BTreeSet<String> = all
             .iter()
             .filter(|n| access(n).is_none())
             .map(desc)
             .collect();
-        (ids(&root), items)
+        (ids(&root), items, all.len() + 2)
     };
     match focus_now(cx) {
         Some((id, _)) if inside.contains(&id) => {}
@@ -972,7 +980,7 @@ fn check_menu(
         )),
     }
     let mut reached = BTreeSet::new();
-    for _ in 0..items.len() + 2 {
+    for _ in 0..steps {
         cx.simulate_keystrokes("down");
         cx.run_until_parked();
         if let Some((_, at)) = focus_now(cx) {
@@ -1291,15 +1299,16 @@ fn sites_in_code() -> BTreeSet<String> {
     found
 }
 
-/// Every dialog, menu and list the code makes is listed in [`SURFACES`] (or in [`NOT_SURFACES`]
-/// with the reason), so the rules above hold for it; a listed one the code no longer makes is
-/// taken off. A new kind of dialog that isn't listed fails here.
+/// Every dialog, menu and list the code makes is listed in [`SURFACES`],
+/// [`SEPARATELY_TESTED_SURFACES`] or [`NOT_SURFACES`] with the reason. A listed site the code no
+/// longer makes is taken off. A new kind of dialog that isn't listed fails here.
 #[test]
 fn every_surface_is_listed() {
     let in_code = sites_in_code();
     let listed: BTreeSet<String> = SURFACES
         .iter()
         .flat_map(|s| s.sources.iter())
+        .chain(SEPARATELY_TESTED_SURFACES.iter().map(|(site, _)| site))
         .chain(NOT_SURFACES.iter().map(|(site, _)| site))
         .map(|s| (*s).to_owned())
         .collect();

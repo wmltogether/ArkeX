@@ -183,6 +183,14 @@ outside the information scroller. Other filesystems use ordinary accounting, and
 native fields remain absent. This capability is independent of Windows Format/Cleanup.
 Native copy optimizations remain in the existing file operation engines and staging lifecycle.
 
+Drive places carry semantic storage media collected off the UI thread. macOS resolves optical
+media and SD transports through the verified mounted device's IOKit ancestry; virtual optical
+images also require an optical filesystem. Unidentified devices keep the generic disk icon.
+Media discovery stops at the device's transport and does not run the seek/physical-disk scan.
+A bounded cache uses the live IOMedia registry ID, never a reusable BSD name or mount path;
+failed probes remain retryable and virtual media is mapped against the current filesystem.
+The sidebar, Home, pinned rail and drive picker share the same icon mapping and theme layers.
+
 ## macOS portable devices
 
 `platform::macos::portable` owns USB MTP/PTP discovery, device identity, ImageCaptureCore session

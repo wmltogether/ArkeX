@@ -32,6 +32,7 @@ fn this_mac_indexes_visible_home_entries_only_after_opt_in(cx: &mut TestAppConte
             kind: PlaceKind::Drive {
                 remote: false,
                 space: None,
+                media: crate::shell::DriveMedia::Disk,
             },
         },
         Place {
