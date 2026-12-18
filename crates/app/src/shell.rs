@@ -840,7 +840,7 @@ pub(crate) enum PlaceKind {
         expect(dead_code, reason = "constructed on Windows and in tests")
     )]
     Cloud,
-    /// A phone or other portable device (`mtp://`, #292).
+    /// A phone or other portable device (`mtp://`, `ptp://` or `afc://`, #292).
     Phone,
 }
 

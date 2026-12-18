@@ -404,9 +404,8 @@ const DRIVE_RAMDISK: u32 = 6;
 pub fn path_kind(path: &Path, drive_type: impl FnOnce(char) -> u32) -> PathKind {
     let text = path.to_string_lossy();
     if arke_core::remote::is_remote(path) {
-        let phone = text
-            .get(..4)
-            .is_some_and(|s| s.eq_ignore_ascii_case("mtp:"));
+        let phone = arke_core::remote::RemoteUrl::from_path(path)
+            .is_some_and(|url| url.scheme.is_portable());
         return if phone {
             PathKind::Phone
         } else {
@@ -709,6 +708,8 @@ mod tests {
         assert_eq!(kind(r"\\.\PhysicalDrive0"), PathKind::Unknown);
         assert_eq!(kind("sftp://me@host/home"), PathKind::Remote);
         assert_eq!(kind("mtp://pixel-7/Internal/DCIM"), PathKind::Phone);
+        assert_eq!(kind("afc://iphone/DCIM"), PathKind::Phone);
+        assert_eq!(kind("ptp://camera/DCIM"), PathKind::Phone);
         assert_eq!(kind("relative"), PathKind::Unknown);
     }
 

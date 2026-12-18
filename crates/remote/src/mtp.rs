@@ -1,22 +1,17 @@
-//! Phones and other portable devices (#292), as remote locations `mtp://<device>/<path>`.
+//! Portable devices (#292), exposed as protocol-specific `mtp://`, `ptp://` or `afc://` locations.
 //!
-//! Windows talks to them through Windows Portable Devices (WPD), its own MTP driver stack and
-//! API (`wpd.rs`); nothing third-party. A device has no file paths: every object has an id the
-//! device hands out, and folders have to be listed to learn their children's ids. The backend
-//! keeps the ids it has seen by path, so a path resolves without listing every folder above it
-//! each time.
+//! Native adapters report each device's actual protocol and stable identity. Shared navigation,
+//! transfer and preview code uses this facade without treating the device category as a protocol.
+//! MTP/WPD adapters resolve object identifiers; the independent macOS AFC adapter uses scoped
+//! photo paths. Each adapter owns session handling, access errors and automatic-preview policy.
 //!
-//! Mutation methods default to read-only for existing WPD/GVfs backends. Native adapters can
-//! implement uploads, folder creation, rename and permanent deletion. Their preview policy can
-//! restrict automatic file reads independently of explicit copy operations.
-//!
-//! MTP does one thing at a time and is slow; a phone with its screen locked refuses access
-//! ([`RemoteError::Locked`]), and an Android phone shares its files only in "File transfer" mode.
-//! An iPhone shows its photos (DCIM) only, read-only.
+//! Mutation methods default to read-only. Adapters with write support can implement uploads,
+//! folder creation, rename and permanent deletion; iPhone AFC photos retain the defaults.
 
 use std::io::{Read, Write};
 use std::time::SystemTime;
 
+use arke_core::remote::{RemoteUrl, Scheme};
 use arke_core::{Entry, EntryKind};
 
 use crate::error::{RemoteError, RemoteResult};
@@ -25,10 +20,25 @@ use crate::hub::TransferSink;
 /// A device connected now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
-    /// Its key: the host of its `mtp://` locations (see [`device_key`]).
+    /// Its actual portable protocol: MTP, PTP or AFC.
+    pub scheme: Scheme,
+    /// Its key: the host of its protocol-specific locations (see [`device_key`]).
     pub key: String,
     /// The name it gives itself ("Pixel 7").
     pub name: String,
+}
+
+impl Device {
+    /// The root location using the protocol reported by the native adapter.
+    pub fn location(&self) -> RemoteUrl {
+        RemoteUrl {
+            scheme: self.scheme,
+            user: None,
+            host: self.key.clone(),
+            port: self.scheme.default_port(),
+            path: "/".into(),
+        }
+    }
 }
 
 /// One file or folder on a device.
@@ -63,10 +73,20 @@ impl Object {
 
 /// What Arke needs from the devices: the WPD backend, or a fake one in tests.
 pub trait Portable: Send + Sync {
+    /// The protocol owned by a device identity. No device I/O; mismatched URLs are rejected.
+    fn scheme(&self, device: &str) -> Scheme {
+        let _ = device;
+        Scheme::Mtp
+    }
     /// Whether a file may be downloaded for viewing. The native adapter owns this policy.
     fn supports_preview(&self, path: &str, is_folder: bool) -> bool {
         let _ = (path, is_folder);
         true
+    }
+    /// Whether this file needs a local cached source for the host's image decoder. No device I/O.
+    fn requires_local_preview(&self, device: &str, path: &str) -> bool {
+        let _ = (device, path);
+        false
     }
     /// The devices connected now.
     fn devices(&self) -> RemoteResult<Vec<Device>>;

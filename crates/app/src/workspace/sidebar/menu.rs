@@ -347,7 +347,8 @@ fn is_system_drive(path: &Path) -> bool {
 /// which Arke only reads, a disc (`is_optical` says of a drive's root, without asking the disk) or
 /// a drive's Recycle Bin.
 fn takes_files(path: &Path, places: &[Place], is_optical: impl Fn(&Path) -> bool) -> bool {
-    let phone = arke_core::remote::RemoteUrl::from_path(path).is_some_and(|u| u.scheme.is_mtp());
+    let phone =
+        arke_core::remote::RemoteUrl::from_path(path).is_some_and(|u| u.scheme.is_portable());
     let disc = || {
         places.iter().any(|p| {
             matches!(p.kind, PlaceKind::Drive { remote: false, .. })
@@ -374,7 +375,7 @@ fn is_plain_folder(path: &Path, places: &[Place], settings: &Settings) -> bool {
         return false;
     }
     if arke_core::remote::RemoteUrl::from_path(path)
-        .is_some_and(|url| url.is_root() || url.scheme.is_mtp())
+        .is_some_and(|url| url.is_root() || url.scheme.is_portable())
     {
         return false;
     }

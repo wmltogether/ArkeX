@@ -1,0 +1,109 @@
+//! Routes the existing portable-location facade to USB MTP/PTP or independent iPhone AFC.
+
+use std::io::{Read, Write};
+
+use arke_remote::TransferSink;
+use arke_remote::error::{RemoteError, RemoteResult};
+use arke_remote::mtp::{Device, Object, Portable};
+
+use super::Mtp;
+use crate::macos::iphone::{self, Iphone};
+
+/// Native portable devices, with read-only AFC photos for iPhone and MTP/PTP for other USB devices.
+#[derive(Default)]
+pub struct Devices {
+    mtp: Mtp,
+    iphone: Iphone,
+}
+
+impl Devices {
+    /// Creates both adapters without opening a device or changing system services.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn adapter(&self, key: &str) -> &dyn Portable {
+        if iphone::owns(key) {
+            &self.iphone
+        } else {
+            &self.mtp
+        }
+    }
+}
+
+impl Portable for Devices {
+    fn scheme(&self, key: &str) -> arke_core::remote::Scheme {
+        self.adapter(key).scheme(key)
+    }
+
+    fn devices(&self) -> RemoteResult<Vec<Device>> {
+        let mut devices = match (self.mtp.devices(), self.iphone.devices()) {
+            (Ok(mut devices), Ok(phones)) => {
+                devices.extend(phones);
+                devices
+            }
+            (Ok(devices), Err(RemoteError::DeviceGone)) => devices,
+            (Ok(devices), Err(error)) if !devices.is_empty() => {
+                log::warn!("iPhone discovery unavailable: {error}");
+                devices
+            }
+            (Err(error), Ok(phones)) if !phones.is_empty() => {
+                log::warn!("MTP discovery unavailable: {error}");
+                phones
+            }
+            (_, Err(error)) | (Err(error), _) => return Err(error),
+        };
+        devices.sort_by(|a, b| a.key.cmp(&b.key));
+        if devices.windows(2).any(|p| p[0].key == p[1].key) {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidData).into());
+        }
+        Ok(devices)
+    }
+    fn supports_preview(&self, path: &str, folder: bool) -> bool {
+        self.mtp.supports_preview(path, folder)
+    }
+    fn requires_local_preview(&self, key: &str, path: &str) -> bool {
+        self.adapter(key).requires_local_preview(key, path)
+    }
+    fn list(&self, key: &str, path: &str) -> RemoteResult<Vec<Object>> {
+        self.adapter(key).list(key, path)
+    }
+    fn stat(&self, key: &str, path: &str) -> RemoteResult<Object> {
+        self.adapter(key).stat(key, path)
+    }
+    fn thumbnail(&self, key: &str, path: &str) -> RemoteResult<Option<Vec<u8>>> {
+        self.adapter(key).thumbnail(key, path)
+    }
+    fn read_head(&self, key: &str, path: &str, len: u64) -> RemoteResult<Vec<u8>> {
+        self.adapter(key).read_head(key, path, len)
+    }
+    fn read(
+        &self,
+        key: &str,
+        path: &str,
+        out: &mut dyn Write,
+        max: u64,
+        sink: &dyn TransferSink,
+    ) -> RemoteResult<u64> {
+        self.adapter(key).read(key, path, out, max, sink)
+    }
+    fn mkdir(&self, key: &str, path: &str) -> RemoteResult<()> {
+        self.adapter(key).mkdir(key, path)
+    }
+    fn upload(
+        &self,
+        key: &str,
+        path: &str,
+        input: &mut dyn Read,
+        len: u64,
+        sink: &dyn TransferSink,
+    ) -> RemoteResult<()> {
+        self.adapter(key).upload(key, path, input, len, sink)
+    }
+    fn delete(&self, key: &str, path: &str, sink: &dyn TransferSink) -> RemoteResult<()> {
+        self.adapter(key).delete(key, path, sink)
+    }
+    fn rename(&self, key: &str, from: &str, to: &str) -> RemoteResult<()> {
+        self.adapter(key).rename(key, from, to)
+    }
+}

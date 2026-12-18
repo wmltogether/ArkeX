@@ -185,7 +185,7 @@ Native copy optimizations remain in the existing file operation engines and stag
 
 ## macOS portable devices
 
-`platform::macos::portable` owns USB discovery, device identity, ImageCaptureCore session
+`platform::macos::portable` owns USB MTP/PTP discovery, device identity, ImageCaptureCore session
 translation and native USB sessions. It tries direct USB first. An exclusive-access refusal
 triggers verified current-user camera-service release and one immediate USB retry before the
 ImageCaptureCore fallback; other opening failures go straight to the fallback. It implements `remote::mtp::Portable`; the shared
@@ -199,6 +199,28 @@ Device image previews keep the first image's layout shape through the final
 resolution update so their details do not move. One serialized client owns bounded
 transactions and staged publication. Existing Windows WPD and Linux GVfs adapters retain their
 mutation defaults. [MTP acceptance](macos-development.md#mtp-acceptance) documents limits.
+
+`portable::Devices` combines the USB MTP/PTP adapter with an independent iPhone photo adapter.
+`macos::iphone` verifies USB usbmuxd identity and lockdown ProductType, then uses idevice's
+standard AFC service with the existing system pairing. iPhones are excluded from MTP opening
+and camera-service takeover. An independent usbmuxd listener refreshes portable places on USB
+attachment/removal and after its initial handshake; it reconnects after service interruptions.
+Discovery reports each device's protocol: iPhone photos use `afc://`, Android PTP uses `ptp://`,
+and MTP devices retain `mtp://`. Native USB discovery reads bounded Microsoft OS compatible-ID
+descriptors without claiming an interface or opening a photo session. Explicit MTP/PTP IDs take
+precedence over interface strings; absent optional metadata retains the legacy MTP route rather
+than inferring PTP from the shared USB class. Confirmed protocols are cached by attachment
+identity and USB fingerprint. PTP keys have a reserved namespace, so mode changes cannot reuse
+an MTP URL or session even when a vendor retains the same USB product ID. The shared portable
+facade rejects protocol/identity mismatches and reuses the same navigation and preview components;
+transport selection stays inside the macOS facade. AFC exposes only DCIM folders and image files, rejects
+symlinks/path traversal and defaults every mutation to read-only. Request-scoped connections
+are dropped on timeout/cancellation, and device attachment identity is checked before returning
+results. Reads have explicit byte budgets, exact-length checks and post-read metadata validation.
+Protocol tracing is suppressed on the AFC runtime because it can include pairing keys/photo bytes.
+HEIC/HEIF previews request a bounded local cache source through a portable-adapter policy; shared
+app code passes that source to the platform image decoder. Thumbnail work visits requested files
+and uses the existing cache, without recursively scanning the photo library.
 
 `Fs::search_listing_only` restricts portable-device searches to the pane's existing complete
 listing. Search never enumerates device descendants or reads their content. Local global-index

@@ -1,4 +1,4 @@
-//! Native USB MTP locations. Discovery does not claim an interface; sessions open lazily on
+//! Native USB MTP/PTP locations. Discovery does not claim an interface; sessions open lazily on
 //! background callers and close after an idle interval so another application can use the phone.
 
 use std::collections::{HashMap, HashSet};
@@ -6,6 +6,7 @@ use std::io::{self, Write};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use arke_core::remote::Scheme;
 use arke_remote::TransferSink;
 use arke_remote::error::{RemoteError, RemoteResult};
 use arke_remote::mtp::{Device, Object, Portable, device_key, segments};
@@ -38,7 +39,7 @@ fn open_device(
                 .open_transport(transport),
         )
         .map_err(remote_error)?;
-        log::info!("MTP transport: ImageCaptureCore");
+        log::info!("Portable photo transport: ImageCaptureCore");
         Ok((device, Some(proxy)))
     };
     let open = || {
@@ -48,7 +49,7 @@ fn open_device(
                 .open_by_location(info.location_id),
         )
         .map(|device| {
-            log::info!("MTP transport: USB");
+            log::info!("Portable photo transport: USB");
             (device, None)
         })
     };
@@ -83,12 +84,14 @@ fn open_with_recovery<T>(
                 // Do not log, sleep, or await another task between release and the USB claim.
                 let result = open();
                 log::info!(
-                    "MTP camera-claim recovery: released={stopped}, connected={}",
+                    "Portable photo camera-claim recovery: released={stopped}, connected={}",
                     result.is_ok()
                 );
                 result.map_err(remote_error)
             } else {
-                log::info!("MTP camera-claim recovery: no claimant released ({stopped})");
+                log::info!(
+                    "Portable photo camera-claim recovery: no claimant released ({stopped})"
+                );
                 Err(RemoteError::DeviceBusy)
             }
         }
@@ -99,6 +102,7 @@ fn open_with_recovery<T>(
 /// The macOS portable-device adapter, with explicit file operations and image-only previews.
 pub struct Mtp {
     sessions: Arc<Mutex<HashMap<String, Session>>>,
+    protocols: protocol::Protocols,
     _lifetime: flume::Sender<()>,
 }
 
@@ -144,6 +148,17 @@ impl From<&MtpDeviceInfo> for Fingerprint {
     }
 }
 
+impl From<&mtp_rs::transport::UsbDeviceInfo> for Fingerprint {
+    fn from(info: &mtp_rs::transport::UsbDeviceInfo) -> Self {
+        Self {
+            vendor: info.vendor_id,
+            product: info.product_id,
+            serial: info.serial_number.clone().filter(|s| !s.is_empty()),
+            location: info.location_id,
+        }
+    }
+}
+
 impl Fingerprint {
     fn key(&self, name: &str) -> String {
         let identity = self.serial.as_ref().map_or_else(
@@ -157,7 +172,7 @@ impl Fingerprint {
     }
 }
 
-fn describe(info: &MtpDeviceInfo) -> Device {
+fn describe(info: &MtpDeviceInfo, scheme: Scheme) -> Device {
     let name = info
         .product
         .as_deref()
@@ -167,7 +182,8 @@ fn describe(info: &MtpDeviceInfo) -> Device {
             str::to_owned,
         );
     Device {
-        key: Fingerprint::from(info).key(&name),
+        scheme,
+        key: protocol::device_key(&Fingerprint::from(info).key(&name), scheme),
         name,
     }
 }
@@ -212,8 +228,32 @@ impl Mtp {
         });
         Self {
             sessions,
+            protocols: protocol::Protocols::default(),
             _lifetime: lifetime,
         }
+    }
+
+    fn discover(&self) -> RemoteResult<Vec<(MtpDeviceInfo, Scheme)>> {
+        let native = mtp_rs::transport::NusbTransport::list_mtp_devices()
+            .map_err(|error| remote_error(error.into()))?;
+        self.protocols.retain(&native);
+        MtpDevice::list_devices()
+            .map_err(remote_error)?
+            .into_iter()
+            .filter(|info| info.vendor_id != 0x05ac)
+            .map(|info| {
+                let usb = native
+                    .iter()
+                    .find(|usb| usb.location_id == info.location_id);
+                if usb.is_some_and(|usb| Fingerprint::from(usb) != Fingerprint::from(&info)) {
+                    return Err(RemoteError::DeviceGone);
+                }
+                let scheme = usb.map_or(Scheme::Mtp, |usb| {
+                    self.protocols.detect(&info, usb.native_info())
+                });
+                Ok((info, scheme))
+            })
+            .collect()
     }
 
     fn with_session<T>(
@@ -222,11 +262,11 @@ impl Mtp {
         work: impl FnOnce(&Session) -> RemoteResult<T>,
     ) -> RemoteResult<T> {
         debug_assert!(!arke_core::fs::is_ui_thread());
-        let mut candidates = MtpDevice::list_devices()
-            .map_err(remote_error)?
+        let mut candidates = self
+            .discover()?
             .into_iter()
-            .filter(|info| describe(info).key == key);
-        let info = candidates.next().ok_or(RemoteError::DeviceGone)?;
+            .filter(|(info, scheme)| describe(info, *scheme).key == key);
+        let (info, _) = candidates.next().ok_or(RemoteError::DeviceGone)?;
         if candidates.next().is_some() {
             return Err(invalid_data());
         }
@@ -321,6 +361,10 @@ fn invalidates_session(error: &RemoteError) -> bool {
 }
 
 impl Portable for Mtp {
+    fn scheme(&self, key: &str) -> Scheme {
+        protocol::key_scheme(key)
+    }
+
     fn read_head(&self, key: &str, path: &str, len: u64) -> RemoteResult<Vec<u8>> {
         if len == 0 {
             return Ok(Vec::new());
@@ -355,10 +399,10 @@ impl Portable for Mtp {
     }
     fn devices(&self) -> RemoteResult<Vec<Device>> {
         debug_assert!(!arke_core::fs::is_ui_thread());
-        let mut devices: Vec<_> = MtpDevice::list_devices()
-            .map_err(remote_error)?
+        let mut devices: Vec<_> = self
+            .discover()?
             .iter()
-            .map(describe)
+            .map(|(info, scheme)| describe(info, *scheme))
             .collect();
         devices.sort_by(|a, b| a.key.cmp(&b.key));
         Ok(devices)
@@ -526,7 +570,7 @@ async fn thumbnail_source(
     Ok(Some(bytes))
 }
 
-fn encode_thumbnail(photo: arke_core::thumbs::Thumbnail) -> RemoteResult<Vec<u8>> {
+pub(super) fn encode_thumbnail(photo: arke_core::thumbs::Thumbnail) -> RemoteResult<Vec<u8>> {
     let mut encoded = Vec::new();
     image::codecs::png::PngEncoder::new(&mut encoded)
         .write_image(
@@ -897,6 +941,7 @@ mod tests;
 mod mutations;
 
 mod image_capture;
+mod protocol;
 
 #[cfg(feature = "test-support")]
 pub use image_capture::run_with_main_loop;
@@ -924,3 +969,6 @@ impl Mtp {
         }
     }
 }
+
+mod devices;
+pub use devices::Devices;

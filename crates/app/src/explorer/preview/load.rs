@@ -994,7 +994,7 @@ impl PreviewPane {
                     return;
                 }
                 let device_image = arke_core::remote::RemoteUrl::from_path(&path)
-                    .is_some_and(|url| url.scheme.is_mtp())
+                    .is_some_and(|url| url.scheme.is_portable())
                     && file_kind(&target) == FileKind::Image;
                 let mut thumbnail_shown = false;
                 if let Some(image) = cached_image {
@@ -1164,7 +1164,7 @@ impl PreviewPane {
         if self.previewer.device_image_shape.is_none()
             && self.preview.as_ref().is_some_and(|preview| {
                 arke_core::remote::RemoteUrl::from_path(&preview.path)
-                    .is_some_and(|url| url.scheme.is_mtp())
+                    .is_some_and(|url| url.scheme.is_portable())
             })
             && let PreviewData::Image { image, .. } = data
         {

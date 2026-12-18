@@ -78,7 +78,7 @@ impl Fs for RoutingFs {
 
     fn search_listing_only(&self, path: &Path) -> bool {
         match RemoteUrl::from_path(path) {
-            Some(url) => url.scheme.is_mtp(),
+            Some(url) => url.scheme.is_portable(),
             None => self.local.search_listing_only(path),
         }
     }
@@ -192,6 +192,8 @@ mod tests {
         let local = FakeFs::new();
         let fs = routing(Arc::clone(&local) as Arc<dyn Fs>);
         assert!(fs.search_listing_only(Path::new("mtp://phone/Internal")));
+        assert!(fs.search_listing_only(Path::new("afc://iphone/DCIM")));
+        assert!(fs.search_listing_only(Path::new("ptp://camera/DCIM")));
         for path in [
             "smb://host/share",
             "sftp://host/dir",

@@ -1,4 +1,4 @@
-//! Remote locations (SMB, SFTP, WebDAV and portable devices over MTP) as paths.
+//! Remote locations (SMB, SFTP, WebDAV and portable devices over MTP, PTP or AFC) as paths.
 //!
 //! A remote folder travels through Arke as an ordinary `PathBuf` holding its URL, like
 //! `sftp://alice@nas:2222/home/alice`, `https://dav.example.com/files` or
@@ -28,8 +28,12 @@ pub enum Scheme {
     Dav,
     /// WebDAV over HTTPS (`https://`).
     Davs,
-    /// A phone or other portable device on this PC, over Windows Portable Devices (`mtp://`).
+    /// Media Transfer Protocol on a connected portable device (`mtp://`).
     Mtp,
+    /// Picture Transfer Protocol on a connected camera or phone (`ptp://`).
+    Ptp,
+    /// Apple File Conduit on a connected iPhone (`afc://`).
+    Afc,
 }
 
 impl Scheme {
@@ -41,7 +45,7 @@ impl Scheme {
             Self::Dav => 80,
             Self::Davs => 443,
             // No port: a device on this PC.
-            Self::Mtp => 0,
+            Self::Mtp | Self::Ptp | Self::Afc => 0,
         }
     }
 
@@ -53,6 +57,8 @@ impl Scheme {
             Self::Dav => "http",
             Self::Davs => "https",
             Self::Mtp => "mtp",
+            Self::Ptp => "ptp",
+            Self::Afc => "afc",
         }
     }
 
@@ -62,8 +68,8 @@ impl Scheme {
     }
 
     /// A portable device on this PC (a phone), not a server.
-    pub const fn is_mtp(self) -> bool {
-        matches!(self, Self::Mtp)
+    pub const fn is_portable(self) -> bool {
+        matches!(self, Self::Mtp | Self::Ptp | Self::Afc)
     }
 
     fn parse(name: &str) -> Option<Self> {
@@ -73,6 +79,8 @@ impl Scheme {
             "http" | "dav" | "webdav" => Some(Self::Dav),
             "https" | "davs" | "webdavs" => Some(Self::Davs),
             "mtp" => Some(Self::Mtp),
+            "ptp" => Some(Self::Ptp),
+            "afc" => Some(Self::Afc),
             _ => None,
         }
     }
@@ -574,7 +582,33 @@ mod tests {
             url("mtp://pixel-7-3fa2c1").to_string(),
             "mtp://pixel-7-3fa2c1"
         );
-        assert!(u.scheme.is_mtp() && !u.scheme.is_dav());
+        assert!(u.scheme.is_portable() && !u.scheme.is_dav());
+    }
+
+    #[test]
+    fn portable_locations_keep_their_protocol_through_navigation() {
+        for scheme in [Scheme::Ptp, Scheme::Afc] {
+            let origin = format!("{}://owned-device", scheme.as_str());
+            let photo = url(&format!("{origin}/DCIM/100APPLE/IMG_0001.HEIC"));
+            assert_eq!(photo.scheme, scheme);
+            assert_eq!(photo.port, 0);
+            assert!(photo.scheme.is_portable());
+            assert!(is_remote(&photo.to_path()));
+            assert_eq!(photo.parent().unwrap().join("IMG_0001.HEIC"), photo);
+            assert_eq!(photo.breadcrumbs()[0].1, PathBuf::from(&origin));
+            assert_eq!(canonical(photo.to_path()), photo.to_path());
+            assert!(!photo.same_origin(&url("mtp://owned-device/DCIM/100APPLE/IMG_0001.HEIC")));
+            assert!(!photo.can_rename_to(&url("mtp://owned-device/DCIM/a.jpg")));
+            assert_eq!(
+                RemoteUrl::parse_input(&format!(
+                    "{}://owned-device/DCIM",
+                    scheme.as_str().to_ascii_uppercase()
+                ))
+                .unwrap()
+                .to_string(),
+                format!("{origin}/DCIM")
+            );
+        }
     }
 
     #[test]

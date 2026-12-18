@@ -42,6 +42,20 @@ fn probe() {
         if devices.len() != 1 {
             return Err("Connect exactly one unlocked MTP device in file transfer mode".into());
         }
+        writeln!(
+            std::io::stdout().lock(),
+            "Protocol: {}",
+            devices[0].scheme.as_str()
+        )?;
+        if let Ok(expected) = std::env::var("ARKEX_PORTABLE_EXPECT_PROTOCOL")
+            && devices[0].scheme.as_str() != expected
+        {
+            return Err("Unexpected portable protocol".into());
+        }
+        let repeated = adapter.devices()?;
+        if repeated != devices {
+            return Err("Device changed during discovery".into());
+        }
         let key = &devices[0].key;
         for attempt in 1..=2 {
             let started = Instant::now();

@@ -236,6 +236,7 @@ impl Portable for Gvfs {
             .mounts()
             .into_iter()
             .map(|(path, name)| Device {
+                scheme: arke_core::remote::Scheme::Mtp,
                 key: key_of(&path, &name),
                 name,
             })

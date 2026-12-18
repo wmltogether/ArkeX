@@ -458,11 +458,18 @@ impl Remotes {
         self.portable.devices()
     }
 
+    fn portable_for(&self, url: &RemoteUrl) -> RemoteResult<&dyn Portable> {
+        if self.portable.scheme(&url.host) != url.scheme {
+            return Err(RemoteError::DeviceGone);
+        }
+        Ok(self.portable.as_ref())
+    }
+
     /// The small picture a phone has of one of its photos or videos (#1009), without downloading
     /// the file; `None` when it has none, and for servers.
     pub fn thumbnail(&self, url: &RemoteUrl) -> RemoteResult<Option<Vec<u8>>> {
-        if url.scheme.is_mtp() {
-            self.portable.thumbnail(&url.host, &url.path)
+        if url.scheme.is_portable() {
+            self.portable_for(url)?.thumbnail(&url.host, &url.path)
         } else {
             Ok(None)
         }
@@ -470,10 +477,10 @@ impl Remotes {
 
     /// Preview policy supplied by the owning device adapter; no device I/O.
     pub fn supports_preview(&self, url: &RemoteUrl, entry: &Entry) -> bool {
-        !url.scheme.is_mtp()
+        !url.scheme.is_portable()
             || self
-                .portable
-                .supports_preview(&url.path, entry.is_dir_like())
+                .portable_for(url)
+                .is_ok_and(|adapter| adapter.supports_preview(&url.path, entry.is_dir_like()))
     }
 
     /// Lists a folder. Invalid SMB names fail the listing; older protocols skip non-plain names.
@@ -503,8 +510,8 @@ impl Remotes {
             let target = url.clone();
             return self.with_smb(url, |conn| async move { conn.list(&target).await });
         }
-        if url.scheme.is_mtp() {
-            let objects = self.portable.list(&url.host, &url.path)?;
+        if url.scheme.is_portable() {
+            let objects = self.portable_for(url)?.list(&url.host, &url.path)?;
             return Ok(objects.iter().map(crate::mtp::Object::entry).collect());
         }
         if url.scheme.is_dav() {
@@ -523,8 +530,8 @@ impl Remotes {
             let target = url.clone();
             return self.with_smb(url, |conn| async move { conn.stat(&target).await });
         }
-        if url.scheme.is_mtp() {
-            return Ok(self.portable.stat(&url.host, &url.path)?.entry());
+        if url.scheme.is_portable() {
+            return Ok(self.portable_for(url)?.stat(&url.host, &url.path)?.entry());
         }
         if url.scheme.is_dav() {
             return self.dav(url).stat(&url.path);
@@ -550,11 +557,12 @@ impl Remotes {
                 Ok(out)
             });
         }
-        if url.scheme.is_mtp() {
-            if !self.portable.supports_preview(&url.path, false) {
+        if url.scheme.is_portable() {
+            let adapter = self.portable_for(url)?;
+            if !adapter.supports_preview(&url.path, false) {
                 return Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into());
             }
-            return self.portable.read_head(&url.host, &url.path, len);
+            return adapter.read_head(&url.host, &url.path, len);
         }
         if url.scheme.is_dav() {
             return self.dav(url).read_head(&url.path, len);
@@ -572,8 +580,8 @@ impl Remotes {
             let target = url.clone();
             return self.with_smb(url, |conn| async move { conn.mkdir(&target).await });
         }
-        if url.scheme.is_mtp() {
-            return self.portable.mkdir(&url.host, &url.path);
+        if url.scheme.is_portable() {
+            return self.portable_for(url)?.mkdir(&url.host, &url.path);
         }
         if url.scheme.is_dav() {
             return self.dav(url).mkdir(&url.path);
@@ -590,8 +598,8 @@ impl Remotes {
         if url.scheme == Scheme::Smb {
             return self.upload_file(Path::new(""), url, &mut std::io::empty(), 0, &NoProgress);
         }
-        if url.scheme.is_mtp() {
-            return self.portable.upload(
+        if url.scheme.is_portable() {
+            return self.portable_for(url)?.upload(
                 &url.host,
                 &url.path,
                 &mut std::io::empty(),
@@ -614,11 +622,13 @@ impl Remotes {
                 |conn| async move { conn.rename(&source, &target).await },
             );
         }
-        if from.scheme.is_mtp() {
-            if !to.scheme.is_mtp() || from.host != to.host {
+        if from.scheme.is_portable() {
+            if !from.same_origin(to) {
                 return Err(RemoteError::ReadOnly);
             }
-            return self.portable.rename(&from.host, &from.path, &to.path);
+            return self
+                .portable_for(from)?
+                .rename(&from.host, &from.path, &to.path);
         }
         if from.scheme.is_dav() {
             let is_dir = self.stat(from)?.is_dir_like();
@@ -637,8 +647,8 @@ impl Remotes {
         if url.scheme == Scheme::Smb {
             smb::item_path(url)?;
         }
-        if url.scheme.is_mtp() {
-            return self.portable.delete(&url.host, &url.path, sink);
+        if url.scheme.is_portable() {
+            return self.portable_for(url)?.delete(&url.host, &url.path, sink);
         }
         let entry = self.stat(url)?;
         if url.scheme.is_dav() {
@@ -749,9 +759,9 @@ impl Remotes {
                 self.smb_result(url, &conn, result).await
             });
         }
-        if url.scheme.is_mtp() {
+        if url.scheme.is_portable() {
             return self
-                .portable
+                .portable_for(url)?
                 .read(&url.host, &url.path, out, u64::MAX, sink)
                 .map(|_| ());
         }
@@ -800,9 +810,9 @@ impl Remotes {
                 self.smb_result(url, &conn, result).await
             });
         }
-        if url.scheme.is_mtp() {
+        if url.scheme.is_portable() {
             return self
-                .portable
+                .portable_for(url)?
                 .upload(&url.host, &url.path, reader, len, sink);
         }
         if url.scheme.is_dav() {
@@ -859,7 +869,7 @@ impl Remotes {
         if entry.size > max {
             return Err(RemoteError::TooLarge);
         }
-        let cache_key = if url.scheme == Scheme::Smb || url.scheme.is_mtp() {
+        let cache_key = if url.scheme == Scheme::Smb || url.scheme.is_portable() {
             url.clone()
         } else {
             url.parent().unwrap_or_else(|| url.clone())
@@ -886,6 +896,19 @@ impl Remotes {
         let _ = std::fs::remove_file(&local);
         std::fs::rename(&part, &local)?;
         Ok(local)
+    }
+
+    /// A bounded cached source when the portable adapter requires a host image decoder.
+    pub fn local_preview_source(&self, url: &RemoteUrl, max: u64) -> RemoteResult<Option<PathBuf>> {
+        if url.scheme.is_portable()
+            && self
+                .portable_for(url)?
+                .requires_local_preview(&url.host, &url.path)
+        {
+            self.fetch(url, max.min(PREVIEW_MAX)).map(Some)
+        } else {
+            Ok(None)
+        }
     }
 
     /// Whole file into memory, through the cache (image previews, archive listings).
@@ -1047,6 +1070,134 @@ mod tests {
         hub.set_redirect_allowed(&file, CDN, false);
         assert!(hub.redirects_allowed(&file).is_empty());
         let _ = std::fs::remove_dir_all(cache);
+    }
+
+    #[test]
+    fn local_preview_sources_follow_adapter_policy_budget_and_access() {
+        use crate::testing_mtp::{FakeDevices, Node};
+        let cache = tempfile::tempdir().unwrap();
+        let devices = Arc::new(FakeDevices::default());
+        devices.plug_with_scheme(
+            Scheme::Afc,
+            "fixture",
+            "Fixture",
+            Node::folder([("photo.heic", Node::file(b"encoded-photo"))]),
+        );
+        let hub = Remotes::new(RemotesConfig {
+            known_hosts: None,
+            cache_dir: cache.path().to_path_buf(),
+            secrets: Arc::new(crate::creds::NoSecrets),
+            transport: Arc::new(NoHttp),
+            portable: Arc::<FakeDevices>::clone(&devices),
+        });
+        let url = RemoteUrl::parse_input("afc://fixture/photo.heic").unwrap();
+        let wrong_protocol = RemoteUrl {
+            scheme: Scheme::Mtp,
+            ..url.clone()
+        };
+        assert!(matches!(
+            hub.list(&wrong_protocol),
+            Err(RemoteError::DeviceGone)
+        ));
+        assert!(matches!(
+            hub.stat(&wrong_protocol),
+            Err(RemoteError::DeviceGone)
+        ));
+        assert!(matches!(
+            hub.read_head(&wrong_protocol, 4),
+            Err(RemoteError::DeviceGone)
+        ));
+        assert!(matches!(
+            hub.thumbnail(&wrong_protocol),
+            Err(RemoteError::DeviceGone)
+        ));
+        assert!(matches!(
+            hub.create_empty(&wrong_protocol),
+            Err(RemoteError::DeviceGone)
+        ));
+        assert!(matches!(
+            hub.download_to(&wrong_protocol, &mut Vec::new(), &NoProgress),
+            Err(RemoteError::DeviceGone)
+        ));
+        assert!(matches!(
+            hub.rename(&url, &wrong_protocol),
+            Err(RemoteError::ReadOnly)
+        ));
+        assert_eq!(
+            hub.list(&url.parent().unwrap()).unwrap()[0].name.as_ref(),
+            "photo.heic"
+        );
+        assert!(hub.local_preview_source(&url, 32).unwrap().is_none());
+        devices.require_local_previews(true);
+        assert!(matches!(
+            hub.local_preview_source(&url, 4),
+            Err(RemoteError::TooLarge)
+        ));
+        let source = hub.local_preview_source(&url, 32).unwrap().unwrap();
+        assert!(source.starts_with(cache.path()));
+        assert_eq!(std::fs::read(source).unwrap(), b"encoded-photo");
+        devices.set_locked("fixture", true);
+        assert!(matches!(
+            hub.local_preview_source(&url, 32),
+            Err(RemoteError::Locked)
+        ));
+        let server = RemoteUrl::parse_input("sftp://example.test/photo.heic").unwrap();
+        assert!(hub.local_preview_source(&server, 32).unwrap().is_none());
+    }
+
+    #[test]
+    fn switching_between_mtp_and_ptp_changes_routing_and_preview_cache() {
+        use crate::testing_mtp::{FakeDevices, Node};
+        let cache = tempfile::tempdir().unwrap();
+        let devices = Arc::new(FakeDevices::default());
+        let hub = Remotes::new(RemotesConfig {
+            known_hosts: None,
+            cache_dir: cache.path().to_path_buf(),
+            secrets: Arc::new(crate::creds::NoSecrets),
+            transport: Arc::new(NoHttp),
+            portable: Arc::<FakeDevices>::clone(&devices),
+        });
+        let mtp = RemoteUrl::parse_input("mtp://fixture/DCIM/photo.jpg").unwrap();
+        let ptp = RemoteUrl {
+            scheme: Scheme::Ptp,
+            ..mtp.clone()
+        };
+        devices.plug(
+            "fixture",
+            "Phone",
+            Node::folder([(
+                "DCIM",
+                Node::folder([("photo.jpg", Node::file(b"mtp-photo"))]),
+            )]),
+        );
+        let old_cache = hub.fetch(&mtp, 32).unwrap();
+        assert!(matches!(hub.list(&ptp), Err(RemoteError::DeviceGone)));
+        devices.unplug("fixture");
+        devices.plug_with_scheme(
+            Scheme::Ptp,
+            "fixture",
+            "Phone",
+            Node::folder([(
+                "DCIM",
+                Node::folder([("photo.jpg", Node::file(b"ptp-photo"))]),
+            )]),
+        );
+        assert_eq!(
+            hub.portable_devices().unwrap()[0].location().scheme,
+            Scheme::Ptp
+        );
+        assert_eq!(hub.list(&ptp.parent().unwrap()).unwrap().len(), 1);
+        assert_eq!(hub.read_head(&ptp, 4).unwrap(), b"ptp-");
+        let new_cache = hub.fetch(&ptp, 32).unwrap();
+        assert_ne!(old_cache, new_cache);
+        assert_eq!(std::fs::read(new_cache).unwrap(), b"ptp-photo");
+        assert!(matches!(hub.fetch(&mtp, 32), Err(RemoteError::DeviceGone)));
+        assert!(matches!(hub.mkdir(&ptp), Err(RemoteError::ReadOnly)));
+        assert!(matches!(
+            hub.delete(&ptp, &NoProgress),
+            Err(RemoteError::ReadOnly)
+        ));
+        assert!(matches!(hub.rename(&ptp, &mtp), Err(RemoteError::ReadOnly)));
     }
 
     #[test]

@@ -11,6 +11,7 @@ pub mod http;
 pub mod icons;
 pub mod images;
 pub mod index_service;
+mod iphone;
 mod launch;
 pub mod media;
 pub mod network_mount;

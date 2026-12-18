@@ -257,6 +257,8 @@ fn home_scope_excludes_dot_components_parent_traversal_and_other_roots() {
         ("/Users/test-other/note.txt", false),
         ("relative/note.txt", false),
         ("mtp://phone/Internal/note.txt", false),
+        ("afc://iphone/DCIM/photo.heic", false),
+        ("ptp://camera/DCIM/photo.jpg", false),
         ("smb://host/share/note.txt", false),
         ("sftp://host/note.txt", false),
         ("https://host/dav/note.txt", false),

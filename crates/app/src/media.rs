@@ -279,7 +279,8 @@ fn device_thumbnail_retry(error: &crate::shell::ShellError) -> Option<std::time:
             RemoteError::DeviceGone
             | RemoteError::Timeout
             | RemoteError::Lost
-            | RemoteError::Locked,
+            | RemoteError::Locked
+            | RemoteError::IPhonePhotosRestricted,
         ) => Some(std::time::Duration::from_secs(2)),
         _ => None,
     }
@@ -528,7 +529,8 @@ impl MediaKey {
     pub(crate) fn unread(dir: &Path, entry: &Entry, thumbnails: bool) -> Option<Self> {
         if thumbnails
             && can_device_thumbnail(entry)
-            && arke_core::remote::RemoteUrl::from_path(dir).is_some_and(|url| url.scheme.is_mtp())
+            && arke_core::remote::RemoteUrl::from_path(dir)
+                .is_some_and(|url| url.scheme.is_portable())
         {
             let path = dir.join(&*entry.name);
             if !has_no_preview(&path, entry) {

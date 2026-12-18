@@ -254,6 +254,7 @@ fn mount_events(previous: &[MountedVolume], current: &[MountedVolume]) -> Vec<Dr
 pub fn watch_drives() -> flume::Receiver<DriveEvent> {
     let (sender, receiver) = flume::unbounded();
     super::portable::watch_devices(sender.clone());
+    super::iphone::watch_devices(sender.clone());
     crate::spawn_thread("macos-mount-watch", move || {
         watch_mounts(
             &sender,

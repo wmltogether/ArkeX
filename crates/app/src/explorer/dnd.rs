@@ -1147,7 +1147,7 @@ pub(crate) fn refresh_hover_volumes(
 /// What kind of place the folder at `path` is, for the drop policy.
 pub(crate) fn dest_kind(path: &Path) -> DestKind {
     if let Some(url) = arke_core::remote::RemoteUrl::from_path(path) {
-        return if url.scheme.is_mtp() {
+        return if url.scheme.is_portable() {
             DestKind::Phone
         } else {
             DestKind::Remote

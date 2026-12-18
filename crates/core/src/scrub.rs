@@ -97,9 +97,10 @@ const SHARED_PROFILES: &[&str] = &["All Users", "Default", "Default User", "Publ
 /// Hosts that are not private (update checks).
 const PUBLIC_HOSTS: &[&str] = &["github.com", "githubusercontent.com"];
 
-/// URL schemes whose host is a server the user connected to.
+/// URL schemes whose authority identifies a private server or portable device.
 const SERVER_SCHEMES: &[&str] = &[
-    "sftp", "ssh", "smb", "ftp", "dav", "davs", "webdav", "webdavs", "http", "https",
+    "sftp", "ssh", "smb", "ftp", "dav", "davs", "webdav", "webdavs", "http", "https", "mtp", "ptp",
+    "afc",
 ];
 
 /// Returns `text` without the details of `who`, see the module docs.
@@ -763,6 +764,16 @@ mod tests {
             scrub("dav https://dav.example.com/files", &who, false),
             "dav https://<server>/files"
         );
+        for scheme in ["mtp", "ptp", "afc"] {
+            assert_eq!(
+                scrub(
+                    &format!("preview {scheme}://phone/DCIM/private.jpg"),
+                    &who,
+                    true
+                ),
+                format!("preview {scheme}://<server>/***/***.jpg")
+            );
+        }
         // Update checks: GitHub stays.
         assert_eq!(
             scrub("GET https://api.github.com/repos/x/y/releases", &who, true),

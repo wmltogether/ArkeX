@@ -11,7 +11,7 @@ pub(crate) use arke_platform::http::dav::webdav_transport;
 pub(crate) use arke_platform::macos::icons::registered_type_name;
 pub(crate) use arke_platform::macos::open_files::cache::{CacheEntry, prune_remote_cache};
 pub(crate) use arke_platform::macos::open_files::{is_being_written, written_among};
-pub(crate) use arke_platform::macos::portable::Mtp as SystemPortable;
+pub(crate) use arke_platform::macos::portable::Devices as SystemPortable;
 pub(crate) use arke_platform::macos::process_running;
 pub(crate) use arke_platform::macos::regional::{
     system_display_locale, ui_locale, user_locale_name,

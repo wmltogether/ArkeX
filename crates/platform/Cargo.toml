@@ -11,6 +11,10 @@ publish.workspace = true
 doctest = false
 
 [[example]]
+name = "iphone_afc_acceptance"
+required-features = ["test-support"]
+
+[[example]]
 name = "mtp_acceptance"
 required-features = ["test-support"]
 
@@ -181,6 +185,10 @@ tempfile.workspace = true
 arke-core = { workspace = true, features = ["test-support"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Read-only iPhone photos through the system USB multiplexer and standard AFC service.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+idevice = { version = "=0.1.68", default-features = false, features = ["afc", "usbmuxd", "pair", "ring"] }
+tokio = { version = "1", features = ["rt", "net", "time", "io-util", "macros"] }
 # Directory-relative remote cache cleanup without following links.
 rustix = { version = "1.1.6", features = ["fs"] }
 # System PTP client with a native USB fallback; no separately installed driver.

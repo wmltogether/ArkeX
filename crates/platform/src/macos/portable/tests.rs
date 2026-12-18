@@ -128,7 +128,7 @@ fn a_closed_native_proxy_is_reopened_before_the_first_request() {
         ..Default::default()
     };
     let info = register_virtual_device(&config);
-    let key = describe(&info).key;
+    let key = describe(&info, Scheme::Mtp).key;
     let device = future::block_on(MtpDevice::builder().open_virtual(config)).unwrap();
     future::block_on(device.clone().close()).unwrap();
     let adapter = Mtp::new();

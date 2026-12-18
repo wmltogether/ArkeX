@@ -289,7 +289,11 @@ impl State {
             let name = friendly_name(&manager, &id).unwrap_or_else(|| id.clone());
             let key = device_key(&name, &id);
             self.ids.insert(key.clone(), id);
-            out.push(Device { key, name });
+            out.push(Device {
+                scheme: arke_core::remote::Scheme::Mtp,
+                key,
+                name,
+            });
         }
         // Devices gone since are closed.
         self.open.retain(|key, _| out.iter().any(|d| d.key == *key));

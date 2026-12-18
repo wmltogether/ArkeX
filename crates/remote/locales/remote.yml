@@ -251,6 +251,18 @@ remote.locked:
   fr: "Le téléphone a refusé l'accès. Déverrouillez-le et choisissez Transfert de fichiers dessus"
   ko: "휴대폰이 액세스를 거부했습니다. 잠금을 해제하고 휴대폰에서 '파일 전송'을 선택하세요"
   th: "โทรศัพท์ปฏิเสธการเข้าถึง ปลดล็อกแล้วเลือก \"การถ่ายโอนไฟล์\" บนโทรศัพท์"
+remote.iphone_photos_restricted:
+  en: "The iPhone is not sharing photos. Unlock it, allow access if prompted, then retry"
+  zh-TW: "iPhone 尚未分享照片。請解鎖手機，若出現提示請允許取用，再重試"
+  zh-CN: "iPhone 尚未共享照片。请解锁手机，若弹出提示请允许访问，然后重试"
+  de: "Das iPhone gibt keine Fotos frei. Entsperren Sie es, erlauben Sie den Zugriff bei Aufforderung und versuchen Sie es erneut"
+  es: "El iPhone no comparte fotos. Desbloquéalo, permite el acceso si se solicita y vuelve a intentarlo"
+  pt-BR: "O iPhone não está compartilhando fotos. Desbloqueie-o, permita o acesso se solicitado e tente novamente"
+  ja: "iPhone は写真を共有していません。ロックを解除し、確認が表示されたらアクセスを許可してから再試行してください"
+  ru: "iPhone не предоставил доступ к фото. Разблокируйте его, разрешите доступ при запросе и повторите попытку"
+  fr: "L’iPhone ne partage pas ses photos. Déverrouillez-le, autorisez l’accès si demandé, puis réessayez"
+  ko: "iPhone이 사진을 공유하지 않습니다. 잠금을 해제하고, 메시지가 표시되면 접근을 허용한 뒤 다시 시도하세요"
+  th: "iPhone ยังไม่ได้แชร์รูปภาพ ปลดล็อกเครื่อง อนุญาตการเข้าถึงหากมีข้อความแจ้ง แล้วลองอีกครั้ง"
 remote.device_busy:
   en: The device is busy. Close other file transfer or camera apps and try again
   zh-TW: 裝置忙碌中。請關閉其他檔案傳輸或相機 App 後重試

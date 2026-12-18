@@ -24,6 +24,15 @@ helper is installed. This can interrupt a concurrent camera import. No camera pr
 terminated after an ordinary file operation failure. MTP deletion is permanent and uses the
 existing remote-operation confirmation; uploads publish through app-owned temporary names.
 
+### iPhone photos
+
+ArkeX reads the connected iPhone through the system USB multiplexer and standard AFC service.
+Unlock the phone and establish trust with this computer first. The adapter uses the existing
+system pairing record; it does not create a pairing or reset trust. DCIM folders and image files
+are exposed read-only. Upload, delete, rename and directory creation are refused before opening
+a device. System camera services are not terminated for AFC access. Selected photo content can
+be cached locally for previews, including bounded HEIC/HEIF sources for the macOS image decoder.
+
 ### Keychain credentials
 
 - Passwords for SFTP and WebDAV locations, and passphrases for SFTP private key files, are saved in macOS Keychain (`com.arkex.app.remote`, account `ArkeX:<scheme>://<user>@<host>:<port>`) only when you tick **Remember**. Private key file contents are never copied into Keychain, and app-managed SMB credentials stay session-only.

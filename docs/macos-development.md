@@ -93,6 +93,38 @@ xcrun clang -fobjc-arc -fblocks -Wall -Werror -framework Foundation -framework I
 It checks public file-thumbnail routing, protocol fallback after errors/empty replies, removed
 handles and disconnected sessions. This does not replace actual-device preview acceptance.
 
+## Android portable protocol acceptance
+
+Connect one unlocked Android in PTP/photo-transfer mode. Run the read-only probe with
+`ARKEX_PORTABLE_EXPECT_PROTOCOL=ptp cargo run --locked -p arke-platform --example mtp_latency --features test-support`.
+It checks the reported protocol, repeated discovery and storage listing. In ArkeX, enter from the
+sidebar and verify `ptp://` in the editable address, photo navigation, thumbnails and full preview.
+Switch the phone to MTP/file transfer, then repeat with `ARKEX_PORTABLE_EXPECT_PROTOCOL=mtp` and
+verify `mtp://`. Old locations from the other mode must not open the new device session. USB
+compatible-ID reads do not claim an interface, enumerate photos or trigger camera-service takeover.
+Unrecognized optional descriptors retain legacy MTP behavior; verify additional vendors separately.
+
+## iPhone AFC acceptance
+
+Connect exactly one already trusted USB iPhone, unlock it and keep its display on. The standalone
+read-only acceptance uses the same portable facade as the app:
+
+```sh
+cargo run --locked -p arke-platform --example iphone_afc_acceptance --features test-support
+```
+
+It verifies the DCIM-only root, one photo folder, a bounded prefix, a decoded thumbnail and a
+complete image read. Counts, sizes and timings are printed; device identifiers, file names,
+pairing material and image contents are omitted. Mutation-policy checks use an unattached
+synthetic identity, never an actual photo as a deletion target. No trust reset or device writes
+are part of this acceptance.
+
+In the development app, verify discovery with `afc://` locations, folder navigation, JPEG and HEIC/HEIF previews,
+thumbnail-cache reuse, rapid selection changes and independent scrolling of preview details.
+Unplug/replug should remove/restore the same device identity and reject stale operations.
+Locked/untrusted phones must report access errors rather than empty successful listings. New
+trust-prompt support and iCloud-library synchronization are outside this adapter's current scope.
+
 ## SMB and deferred-file acceptance
 
 Use a disposable SMB share and temporary fixture files. Set `ARKEX_SMB_MOUNT_URL` and

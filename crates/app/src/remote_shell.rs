@@ -1739,8 +1739,18 @@ impl Shell for RemoteShell {
         purpose: crate::shell::ImagePurpose,
         cancelled: &dyn Fn() -> bool,
     ) -> Option<crate::shell::NativeImage> {
-        if remote(path).is_some() {
-            return None;
+        if let Some(url) = remote(path) {
+            if purpose != crate::shell::ImagePurpose::Preview || cancelled() {
+                return None;
+            }
+            let local = self
+                .remotes
+                .local_preview_source(&url, arke_remote::hub::PREVIEW_MAX)
+                .ok()??;
+            if cancelled() {
+                return None;
+            }
+            return self.inner.native_image(&local, side, purpose, cancelled);
         }
         self.inner.native_image(path, side, purpose, cancelled)
     }
@@ -2387,7 +2397,7 @@ fn phone_places() -> Vec<Place> {
         .iter()
         .map(|device| Place {
             label: device.name.clone(),
-            path: PathBuf::from(format!("mtp://{}", device.key)),
+            path: device.location().to_path(),
             kind: crate::shell::PlaceKind::Phone,
         })
         .collect()
@@ -2819,6 +2829,7 @@ pub(crate) mod tests {
     #[test]
     fn phones_are_places_under_this_pc() {
         PHONES.lock().devices = vec![arke_remote::mtp::Device {
+            scheme: arke_core::remote::Scheme::Mtp,
             key: "pixel-7-3fa2c1".into(),
             name: "Pixel 7".into(),
         }];
@@ -2828,6 +2839,22 @@ pub(crate) mod tests {
         assert_eq!(places[0].path, PathBuf::from("mtp://pixel-7-3fa2c1"));
         assert_eq!(places[0].kind, crate::shell::PlaceKind::Phone);
         assert!(arke_core::remote::is_remote(&places[0].path));
+        for scheme in [
+            arke_core::remote::Scheme::Afc,
+            arke_core::remote::Scheme::Ptp,
+        ] {
+            PHONES.lock().devices = vec![arke_remote::mtp::Device {
+                scheme,
+                key: "owned-device".into(),
+                name: "Phone".into(),
+            }];
+            let places = phone_places();
+            assert_eq!(
+                places[0].path,
+                PathBuf::from(format!("{}://owned-device", scheme.as_str()))
+            );
+            assert!(arke_core::remote::is_remote(&places[0].path));
+        }
         PHONES.lock().devices.clear();
         assert!(phone_places().is_empty());
     }
@@ -2844,6 +2871,7 @@ pub(crate) mod tests {
         assert!(!phones.finish_scan(
             old,
             vec![arke_remote::mtp::Device {
+                scheme: arke_core::remote::Scheme::Mtp,
                 key: "fixture".into(),
                 name: "Fixture".into(),
             }]
@@ -2852,6 +2880,7 @@ pub(crate) mod tests {
         assert!(phones.finish_scan(
             current,
             vec![arke_remote::mtp::Device {
+                scheme: arke_core::remote::Scheme::Mtp,
                 key: "replacement".into(),
                 name: "Replacement".into(),
             }]

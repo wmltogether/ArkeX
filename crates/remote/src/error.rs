@@ -87,6 +87,9 @@ pub enum RemoteError {
     /// The phone refused access: its screen is locked, or it isn't sharing files.
     #[error("{}", t!("remote.locked"))]
     Locked,
+    /// The iPhone photo service requires unlocking or a valid trusted pairing.
+    #[error("{}", t!("remote.iphone_photos_restricted"))]
+    IPhonePhotosRestricted,
     /// The device was disconnected.
     #[error("{}", t!("remote.device_gone"))]
     DeviceGone,
@@ -141,7 +144,8 @@ impl RemoteError {
             | Self::NoAgentKey
             | Self::AgentRefused
             | Self::LoginFailed
-            | Self::Locked => io::ErrorKind::PermissionDenied,
+            | Self::Locked
+            | Self::IPhonePhotosRestricted => io::ErrorKind::PermissionDenied,
             Self::ReadOnly => io::ErrorKind::ReadOnlyFilesystem,
             Self::Exists => io::ErrorKind::AlreadyExists,
             Self::Timeout => io::ErrorKind::TimedOut,

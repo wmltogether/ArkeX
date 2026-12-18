@@ -60,13 +60,32 @@ impl Node {
 #[derive(Default)]
 pub struct FakeDevices {
     devices: Mutex<Vec<(Device, Node, bool)>>,
+    local_preview: std::sync::atomic::AtomicBool,
 }
 
 impl FakeDevices {
+    /// Requests local cached sources for the host decoder in preview-policy tests.
+    pub fn require_local_previews(&self, required: bool) {
+        self.local_preview
+            .store(required, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Connects a device named `name` with key `key` holding `root` (its storages).
     pub fn plug(&self, key: &str, name: &str, root: Node) {
+        self.plug_with_scheme(arke_core::remote::Scheme::Mtp, key, name, root);
+    }
+
+    /// Connects an owned fixture with an explicit portable protocol.
+    pub fn plug_with_scheme(
+        &self,
+        scheme: arke_core::remote::Scheme,
+        key: &str,
+        name: &str,
+        root: Node,
+    ) {
         self.devices.lock().push((
             Device {
+                scheme,
                 key: key.to_owned(),
                 name: name.to_owned(),
             },
@@ -105,6 +124,19 @@ impl FakeDevices {
 }
 
 impl Portable for FakeDevices {
+    fn scheme(&self, key: &str) -> arke_core::remote::Scheme {
+        self.devices
+            .lock()
+            .iter()
+            .find(|(d, _, _)| d.key == key)
+            .map_or(arke_core::remote::Scheme::Mtp, |(d, _, _)| d.scheme)
+    }
+
+    fn requires_local_preview(&self, _: &str, _: &str) -> bool {
+        self.local_preview
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     fn devices(&self) -> RemoteResult<Vec<Device>> {
         Ok(self
             .devices
