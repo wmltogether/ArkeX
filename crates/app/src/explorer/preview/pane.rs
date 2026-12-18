@@ -302,6 +302,8 @@ pub(crate) struct Previewer {
     /// Height the pane's frame got at the last layout (less than asked for in a short window), so
     /// a PDF's pages fit what is shown.
     pub(super) frame_h: Rc<Cell<Option<Pixels>>>,
+    /// First image shape for this device selection; replacing thumbnail pixels must not move details.
+    pub(super) device_image_shape: Option<(u32, u32)>,
     /// Where the pane's content frame and column were drawn, and the drag of the boundary between
     /// the frame and the details below it.
     pub(super) split: Rc<Cell<PaneSplit>>,
@@ -344,6 +346,7 @@ impl Previewer {
             sound_save: None,
             full: super::video::FullScreen::default(),
             frame_h: Rc::default(),
+            device_image_shape: None,
             split: Rc::default(),
             info_scroll: Default::default(),
             scroll: gpui::ScrollHandle::new(),
@@ -365,6 +368,7 @@ impl Previewer {
     /// The folder size being worked out for the item before stops.
     pub(super) fn next_generation(&mut self) -> u64 {
         self.generation += 1;
+        self.device_image_shape = None;
         self.read_token = Arc::new(());
         self.stop_folder_total();
         self.generation
@@ -374,6 +378,10 @@ impl Previewer {
     pub(super) fn drop_read(&mut self) {
         self.next_generation();
         self.task = None;
+    }
+
+    pub(super) fn keep_device_image_shape(&mut self, shape: (u32, u32)) {
+        self.device_image_shape.get_or_insert(shape);
     }
 
     /// The boundary under the pane's frame is being dragged.
@@ -468,9 +476,24 @@ impl PreviewPane {
 
     /// Pixel size of what the body draws as one picture (images, SVG, video thumbnails, a
     /// single-page PDF); `None` for everything else, which fills its frame.
-    pub(super) const fn content_size(body: &PreviewBody) -> Option<(u32, u32)> {
+    pub(super) fn content_size(body: &PreviewBody) -> Option<(u32, u32)> {
         match body {
-            PreviewBody::Image { width, height, .. } => Some((*width, *height)),
+            PreviewBody::Image {
+                image,
+                width,
+                height,
+                ..
+            } => {
+                if *width > 0 && *height > 0 {
+                    Some((*width, *height))
+                } else {
+                    let size = image.size(0);
+                    Some((
+                        u32::try_from(size.width.0).ok()?,
+                        u32::try_from(size.height.0).ok()?,
+                    ))
+                }
+            }
             PreviewBody::Pdf(view) if view.render.pages <= 1 => {
                 Some((view.render.width, view.render.height))
             }
@@ -800,6 +823,8 @@ impl PreviewPane {
             info,
             ..
         } = &preview.body
+            && *width > 0
+            && *height > 0
             && shows_pixel_size(&preview.path, &preview.entry, self.services.shell.as_ref())
         {
             rows.push((
@@ -1532,7 +1557,13 @@ impl PreviewPane {
         let frame_h = if info_hidden {
             cap
         } else {
-            hugged_frame_h(cap, frame_w, Self::content_size(&preview.body))
+            hugged_frame_h(
+                cap,
+                frame_w,
+                self.previewer
+                    .device_image_shape
+                    .or_else(|| Self::content_size(&preview.body)),
+            )
         };
         // The frame takes up to `frame_h` and gives height back in a short window, so the name and
         // details below it stay on screen. PDF pages fit the height it got (measured at the last
@@ -1593,7 +1624,10 @@ impl PreviewPane {
                     .overflow_hidden()
                     .debug_selector(|| "preview-frame".into())
                     .map(|d| {
-                        if dragged.is_some() {
+                        if self.previewer.device_image_shape.is_some() {
+                            // Metadata arriving after the thumbnail scrolls below this stable frame.
+                            d.h(frame_h).flex_none()
+                        } else if dragged.is_some() {
                             // The dragged height, giving way first when the window is too short.
                             d.h(frame_h).flex_shrink(1.)
                         } else {

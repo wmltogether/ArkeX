@@ -194,7 +194,7 @@ pub(crate) enum PreviewBody {
     Loading(std::time::Instant),
     Image {
         image: Arc<RenderImage>,
-        /// Original size (already rotated per EXIF orientation)
+        /// Original size (already rotated per EXIF orientation); zero while only a device thumbnail is known.
         width: u32,
         height: u32,
         /// Capture info (photos only)
@@ -267,7 +267,7 @@ pub(crate) struct Preview {
 pub(crate) enum PreviewData {
     Image {
         image: Arc<RenderImage>,
-        /// Original size (already rotated per EXIF orientation)
+        /// Original size (already rotated per EXIF orientation); zero while only a device thumbnail is known.
         width: u32,
         height: u32,
         /// Capture info (photos only)

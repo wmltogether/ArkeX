@@ -69,7 +69,7 @@ static const int openTimeout = 8;
 }
 @end
 
-@interface ArkeMtpSession : NSObject <ICDeviceDelegate> {
+@interface ArkeMtpSession : NSObject <ICCameraDeviceDelegate> {
 @public
     atomic_bool transportAlive;
 }
@@ -81,6 +81,8 @@ static const int openTimeout = 8;
 @property(nonatomic) uint32_t location;
 @property(nonatomic) BOOL closed;
 @property(nonatomic) BOOL opening;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, ICCameraFile *> *files;
+- (ICCameraFile *)thumbnailFileForHandle:(uint32_t)handle;
 - (void)invalidate:(NSString *)reason;
 - (void)considerDevice:(ICDevice *)device;
 @end
@@ -128,6 +130,7 @@ static ArkeMtpBrowser *sharedBrowser;
     if ((self = [super init])) {
         atomic_init(&transportAlive, false);
         _closeReply = [ArkeMtpReply new];
+        _files = [NSMutableDictionary new];
     }
     return self;
 }
@@ -141,6 +144,7 @@ static ArkeMtpBrowser *sharedBrowser;
     atomic_store_explicit(&transportAlive, false, memory_order_release);
     if (self.closed) return;
     self.closed = YES;
+    [self.files removeAllObjects];
     [self.pending finish:reason];
     self.pending = nil;
     // Close our client session without disturbing the daemon's USB session.
@@ -191,6 +195,37 @@ static ArkeMtpBrowser *sharedBrowser;
             });
         }];
     }
+}
+// Only reuse file objects delivered by this session; never start media enumeration for a thumbnail.
+- (ICCameraFile *)thumbnailFileForHandle:(uint32_t)handle {
+    return self.closed ? nil : self.files[@(handle)];
+}
+- (void)cameraDevice:(ICCameraDevice *)camera didAddItems:(NSArray<ICCameraItem *> *)items {
+    if (self.closed || camera != self.camera) return;
+    for (ICCameraItem *item in items) {
+        if (item.ptpObjectHandle && [item isKindOfClass:ICCameraFile.class])
+            self.files[@(item.ptpObjectHandle)] = (ICCameraFile *)item;
+    }
+}
+- (void)cameraDevice:(ICCameraDevice *)camera didRemoveItems:(NSArray<ICCameraItem *> *)items {
+    for (ICCameraItem *item in items) {
+        if ([item isKindOfClass:ICCameraFolder.class]) { [self.files removeAllObjects]; return; }
+        [self.files removeObjectForKey:@(item.ptpObjectHandle)];
+    }
+}
+- (void)deviceDidBecomeReadyWithCompleteContentCatalog:(ICCameraDevice *)device {
+    // Use incremental item callbacks; querying mediaFiles here can join another client's catalog work.
+}
+- (void)cameraDevice:(ICCameraDevice *)camera didReceiveThumbnail:(CGImageRef)thumbnail
+            forItem:(ICCameraItem *)item error:(NSError *)error {}
+- (void)cameraDevice:(ICCameraDevice *)camera didReceiveMetadata:(NSDictionary *)metadata
+            forItem:(ICCameraItem *)item error:(NSError *)error {}
+- (void)cameraDevice:(ICCameraDevice *)camera didRenameItems:(NSArray<ICCameraItem *> *)items {}
+- (void)cameraDeviceDidChangeCapability:(ICCameraDevice *)camera {}
+- (void)cameraDevice:(ICCameraDevice *)camera didReceivePTPEvent:(NSData *)eventData {}
+- (void)cameraDeviceDidRemoveAccessRestriction:(ICDevice *)device {}
+- (void)cameraDeviceDidEnableAccessRestriction:(ICDevice *)device {
+    [self.files removeAllObjects];
 }
 - (void)device:(ICDevice *)device didOpenSessionWithError:(NSError *)error {
     // Handled by the open completion.
@@ -265,20 +300,45 @@ arkex_ic_reply arkex_ic_command(void *handle, const void *command, size_t comman
                 return;
             }
             session.pending = reply;
-            if (@available(macOS 10.15, *)) {
-                [session.camera requestSendPTPCommand:packet outData:payload
-                    completion:^(NSData *data, NSData *response, NSError *error) {
-                        dispatch_async(dispatch_get_main_queue(), ^{
-                            if (reply.completed) return;
-                            NSString *message = error.localizedDescription;
-                            if (data.length > maxPayload || response.length > 32)
-                                message = @"ImageCaptureCore response exceeded the buffer limit";
-                            if (!message) { reply.data = data; reply.response = response; }
-                            [reply finish:message];
-                            session.pending = nil;
-                        });
-                    }];
-            }
+            void (^sendPTP)(void) = ^{
+                if (reply.completed) return;
+                if (session.closed) { [reply finish:@"ImageCaptureCore session is closed"]; return; }
+                if (@available(macOS 10.15, *)) {
+                    [session.camera requestSendPTPCommand:packet outData:payload
+                        completion:^(NSData *data, NSData *response, NSError *error) {
+                            dispatch_async(dispatch_get_main_queue(), ^{
+                                if (reply.completed) return;
+                                NSString *message = error.localizedDescription;
+                                if (data.length > maxPayload || response.length > 32)
+                                    message = @"ImageCaptureCore response exceeded the buffer limit";
+                                if (!message) { reply.data = data; reply.response = response; }
+                                [reply finish:message];
+                                session.pending = nil;
+                            });
+                        }];
+                }
+            };
+            uint16_t operation = 0;
+            uint32_t objectHandle = 0;
+            memcpy(&operation, (const uint8_t *)packet.bytes + 6, sizeof(operation));
+            if (operation == 0x100a && packet.length == 16)
+                memcpy(&objectHandle, (const uint8_t *)packet.bytes + 12, sizeof(objectHandle));
+            ICCameraFile *file = objectHandle ? [session thumbnailFileForHandle:objectHandle] : nil;
+            if (!file) { sendPTP(); return; }
+            [file requestThumbnailDataWithOptions:nil completion:^(NSData *data, NSError *error) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (reply.completed) return;
+                    if (session.closed) { [reply finish:@"ImageCaptureCore session is closed"]; return; }
+                    if (error || !data.length || data.length > maxPayload) { sendPTP(); return; }
+                    // The protocol engine still receives the ordinary GetThumb data/OK framing.
+                    uint32_t response[] = {12, 3 | ((uint32_t)0x2001 << 16), 0};
+                    memcpy(&response[2], (const uint8_t *)packet.bytes + 8, 4);
+                    reply.data = data;
+                    reply.response = [NSData dataWithBytes:response length:sizeof(response)];
+                    [reply finish:nil];
+                    session.pending = nil;
+                });
+            }];
         });
         if (dispatch_semaphore_wait(reply.semaphore,
                 dispatch_time(DISPATCH_TIME_NOW, (int64_t)commandTimeout * NSEC_PER_SEC))) {

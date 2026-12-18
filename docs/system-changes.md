@@ -14,10 +14,12 @@ macOS records and enforces your choices. Standard file ownership and system prot
 
 ### Android MTP devices
 
-ArkeX uses a public ImageCaptureCore client session to browse and transfer files. If the USB
-fallback cannot claim the interface because macOS camera services hold it, ArkeX temporarily
+ArkeX tries direct USB first. If opening reports exclusive access, ArkeX prioritizes taking
+over the interface before trying ImageCaptureCore: it temporarily
 terminates only the current user's verified `ptpcamerad` and `mscamerad-xpc` processes, then
-immediately retries once. macOS may restart those processes; no launchd setting or persistent
+immediately retries USB once. If takeover fails or no service can be released, it falls back
+to a public ImageCaptureCore client session. Other USB errors go directly to that fallback
+without terminating services. macOS may restart those processes; no launchd setting or persistent
 helper is installed. This can interrupt a concurrent camera import. No camera process is
 terminated after an ordinary file operation failure. MTP deletion is permanent and uses the
 existing remote-operation confirmation; uploads publish through app-owned temporary names.

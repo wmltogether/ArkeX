@@ -682,7 +682,7 @@ impl MediaKey {
         self.path.to_str()?.strip_prefix(TYPE_ICON_PREFIX)
     }
 
-    fn thumb_key(&self) -> ThumbKey {
+    pub(crate) fn thumb_key(&self) -> ThumbKey {
         ThumbKey {
             path: self.path.clone(),
             modified: self.modified,

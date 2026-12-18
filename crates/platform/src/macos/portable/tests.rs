@@ -585,19 +585,19 @@ fn connected_usb_device_fixture_copy() {
 fn available_usb_avoids_the_system_session() {
     let result = open_preferred_transport(
         || Ok("USB"),
-        || Ok("system"),
+        || panic!("a working USB session needs no system session"),
         || panic!("a free interface needs no camera recovery"),
     );
     assert_eq!(result.unwrap(), "USB");
 }
 
 #[test]
-fn failed_usb_open_uses_the_system_without_releasing_other_clients() {
+fn non_exclusive_usb_failures_use_the_system_without_releasing_other_clients() {
     for error in [
-        mtp_rs::Error::ExclusiveAccess,
         mtp_rs::Error::PermissionDenied,
         mtp_rs::Error::Timeout,
         mtp_rs::Error::Disconnected,
+        mtp_rs::Error::Busy,
     ] {
         let mut error = Some(error);
         let calls = Cell::new(0);
@@ -625,30 +625,90 @@ fn failed_openers_preserve_the_usb_error_without_service_recovery() {
 }
 
 #[test]
-fn camera_recovery_follows_failed_usb_and_system_connections() {
+fn camera_takeover_precedes_the_system_and_avoids_it_when_usb_succeeds() {
     let calls = Cell::new(0);
     let order = std::cell::RefCell::new(Vec::new());
     let result = open_preferred_transport(
         || {
             order.borrow_mut().push("USB");
             calls.set(calls.get() + 1);
-            if calls.get() < 3 {
+            if calls.get() == 1 {
                 Err(mtp_rs::Error::ExclusiveAccess)
             } else {
                 Ok("USB")
             }
         },
-        || {
-            order.borrow_mut().push("system");
-            Err(RemoteError::DeviceGone)
-        },
+        || panic!("a successful takeover must not open the system session"),
         || {
             order.borrow_mut().push("release");
             1
         },
     );
     assert_eq!(result.unwrap(), "USB");
-    assert_eq!(*order.borrow(), ["USB", "system", "USB", "release", "USB"]);
+    assert_eq!(*order.borrow(), ["USB", "release", "USB"]);
+}
+
+#[test]
+fn failed_takeover_falls_back_to_the_system_after_one_immediate_usb_retry() {
+    let order = std::cell::RefCell::new(Vec::new());
+    let result = open_preferred_transport(
+        || {
+            order.borrow_mut().push("USB");
+            Err(mtp_rs::Error::ExclusiveAccess)
+        },
+        || {
+            order.borrow_mut().push("system");
+            Ok("system")
+        },
+        || {
+            order.borrow_mut().push("release");
+            2
+        },
+    );
+    assert_eq!(result.unwrap(), "system");
+    assert_eq!(*order.borrow(), ["USB", "release", "USB", "system"]);
+}
+
+#[test]
+fn unavailable_takeover_uses_the_system_without_an_extra_usb_retry() {
+    for released in [0, -libc::EPERM] {
+        let order = std::cell::RefCell::new(Vec::new());
+        let result = open_preferred_transport(
+            || {
+                order.borrow_mut().push("USB");
+                Err(mtp_rs::Error::ExclusiveAccess)
+            },
+            || {
+                order.borrow_mut().push("system");
+                Ok("system")
+            },
+            || {
+                order.borrow_mut().push("release");
+                released
+            },
+        );
+        assert_eq!(result.unwrap(), "system");
+        assert_eq!(*order.borrow(), ["USB", "release", "system"]);
+    }
+}
+
+#[test]
+fn failed_takeover_and_system_preserve_the_latest_usb_error() {
+    let calls = Cell::new(0);
+    let result = open_preferred_transport::<()>(
+        || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 1 {
+                Err(mtp_rs::Error::ExclusiveAccess)
+            } else {
+                Err(mtp_rs::Error::Timeout)
+            }
+        },
+        || Err(RemoteError::DeviceGone),
+        || 1,
+    );
+    assert!(matches!(result, Err(RemoteError::Timeout)));
+    assert_eq!(calls.get(), 2);
 }
 
 #[test]
@@ -1109,4 +1169,66 @@ fn verify_connected_image(adapter: &Mtp, key: &str, base: &str) {
         )
         .unwrap();
     assert_eq!(original, png);
+}
+
+#[test]
+fn large_jpeg_thumbnail_uses_embedded_preview_without_reading_original() {
+    let mut jpeg = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(32, 24)
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .unwrap();
+    let jpeg = jpeg.into_inner();
+    let mut tiff = b"II\x2a\0\x08\0\0\0".to_vec();
+    tiff.extend_from_slice(&0_u16.to_le_bytes());
+    tiff.extend_from_slice(&14_u32.to_le_bytes());
+    tiff.extend_from_slice(&3_u16.to_le_bytes());
+    for (tag, value) in [
+        (0x0103_u16, 6_u32),
+        (0x0201, 56),
+        (0x0202, u32::try_from(jpeg.len()).unwrap()),
+    ] {
+        tiff.extend_from_slice(&tag.to_le_bytes());
+        tiff.extend_from_slice(&4_u16.to_le_bytes());
+        tiff.extend_from_slice(&1_u32.to_le_bytes());
+        tiff.extend_from_slice(&value.to_le_bytes());
+    }
+    tiff.extend_from_slice(&0_u32.to_le_bytes());
+    tiff.extend_from_slice(&jpeg);
+    let mut source = vec![0xff, 0xd8, 0xff, 0xe1];
+    source.extend_from_slice(&u16::try_from(tiff.len() + 8).unwrap().to_be_bytes());
+    source.extend_from_slice(b"Exif\0\0");
+    source.extend_from_slice(&tiff);
+    source.extend_from_slice(&jpeg[2..]);
+    // An original beyond the whole-file fallback limit proves only its prefix can serve this.
+    source.resize(usize::try_from(THUMB_FALLBACK_MAX + 1).unwrap(), 0);
+    assert!(arke_core::thumbs::exif_preview_unscaled(&source).is_some());
+    let fixture = Fixture::new(|root, _| {
+        std::fs::write(root.join("photo.jpg"), &source).unwrap();
+    });
+    let bytes = future::block_on(thumbnail_source(
+        &fixture.device,
+        None,
+        "/Internal/photo.jpg",
+    ))
+    .unwrap()
+    .expect("embedded thumbnail above the original-file size limit");
+    let image = image::load_from_memory(&bytes).unwrap();
+    assert_eq!((image.width(), image.height()), (32, 24));
+}
+
+#[test]
+fn missing_embedded_thumbnail_preserves_large_file_budget() {
+    let fixture = Fixture::new(|root, _| {
+        let file = std::fs::File::create(root.join("photo.jpg")).unwrap();
+        file.set_len(THUMB_FALLBACK_MAX + 1).unwrap();
+    });
+    assert!(
+        future::block_on(thumbnail_source(
+            &fixture.device,
+            None,
+            "/Internal/photo.jpg"
+        ))
+        .unwrap()
+        .is_none()
+    );
 }

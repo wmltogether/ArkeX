@@ -186,12 +186,17 @@ Native copy optimizations remain in the existing file operation engines and stag
 ## macOS portable devices
 
 `platform::macos::portable` owns USB discovery, device identity, ImageCaptureCore session
-translation and native USB sessions. It tries direct USB first and falls back to ImageCaptureCore
-when opening USB fails. It implements `remote::mtp::Portable`; the shared
+translation and native USB sessions. It tries direct USB first. An exclusive-access refusal
+triggers verified current-user camera-service release and one immediate USB retry before the
+ImageCaptureCore fallback; other opening failures go straight to the fallback. It implements `remote::mtp::Portable`; the shared
 remote hub routes explicit mutations and asks the owning adapter for preview eligibility.
 The app renders cached device lists and rejects results from older scan generations.
 ImageCaptureCore framework state stays on the main thread; blocking protocol calls, uploads,
-downloads and decoding stay on background callers. One serialized client owns bounded
+downloads and decoding stay on background callers. Thumbnail requests reuse framework-supplied
+`ICCameraFile` objects when available, otherwise send GetThumb; they do not start another browser
+or media catalog, and do not query `mediaFiles` while opening or handling catalog-ready callbacks.
+Device image previews keep the first image's layout shape through the final
+resolution update so their details do not move. One serialized client owns bounded
 transactions and staged publication. Existing Windows WPD and Linux GVfs adapters retain their
 mutation defaults. [MTP acceptance](macos-development.md#mtp-acceptance) documents limits.
 

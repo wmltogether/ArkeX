@@ -574,7 +574,13 @@ impl PreviewPane {
                 }
                 match body {
                     PreviewBody::Image { width, height, .. }
-                        if shows_pixel_size(&preview.path, entry, self.services.shell.as_ref()) =>
+                        if *width > 0
+                            && *height > 0
+                            && shows_pixel_size(
+                                &preview.path,
+                                entry,
+                                self.services.shell.as_ref(),
+                            ) =>
                     {
                         parts.push(format!("{width} × {height}"));
                     }
@@ -909,7 +915,15 @@ impl PreviewPane {
                 width,
                 height,
                 ..
-            } => (*width, *height, image),
+            } => {
+                let (width, height) = if *width > 0 && *height > 0 {
+                    (*width, *height)
+                } else {
+                    let size = image.size(0);
+                    (size.width.0.unsigned_abs(), size.height.0.unsigned_abs())
+                };
+                (width, height, image)
+            }
             PreviewBody::Pdf(view) => return self.pdf_look(view, cx),
             PreviewBody::Text { doc, .. } => {
                 let wrap = !Self::is_table_text(preview);

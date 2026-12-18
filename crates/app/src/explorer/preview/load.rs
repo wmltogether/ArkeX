@@ -533,6 +533,36 @@ pub(super) fn media_details_of(
     read
 }
 
+/// Uses the same thumbnail cache as the device grid, without opening the original for metadata.
+fn device_preview(
+    shell: &dyn Shell,
+    path: &Path,
+    entry: &Entry,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<PreviewData> {
+    let key = crate::media::MediaKey::unread(path.parent()?, entry, true)?;
+    let key = key.thumb_key();
+    let thumb = crate::media::thumb_cache().load(&key, || {
+        if cancelled() {
+            return None;
+        }
+        let bytes = shell.device_thumbnail(path).ok()??;
+        if cancelled() {
+            return None;
+        }
+        arke_core::thumbs::decode_thumbnail(&bytes, key.px).ok()
+    })?;
+    if cancelled() {
+        return None;
+    }
+    Some(PreviewData::Image {
+        image: crate::media::to_render_image(thumb)?,
+        width: 0,
+        height: 0,
+        info: None,
+    })
+}
+
 fn native_preview(
     fs: &dyn Fs,
     shell: &dyn Shell,
@@ -959,25 +989,48 @@ impl PreviewPane {
                 return;
             }
             spawn_thread("preview", move || {
+                let cancelled = || token.strong_count() == 0;
+                if cancelled() {
+                    return;
+                }
+                let device_image = arke_core::remote::RemoteUrl::from_path(&path)
+                    .is_some_and(|url| url.scheme.is_mtp())
+                    && file_kind(&target) == FileKind::Image;
+                let mut thumbnail_shown = false;
                 if let Some(image) = cached_image {
-                    let meta = arke_core::photo_meta::load(
-                        crate::media::thumb_cache(),
-                        fs.as_ref(),
-                        &path,
-                        target.modified,
-                        target.size,
-                    );
-                    if meta.width > 0 && meta.height > 0 {
+                    let (width, height) = if device_image {
+                        // The original dimensions are unknown until the full preview arrives.
+                        (0, 0)
+                    } else {
+                        let meta = arke_core::photo_meta::load(
+                            crate::media::thumb_cache(),
+                            fs.as_ref(),
+                            &path,
+                            target.modified,
+                            target.size,
+                        );
+                        (meta.width, meta.height)
+                    };
+                    if device_image || (width > 0 && height > 0) {
+                        thumbnail_shown = true;
                         let _ = tx.send(AppEvent::Preview {
                             generation,
                             data: PreviewData::Image {
                                 image,
-                                width: meta.width,
-                                height: meta.height,
+                                width,
+                                height,
                                 info: None,
                             },
                         });
                     }
+                } else if device_image
+                    && let Some(data) = device_preview(shell.as_ref(), &path, &target, &cancelled)
+                {
+                    thumbnail_shown = true;
+                    let _ = tx.send(AppEvent::Preview { generation, data });
+                }
+                if cancelled() {
+                    return;
                 }
                 // Search hits come without a creation time; a local stat is cheap, a server
                 // round trip isn't worth it for one row.
@@ -990,7 +1043,6 @@ impl PreviewPane {
                         created,
                     });
                 }
-                let cancelled = || token.strong_count() == 0;
                 let native =
                     native_preview(fs.as_ref(), shell.as_ref(), &path, &target, &cancelled);
                 if cancelled() {
@@ -1009,6 +1061,11 @@ impl PreviewPane {
                         &cancelled,
                     )
                 });
+                if cancelled()
+                    || (device_image && thumbnail_shown && matches!(data, PreviewData::Nothing))
+                {
+                    return;
+                }
                 // The pictures a Markdown file shows from its folder (#554) come after its text,
                 // which shows first.
                 let pictures = match &data {
@@ -1103,6 +1160,22 @@ impl PreviewPane {
         self.preview = preview;
     }
 
+    fn note_device_image_shape(&mut self, data: &PreviewData) {
+        if self.previewer.device_image_shape.is_none()
+            && self.preview.as_ref().is_some_and(|preview| {
+                arke_core::remote::RemoteUrl::from_path(&preview.path)
+                    .is_some_and(|url| url.scheme.is_mtp())
+            })
+            && let PreviewData::Image { image, .. } = data
+        {
+            let size = image.size(0);
+            self.previewer.keep_device_image_shape((
+                size.width.0.unsigned_abs(),
+                size.height.0.unsigned_abs(),
+            ));
+        }
+    }
+
     pub(in crate::explorer) fn handle_preview(
         &mut self,
         generation: u64,
@@ -1130,6 +1203,7 @@ impl PreviewPane {
         // What was loading is in: the picture kept on the stage meanwhile goes.
         self.release_leaving(cx);
         let folder = matches!(data, PreviewData::Folder { .. });
+        self.note_device_image_shape(&data);
         if let Some(preview) = self.preview.as_mut() {
             preview.body = match data {
                 PreviewData::Image {
@@ -1477,6 +1551,22 @@ mod pdf_tests {
     }
 
     #[test]
+    fn device_image_replacement_keeps_details_at_the_same_height() {
+        use super::super::pane::{Previewer, hugged_frame_h};
+        let mut previewer = Previewer::new();
+        let frame = |shape| hugged_frame_h(px(300.), px(400.), shape);
+        previewer.keep_device_image_shape((400, 200));
+        let first = frame(previewer.device_image_shape);
+        previewer.keep_device_image_shape((4000, 3000));
+        assert_eq!(frame(previewer.device_image_shape), first);
+        assert_eq!(first, px(200.));
+        previewer.next_generation();
+        assert_eq!(previewer.device_image_shape, None);
+        previewer.keep_device_image_shape((4000, 3000));
+        assert_eq!(frame(previewer.device_image_shape), px(300.));
+    }
+
+    #[test]
     fn sizes_within_ten_percent_are_close_enough() {
         assert!(close_enough((1000, 800), (1000, 800)));
         assert!(close_enough((950, 800), (1000, 820)));
@@ -1721,6 +1811,15 @@ mod media_details_cache_tests {
             unreachable!()
         }
 
+        fn device_thumbnail(&self, _: &Path) -> Result<Option<Vec<u8>>, ShellError> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::new_rgb8(32, 24)
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            Ok(Some(bytes.into_inner()))
+        }
+
         fn media_details(&self, _path: &Path) -> Result<Option<MediaDetails>, ShellError> {
             let n = self.calls.fetch_add(1, Ordering::Relaxed);
             if self.fail_first && n == 0 {
@@ -1730,6 +1829,50 @@ mod media_details_cache_tests {
             }
             Ok(self.success)
         }
+    }
+
+    #[test]
+    fn device_preview_reuses_thumbnail_cache_without_original_dimensions() {
+        let shell = FlakyMediaShell {
+            calls: AtomicUsize::new(0),
+            fail_first: false,
+            success: None,
+        };
+        let root = tempfile::tempdir().unwrap();
+        let path = PathBuf::from(format!(
+            "mtp://test-device/DCIM/{}/photo.jpg",
+            root.path().file_name().unwrap().to_str().unwrap()
+        ));
+        let entry = Entry::new("photo.jpg", EntryKind::File, 4_000_000, None, 0);
+        for _ in 0..2 {
+            let super::PreviewData::Image {
+                image,
+                width,
+                height,
+                ..
+            } = super::device_preview(&shell, &path, &entry, &|| false).unwrap()
+            else {
+                panic!("image expected");
+            };
+            assert_eq!(
+                (width, height),
+                (0, 0),
+                "thumbnail dimensions are not original dimensions"
+            );
+            let body = super::super::PreviewBody::Image {
+                image,
+                width,
+                height,
+                info: None,
+            };
+            assert_eq!(
+                super::super::pane::PreviewPane::content_size(&body),
+                Some((32, 24))
+            );
+        }
+        assert_eq!(shell.calls.load(Ordering::Relaxed), 1);
+        assert!(super::device_preview(&shell, &path, &entry, &|| true).is_none());
+        assert_eq!(shell.calls.load(Ordering::Relaxed), 1);
     }
 
     #[test]

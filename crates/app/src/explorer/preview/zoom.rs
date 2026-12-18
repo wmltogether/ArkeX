@@ -171,6 +171,9 @@ impl PreviewPane {
         else {
             return;
         };
+        if *width == 0 || *height == 0 {
+            return;
+        }
         let (width, height, path) = (*width, *height, path.clone());
         if self.previewer.zoom.on {
             self.previewer.zoom.on = false;
@@ -210,6 +213,9 @@ impl PreviewPane {
         else {
             return;
         };
+        if *width == 0 || *height == 0 {
+            return;
+        }
         let (width, height, path) = (*width, *height, path.clone());
         let view = self.previewer.zoom.view.get();
         if view.size.width <= px(0.) || notches == 0. {

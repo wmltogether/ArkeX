@@ -55,7 +55,10 @@ cargo run --locked -p arke-platform --example mtp_latency --features test-suppor
 ```
 
 It requires exactly one connected device, reports the selected transport and lists only its
-storages. Direct USB is tried first; failed opens fall back to ImageCaptureCore.
+storages. Direct USB is tried first. Exclusive-access failures trigger verified current-user
+camera-service release and one immediate USB retry before falling back to ImageCaptureCore.
+Other opening failures use ImageCaptureCore without releasing services. This takeover can
+interrupt another application's camera import; it does not change persistent service settings.
 When available, the native bridge enables the undocumented
 `ICEnumerationPrioritizeTethering` session option to avoid starting its own media catalog.
 Missing symbols retain ordinary session behavior; other clients can still delay requests.
@@ -78,6 +81,17 @@ not qualify the ImageCaptureCore fallback; exercise it separately with the USB i
 by the system camera service. Remove the parent fixture separately after verifying ownership. Device-to-device
 copies stage through local storage. Hotplug, multiple devices, files over 4 GiB, Intel and
 the oldest supported macOS need separate physical acceptance.
+
+The standalone native thumbnail regression uses owned fakes without opening a phone:
+
+```sh
+xcrun clang -fobjc-arc -fblocks -Wall -Werror -framework Foundation -framework ImageCaptureCore \
+  -o /tmp/arkex-ic-thumbnail-test crates/platform/tests/image_capture_thumbnail.m
+/tmp/arkex-ic-thumbnail-test
+```
+
+It checks public file-thumbnail routing, protocol fallback after errors/empty replies, removed
+handles and disconnected sessions. This does not replace actual-device preview acceptance.
 
 ## SMB and deferred-file acceptance
 

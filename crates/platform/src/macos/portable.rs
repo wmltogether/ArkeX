@@ -59,23 +59,17 @@ fn open_device(
 }
 
 fn open_preferred_transport<T>(
-    mut usb: impl FnMut() -> Result<T, mtp_rs::Error>,
+    usb: impl FnMut() -> Result<T, mtp_rs::Error>,
     system: impl FnOnce() -> RemoteResult<T>,
     release: impl FnOnce() -> i32,
 ) -> RemoteResult<T> {
-    let error = match usb() {
+    let error = match open_with_recovery(usb, release) {
         Ok(device) => return Ok(device),
         Err(error) => error,
     };
+    // Take over an exclusively held interface before opening the shared camera service.
     // Only session establishment falls back; file operations are never replayed.
-    if let Ok(device) = system() {
-        return Ok(device);
-    }
-    if matches!(error, mtp_rs::Error::ExclusiveAccess) {
-        open_with_recovery(usb, release)
-    } else {
-        Err(remote_error(error))
-    }
+    system().or(Err(error))
 }
 
 fn open_with_recovery<T>(
@@ -394,60 +388,7 @@ impl Portable for Mtp {
             return Err(RemoteError::DeviceBusy);
         }
         self.with_session(key, |device| {
-            future::block_on(async {
-                let Resolved::Object(storage, info) = resolve(device, path).await? else {
-                    return Ok(None);
-                };
-                if info.is_folder() {
-                    return Ok(None);
-                }
-                if device.capabilities().supports_thumbnails {
-                    match storage.thumbnail(info.handle).await {
-                        Ok(bytes) if !bytes.is_empty() => return Ok(Some(bytes)),
-                        // NoThumbnailPresent is exposed as Other by this version of mtp-rs.
-                        // Optional thumbnail protocol refusals do not invalidate ordinary reads.
-                        Ok(_)
-                        | Err(
-                            mtp_rs::Error::Unsupported
-                            | mtp_rs::Error::NotFound
-                            | mtp_rs::Error::Other { .. },
-                        ) => {}
-                        Err(error) => return Err(remote_error(error)),
-                    }
-                }
-                if info.size > THUMB_FALLBACK_MAX {
-                    return Ok(None);
-                }
-                let mut bytes = Vec::new();
-                read_with_proxy(
-                    device,
-                    path,
-                    &mut bytes,
-                    THUMB_FALLBACK_MAX,
-                    &arke_remote::NoProgress,
-                    device.proxy.as_deref(),
-                )
-                .await?;
-                if std::path::Path::new(path)
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("tga"))
-                {
-                    let photo =
-                        arke_core::thumbs::decode_photo_as(&bytes, 512, image::ImageFormat::Tga)
-                            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                    let mut encoded = Vec::new();
-                    image::codecs::png::PngEncoder::new(&mut encoded)
-                        .write_image(
-                            &photo.image.rgba,
-                            photo.image.width,
-                            photo.image.height,
-                            image::ExtendedColorType::Rgba8,
-                        )
-                        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-                    return Ok(Some(encoded));
-                }
-                Ok(Some(bytes))
-            })
+            future::block_on(thumbnail_source(device, device.proxy.as_deref(), path))
         })
     }
 
@@ -511,6 +452,91 @@ impl Portable for Mtp {
             future::block_on(mutations::rename(device, from, to))
         })
     }
+}
+
+async fn thumbnail_source(
+    device: &MtpDevice,
+    proxy: Option<&image_capture::ImageCapture>,
+    path: &str,
+) -> RemoteResult<Option<Vec<u8>>> {
+    let Resolved::Object(storage, info) = resolve(device, path).await? else {
+        return Ok(None);
+    };
+    if info.is_folder() {
+        return Ok(None);
+    }
+    if device.capabilities().supports_thumbnails {
+        match storage.thumbnail(info.handle).await {
+            Ok(bytes) if !bytes.is_empty() => return Ok(Some(bytes)),
+            // NoThumbnailPresent is exposed as Other by this version of mtp-rs.
+            // Optional thumbnail protocol refusals do not invalidate ordinary reads.
+            Ok(_)
+            | Err(
+                mtp_rs::Error::Unsupported | mtp_rs::Error::NotFound | mtp_rs::Error::Other { .. },
+            ) => {}
+            Err(error) => return Err(remote_error(error)),
+        }
+    }
+    if device.capabilities().supports_partial_download
+        && info.size > arke_core::thumbs::PICTURE_HEAD
+        && std::path::Path::new(path)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg"))
+    {
+        let mut head = Vec::new();
+        read_resolved_with_proxy(
+            device,
+            (&storage, &info),
+            &mut head,
+            arke_core::thumbs::PICTURE_HEAD,
+            &arke_remote::NoProgress,
+            proxy,
+            ByteRange::Range {
+                offset: 0,
+                len: arke_core::thumbs::PICTURE_HEAD,
+            },
+        )
+        .await?;
+        if let Some(photo) = arke_core::thumbs::exif_preview_unscaled(&head) {
+            return encode_thumbnail(photo).map(Some);
+        }
+    }
+    if info.size > THUMB_FALLBACK_MAX {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    read_resolved_with_proxy(
+        device,
+        (&storage, &info),
+        &mut bytes,
+        THUMB_FALLBACK_MAX,
+        &arke_remote::NoProgress,
+        proxy,
+        ByteRange::Full,
+    )
+    .await?;
+    if std::path::Path::new(path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("tga"))
+    {
+        let photo = arke_core::thumbs::decode_photo_as(&bytes, 512, image::ImageFormat::Tga)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        return encode_thumbnail(photo.image).map(Some);
+    }
+    Ok(Some(bytes))
+}
+
+fn encode_thumbnail(photo: arke_core::thumbs::Thumbnail) -> RemoteResult<Vec<u8>> {
+    let mut encoded = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut encoded)
+        .write_image(
+            &photo.rgba,
+            photo.width,
+            photo.height,
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    Ok(encoded)
 }
 
 fn folder(name: String) -> Object {
@@ -706,6 +732,18 @@ async fn read_range_with_proxy(
     let Resolved::Object(storage, info) = resolve(device, path).await? else {
         return Err(RemoteError::NotFound);
     };
+    read_resolved_with_proxy(device, (&storage, &info), out, max, sink, proxy, range).await
+}
+
+async fn read_resolved_with_proxy(
+    device: &MtpDevice,
+    (storage, info): (&Storage, &ObjectInfo),
+    out: &mut dyn Write,
+    max: u64,
+    sink: &dyn TransferSink,
+    proxy: Option<&image_capture::ImageCapture>,
+    range: ByteRange,
+) -> RemoteResult<u64> {
     if info.is_folder() {
         return Err(RemoteError::NotFound);
     }

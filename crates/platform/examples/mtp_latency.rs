@@ -1,4 +1,4 @@
-//! Read-only timing of discovery and storage enumeration through the native adapter.
+//! Read-only timing of discovery, storage enumeration and an optional explicit image path.
 
 #[cfg(target_os = "macos")]
 fn main() {
@@ -54,6 +54,9 @@ fn probe() {
                 adapter.uses_image_capture(key)
             )?;
         }
+        if let Ok(path) = std::env::var("ARKEX_MTP_PREVIEW_PATH") {
+            preview_probe(&adapter, key, &path)?;
+        }
         Ok(())
     })();
     adapter.close_sessions();
@@ -64,4 +67,69 @@ fn probe() {
         );
         std::process::exit(1);
     }
+}
+
+#[cfg(target_os = "macos")]
+fn preview_probe(
+    adapter: &arke_platform::macos::portable::Mtp,
+    key: &str,
+    path: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use arke_remote::mtp::Portable as _;
+    use std::io::Write as _;
+    use std::time::Instant;
+    for attempt in 1..=2 {
+        let started = Instant::now();
+        let entry = adapter.stat(key, path)?;
+        writeln!(
+            std::io::stdout().lock(),
+            "Image stat {attempt}: {} bytes in {:?}",
+            entry.size,
+            started.elapsed()
+        )?;
+        let started = Instant::now();
+        let thumb = adapter.thumbnail(key, path)?;
+        writeln!(
+            std::io::stdout().lock(),
+            "Thumbnail {attempt}: {} bytes in {:?}",
+            thumb.as_ref().map_or(0, Vec::len),
+            started.elapsed()
+        )?;
+        if let Some(bytes) = thumb {
+            let started = Instant::now();
+            let decoded = arke_core::thumbs::decode_thumbnail(&bytes, 384)?;
+            writeln!(
+                std::io::stdout().lock(),
+                "Thumbnail decode {attempt}: {:?}, pixels={}x{}",
+                started.elapsed(),
+                decoded.width,
+                decoded.height
+            )?;
+        }
+        let started = Instant::now();
+        let mut bytes = Vec::new();
+        adapter.read(
+            key,
+            path,
+            &mut bytes,
+            16 * 1024 * 1024,
+            &arke_remote::NoProgress,
+        )?;
+        writeln!(
+            std::io::stdout().lock(),
+            "Original read {attempt}: {} bytes in {:?}",
+            bytes.len(),
+            started.elapsed()
+        )?;
+        let started = Instant::now();
+        let decoded = arke_core::thumbs::decode_photo(&bytes, 1600)?;
+        writeln!(
+            std::io::stdout().lock(),
+            "Original decode {attempt}: {:?}, pixels={}x{}",
+            started.elapsed(),
+            decoded.width,
+            decoded.height
+        )?;
+    }
+    Ok(())
 }
