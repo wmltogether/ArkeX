@@ -148,6 +148,7 @@ icons![
     // Context menu
     Terminal => "terminal",
     RunScript => "run-script",
+    Extension => "extension",
     Phone => "phone",
     Pin => "pin",
     External => "external",

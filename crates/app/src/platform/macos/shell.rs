@@ -76,7 +76,10 @@ impl MacShell {
         ]
         .into_iter()
         .filter_map(|(kind, key, directory, domain)| {
-            let path = resolve(directory, domain).filter(|p| p.is_dir())?;
+            // Standard-directory resolution already knows the system URLs. Checking `.is_dir()`
+            // here touches TCC-protected folders (Desktop, Documents, Downloads, Pictures, ...)
+            // on startup and asks for folder access even when the user opened nothing there.
+            let path = resolve(directory, domain)?;
             Some(Place {
                 label: rust_i18n::t!(key).into_owned(),
                 path,
@@ -1067,7 +1070,7 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_folders_skip_missing_paths_and_files_without_creating_folders() {
+    fn sidebar_folders_use_resolved_paths_without_probing_protected_folders() {
         let temp = tempfile::tempdir().unwrap();
         let expected = [
             (Directory::ApplicationDirectory, PlaceKind::Applications),
@@ -1125,7 +1128,12 @@ mod tests {
         std::fs::remove_dir(&docs).unwrap();
         std::fs::write(&docs, b"").unwrap();
         let remaining = MacShell::sidebar_folders(|dir, domain| {
-            if dir == Directory::MusicDirectory {
+            if matches!(
+                dir,
+                Directory::DesktopDirectory
+                    | Directory::DocumentDirectory
+                    | Directory::MusicDirectory
+            ) {
                 None
             } else {
                 resolve(dir, domain)
@@ -1140,6 +1148,7 @@ mod tests {
             ]
         );
         assert!(!desktop.exists());
+        assert!(docs.is_file(), "existing entries stay untouched");
     }
 
     #[test]

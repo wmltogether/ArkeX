@@ -106,7 +106,7 @@ pub(super) const PAGES: &[PageDef] = &[
     PageDef {
         id: PageId::Extensions,
         title: "settings.page_extensions",
-        icon: Icon::FtArchive,
+        icon: Icon::Extension,
     },
     #[cfg(not(target_os = "macos"))]
     PageDef {
