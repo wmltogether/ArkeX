@@ -173,14 +173,28 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-pagedown", NextTab, ctx),
         KeyBinding::new("ctrl-shift-tab", PrevTab, ctx),
         KeyBinding::new("ctrl-pageup", PrevTab, ctx),
-        KeyBinding::new("alt-1", SwitchToTab1, ctx),
-        KeyBinding::new("alt-2", SwitchToTab2, ctx),
-        KeyBinding::new("alt-3", SwitchToTab3, ctx),
         KeyBinding::new("ctrl-shift-s", ToggleSyncBrowsing, ctx),
         KeyBinding::new("ctrl-shift-d", CompareFolders, ctx),
         KeyBinding::new("ctrl-b", ToggleSidebar, ctx),
         KeyBinding::new("f6", sidebar_keys::FocusNextRegion, ctx),
         KeyBinding::new("shift-f6", sidebar_keys::FocusPrevRegion, ctx),
+    ]);
+    cx.bind_keys([
+        KeyBinding::new(
+            "alt-1",
+            SwitchToTab1,
+            Some(crate::commands::WORKSPACE_NOT_INPUT),
+        ),
+        KeyBinding::new(
+            "alt-2",
+            SwitchToTab2,
+            Some(crate::commands::WORKSPACE_NOT_INPUT),
+        ),
+        KeyBinding::new(
+            "alt-3",
+            SwitchToTab3,
+            Some(crate::commands::WORKSPACE_NOT_INPUT),
+        ),
     ]);
     sidebar_keys::bind_keys(cx);
     // Shift+Alt with the arrows moves a favorite or a pinned command, as a drag does (#836).

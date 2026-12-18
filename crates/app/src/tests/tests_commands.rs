@@ -1074,6 +1074,34 @@ fn keys_of_text_boxes_keep_working_whatever_is_assigned(cx: &mut TestAppContext)
     assert_eq!(filter.update(cx, |f, _| f.committed_text()), "x");
 }
 
+#[gpui::test]
+fn option_number_characters_still_type_in_text_boxes(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    cx.dispatch_action(crate::workspace::NewTab);
+    cx.run_until_parked();
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.dispatch_keystroke(
+            gpui::Keystroke {
+                modifiers: gpui::Modifiers::alt(),
+                key: "1".to_owned(),
+                key_char: Some("¡".to_owned()),
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    let filter = view.update(cx, |v, _| v.filter_input_for_test());
+    assert_eq!(filter.update(cx, |f, _| f.committed_text()), "¡");
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active),
+        1,
+        "typing an Option character does not switch tabs"
+    );
+}
+
 #[test]
 fn only_changes_are_stored_and_a_default_is_not_a_change() {
     let mut overrides = Overrides::new();

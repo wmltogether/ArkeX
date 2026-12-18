@@ -22,6 +22,8 @@ use crate::settings::SettingsStore;
 
 /// Where each kind of command is bound.
 const WORKSPACE: &[&str] = &["Workspace"];
+/// Workspace commands that yield to text boxes, where Option/Alt digits type characters.
+pub(crate) const WORKSPACE_NOT_INPUT: &str = "Workspace && !TextInput";
 const EXPLORER: &[&str] = &["Explorer"];
 /// Also bound on the pages that cover a tab (`workspace.rs`).
 const EXPLORER_PAGES: &[&str] = &[
@@ -231,19 +233,19 @@ pub(crate) static COMMANDS: &[Command] = &[
     ),
     command!(
         "switch_to_tab_1",
-        WORKSPACE,
+        &[WORKSPACE_NOT_INPUT],
         ["alt-1"],
         crate::workspace::SwitchToTab1
     ),
     command!(
         "switch_to_tab_2",
-        WORKSPACE,
+        &[WORKSPACE_NOT_INPUT],
         ["alt-2"],
         crate::workspace::SwitchToTab2
     ),
     command!(
         "switch_to_tab_3",
-        WORKSPACE,
+        &[WORKSPACE_NOT_INPUT],
         ["alt-3"],
         crate::workspace::SwitchToTab3
     ),
