@@ -22,6 +22,7 @@ pub mod recent;
 pub mod regional;
 pub mod secrets;
 pub mod system;
+pub mod system_info;
 pub mod system_report;
 pub mod ui_activity;
 pub mod video;

@@ -135,6 +135,41 @@ pub fn available_memory() -> Option<usize> {
     available_bytes_from_vm_stats(&stats, page_size, total_memory_bytes())
 }
 
+/// Total and used physical memory in bytes. Used memory follows neofetch's macOS accounting:
+/// app pages (`vm.page_pageable_internal_count` less purgeable pages), wired pages, and pages
+/// occupied by the compressor.
+pub fn memory_usage() -> Option<(u64, u64)> {
+    let total = total_memory_bytes()?;
+    let page_size = page_size_bytes()?;
+    let host = OwnedMachPort::host_self()?;
+    // SAFETY: `vm_statistics64` is a plain C struct of integer counters; zeroing is valid.
+    let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+    let mut count = libc::HOST_VM_INFO64_COUNT;
+    // SAFETY: `host` is a live host port right, `stats` has capacity for `HOST_VM_INFO64_COUNT`
+    // natural_t words, and `count` is a valid in/out length pointer.
+    let kr = unsafe {
+        libc::host_statistics64(
+            host.raw(),
+            libc::HOST_VM_INFO64,
+            (&raw mut stats).cast(),
+            &raw mut count,
+        )
+    };
+    if kr != libc::KERN_SUCCESS {
+        return None;
+    }
+    let internal = sysctl_u64(c"vm.page_pageable_internal_count")
+        .unwrap_or_else(|| u64::from(stats.internal_page_count));
+    let purgeable =
+        sysctl_u64(c"vm.page_purgeable_count").unwrap_or_else(|| u64::from(stats.purgeable_count));
+    let app = internal.saturating_sub(purgeable);
+    let used_pages = app
+        .saturating_add(u64::from(stats.wire_count))
+        .saturating_add(u64::from(stats.compressor_page_count));
+    let used = used_pages.saturating_mul(page_size).min(total);
+    Some((used, total))
+}
+
 /// Current process memory use as `(peak_working_set, working_set, peak_commit, commit)` in bytes,
 /// from `proc_pid_rusage(RUSAGE_INFO_V4)` and `getrusage(RUSAGE_SELF)`.
 pub fn memory_use() -> Option<(u64, u64, u64, u64)> {

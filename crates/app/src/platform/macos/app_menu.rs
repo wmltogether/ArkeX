@@ -15,7 +15,16 @@ use crate::{explorer, text_input, workspace};
 actions!(
     app_menu,
     [
-        About, EmptyTrash, Quit, Hide, Minimize, Zoom, FullScreen, Redo
+        About,
+        SystemInformation,
+        CloseSystemInformation,
+        EmptyTrash,
+        Quit,
+        Hide,
+        Minimize,
+        Zoom,
+        FullScreen,
+        Redo
     ]
 );
 
@@ -42,6 +51,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("escape", CloseSystemInformation, Some("SystemInfo")),
+        KeyBinding::new("cmd-w", CloseSystemInformation, Some("SystemInfo")),
     ]);
 }
 
@@ -70,6 +81,7 @@ fn menus() -> Vec<Menu> {
         Menu::new("ArkeX").items([
             item("app_menu.about", About),
             MenuItem::separator(),
+            item("app_menu.system_info", SystemInformation),
             MenuItem::action(
                 format!("{}…", t!("settings.title")),
                 workspace::OpenSettings,
@@ -236,6 +248,9 @@ pub(crate) fn init(cx: &mut App) {
                 }
             });
         });
+        cx.on_action(|_: &SystemInformation, cx| {
+            cx.defer(super::system_info::open);
+        });
         cx.on_action(|_: &EmptyTrash, cx| {
             request_empty_trash(cx, arke_platform::macos::fileops::empty_trash);
         });
@@ -335,6 +350,28 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(cx.pending_prompt().unwrap().0, t!("app_menu.empty_denied"));
         cx.simulate_prompt_answer(&t!("window.close"));
+    }
+
+    #[gpui::test]
+    fn system_information_sits_between_about_and_settings(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let store = crate::settings::SettingsStore::init(None, cx);
+            crate::commands::init(&store, cx);
+            init(cx);
+            let menus = cx.get_menus().unwrap();
+            let items = &menus[0].items;
+            let at = |matches: fn(&OwnedMenuItem) -> bool| {
+                items.iter().position(matches).expect("app menu item")
+            };
+            let about = at(|item| matches!(item, OwnedMenuItem::Action { action, .. } if action.partial_eq(&About)));
+            let info = at(|item| matches!(item, OwnedMenuItem::Action { name, action, .. }
+                if *name == t!("app_menu.system_info") && action.partial_eq(&SystemInformation)));
+            let settings = at(|item| matches!(item, OwnedMenuItem::Action { action, .. }
+                if action.partial_eq(&crate::workspace::OpenSettings)));
+            assert!(about < info, "System Information comes after About ArkeX");
+            assert!(info < settings, "System Information comes before Settings");
+            assert!(cx.is_action_available(&SystemInformation));
+        });
     }
 
     #[gpui::test]

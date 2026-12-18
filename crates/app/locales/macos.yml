@@ -923,3 +923,257 @@ macos.settings.external_error:
   fr: "Indexation impossible. Vérifiez les droits, le nom et les chevauchements de dossiers."
   ko: "색인을 생성할 수 없습니다. 접근 권한, 이름 및 검색 폴더 중복을 확인하세요."
   th: "สร้างดัชนีไม่ได้ ตรวจสอบสิทธิ์ ชื่อ และโฟลเดอร์ค้นหาที่ซ้อนกัน"
+
+# ─── System Information panel (macOS app menu)
+system_info.title:
+  en: System Information
+  zh-TW: 系統資訊
+  zh-CN: 系统信息
+  de: Systeminformationen
+  es: Información del sistema
+  pt-BR: Informações do sistema
+  ja: システム情報
+  ru: "Сведения о системе"
+  fr: "Informations système"
+  ko: "시스템 정보"
+  th: "ข้อมูลระบบ"
+system_info.os:
+  en: OS
+  zh-TW: 作業系統
+  zh-CN: 操作系统
+  de: Betriebssystem
+  es: Sistema operativo
+  pt-BR: Sistema operacional
+  ja: OS
+  ru: "ОС"
+  fr: "Système d’exploitation"
+  ko: "운영체제"
+  th: "ระบบปฏิบัติการ"
+system_info.host:
+  en: Host
+  zh-TW: 主機
+  zh-CN: 主机
+  de: Host
+  es: Equipo
+  pt-BR: Host
+  ja: ホスト
+  ru: "Компьютер"
+  fr: "Hôte"
+  ko: "호스트"
+  th: "โฮสต์"
+system_info.kernel:
+  en: Kernel
+  zh-TW: 核心
+  zh-CN: 内核
+  de: Kernel
+  es: Núcleo
+  pt-BR: Kernel
+  ja: カーネル
+  ru: "Ядро"
+  fr: "Noyau"
+  ko: "커널"
+  th: "เคอร์เนล"
+system_info.uptime:
+  en: Uptime
+  zh-TW: 開機時間
+  zh-CN: 运行时间
+  de: Laufzeit
+  es: Tiempo de actividad
+  pt-BR: Tempo de atividade
+  ja: 稼働時間
+  ru: "Время работы"
+  fr: "Durée de fonctionnement"
+  ko: "가동 시간"
+  th: "เวลาทำงาน"
+system_info.packages:
+  en: Packages
+  zh-TW: 套件
+  zh-CN: 软件包
+  de: Pakete
+  es: Paquetes
+  pt-BR: Pacotes
+  ja: パッケージ
+  ru: "Пакеты"
+  fr: "Paquets"
+  ko: "패키지"
+  th: "แพ็กเกจ"
+system_info.shell:
+  en: Shell
+  zh-TW: Shell
+  zh-CN: Shell
+  de: Shell
+  es: Shell
+  pt-BR: Shell
+  ja: シェル
+  ru: "Оболочка"
+  fr: "Shell"
+  ko: "셸"
+  th: "เชลล์"
+system_info.resolution:
+  en: Resolution
+  zh-TW: 解析度
+  zh-CN: 分辨率
+  de: Auflösung
+  es: Resolución
+  pt-BR: Resolução
+  ja: 解像度
+  ru: "Разрешение"
+  fr: "Résolution"
+  ko: "해상도"
+  th: "ความละเอียด"
+system_info.de:
+  en: Desktop environment
+  zh-TW: 桌面環境
+  zh-CN: 桌面环境
+  de: Desktopumgebung
+  es: Entorno de escritorio
+  pt-BR: Ambiente gráfico
+  ja: デスクトップ環境
+  ru: "Графическая среда"
+  fr: "Environnement de bureau"
+  ko: "데스크톱 환경"
+  th: "สภาพแวดล้อมเดสก์ท็อป"
+system_info.wm:
+  en: Window manager
+  zh-TW: 視窗管理程式
+  zh-CN: 窗口管理器
+  de: Fenstermanager
+  es: Gestor de ventanas
+  pt-BR: Gerenciador de janelas
+  ja: ウィンドウマネージャー
+  ru: "Оконный менеджер"
+  fr: "Gestionnaire de fenêtres"
+  ko: "창 관리자"
+  th: "ตัวจัดการหน้าต่าง"
+system_info.wm_theme:
+  en: WM theme
+  zh-TW: 視窗主題
+  zh-CN: 窗口主题
+  de: Fenstermanager-Design
+  es: Tema del gestor de ventanas
+  pt-BR: Tema do gerenciador de janelas
+  ja: ウィンドウマネージャーのテーマ
+  ru: "Тема окон"
+  fr: "Thème du gestionnaire de fenêtres"
+  ko: "창 관리자 테마"
+  th: "ธีมตัวจัดการหน้าต่าง"
+system_info.terminal:
+  en: Terminal
+  zh-TW: 終端機
+  zh-CN: 终端
+  de: Terminal
+  es: Terminal
+  pt-BR: Terminal
+  ja: ターミナル
+  ru: "Терминал"
+  fr: "Terminal"
+  ko: "터미널"
+  th: "เทอร์มินัล"
+system_info.cpu:
+  en: CPU
+  zh-TW: 處理器
+  zh-CN: 处理器
+  de: Prozessor
+  es: CPU
+  pt-BR: CPU
+  ja: CPU
+  ru: "Процессор"
+  fr: "Processeur"
+  ko: "CPU"
+  th: "ซีพียู"
+system_info.gpu:
+  en: GPU
+  zh-TW: 顯示卡
+  zh-CN: 显卡
+  de: Grafikprozessor
+  es: GPU
+  pt-BR: GPU
+  ja: GPU
+  ru: "Видеокарта"
+  fr: "Carte graphique"
+  ko: "GPU"
+  th: "จีพียู"
+system_info.memory:
+  en: Memory
+  zh-TW: 記憶體
+  zh-CN: 内存
+  de: Arbeitsspeicher
+  es: Memoria
+  pt-BR: Memória
+  ja: メモリ
+  ru: "Память"
+  fr: "Mémoire"
+  ko: "메모리"
+  th: "หน่วยความจำ"
+system_info.days_one:
+  en: "%{count} day"
+  zh-TW: "%{count} 天"
+  zh-CN: "%{count} 天"
+  de: "%{count} Tag"
+  es: "%{count} día"
+  pt-BR: "%{count} dia"
+  ja: "%{count} 日"
+  ru: "%{count} день"
+  fr: "%{count} jour"
+  ko: "{count}일"
+  th: "%{count} วัน"
+system_info.days_other:
+  en: "%{count} days"
+  zh-TW: "%{count} 天"
+  zh-CN: "%{count} 天"
+  de: "%{count} Tage"
+  es: "%{count} días"
+  pt-BR: "%{count} dias"
+  ja: "%{count} 日"
+  ru: "%{count} дней"
+  fr: "%{count} jours"
+  ko: "{count}일"
+  th: "%{count} วัน"
+system_info.hours_one:
+  en: "%{count} hour"
+  zh-TW: "%{count} 小時"
+  zh-CN: "%{count} 小时"
+  de: "%{count} Stunde"
+  es: "%{count} hora"
+  pt-BR: "%{count} hora"
+  ja: "%{count} 時間"
+  ru: "%{count} час"
+  fr: "%{count} heure"
+  ko: "{count}시간"
+  th: "%{count} ชั่วโมง"
+system_info.hours_other:
+  en: "%{count} hours"
+  zh-TW: "%{count} 小時"
+  zh-CN: "%{count} 小时"
+  de: "%{count} Stunden"
+  es: "%{count} horas"
+  pt-BR: "%{count} horas"
+  ja: "%{count} 時間"
+  ru: "%{count} часов"
+  fr: "%{count} heures"
+  ko: "{count}시간"
+  th: "%{count} ชั่วโมง"
+system_info.minutes_one:
+  en: "%{count} min"
+  zh-TW: "%{count} 分鐘"
+  zh-CN: "%{count} 分钟"
+  de: "%{count} Minute"
+  es: "%{count} minuto"
+  pt-BR: "%{count} minuto"
+  ja: "%{count} 分"
+  ru: "%{count} минута"
+  fr: "%{count} minute"
+  ko: "{count}분"
+  th: "%{count} นาที"
+system_info.minutes_other:
+  en: "%{count} mins"
+  zh-TW: "%{count} 分鐘"
+  zh-CN: "%{count} 分钟"
+  de: "%{count} Minuten"
+  es: "%{count} minutos"
+  pt-BR: "%{count} minutos"
+  ja: "%{count} 分"
+  ru: "%{count} минут"
+  fr: "%{count} minutes"
+  ko: "{count}분"
+  th: "%{count} นาที"

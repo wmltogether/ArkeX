@@ -12,6 +12,7 @@ pub(super) mod picker;
 pub(super) mod preferences;
 mod shell;
 pub(crate) mod sys;
+pub(crate) mod system_info;
 pub(crate) mod update;
 pub(crate) mod video;
 

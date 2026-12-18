@@ -31,6 +31,19 @@ app_menu.about:
   ko: ArkeX에 관하여
   th: "เกี่ยวกับ ArkeX"
 
+app_menu.system_info:
+  en: System Information
+  zh-TW: 系統資訊
+  zh-CN: 系统信息
+  de: Systeminformationen
+  es: Información del sistema
+  pt-BR: Informações do sistema
+  ja: システム情報
+  ru: "Сведения о системе"
+  fr: "Informations système"
+  ko: "시스템 정보"
+  th: "ข้อมูลระบบ"
+
 app_menu.file:
   en: File
   zh-TW: 檔案
