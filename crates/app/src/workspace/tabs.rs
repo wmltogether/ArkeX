@@ -7,7 +7,10 @@ use std::time::Instant;
 use arke_core::NavKind;
 use gpui::{App, Context, Entity, Focusable, KeyDownEvent, Window};
 
-use super::{CloseTab, NewTab, NewWindow, NextTab, PrevTab, ReopenClosedTab, Tab, Workspace, home};
+use super::{
+    CloseTab, NewTab, NewWindow, NextTab, PrevTab, ReopenClosedTab, SwitchToTab1, SwitchToTab2,
+    SwitchToTab3, Tab, Workspace, home,
+};
 use crate::explorer::Explorer;
 use crate::settings::SettingsStore;
 
@@ -852,6 +855,33 @@ impl Workspace {
     pub(super) fn prev_tab(&mut self, _: &PrevTab, window: &mut Window, cx: &mut Context<Self>) {
         let ix = (self.active + self.tabs.len() - 1) % self.tabs.len();
         self.activate(ix, window, cx);
+    }
+
+    pub(super) fn switch_to_tab_1(
+        &mut self,
+        _: &SwitchToTab1,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.activate(0, window, cx);
+    }
+
+    pub(super) fn switch_to_tab_2(
+        &mut self,
+        _: &SwitchToTab2,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.activate(1, window, cx);
+    }
+
+    pub(super) fn switch_to_tab_3(
+        &mut self,
+        _: &SwitchToTab3,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.activate(2, window, cx);
     }
 
     /// Ctrl+1..8 switches to tab N, Ctrl+9 to the last tab, as in browsers.

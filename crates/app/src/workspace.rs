@@ -111,6 +111,12 @@ actions!(
         CloseTab,
         NextTab,
         PrevTab,
+        /// Alt+1 by default: switch to the first tab, or do nothing when it doesn't exist.
+        SwitchToTab1,
+        /// Alt+2 by default: switch to the second tab, or do nothing when it doesn't exist.
+        SwitchToTab2,
+        /// Alt+3 by default: switch to the third tab, or do nothing when it doesn't exist.
+        SwitchToTab3,
         ReopenClosedTab,
         /// Dual pane: browsing in one side repeats in the other (Ctrl+Shift+S).
         ToggleSyncBrowsing,
@@ -167,6 +173,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-pagedown", NextTab, ctx),
         KeyBinding::new("ctrl-shift-tab", PrevTab, ctx),
         KeyBinding::new("ctrl-pageup", PrevTab, ctx),
+        KeyBinding::new("alt-1", SwitchToTab1, ctx),
+        KeyBinding::new("alt-2", SwitchToTab2, ctx),
+        KeyBinding::new("alt-3", SwitchToTab3, ctx),
         KeyBinding::new("ctrl-shift-s", ToggleSyncBrowsing, ctx),
         KeyBinding::new("ctrl-shift-d", CompareFolders, ctx),
         KeyBinding::new("ctrl-b", ToggleSidebar, ctx),

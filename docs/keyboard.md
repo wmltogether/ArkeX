@@ -218,6 +218,7 @@ the keyboard on its first button: Retry, or Sign in.
 | Ctrl+Shift+Tab or Ctrl+Page Up | Previous tab |
 | Ctrl+1 … Ctrl+8 | Tab 1 to 8 |
 | Ctrl+9 | Last tab |
+| Alt+1 … Alt+3 | Tab 1 to 3 (nothing when the tab does not exist) |
 
 "New tab", "Workspaces" and "Welcome page" have no key by default; use the command palette.
 

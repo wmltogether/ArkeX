@@ -1541,6 +1541,42 @@ cmd.prev_tab:
   fr: "Onglet précédent"
   ko: "이전 탭"
   th: "แท็บก่อนหน้า"
+cmd.switch_to_tab_1:
+  en: Switch to tab 1
+  zh-TW: 切換至分頁 1
+  zh-CN: 切换到标签页 1
+  de: Zu Registerkarte 1 wechseln
+  es: Cambiar a la pestaña 1
+  pt-BR: Mudar para a aba 1
+  ja: タブ 1 に切り替え
+  ru: "Перейти к вкладке 1"
+  fr: "Passer à l’onglet 1"
+  ko: "탭 1로 전환"
+  th: "สลับไปที่แท็บ 1"
+cmd.switch_to_tab_2:
+  en: Switch to tab 2
+  zh-TW: 切換至分頁 2
+  zh-CN: 切换到标签页 2
+  de: Zu Registerkarte 2 wechseln
+  es: Cambiar a la pestaña 2
+  pt-BR: Mudar para a aba 2
+  ja: タブ 2 に切り替え
+  ru: "Перейти к вкладке 2"
+  fr: "Passer à l’onglet 2"
+  ko: "탭 2로 전환"
+  th: "สลับไปที่แท็บ 2"
+cmd.switch_to_tab_3:
+  en: Switch to tab 3
+  zh-TW: 切換至分頁 3
+  zh-CN: 切换到标签页 3
+  de: Zu Registerkarte 3 wechseln
+  es: Cambiar a la pestaña 3
+  pt-BR: Mudar para a aba 3
+  ja: タブ 3 に切り替え
+  ru: "Перейти к вкладке 3"
+  fr: "Passer à l’onglet 3"
+  ko: "탭 3로 전환"
+  th: "สลับไปที่แท็บ 3"
 cmd.toggle_sync_browsing:
   en: Synchronized browsing
   zh-TW: 同步瀏覽

@@ -107,6 +107,38 @@ fn ctrl_tab_and_ctrl_shift_tab_cycle_in_tab_order_and_wrap(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn alt_number_keys_switch_to_the_first_three_tabs_only(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    for dir in [r"C:\a", r"C:\b", r"C:\c", r"C:\d"] {
+        fs.insert_many(dir, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\a");
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(r"C:\a"));
+
+    // Missing tabs do nothing.
+    cx.simulate_keystrokes("alt-2 alt-3");
+    cx.run_until_parked();
+    assert_eq!(active(&ws, cx), 0);
+
+    open_tabs(&ws, cx, &[r"C:\b", r"C:\c", r"C:\d"]);
+    cx.simulate_keystrokes("alt-1");
+    cx.run_until_parked();
+    assert_eq!(active(&ws, cx), 0);
+    cx.simulate_keystrokes("alt-2");
+    cx.run_until_parked();
+    assert_eq!(active(&ws, cx), 1);
+    cx.simulate_keystrokes("alt-3");
+    cx.run_until_parked();
+    assert_eq!(active(&ws, cx), 2);
+
+    // Only Alt+1..3 are assigned; Alt+4 and Alt+9 leave the active tab alone.
+    cx.simulate_keystrokes("alt-4 alt-9");
+    cx.run_until_parked();
+    assert_eq!(active(&ws, cx), 2);
+}
+
+#[gpui::test]
 fn pinned_tabs_stay_first_and_survive_bulk_closes(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     for dir in [r"C:\a", r"C:\b", r"C:\c", r"C:\d"] {

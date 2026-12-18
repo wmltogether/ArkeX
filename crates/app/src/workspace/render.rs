@@ -148,6 +148,9 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::reopen_closed_tab))
             .on_action(cx.listener(Self::next_tab))
             .on_action(cx.listener(Self::prev_tab))
+            .on_action(cx.listener(Self::switch_to_tab_1))
+            .on_action(cx.listener(Self::switch_to_tab_2))
+            .on_action(cx.listener(Self::switch_to_tab_3))
             .on_action(cx.listener(|this, _: &ToggleSyncBrowsing, _, cx| {
                 this.toggle_sync(this.active, cx);
             }))

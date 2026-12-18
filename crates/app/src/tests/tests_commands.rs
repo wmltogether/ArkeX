@@ -534,6 +534,53 @@ fn a_command_is_found_by_its_second_key(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn tab_shortcuts_are_listed_and_can_be_rebound(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    cx.dispatch_action(crate::workspace::NewTab);
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.tab_views().count()), 2);
+
+    open_shortcuts(cx, "switch to tab");
+    for selector in [
+        "shortcut-key-switch_to_tab_1",
+        "shortcut-key-switch_to_tab_2",
+        "shortcut-key-switch_to_tab_3",
+    ] {
+        assert!(
+            cx.debug_bounds(selector).is_some(),
+            "{selector} should be listed in Keyboard shortcuts"
+        );
+    }
+
+    click(cx, "shortcut-key-switch_to_tab_1");
+    assert_eq!(recording(cx), Some(("switch_to_tab_1", false)));
+    cx.simulate_keystrokes("ctrl-alt-7");
+    cx.run_until_parked();
+    assert_eq!(recording(cx), None);
+    assert_eq!(
+        shortcuts(cx),
+        Overrides::from([("switch_to_tab_1".to_owned(), vec!["ctrl-alt-7".to_owned()])])
+    );
+
+    // Settings is the third tab, on top of two folder tabs.
+    assert_eq!(ws.update(cx, |ws, _| ws.active), 2);
+    cx.simulate_keystrokes("alt-1");
+    cx.run_until_parked();
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active),
+        2,
+        "the replaced default no longer switches tabs"
+    );
+    cx.simulate_keystrokes("ctrl-alt-7");
+    cx.run_until_parked();
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active),
+        0,
+        "the new key switches to the first tab at once"
+    );
+}
+
+#[gpui::test]
 fn escape_stops_recording_and_changes_nothing(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
     open_shortcuts(cx, "up one");

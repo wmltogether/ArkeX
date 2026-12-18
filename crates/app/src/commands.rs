@@ -230,6 +230,24 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::workspace::PrevTab
     ),
     command!(
+        "switch_to_tab_1",
+        WORKSPACE,
+        ["alt-1"],
+        crate::workspace::SwitchToTab1
+    ),
+    command!(
+        "switch_to_tab_2",
+        WORKSPACE,
+        ["alt-2"],
+        crate::workspace::SwitchToTab2
+    ),
+    command!(
+        "switch_to_tab_3",
+        WORKSPACE,
+        ["alt-3"],
+        crate::workspace::SwitchToTab3
+    ),
+    command!(
         "toggle_sync_browsing",
         WORKSPACE,
         ["ctrl-shift-s"],
