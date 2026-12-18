@@ -48,6 +48,18 @@ cp target/debug/ArkeX.app/Contents/Resources/ArkeX.icns "$brand/ArkeX.icns"
 Unlock an Android device and select File Transfer. Never replay a timed-out write: its outcome
 may be unknown.
 
+For read-only discovery and storage latency measurements, run:
+
+```sh
+cargo run --locked -p arke-platform --example mtp_latency --features test-support
+```
+
+It requires exactly one connected device, reports the selected transport and lists only its
+storages. Direct USB is tried first; failed opens fall back to ImageCaptureCore.
+When available, the native bridge enables the undocumented
+`ICEnumerationPrioritizeTethering` session option to avoid starting its own media catalog.
+Missing symbols retain ordinary session behavior; other clients can still delay requests.
+
 Use virtual-device tests for ordinary verification. For an explicitly authorized connected
 device, create a uniquely owned `Download/ArkeX-MTP-Test-<nonce>` directory containing
 `mtp-test.txt`. Prepare local fixtures named `sample.mp4`, `sample.mp3`, `sample.txt`,
@@ -60,9 +72,10 @@ ARKEX_MTP_LOCAL_FIXTURES=/absolute/path/to/owned/fixtures \
 cargo run --locked -p arke-platform --example mtp_acceptance --features test-support
 ```
 
-The example serves the framework's main-thread run loop, requires ImageCaptureCore rather
-than accepting a USB fallback, round-trips each file byte for byte and deletes only its new
-child tree. Remove the parent fixture separately after verifying ownership. Device-to-device
+The example serves the framework's main-thread run loop, reports the actual transport,
+round-trips each file byte for byte and deletes only its new child tree. A direct USB run does
+not qualify the ImageCaptureCore fallback; exercise it separately with the USB interface held
+by the system camera service. Remove the parent fixture separately after verifying ownership. Device-to-device
 copies stage through local storage. Hotplug, multiple devices, files over 4 GiB, Intel and
 the oldest supported macOS need separate physical acceptance.
 

@@ -31,12 +31,13 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 Adapted from go-mtpfs PR #7, commit 19ba0d9, by James Hilliard.
-ArkeX: public session options, bounded waits, typed native errors and a separate adapter ABI.
+ArkeX: optional catalog suppression, bounded waits, typed native errors and a separate adapter ABI.
 */
 #import <Foundation/Foundation.h>
 #import <ImageCaptureCore/ImageCaptureCore.h>
 
 #include "image_capture.h"
+#include <dlfcn.h>
 #include <errno.h>
 #include <stdatomic.h>
 
@@ -165,7 +166,11 @@ static ArkeMtpBrowser *sharedBrowser;
         return;
     }
     if (@available(macOS 10.15, *)) {
-        NSDictionary *options = nil;
+        // This undocumented option suppresses our media catalog, which can delay PTP commands.
+        // Resolve it at runtime so systems without the symbol retain ordinary session behavior.
+        NSString * __unsafe_unretained *tethering =
+            (NSString * __unsafe_unretained *)dlsym(RTLD_DEFAULT, "ICEnumerationPrioritizeTethering");
+        NSDictionary *options = tethering && *tethering ? @{*tethering: @YES} : nil;
         self.opening = YES;
         [device requestOpenSessionWithOptions:options completion:^(NSError *error) {
             dispatch_async(dispatch_get_main_queue(), ^{

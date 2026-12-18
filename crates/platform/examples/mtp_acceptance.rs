@@ -70,7 +70,6 @@ mod acceptance {
                     .is_ok()
             })
             .ok_or("Owned fixture directory was not found")?;
-        require_proxy(adapter, &device.key);
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::SystemTime::UNIX_EPOCH)?
             .as_nanos();
@@ -112,7 +111,6 @@ mod acceptance {
                 .iter()
                 .any(|entry| entry.name == "sample.txt")
         );
-        require_proxy(adapter, &device.key);
         writeln!(
             std::io::stdout().lock(),
             "{{\"bounded_prefix\":true,\"case_only_rename\":true,\"session_reopen\":true}}"
@@ -138,11 +136,12 @@ mod acceptance {
         Ok(())
     }
 
-    fn require_proxy(adapter: &Mtp, key: &str) {
-        assert!(
-            adapter.uses_image_capture(key),
-            "ImageCaptureCore is required for this acceptance run"
-        );
+    fn transport(adapter: &Mtp, key: &str) -> &'static str {
+        if adapter.uses_image_capture(key) {
+            "ImageCaptureCore"
+        } else {
+            "USB"
+        }
     }
 
     struct CancelAfter {
@@ -166,7 +165,6 @@ mod acceptance {
             adapter.upload(key, &source, &mut &b"replacement"[..], 11, &NoProgress),
             Err(RemoteError::Exists)
         ));
-        require_proxy(adapter, key);
         let sink = CancelAfter {
             bytes: Cell::new(0),
             limit: 1024 * 1024,
@@ -196,7 +194,6 @@ mod acceptance {
             adapter.stat(key, &target),
             Err(RemoteError::NotFound)
         ));
-        require_proxy(adapter, key);
         assert!(
             adapter
                 .list(key, base)?
@@ -226,11 +223,9 @@ mod acceptance {
             expected.len() as u64,
             &NoProgress,
         )?;
-        require_proxy(adapter, key);
         let mut actual = Vec::new();
         adapter.read(key, &path, &mut actual, u64::MAX, &NoProgress)?;
         assert!(actual == expected, "Fixture round trip mismatch");
-        require_proxy(adapter, key);
         if matches!(name, "sample.png" | "sample.tga") {
             let picture = adapter
                 .thumbnail(key, &path)?
@@ -246,7 +241,7 @@ mod acceptance {
             };
             assert!(arke_core::thumbs::decode_photo_as(&actual, 1024, format).is_ok());
         }
-        let result = serde_json::json!({"file":name,"bytes":expected.len(),"transport":"ImageCaptureCore","roundtrip":true});
+        let result = serde_json::json!({"file":name,"bytes":expected.len(),"transport":transport(adapter, key),"roundtrip":true});
         writeln!(std::io::stdout().lock(), "{result}")?;
         Ok(())
     }

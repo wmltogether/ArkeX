@@ -186,7 +186,8 @@ Native copy optimizations remain in the existing file operation engines and stag
 ## macOS portable devices
 
 `platform::macos::portable` owns USB discovery, device identity, ImageCaptureCore session
-translation and the native USB fallback. It implements `remote::mtp::Portable`; the shared
+translation and native USB sessions. It tries direct USB first and falls back to ImageCaptureCore
+when opening USB fails. It implements `remote::mtp::Portable`; the shared
 remote hub routes explicit mutations and asks the owning adapter for preview eligibility.
 The app renders cached device lists and rejects results from older scan generations.
 ImageCaptureCore framework state stays on the main thread; blocking protocol calls, uploads,

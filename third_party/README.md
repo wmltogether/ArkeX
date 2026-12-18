@@ -12,8 +12,8 @@ the pristine package, so an upgrade re-applies them and a check catches an edit 
 
 ## mtp-rs 0.43.1
 
-The macOS portable-device adapter reuses the upstream protocol engine with ImageCaptureCore
-as its primary transport and native USB as a fallback. Only two `unstable-raw` entry points
+The macOS portable-device adapter reuses the upstream protocol engine with native USB first
+and ImageCaptureCore when opening USB fails. Only two `unstable-raw` entry points
 are added: opening an existing transport and borrowing the native USB discovery record.
 All session translation, transfer limits and camera-service recovery stay in `arke-platform`.
 No protocol engine changes are carried. Published examples, integration tests and internal

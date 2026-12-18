@@ -190,6 +190,8 @@ impl ImageCapture {
             .find(|device| device.location_id == info.location_id)
             .ok_or(PtpError::NoDevice)?;
         let mut error = std::ptr::null_mut();
+        let started = std::time::Instant::now();
+        log::debug!("MTP system session opening");
         // SAFETY: target values come from the selected USB discovery record; the bridge writes
         // one optional malloc-owned error pointer and returns one retained native session.
         let raw = unsafe {
@@ -200,6 +202,11 @@ impl ImageCapture {
                 &raw mut error,
             )
         };
+        log::debug!(
+            "MTP system session opened: {}, elapsed: {:?}",
+            !raw.is_null(),
+            started.elapsed()
+        );
         if !error.is_null() {
             // SAFETY: the bridge transfers ownership of a malloc-allocated error string.
             unsafe { libc::free(error.cast()) };

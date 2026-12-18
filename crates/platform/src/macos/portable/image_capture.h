@@ -31,7 +31,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 
 Adapted from go-mtpfs PR #7, commit 19ba0d9, by James Hilliard.
-ArkeX: public session options, bounded waits, typed native errors and a separate adapter ABI.
+ArkeX: optional catalog suppression, bounded waits, typed native errors and a separate adapter ABI.
 */
 #ifndef ARKEX_IMAGE_CAPTURE_H
 #define ARKEX_IMAGE_CAPTURE_H

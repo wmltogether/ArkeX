@@ -27,31 +27,55 @@ unsafe extern "C" {
 fn open_device(
     info: &MtpDeviceInfo,
 ) -> RemoteResult<(MtpDevice, Option<Arc<image_capture::ImageCapture>>)> {
-    if let Ok(proxy) = image_capture::ImageCapture::open(info) {
+    let system = || {
+        let proxy =
+            image_capture::ImageCapture::open(info).map_err(|error| remote_error(error.into()))?;
         let transport: Arc<dyn mtp_rs::transport::Transport> =
             Arc::<image_capture::ImageCapture>::clone(&proxy);
-        if let Ok(device) = future::block_on(
+        let device = future::block_on(
             MtpDevice::builder()
                 .timeout(IO_TIMEOUT)
                 .open_transport(transport),
-        ) {
-            log::info!("MTP transport: ImageCaptureCore");
-            return Ok((device, Some(proxy)));
-        }
-    }
+        )
+        .map_err(remote_error)?;
+        log::info!("MTP transport: ImageCaptureCore");
+        Ok((device, Some(proxy)))
+    };
     let open = || {
         future::block_on(
             MtpDevice::builder()
                 .timeout(IO_TIMEOUT)
                 .open_by_location(info.location_id),
         )
+        .map(|device| {
+            log::info!("MTP transport: USB");
+            (device, None)
+        })
     };
-    let device = open_with_recovery(open, || {
+    open_preferred_transport(open, system, || {
         // SAFETY: the SDK shim verifies current-user camera daemon identities before signalling.
         unsafe { arkex_mtp_release_camera_claimants() }
-    })?;
-    log::info!("MTP transport: USB");
-    Ok((device, None))
+    })
+}
+
+fn open_preferred_transport<T>(
+    mut usb: impl FnMut() -> Result<T, mtp_rs::Error>,
+    system: impl FnOnce() -> RemoteResult<T>,
+    release: impl FnOnce() -> i32,
+) -> RemoteResult<T> {
+    let error = match usb() {
+        Ok(device) => return Ok(device),
+        Err(error) => error,
+    };
+    // Only session establishment falls back; file operations are never replayed.
+    if let Ok(device) = system() {
+        return Ok(device);
+    }
+    if matches!(error, mtp_rs::Error::ExclusiveAccess) {
+        open_with_recovery(usb, release)
+    } else {
+        Err(remote_error(error))
+    }
 }
 
 fn open_with_recovery<T>(
@@ -841,7 +865,7 @@ pub use image_capture::run_with_main_loop;
 
 #[cfg(feature = "test-support")]
 impl Mtp {
-    /// Whether acceptance work is exercising the system proxy rather than the USB fallback.
+    /// Whether acceptance work is exercising the system proxy rather than direct USB.
     pub fn uses_image_capture(&self, key: &str) -> bool {
         self.sessions
             .lock()

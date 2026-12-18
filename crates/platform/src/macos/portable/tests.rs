@@ -582,6 +582,76 @@ fn connected_usb_device_fixture_copy() {
 }
 
 #[test]
+fn available_usb_avoids_the_system_session() {
+    let result = open_preferred_transport(
+        || Ok("USB"),
+        || Ok("system"),
+        || panic!("a free interface needs no camera recovery"),
+    );
+    assert_eq!(result.unwrap(), "USB");
+}
+
+#[test]
+fn failed_usb_open_uses_the_system_without_releasing_other_clients() {
+    for error in [
+        mtp_rs::Error::ExclusiveAccess,
+        mtp_rs::Error::PermissionDenied,
+        mtp_rs::Error::Timeout,
+        mtp_rs::Error::Disconnected,
+    ] {
+        let mut error = Some(error);
+        let calls = Cell::new(0);
+        let result = open_preferred_transport(
+            || {
+                calls.set(calls.get() + 1);
+                Err(error.take().unwrap())
+            },
+            || Ok("system"),
+            || panic!("a working system session needs no camera recovery"),
+        );
+        assert_eq!(result.unwrap(), "system");
+        assert_eq!(calls.get(), 1);
+    }
+}
+
+#[test]
+fn failed_openers_preserve_the_usb_error_without_service_recovery() {
+    let result = open_preferred_transport::<()>(
+        || Err(mtp_rs::Error::Timeout),
+        || Err(RemoteError::DeviceGone),
+        || panic!("a timeout must not release camera services"),
+    );
+    assert!(matches!(result, Err(RemoteError::Timeout)));
+}
+
+#[test]
+fn camera_recovery_follows_failed_usb_and_system_connections() {
+    let calls = Cell::new(0);
+    let order = std::cell::RefCell::new(Vec::new());
+    let result = open_preferred_transport(
+        || {
+            order.borrow_mut().push("USB");
+            calls.set(calls.get() + 1);
+            if calls.get() < 3 {
+                Err(mtp_rs::Error::ExclusiveAccess)
+            } else {
+                Ok("USB")
+            }
+        },
+        || {
+            order.borrow_mut().push("system");
+            Err(RemoteError::DeviceGone)
+        },
+        || {
+            order.borrow_mut().push("release");
+            1
+        },
+    );
+    assert_eq!(result.unwrap(), "USB");
+    assert_eq!(*order.borrow(), ["USB", "system", "USB", "release", "USB"]);
+}
+
+#[test]
 fn camera_recovery_runs_only_after_exclusive_access_and_retries_once() {
     let calls = Cell::new(0);
     let order = std::cell::RefCell::new(Vec::new());
