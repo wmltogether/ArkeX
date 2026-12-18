@@ -245,7 +245,7 @@ impl Explorer {
             item: Arc::clone(&entry.name),
             name: self.shown_name_of(entry),
             icon,
-            link: entry.is_link(),
+            link: entry.shows_link_badge(),
             app: marks.apps.get(k).cloned().flatten(),
             cloud: marks.cloud.of(entry),
             hidden: entry.dimmed(),

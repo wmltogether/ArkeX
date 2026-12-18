@@ -18,6 +18,17 @@ pub(super) const fn dotfile_rule(_: bool) -> bool {
 pub(crate) fn is_package(path: &Path) -> Option<bool> {
     use objc2_core_foundation::{CFBoolean, CFRetained, CFType, CFURL, kCFURLIsPackageKey};
 
+    // File-manager links such as /Applications/Safari.app are symlinks to the real bundle.
+    // Ask native metadata about the target so the link is still presented and opened as a bundle.
+    let resolved;
+    let path = if std::fs::symlink_metadata(path)
+        .is_ok_and(|metadata| metadata.file_type().is_symlink())
+    {
+        resolved = std::fs::canonicalize(path).ok()?;
+        resolved.as_path()
+    } else {
+        path
+    };
     let url = CFURL::from_file_path(path)?;
     let mut value = std::ptr::null_mut::<CFType>();
     // SAFETY: The property key is public on every supported macOS version. The output

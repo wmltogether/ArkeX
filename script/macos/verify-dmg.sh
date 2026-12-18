@@ -30,6 +30,7 @@ test "$(plutil -extract CFBundleIdentifier raw "$plist")" = com.arkex.app
 test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "${version%%-*}"
 test "$(plutil -extract CFBundleVersion raw "$plist")" = "${version%%-*}"
 test "$(plutil -extract LSMinimumSystemVersion raw "$plist")" = 13.0
+test "$(plutil -extract LSApplicationCategoryType raw "$plist")" = public.app-category.developer-tools
 test "$(lipo -archs "$binary")" = "$arch"
 test "$(otool -l "$binary" | awk '$1 == "minos" { print $2 }')" = 13.0
 icon=$(plutil -extract CFBundleIconFile raw "$plist")

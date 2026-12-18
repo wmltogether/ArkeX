@@ -1612,10 +1612,6 @@ const NOT_DRAWN: &[(&str, &str)] = &[
         "keeps the native Services provider and request task alive",
     ),
     (
-        "platform/macos/finder_shelf.rs Installed",
-        "keeps the background Finder inbox task alive",
-    ),
-    (
         "file_icons.rs Drawn",
         "type icons already drawn, filled in as a view draws; the same look always gives the \
          same picture",

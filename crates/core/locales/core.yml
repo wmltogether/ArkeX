@@ -24,6 +24,18 @@ type.folder_link:
   fr: "Raccourci de dossier"
   ko: "폴더 바로 가기"
   th: "ทางลัดโฟลเดอร์"
+type.application:
+  en: Application
+  zh-TW: 應用程式
+  zh-CN: 应用程序
+  de: Programm
+  es: Aplicación
+  pt-BR: Aplicativo
+  ja: アプリケーション
+  ru: "Программа"
+  fr: "Application"
+  ko: "응용 프로그램"
+  th: "แอปพลิเคชัน"
 type.file:
   en: File
   zh-TW: 檔案

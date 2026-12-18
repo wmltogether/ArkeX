@@ -10,10 +10,6 @@ The development bundle is ad hoc signed. Set `ARKEX_MACOS_SIGN_IDENTITY` to an A
 identity from your keychain when testing permissions across rebuilds. Developer ID signing and
 notarization are required for normal Gatekeeper verification of distribution builds.
 
-To build the Finder **ArkeX → Add to Shelf** extension, also set
-`ARKEX_MACOS_FINDER_TEAM_ID` to the matching team ID. Enable the extension in System Settings
-and select monitored directories in ArkeX Settings; its initial scope is empty.
-
 The optional search service is enabled from Settings › Search. If system approval is pending,
 open Login Items and return to ArkeX to refresh its status. Unregister the service in ArkeX
 before removing or moving a registered development bundle. Registration grants no additional
@@ -91,4 +87,3 @@ Qualify File Promise dragging with genuine NSDraggingSession producers and recei
 Finder, folders, partial failure and cancellation. A private pasteboard cannot substitute for
 the native dragging context. Windows/MSVC, native Linux, Intel and macOS 13 remain separate
 platform checks.
-

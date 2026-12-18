@@ -132,16 +132,26 @@ pub fn from_hex(text: &str) -> Option<Vec<u8>> {
 /// the built-in name. When Arke's language is not Windows' display language ([`set_windows_language`])
 /// extensions in the built-in table keep the built-in, translated name.
 pub fn type_label(entry: &Entry) -> String {
-    match entry.kind {
-        EntryKind::Dir => return t!("type.folder").into_owned(),
-        EntryKind::Link { is_dir: true } => return t!("type.folder_link").into_owned(),
-        _ => {}
+    if !entry.is_package() {
+        match entry.kind {
+            EntryKind::Dir => return t!("type.folder").into_owned(),
+            EntryKind::Link { is_dir: true } => return t!("type.folder_link").into_owned(),
+            _ => {}
+        }
     }
     // Go's text files, whose `.mod` Windows may call a video (#1607).
     if crate::filetype::is_go_module_file(&entry.name) {
         return t!("type.text").into_owned();
     }
-    let ext = entry.extension();
+    let ext = if entry.is_package() {
+        let name = crate::tree::leaf(&entry.sort_key);
+        match name.rfind('.') {
+            Some(0) | None => "",
+            Some(ix) => &name[ix + 1..],
+        }
+    } else {
+        entry.extension()
+    };
     if ext.is_empty() {
         return t!("type.file").into_owned();
     }
@@ -325,6 +335,7 @@ const KNOWN_EXTENSIONS: &[&str] = &[
 fn known_type(ext: &str) -> Option<&'static str> {
     Some(match ext {
         "txt" | "log" => "type.text",
+        "app" => "type.application",
         "md" => "type.markdown",
         "exe" => "type.exe",
         "msi" => "type.msi",
@@ -425,6 +436,17 @@ mod tests {
         assert_eq!(type_label(&file("a.qqq")), "QQQ File", "ProgID rejected");
         set_type_name("rrr", None);
         assert_eq!(type_label(&file("a.rrr")), "RRR File");
+    }
+
+    #[test]
+    fn packages_use_extension_labels_instead_of_folder_link_labels() {
+        rust_i18n::set_locale("en");
+        let app = Entry::new("Safari.app", EntryKind::Link { is_dir: true }, 0, None, 0)
+            .with_package(true);
+        assert_eq!(type_label(&app), "Application");
+        let folder =
+            Entry::new("Alias", EntryKind::Link { is_dir: true }, 0, None, 0).with_package(false);
+        assert_eq!(type_label(&folder), "Folder shortcut");
     }
 
     /// Windows' name wins for the built-in table only when the UI language is Windows' language.

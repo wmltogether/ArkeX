@@ -31,7 +31,7 @@ cargo "+$toolchain" build --locked --release -p arkex-plugin-archiver
 stage=$(mktemp -d "$target_dir/.arkex-dmg.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 mkdir "$stage/root"
-ARKEX_MACOS_SIGN_IDENTITY=- ARKEX_MACOS_FINDER_TEAM_ID= \
+ARKEX_MACOS_SIGN_IDENTITY=- \
     ./script/macos/bundle.sh "$target_dir/release/arkex" "$stage/root/ArkeX.app" "$version"
 ln -s /Applications "$stage/root/Applications"
 mkdir -p dist

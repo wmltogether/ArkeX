@@ -48,8 +48,6 @@ mod context_menu;
 mod exclude_box;
 mod extensions;
 mod files;
-#[cfg(target_os = "macos")]
-mod finder_shelf;
 mod general;
 mod registry;
 mod reset;
@@ -210,8 +208,6 @@ pub(crate) struct SettingsPanel {
     /// Keyboard shortcuts: search and the key being recorded.
     shortcuts: shortcuts::Page,
     backup: Option<backup::BackupNote>,
-    #[cfg(target_os = "macos")]
-    finder_shelf: finder_shelf::Scope,
     /// Open dropdown.
     dropdown: Option<rows::Dropdown>,
     /// Scroll position of a long dropdown list (fonts), so the open list can show the selection.
@@ -948,8 +944,6 @@ impl SettingsPanel {
             switch_input,
             shortcuts,
             backup: None,
-            #[cfg(target_os = "macos")]
-            finder_shelf: finder_shelf::Scope::load(cx),
             dropdown: None,
             list_scroll: UniformListScrollHandle::new(),
             list_scrollbar: ScrollbarDrag::default(),

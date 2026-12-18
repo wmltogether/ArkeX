@@ -32,8 +32,7 @@ version="$app_version-rc.1"
 The local DMG is ad hoc signed and is not notarized. The script verifies its mounted bundle,
 version, architecture, minimum OS, signature and runtime dependencies before writing `dist/`.
 It also verifies the bundled `Contents/Resources/Extensions/libarkex_plugin_archiver.dylib`
-architecture, minimum OS, install name, system-only dependencies and signature. The optional
-Finder Sync extension is excluded from ad hoc packages.
+architecture, minimum OS, install name, system-only dependencies and signature.
 
 ## Windows
 

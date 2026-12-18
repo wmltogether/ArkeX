@@ -10,11 +10,6 @@ bundle=$2
 version=${3%%-*}
 [[ -x "$executable" && ! -e "$bundle" && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 identity=${ARKEX_MACOS_SIGN_IDENTITY:--}
-team=${ARKEX_MACOS_FINDER_TEAM_ID:-}
-if [[ -n "$team" && ( ! "$team" =~ ^[A-Z0-9]{10}$ || "$identity" == - ) ]]; then
-    echo "Finder Sync requires an Apple-issued signing identity and its 10-character team ID." >&2
-    exit 1
-fi
 contents="$bundle/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources" "$contents/Library/LaunchAgents"
 install -m 755 "$executable" "$contents/MacOS/arkex"
@@ -49,9 +44,5 @@ else
     install -m 644 "crates/app/assets/brand/$icon" "$contents/Resources/$icon"
 fi
 test -s "$contents/Resources/$icon"
-if [[ -n "$team" ]]; then
-    /bin/bash script/macos/finder-sync/build.sh "$bundle" "$(dirname "$bundle")" "$team" "$identity"
-else
-    codesign --force --timestamp=none --sign "$identity" "$bundle"
-fi
+codesign --force --timestamp=none --sign "$identity" "$bundle"
 codesign --verify --deep --strict "$bundle"

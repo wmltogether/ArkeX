@@ -112,6 +112,30 @@ fn show_package_contents_enters_the_directory_without_launching(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn symlinked_application_bundle_opens_as_an_app_without_entering_its_contents(
+    cx: &mut TestAppContext,
+) {
+    let root = if cfg!(windows) {
+        r"C:\packages"
+    } else {
+        "/packages"
+    };
+    let fs = FakeFs::new();
+    let link =
+        Entry::new("Safari.app", EntryKind::Link { is_dir: true }, 0, None, 0).with_package(true);
+    fs.insert_dir(root, vec![link]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), root);
+    wait_until(cx, &view, "symlinked app listed", loaded(root));
+    cx.simulate_keystrokes("down enter");
+    wait_shell_in(cx, "symlinked app opened", || {
+        !shell.opened.lock().is_empty()
+    });
+    assert_eq!(*shell.opened.lock(), [Path::new(root).join("Safari.app")]);
+    assert!(view.update(cx, |view, _| loaded(root)(view)));
+}
+
+#[gpui::test]
 fn document_packages_open_as_documents_and_expose_contents_explicitly(cx: &mut TestAppContext) {
     let (fs, shell, root) = directory_packages();
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), &root);

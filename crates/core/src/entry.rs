@@ -572,6 +572,12 @@ impl Entry {
         matches!(self.kind, EntryKind::Link { .. })
     }
 
+    /// A shortcut arrow belongs on ordinary links, not symlinked packages such as the system
+    /// apps macOS links into `/Applications`; those open and display as applications.
+    pub fn shows_link_badge(&self) -> bool {
+        self.is_link() && !self.is_package()
+    }
+
     /// Lowercase extension without the dot. Empty for folders. Only the file name counts, so a
     /// nested tree row (`photos.2024\readme`, see [`crate::tree`]) has none.
     pub fn extension(&self) -> &str {
@@ -779,6 +785,42 @@ mod tests {
         #[cfg(not(target_os = "macos"))]
         Entry::new("ordinary", EntryKind::Dir, 0, None, 0)
             .read_package(|| panic!("Unsupported platforms must not construct a path"));
+    }
+
+    #[test]
+    fn symlinked_packages_open_and_display_like_bundles_not_links() {
+        let link = Entry::new("Safari.app", EntryKind::Link { is_dir: true }, 0, None, 0)
+            .with_package(true);
+        assert!(link.is_package());
+        assert!(!link.shows_link_badge());
+        let folder = Entry::new("Folder Link", EntryKind::Link { is_dir: true }, 0, None, 0)
+            .with_package(false);
+        assert!(folder.shows_link_badge());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_reads_package_metadata_through_a_symlink_to_an_app_bundle() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Tool.app");
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        let link = dir.path().join("Tool Link.app");
+        symlink(&app, &link).unwrap();
+        let entry = std::fs::read_dir(dir.path())
+            .unwrap()
+            .find_map(|item| {
+                let item = item.unwrap();
+                (item.file_name().to_str() == Some("Tool Link.app"))
+                    .then(|| Entry::from_dir_entry(&item))
+                    .flatten()
+            })
+            .unwrap();
+        assert!(matches!(entry.kind, EntryKind::Link { is_dir: true }));
+        entry.read_package(|| link.clone());
+        assert!(entry.is_package());
+        assert!(!entry.shows_link_badge());
     }
 
     /// A listed file carries its mode, so its permissions show.

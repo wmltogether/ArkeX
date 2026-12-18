@@ -377,7 +377,7 @@ pub(crate) fn entry_visual(
         Some(image) => own_visual(image, image_size, icon_size, scale),
         None => entry_icon(entry, icon_size),
     };
-    if entry.is_link() {
+    if entry.shows_link_badge() {
         return super::super::details::with_link_badge(visual, icon_size);
     }
     visual

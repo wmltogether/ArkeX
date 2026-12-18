@@ -167,7 +167,7 @@ jobs:
           - Intel: download the macos-x64 DMG.
           - Open the DMG and drag ArkeX.app into Applications.
           - The app is ad hoc signed and has not been notarized by Apple. If macOS blocks it, verify the source and checksum, then use System Settings > Privacy & Security > Open Anyway.
-          - Finder Services and optional indexing are included. The Finder Sync extension requires an Apple-issued identity and is not included in this build.
+          - Finder Services and optional indexing are included.
 
           SHA-256 checksums and third-party license texts are attached.
           EOF
