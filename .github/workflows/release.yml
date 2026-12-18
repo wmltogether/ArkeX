@@ -8,7 +8,10 @@ name: release
 
 on:
   push:
-    tags: ["v*"]
+    tags:
+      - "v*"
+      # Nightly releases use their platform-specific workflows.
+      - "!v*-nightly.*"
 
 permissions:
   contents: read
