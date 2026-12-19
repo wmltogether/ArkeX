@@ -612,6 +612,7 @@ version = "0.0.0"
 dependencies = [
  "arke-core",
  "arke-extension-api",
+ "arke-lang",
  "serde_json",
 ]
 

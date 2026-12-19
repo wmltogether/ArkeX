@@ -8,7 +8,7 @@ use std::time::Instant;
 use arke_core::{Entry, NavKind, SearchHit, Selection};
 use gpui::{App, Context, KeyDownEvent, MouseDownEvent, Pixels, ScrollStrategy, Window};
 
-use super::enter::{EnterIn, as_folder, opens_here};
+use super::enter::{EnterIn, as_folder};
 use super::{
     AppEvent, CursorFirst, CursorLast, CursorLeft, CursorNext, CursorPrev, CursorRight, Escape,
     Explorer, ExplorerEvent, ExtendFirst, ExtendLast, ExtendLeft, ExtendNext, ExtendPageDown,
@@ -62,6 +62,28 @@ pub(super) fn press_selection(
         selection.select_only(list, ix);
     }
     None
+}
+
+/// System opening remains guarded against associations that would start Arke recursively.
+pub(super) fn open_using_system(
+    shell: &dyn crate::shell::Shell,
+    path: &Path,
+    sort: Option<arke_core::SortSpec>,
+) -> Result<(), crate::shell::ShellError> {
+    let started = std::time::Instant::now();
+    let arke = shell.opens_with_arke(path);
+    let checked = started.elapsed();
+    if checked.as_millis() >= 100 {
+        log::info!("open {}: program checked in {checked:?}", path.display());
+    }
+    if arke {
+        log::info!(
+            "{} opens with ArkeX: not handed to the system",
+            path.display()
+        );
+        return Err(crate::shell::ShellError::OpensWithArke);
+    }
+    shell.open(path, sort)
 }
 
 impl Explorer {
@@ -831,8 +853,8 @@ impl Explorer {
 
     /// Opens with the default app, in this view's sort order (Photos steps through the folder in
     /// it). ShellExecuteExW loads third-party shell extensions, so it runs on a dedicated STA
-    /// thread. Shortcuts (`.lnk`) to folders open in Arke instead of Explorer, and so do archives
-    /// the system has no program of its own for (`explorer/enter.rs`). Any other file whose type
+    /// thread. Shortcuts (`.lnk`) to folders open in Arke instead of Explorer. Archives use the
+    /// enabled extension or the main browser (`explorer/enter.rs`). Any other file whose type
     /// Windows opens with Arke itself isn't handed over: that would only start Arke with it again,
     /// over and over (#913); the tab says so instead.
     pub(super) fn open_file(&self, path: PathBuf, cx: &mut App) {
@@ -852,6 +874,17 @@ impl Explorer {
         }
         // Opened files rank first among same-name results in "This PC" search.
         crate::search_history::SearchHistory::record(&path, false, cx);
+        if !crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .opening_ready()
+            && let Some(folder) = as_folder(&path)
+        {
+            let _ = self.events_tx.send(AppEvent::OpenArchive {
+                generation: self.dir_service.current_gen(),
+                folder,
+            });
+            return;
+        }
         if crate::extensions::open_default(&path, cx) {
             return;
         }
@@ -860,33 +893,38 @@ impl Explorer {
         let shortcut = path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
-        let archive = as_folder(&path);
+        let archive = match crate::extensions::default_open_route(&path, cx) {
+            crate::extensions::DefaultOpenRoute::ArchiveFolder(folder) => Some(folder),
+            crate::extensions::DefaultOpenRoute::Extension => as_folder(&path),
+            crate::extensions::DefaultOpenRoute::System => None,
+        };
+        let generation = self.dir_service.current_gen();
         spawn_thread("shell-open", move || {
-            if let Some(folder) = archive
-                && opens_here(&*shell, &path)
-            {
-                let _ = tx.send(AppEvent::OpenFolder(folder));
+            if let Some(folder) = archive {
+                let _ = tx.send(AppEvent::OpenArchive { generation, folder });
                 return;
             }
             if shortcut && let Some((target, true)) = shell.shortcut_target(&path) {
                 let _ = tx.send(AppEvent::OpenFolder(target));
                 return;
             }
-            let started = std::time::Instant::now();
-            let arke = shell.opens_with_arke(&path);
-            // The program's name is read before the file is handed over: in a slow open
-            // (#1059) the log tells this step from the next ones (`Shell::open`).
-            let checked = started.elapsed();
-            if checked.as_millis() >= 100 {
-                log::info!("open {}: program checked in {checked:?}", path.display());
-            }
-            if arke {
-                log::info!("{} opens with ArkeX: not handed to Windows", path.display());
-                let error = crate::shell::ShellError::OpensWithArke;
+            if let Err(error) = open_using_system(&*shell, &path, sort) {
                 let _ = tx.send(AppEvent::OpenFailed { path, error });
-                return;
             }
-            if let Err(error) = shell.open(&path, sort) {
+        });
+    }
+
+    /// An explicit error fallback uses the system's chosen app, including for archive files.
+    pub(super) fn open_with_default_app(&self, path: PathBuf, cx: &mut App) {
+        if arke_core::archive_path::in_archive(&path) {
+            self.open_packed_default(path, cx);
+            return;
+        }
+        crate::search_history::SearchHistory::record(&path, false, cx);
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.events_tx.clone();
+        spawn_thread("open-default-app", move || {
+            if let Err(error) = open_using_system(&*shell, &path, None) {
                 let _ = tx.send(AppEvent::OpenFailed { path, error });
             }
         });
@@ -925,7 +963,12 @@ impl Explorer {
             .into_iter()
             .partition(|path| arke_core::archive_path::in_archive(path));
         self.open_packed(packed, cx);
-        paths.retain(|path| !crate::extensions::open_default(path, cx));
+        if crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .opening_ready()
+        {
+            paths.retain(|path| !crate::extensions::open_default(path, cx));
+        }
         let is_shortcut =
             |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
         let (shortcuts, files): (Vec<_>, Vec<_>) = paths.into_iter().partition(is_shortcut);
@@ -944,15 +987,19 @@ impl Explorer {
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
         let sort = self.sort;
+        let generation = self.dir_service.current_gen();
         spawn_thread("shell-open", move || {
             // Archives Arke goes into, each in a tab.
-            let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) = files
-                .into_iter()
-                .partition(|p| as_folder(p).is_some() && opens_here(&*shell, p));
+            let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) =
+                files.into_iter().partition(|p| as_folder(p).is_some());
             if !folders.is_empty() {
                 let folders = folders.iter().filter_map(|p| as_folder(p)).collect();
                 let how = EnterIn::Tab { activate: true };
-                let _ = tx.send(AppEvent::EnterArchives { folders, how });
+                let _ = tx.send(AppEvent::EnterArchives {
+                    generation,
+                    folders,
+                    how,
+                });
             }
             // As in `open_file`: what opens with Arke itself isn't handed over (#913).
             let (ours, files): (Vec<_>, Vec<_>) =

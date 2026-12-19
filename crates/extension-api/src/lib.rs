@@ -51,7 +51,7 @@ pub struct BuildStamp {
 pub const STAMP_MAGIC: [u8; 8] = *b"ARKEXEXT";
 
 /// Layout generation of the Rust interface in this source tree.
-pub const INTERFACE_GENERATION: u32 = 1;
+pub const INTERFACE_GENERATION: u32 = 2;
 
 const fn bytes<const N: usize>(text: &str) -> [u8; N] {
     let src = text.as_bytes();
@@ -111,6 +111,10 @@ pub struct OpenRequest {
     pub locale: String,
     /// The contribution selected from the registry, namespaced by extension ID where needed.
     pub contribution: String,
+    /// Private cache root supplied by the host for materialized document resources.
+    pub cache_dir: PathBuf,
+    /// The host's native local date conversion. Called only by extension workers.
+    pub local_time: fn(std::time::SystemTime) -> Option<[u16; 6]>,
 }
 
 /// A bundled extension's entry object. The host owns and eventually drops this value.
@@ -168,6 +172,8 @@ pub trait ExtensionSession: Send {
 /// Outcome of importing or adding resources to an extension document.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MutationReport {
+    /// The operation was accepted and is reported through progress/poll until terminal.
+    pub pending: bool,
     /// Items added.
     pub added: u64,
     /// Items skipped because of conflicts or unsupported input.
@@ -409,6 +415,8 @@ pub enum ViewNode {
         rows: Vec<TableRow>,
         /// Selected row id, if any.
         selected: Option<u64>,
+        /// Complete selection, including the primary row. Empty for no selection.
+        selection: Vec<u64>,
     },
     /// An image pane.
     Image {
@@ -464,6 +472,87 @@ pub struct WindowView {
     /// Active long-running operation, if any. The host polls [`ExtensionSession::poll`] while
     /// this is present and offers cancellation.
     pub progress: Option<ProgressView>,
+    /// An extension-owned generic prompt. The host owns focus and masked input handling.
+    pub prompt: Option<PromptView>,
+    /// A host operation with a monotonically increasing id; acknowledged with HostResult.
+    pub request: Option<HostRequest>,
+}
+
+/// A field in an extension-owned prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptInput {
+    /// Initial value. Password prompts should start empty.
+    pub value: String,
+    /// Placeholder owned by the extension.
+    pub placeholder: String,
+    /// Mask the text and disable copying/cutting it.
+    pub secret: bool,
+}
+
+/// One possible answer to a prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptChoice {
+    /// Value returned with the answer.
+    pub value: String,
+    /// Localized button label.
+    pub label: String,
+    /// Whether this answer performs a destructive operation.
+    pub destructive: bool,
+}
+
+/// A generic, modal question or text input supplied by an extension.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptView {
+    /// Stable id for this question.
+    pub id: String,
+    /// Localized title.
+    pub title: String,
+    /// Localized message.
+    pub message: String,
+    /// Optional text field.
+    pub input: Option<PromptInput>,
+    /// Available answers, in display order.
+    pub choices: Vec<PromptChoice>,
+    /// Localized cancellation label.
+    pub cancel: String,
+}
+
+/// A generic operating-system service requested by an extension.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostRequest {
+    /// Session-local increasing request id. Repeated descriptions do not repeat an operation.
+    pub id: u64,
+    /// Operation to perform on materialized local resources.
+    pub action: HostAction,
+}
+
+/// Services that require the application's platform integration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostAction {
+    /// Open owned local resources using the application's current opening policy.
+    Open(Vec<PathBuf>),
+    /// Publish local copies; document-source moves remain the extension's responsibility.
+    Copy(Vec<PathBuf>),
+    /// Read the current file clipboard and its sequence.
+    ReadClipboard,
+}
+
+/// The result of a generic host service.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostReply {
+    /// Opening requests were handed over.
+    Opened,
+    /// Copies were published with this clipboard sequence.
+    Copied(u32),
+    /// Current clipboard files, their move intent and sequence.
+    Clipboard {
+        /// Local paths that can be imported.
+        paths: Vec<PathBuf>,
+        /// The clipboard requests a move.
+        cut: bool,
+        /// Sequence captured with the files.
+        sequence: u32,
+    },
 }
 
 /// Progress of an extension-owned background operation.
@@ -524,6 +613,34 @@ pub struct DropTarget {
 /// Generic UI events sent from the host into an extension session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiCommand {
+    /// Complete table selection after additive/range selection in the host.
+    SelectMany {
+        /// Control id.
+        control: String,
+        /// Selected item ids in displayed order.
+        items: Vec<u64>,
+    },
+    /// A current application shortcut, such as copy, paste, rename or undo.
+    Shortcut {
+        /// Application command id.
+        id: String,
+    },
+    /// Answer to a prompt. None is cancellation; input is absent for button-only prompts.
+    Prompt {
+        /// Prompt id.
+        id: String,
+        /// Chosen answer value.
+        answer: Option<String>,
+        /// Text entered by the user. Never logged by the host.
+        input: Option<String>,
+    },
+    /// Completion of a generic operating-system service.
+    HostResult {
+        /// Request id.
+        id: u64,
+        /// Operation outcome.
+        result: Result<HostReply, String>,
+    },
     /// A toolbar item with `ToolbarAction::Invoke` was pressed.
     Toolbar {
         /// Action id chosen by the extension.

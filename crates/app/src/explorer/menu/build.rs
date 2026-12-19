@@ -303,12 +303,16 @@ impl Explorer {
         );
         let downloads = self.cloud_downloads(&targets);
         if let Some(kept) = cloud {
-            add_cloud_items(&mut entries, kept);
+            add_cloud_items(
+                &mut entries,
+                crate::shell::CloudMenuCapability::Pinning,
+                kept,
+            );
         } else if downloads.is_some() {
-            let at = cloud_position(&entries);
-            entries.insert(
-                at,
-                item(t!("menu.download_once"), None, MenuCommand::DownloadOnce),
+            add_cloud_items(
+                &mut entries,
+                crate::shell::CloudMenuCapability::Download,
+                false,
             );
         }
         let entries = as_set(entries, extended, cx);
@@ -1505,11 +1509,9 @@ const fn renames(command: &MenuCommand) -> bool {
 
 /// The menu for items on a phone or other device (`entries` as [`remote_menu`] made it): without
 /// the commands for what the device said it doesn't allow there (`allows`; #737), as File
-/// Explorer offers none of them. One not asked yet keeps them, refused as they start if need be.
+/// Explorer offers none of them. Unknown capabilities grant no mutation commands.
 pub(crate) fn phone_menu(entries: Vec<MenuEntry>, allows: Option<Access>) -> Vec<MenuEntry> {
-    let Some(allows) = allows else {
-        return entries;
-    };
+    let allows = allows.unwrap_or_default();
     let mut entries = entries;
     if !allows.create {
         entries = menu_without(entries, puts_in);
@@ -1652,8 +1654,23 @@ fn cloud_position(entries: &[MenuEntry]) -> usize {
 /// Items for cloud folders: "Always keep on this device" (checked when all are, click again to
 /// undo) and "Free up space", placed before the "Copy as path" section near the top like Windows
 /// 11. Layout entries keep their own separators when cloud commands are absent.
-pub(super) fn add_cloud_items(entries: &mut Vec<MenuEntry>, kept: bool) {
+pub(super) fn add_cloud_items(
+    entries: &mut Vec<MenuEntry>,
+    capability: crate::shell::CloudMenuCapability,
+    kept: bool,
+) {
     let at = cloud_position(entries);
+    match capability {
+        crate::shell::CloudMenuCapability::None => return,
+        crate::shell::CloudMenuCapability::Download => {
+            entries.insert(
+                at,
+                item(t!("menu.download_once"), None, MenuCommand::DownloadOnce),
+            );
+            return;
+        }
+        crate::shell::CloudMenuCapability::Pinning => {}
+    }
     let mut keep = item(
         lab("keep", t!("menu.keep_on_device")),
         None,
@@ -1727,7 +1744,7 @@ fn menu_name(name: &str) -> String {
     format!("{head}…{tail}")
 }
 
-const fn properties_shortcut_hint() -> &'static str {
+pub(super) const fn properties_shortcut_hint() -> &'static str {
     if cfg!(target_os = "macos") {
         "⌘I"
     } else {
@@ -1785,5 +1802,36 @@ mod menu_name_tests {
         let short = menu_name(&emoji);
         assert!(short.starts_with(family), "{short}");
         assert!(short.ends_with(&format!("x{family}.zip")), "{short}");
+    }
+}
+
+#[cfg(test)]
+mod phone_capability_tests {
+    use super::*;
+
+    #[test]
+    fn unknown_and_read_only_phone_menus_keep_only_read_commands() {
+        let commands = [
+            MenuCommand::Copy,
+            MenuCommand::Paste,
+            MenuCommand::Rename,
+            MenuCommand::Cut,
+            MenuCommand::Delete,
+            MenuCommand::NewFolder,
+        ];
+        for allows in [None, Some(Access::default())] {
+            let entries = commands
+                .into_iter()
+                .map(|command| item("action", None, command))
+                .collect();
+            let kept = phone_menu(entries, allows);
+            assert_eq!(kept.len(), 1);
+            assert!(matches!(&kept[0], MenuEntry::Item(item) if item.command == MenuCommand::Copy));
+        }
+        let entries = commands
+            .into_iter()
+            .map(|command| item("action", None, command))
+            .collect();
+        assert_eq!(phone_menu(entries, Some(Access::ALL)).len(), commands.len());
     }
 }

@@ -87,14 +87,14 @@ pub(crate) use super::windows::{
 // the handler's bytes, and Arke's windows front to back (their HWNDs)
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) use super::port::sys::restore_window;
-#[cfg(not(any(windows, target_os = "macos")))]
-pub(crate) use super::port::sys::restore_window;
 #[cfg(not(windows))]
 pub(crate) use super::port::sys::serve_window_requests;
+#[cfg(not(any(windows, target_os = "macos")))]
+pub(crate) use super::port::sys::stack_windows;
 #[cfg(not(windows))]
 pub(crate) use super::port::sys::windows_front_to_back;
 #[cfg(not(windows))]
-pub(crate) use super::port::sys::{bring_to_front, move_window, stack_windows};
+pub(crate) use super::port::sys::{bring_to_front, move_window};
 #[cfg(windows)]
 pub(crate) use super::windows::windows_front_to_back;
 #[cfg(windows)]

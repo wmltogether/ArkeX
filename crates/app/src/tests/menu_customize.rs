@@ -421,7 +421,16 @@ fn rows_move_and_hide_from_the_keyboard(cx: &mut TestAppContext) {
     let was = place_of(&settings(cx), "shelf");
     // The places a row can take: the menu's rows and lines, each once.
     let count = {
-        let shown = crate::explorer::menu_sample(crate::explorer::MenuKind::File, &settings(cx));
+        let capabilities = cx.update(|window, cx| {
+            let workspace = window.root::<Workspace>().flatten().unwrap();
+            let explorer = workspace.read(cx).active_view().clone();
+            crate::shell::MenuCapabilities::of(explorer.read(cx).services.shell.as_ref())
+        });
+        let shown = crate::explorer::menu_sample_with_shell(
+            crate::explorer::MenuKind::File,
+            &settings(cx),
+            capabilities,
+        );
         let mut owners = Vec::new();
         for owner in shown.iter().filter_map(|place| match place {
             crate::explorer::Shown::Row(row) => row.owner.clone(),

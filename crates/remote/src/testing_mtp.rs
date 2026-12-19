@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use parking_lot::Mutex;
@@ -176,16 +177,22 @@ impl Fake {
     }
 }
 
+#[cfg(test)]
+type MutationHook = Box<dyn FnOnce() + Send>;
+
 /// Fake devices: plug them in and out, lock their screens, say what they allow.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FakeDevices {
-    devices: Mutex<Vec<Fake>>,
-    local_preview: std::sync::atomic::AtomicBool,
-    next_attachment: std::sync::atomic::AtomicU64,
+    devices: Arc<Mutex<Vec<Fake>>>,
+    local_preview: Arc<std::sync::atomic::AtomicBool>,
+    next_attachment: Arc<std::sync::atomic::AtomicU64>,
+    bound: Option<(String, u64)>,
+    #[cfg(test)]
+    after_mutation: Arc<Mutex<Option<MutationHook>>>,
     /// Devices whose cable was pulled, as they were then ([`Self::replug`]).
-    away: Mutex<Vec<Fake>>,
+    away: Arc<Mutex<Vec<Fake>>>,
     /// What the devices were asked to change, in order: "write /a", "move /a -> /b".
-    journal: Mutex<Vec<String>>,
+    journal: Arc<Mutex<Vec<String>>>,
 }
 
 impl FakeDevices {
@@ -284,6 +291,13 @@ impl FakeDevices {
 
     fn note(&self, line: String) {
         self.journal.lock().push(line);
+        #[cfg(test)]
+        {
+            let hook = self.after_mutation.lock().take();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
     }
 
     fn change(&self, key: &str, f: impl FnOnce(&mut Fake)) {
@@ -300,7 +314,13 @@ impl FakeDevices {
             .iter_mut()
             .find(|f| f.device.key == key)
             .ok_or(RemoteError::DeviceGone)?;
-        let done = if fake.locked {
+        let done = if self
+            .bound
+            .as_ref()
+            .is_some_and(|(device, attachment)| device != key || *attachment != fake.attachment)
+        {
+            Err(RemoteError::DeviceGone)
+        } else if fake.locked {
             Err(RemoteError::Locked)
         } else {
             f(fake)
@@ -335,6 +355,13 @@ impl Portable for FakeDevices {
 
     fn attachment_identity(&self, key: &str) -> RemoteResult<Option<String>> {
         self.with(key, |fake| Ok(Some(fake.attachment.to_string())))
+    }
+
+    fn bind_attachment(&self, key: &str) -> RemoteResult<Option<Arc<dyn Portable>>> {
+        let attachment = self.with(key, |fake| Ok(fake.attachment))?;
+        let mut bound = self.clone();
+        bound.bound = Some((key.to_owned(), attachment));
+        Ok(Some(Arc::new(bound)))
     }
 
     fn devices(&self) -> RemoteResult<Vec<Device>> {
@@ -684,6 +711,192 @@ mod tests {
             .map(|e| e.name.to_string())
             .collect();
         assert_eq!(names, ["ok.txt"]);
+    }
+
+    struct ReattachOnCheck<'a> {
+        devices: &'a FakeDevices,
+        checks: Cell<u32>,
+        at: u32,
+    }
+
+    impl TransferSink for ReattachOnCheck<'_> {
+        fn cancelled(&self) -> bool {
+            let check = self.checks.get() + 1;
+            self.checks.set(check);
+            if check == self.at {
+                self.devices.unplug(PHONE);
+                self.devices.replug(PHONE);
+            }
+            false
+        }
+        fn add_bytes(&self, _: u64) {}
+    }
+
+    #[test]
+    fn recursive_delete_stops_after_replacement_between_listing_and_mutation() {
+        for at_check in [2, 3] {
+            let (devices, remotes) = phone();
+            let dcim = url(DCIM);
+            upload(&remotes, &dcim.join("second.jpg"), b"second").unwrap();
+            let before = devices.journal().len();
+            let result = remotes.delete(
+                &dcim,
+                &ReattachOnCheck {
+                    devices: &devices,
+                    checks: Cell::new(0),
+                    at: at_check,
+                },
+            );
+            assert!(matches!(result, Err(RemoteError::DeviceGone)), "{result:?}");
+            let live = devices.list(PHONE, &dcim.path).unwrap();
+            let names: Vec<_> = live.iter().map(|object| object.name.as_str()).collect();
+            if at_check == 2 {
+                assert_eq!(names, ["IMG_0001.jpg", "second.jpg"]);
+                assert_eq!(devices.journal().len(), before);
+            } else {
+                assert_eq!(names, ["second.jpg"]);
+                assert_eq!(
+                    &devices.journal()[before..],
+                    [format!("delete {}/IMG_0001.jpg", dcim.path)]
+                );
+            }
+            assert!(devices.stat(PHONE, &dcim.path).is_ok());
+        }
+    }
+
+    #[test]
+    fn failed_upload_cleanup_never_deletes_from_a_replacement_attachment() {
+        let (devices, remotes) = phone();
+        let file = url(DCIM).join("new.jpg");
+        let live_devices = Arc::clone(&devices);
+        let path = file.path.clone();
+        *devices.after_mutation.lock() = Some(Box::new(move || {
+            live_devices.unplug(PHONE);
+            live_devices.replug(PHONE);
+            live_devices.change(PHONE, |fake| {
+                *fake.root.at_mut(&path).unwrap() = Node::file(b"replacement");
+            });
+        }));
+        let result = upload(&remotes, &file, b"old task");
+        assert!(
+            matches!(result, Err(RemoteError::LeftBehind(_))),
+            "{result:?}"
+        );
+        let mut live = Vec::new();
+        devices
+            .read(PHONE, &file.path, &mut live, 100, &NoProgress)
+            .unwrap();
+        assert_eq!(live, b"replacement");
+        assert_eq!(devices.journal(), [format!("write {}", file.path)]);
+    }
+
+    #[test]
+    fn move_rollback_never_mutates_a_replacement_attachment() {
+        let (devices, remotes) = phone();
+        let from = url(DCIM).join("IMG_0001.jpg");
+        let to = from.with_path("/Internal shared storage/Download/new.jpg");
+        let live_devices = Arc::clone(&devices);
+        *devices.after_mutation.lock() = Some(Box::new(move || {
+            live_devices.unplug(PHONE);
+            live_devices.replug(PHONE);
+        }));
+        let result = remotes.rename(&from, &to);
+        assert!(matches!(result, Err(RemoteError::DeviceGone)), "{result:?}");
+        assert_eq!(
+            devices.journal(),
+            [format!(
+                "move {} -> /Internal shared storage/Download",
+                from.path
+            )]
+        );
+        assert!(
+            devices
+                .stat(PHONE, "/Internal shared storage/Download/IMG_0001.jpg")
+                .is_ok()
+        );
+        assert!(matches!(
+            devices.stat(PHONE, &to.path),
+            Err(RemoteError::NotFound)
+        ));
+    }
+
+    #[test]
+    fn operation_scope_binds_recursive_copy_and_later_source_removal() {
+        let (devices, remotes) = phone();
+        let source = url(DCIM).join("IMG_0001.jpg");
+        let destination = source.with_path("/Internal shared storage/Download");
+        let operation = remotes
+            .for_operation(&[source.clone(), destination.clone()])
+            .unwrap();
+        devices.unplug(PHONE);
+        devices.replug(PHONE);
+        assert!(matches!(
+            operation.delete(&source, &NoProgress),
+            Err(RemoteError::DeviceGone)
+        ));
+        assert!(matches!(
+            operation.mkdir(&destination.join("child")),
+            Err(RemoteError::DeviceGone)
+        ));
+        assert!(matches!(
+            upload(&operation, &destination.join("copy.jpg"), b"x"),
+            Err(RemoteError::DeviceGone)
+        ));
+        assert!(devices.stat(PHONE, &source.path).is_ok());
+        assert!(devices.journal().is_empty());
+    }
+
+    #[test]
+    fn discovery_retains_unchanged_capabilities_and_forgets_replacements_and_removals() {
+        let (devices, remotes) = phone();
+        let dcim = url(DCIM);
+        let changes = remotes.phone_access_book().subscribe();
+        devices.set_access(PHONE, Access::default());
+        remotes.ask_phone_access(&dcim).unwrap();
+        assert!(changes.try_recv().is_ok());
+        remotes.portable_devices().unwrap();
+        remotes.portable_devices().unwrap();
+        assert_eq!(remotes.phone_access(&dcim), Some(Access::default()));
+        assert!(
+            changes.try_recv().is_err(),
+            "unchanged scans do not change capability state"
+        );
+        devices.unplug(PHONE);
+        devices.replug(PHONE);
+        remotes.portable_devices().unwrap();
+        assert_eq!(remotes.phone_access(&dcim), None);
+        assert!(changes.try_recv().is_ok());
+        remotes.list(&dcim).unwrap();
+        assert_eq!(remotes.phone_access(&dcim), Some(Access::default()));
+        devices.unplug(PHONE);
+        remotes.portable_devices().unwrap();
+        assert_eq!(remotes.phone_access(&dcim), None);
+    }
+
+    #[test]
+    fn afc_read_only_policy_is_authoritative_before_and_after_discovery() {
+        let devices = Arc::new(FakeDevices::default());
+        devices.plug_with_scheme(
+            arke_core::remote::Scheme::Afc,
+            "iphone",
+            "iPhone",
+            Node::folder([("DCIM", Node::folder([]))]),
+        );
+        let remotes = hub(&devices, "afc-access");
+        let dcim = url("afc://iphone/DCIM");
+        assert_eq!(remotes.phone_access(&dcim), Some(Access::default()));
+        assert_eq!(remotes.ask_phone_access(&dcim).unwrap(), Access::default());
+        assert!(matches!(
+            remotes.mkdir(&dcim.join("refused")),
+            Err(RemoteError::ReadOnly)
+        ));
+        remotes.list(&dcim).unwrap();
+        remotes.portable_devices().unwrap();
+        assert_eq!(remotes.phone_access(&dcim), Some(Access::default()));
+        devices.unplug("iphone");
+        remotes.portable_devices().unwrap();
+        assert_eq!(remotes.phone_access(&dcim), Some(Access::default()));
+        assert!(devices.journal().is_empty());
     }
 
     /// What a device allows is known once it was listed, without asking it again: its top takes

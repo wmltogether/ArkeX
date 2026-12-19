@@ -43,3 +43,7 @@ pub fn resize_frame(window: &gpui::Window) -> Option<gpui::AnyElement> {
 /// Native macOS window material and its availability; other targets keep their own chrome.
 #[cfg(target_os = "macos")]
 pub use crate::platform::macos_material::{apply_window_material, has_liquid_glass};
+
+/// Restores native macOS window order without activating the application.
+#[cfg(target_os = "macos")]
+pub use crate::platform::macos_window_stack::stack_windows;

@@ -12,6 +12,7 @@ use std::sync::Arc;
 use super::Workspace;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::extensions::{DefaultOpenRoute, default_open_route};
 use crate::home::{Favorite, HomeEvent, HomePage, MenuOf};
 use crate::page_filter::FilterPage as _;
 use crate::settings::SettingsStore;
@@ -386,7 +387,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.activate_home_side(home, window, cx);
+        if !self.activate_home_side(home, window, cx) {
+            return;
+        }
         // Right click on a card or a recent file: its menu, Home stays.
         match event {
             HomeEvent::Menu {
@@ -444,6 +447,28 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let HomeEvent::OpenFile(path) = event {
+            crate::search_history::SearchHistory::record(path, false, cx);
+            if crate::explorer::enter::as_folder(path).is_some()
+                && !SettingsStore::global(cx).read(cx).opening_ready()
+            {
+                self.run_home_event(&HomeEvent::OpenFolder(path.clone()), window, cx);
+                return;
+            }
+            match default_open_route(path, cx) {
+                DefaultOpenRoute::Extension if crate::extensions::open_default(path, cx) => return,
+                DefaultOpenRoute::Extension | DefaultOpenRoute::ArchiveFolder(_) => {
+                    if let Some(folder) = crate::explorer::enter::as_folder(path) {
+                        self.run_home_event(&HomeEvent::OpenFolder(folder), window, cx);
+                        return;
+                    }
+                }
+                DefaultOpenRoute::System => {}
+            }
+            self.active_view()
+                .update(cx, |e, cx| e.open_file_elsewhere(path.clone(), cx));
+            return;
+        }
         // Middle or Ctrl+click: a new tab, in the background (Home stays) or in front.
         if let HomeEvent::OpenInNewTab { path, activate } = event {
             self.open_child_tab(self.active, path.clone(), *activate, window, cx);
@@ -463,7 +488,8 @@ impl Workspace {
                 view.update(cx, |e, cx| e.navigate(path, arke_core::NavKind::New, cx));
             }
             HomeEvent::OpenRecycle => self.open_recycle(false, window, cx),
-            HomeEvent::OpenInNewTab { .. }
+            HomeEvent::OpenFile(_)
+            | HomeEvent::OpenInNewTab { .. }
             | HomeEvent::Menu { .. }
             | HomeEvent::PartMenu { .. }
             | HomeEvent::RenameFavorite(_)
@@ -513,7 +539,8 @@ impl Workspace {
                 Some((parent, name)) => (parent, vec![std::sync::Arc::from(name)]),
                 None => return false,
             },
-            HomeEvent::OpenRecycle
+            HomeEvent::OpenFile(_)
+            | HomeEvent::OpenRecycle
             | HomeEvent::OpenInNewTab { .. }
             | HomeEvent::Menu { .. }
             | HomeEvent::PartMenu { .. }
@@ -654,6 +681,11 @@ impl Workspace {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn home_view_for_test(&self) -> Option<Entity<HomePage>> {
+        self.home_here().map(|page| page.view.clone())
+    }
+
     /// Reloads on window activation; recent files may have changed.
     pub(crate) fn home_refresh(&self, cx: &mut App) {
         for page in &self.pages.homes {
@@ -744,21 +776,22 @@ impl Workspace {
         home: &Entity<HomePage>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let Some(owner) = self
-            .pages
-            .homes
-            .iter()
-            .find(|p| p.view == *home)
-            .map(|p| p.owner.view)
-        else {
-            return;
+    ) -> bool {
+        let Some(home_owner) = self.pages.homes.iter().find(|p| p.view == *home) else {
+            return false;
         };
+        if !self.owner_alive(&home_owner.owner, cx)
+            || self.tab_of(&home_owner.owner) != Some(self.active)
+        {
+            return false;
+        }
+        let owner = home_owner.owner.view;
         let tab = &self.tabs[self.active];
         let pane = tab.panes.iter().position(|p| p.view.entity_id() == owner);
         if let Some(pane) = pane.filter(|&p| p != tab.active_pane) {
             self.activate_pane(self.active, pane, window, cx);
         }
+        true
     }
 
     /// The Home page the pane `view` shows, in any tab.

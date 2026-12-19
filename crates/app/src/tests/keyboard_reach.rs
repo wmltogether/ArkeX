@@ -638,6 +638,11 @@ const SURFACES: &[Surface] = &[
 /// Surfaces with dedicated keyboard tests because they need another fixture or window.
 const SEPARATELY_TESTED_SURFACES: &[(&str, &str)] = &[
     (
+        "dialog:extension-prompt",
+        "a separate accessory host window: extension_host::tests::prompt_is_keyboard_accessible \
+         checks initial focus, both Tab directions, Enter, Space, Escape and focus restoration",
+    ),
+    (
         "dialog:run-script",
         "requires an owned native script fixture: run_script::script_dialog_is_reachable_and_activated_by_keyboard \
          checks focus containment, both Tab directions, Enter, Space and Escape",

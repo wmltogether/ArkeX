@@ -182,6 +182,7 @@ fn an_archive_arke_cant_read_offers_the_default_app(cx: &mut TestAppContext) {
         Some(crate::explorer::ErrorAction::OpenDefault(path.clone()))
     );
     assert!(!sandbox.join("audio").exists(), "no empty folder is left");
+    cx.update(|_, cx| crate::extensions::record_launches_for_test(cx));
     cx.update(|window, cx| view.update(cx, |v, cx| v.run_error_action(window, cx)));
     let deadline = Instant::now() + Duration::from_secs(20);
     while !shell.opened.lock().contains(&path) {
@@ -189,4 +190,8 @@ fn an_archive_arke_cant_read_offers_the_default_app(cx: &mut TestAppContext) {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
+    assert!(
+        cx.update(|_, cx| crate::extensions::take_launches_for_test(cx))
+            .is_empty()
+    );
 }

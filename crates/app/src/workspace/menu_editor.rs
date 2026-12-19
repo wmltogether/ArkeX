@@ -39,6 +39,7 @@ use crate::key_reorder::{KeyMove, MoveEarlier, MoveFirst, MoveLast, MoveLater};
 use crate::keynav::KeyStop as _;
 use crate::menu_layout::{self, BUTTONS, CORE, Token};
 use crate::settings::{Settings, SettingsStore};
+use crate::shell::MenuCapabilities;
 use crate::theme::{self, UiFont as _};
 
 /// The key context of a row while it has the keyboard.
@@ -71,7 +72,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
 pub(in crate::workspace) struct Editor {
     /// Which kind of menu is shown.
     kind: MenuKind,
-    shell_menu: bool,
+    shell_menu: MenuCapabilities,
     /// Where a row dragged now would land.
     target: Option<Target>,
     /// What is being dragged.
@@ -93,10 +94,13 @@ pub(in crate::workspace) struct Editor {
 }
 
 impl Editor {
-    pub(in crate::workspace) fn new(shell_menu: bool, cx: &mut App) -> Self {
+    pub(in crate::workspace) fn new(
+        shell_menu: impl Into<MenuCapabilities> + Copy,
+        cx: &mut App,
+    ) -> Self {
         Self {
             kind: MenuKind::File,
-            shell_menu,
+            shell_menu: shell_menu.into(),
             target: None,
             dragging: None,
             over_box: false,
@@ -363,7 +367,13 @@ fn landing(rows: &[&Shown], at: usize) -> usize {
 /// order, or right before the one below when nothing is above it (#1431). A line only goes between
 /// two rows: anywhere else it wouldn't be seen, and it stays where it was. A hidden item of another
 /// program is shown again where it was ([`DraggedRow::goes_home`]).
-fn drop_row(s: &mut Settings, kind: MenuKind, dragged: &DraggedRow, at: usize, shell_menu: bool) {
+fn drop_row(
+    s: &mut Settings,
+    kind: MenuKind,
+    dragged: &DraggedRow,
+    at: usize,
+    shell_menu: impl Into<MenuCapabilities> + Copy,
+) {
     if dragged.goes_home() {
         show_hidden(s, &dragged.owner);
         return;
@@ -406,7 +416,7 @@ fn drop_button(
     kind: MenuKind,
     dragged: &DraggedRow,
     at: usize,
-    shell_menu: bool,
+    shell_menu: impl Into<MenuCapabilities> + Copy,
 ) {
     let MenuOwner::Entry(key) = &dragged.owner else {
         return;
@@ -438,7 +448,12 @@ fn drop_button(
 
 /// `dragged` put into the box: an entry or another program's item turned off, a line taken away. A
 /// pinned command stays pinned, to come back where it was. What can't be turned off stays.
-fn drop_hidden(s: &mut Settings, kind: MenuKind, dragged: &DraggedRow, shell_menu: bool) {
+fn drop_hidden(
+    s: &mut Settings,
+    kind: MenuKind,
+    dragged: &DraggedRow,
+    shell_menu: impl Into<MenuCapabilities> + Copy,
+) {
     if !dragged.hideable() {
         return;
     }
@@ -454,7 +469,12 @@ fn drop_hidden(s: &mut Settings, kind: MenuKind, dragged: &DraggedRow, shell_men
 }
 
 /// [`drop_hidden`], and what screen readers are told of it.
-fn hide(s: &mut Settings, kind: MenuKind, dragged: &DraggedRow, shell_menu: bool) -> String {
+fn hide(
+    s: &mut Settings,
+    kind: MenuKind,
+    dragged: &DraggedRow,
+    shell_menu: impl Into<MenuCapabilities> + Copy,
+) -> String {
     drop_hidden(s, kind, dragged, shell_menu);
     if dragged.always_shown() {
         t!("menuorder.always_shown").into_owned()
@@ -471,7 +491,7 @@ fn show_hidden(s: &mut Settings, owner: &MenuOwner) {
 
 /// A line put into the menu of `kind`: below its first row that has another right under it in its
 /// group, where it shows at once. Dragged from there to where it belongs.
-fn add_line(s: &mut Settings, kind: MenuKind, shell_menu: bool) {
+fn add_line(s: &mut Settings, kind: MenuKind, shell_menu: impl Into<MenuCapabilities> + Copy) {
     let mut change = Change::of(s, kind);
     let mut above: Option<MenuOwner> = None;
     for row in rows_of(&menu_sample(kind, s, shell_menu)) {
@@ -508,7 +528,7 @@ fn move_by_key(
     kind: MenuKind,
     owner: &MenuOwner,
     to: KeyMove,
-    shell_menu: bool,
+    shell_menu: impl Into<MenuCapabilities> + Copy,
 ) -> Option<Moved> {
     let shown = menu_sample(kind, s, shell_menu);
     let mut owners: Vec<MenuOwner> = Vec::new();
@@ -581,7 +601,7 @@ fn keep_focus(weak: &WeakEntity<SettingsPanel>, from: &MenuOwner, to: &MenuOwner
 fn edit(
     weak: &WeakEntity<SettingsPanel>,
     cx: &mut App,
-    f: impl FnOnce(&mut Settings, MenuKind, bool) -> Option<String>,
+    f: impl FnOnce(&mut Settings, MenuKind, MenuCapabilities) -> Option<String>,
 ) {
     let Some(panel) = weak.upgrade() else {
         return;
@@ -1350,8 +1370,15 @@ fn hidden_box(
 /// The row of the box for `key`, one of `Settings::menu_hidden`, as it is dragged back: one of
 /// Arke's entries, or another program's item by the last part of its name, with the icon it last
 /// had. `None` for one this version doesn't know.
-fn hidden_row(s: &Settings, key: &str, shell_menu: bool) -> Option<DraggedRow> {
-    if !shell_menu && (key == "more_options" || menu_layout::item_of(key).is_some()) {
+fn hidden_row(
+    s: &Settings,
+    key: &str,
+    shell_menu: impl Into<MenuCapabilities> + Copy,
+) -> Option<DraggedRow> {
+    let capabilities: MenuCapabilities = shell_menu.into();
+    if !capabilities.native_context_menu
+        && (key == "more_options" || menu_layout::item_of(key).is_some())
+    {
         return None;
     }
     if let Some(name) = menu_layout::item_of(key) {

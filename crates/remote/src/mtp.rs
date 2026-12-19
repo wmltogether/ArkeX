@@ -21,6 +21,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use arke_core::remote::{RemoteUrl, Scheme};
@@ -255,6 +256,15 @@ pub trait Portable: Send + Sync {
         Ok(None)
     }
 
+    /// Binds a multi-step operation to the current attachment. Bound adapters must validate
+    /// that identity inside the same native lock/session as every read and mutation, including
+    /// cleanup and rollback, and must never bind again to a replacement. Legacy adapters may
+    /// retain their existing session contract by returning `None`.
+    fn bind_attachment(&self, device: &str) -> RemoteResult<Option<Arc<dyn Portable>>> {
+        let _ = device;
+        Ok(None)
+    }
+
     /// What can be done in the storage `path` is in; nothing at the device's top, which holds
     /// only its storages. Asks the device each time (free space changes).
     fn access(&self, device: &str, path: &str) -> RemoteResult<Access> {
@@ -407,6 +417,8 @@ pub struct AccessBook {
 #[derive(Default)]
 struct AccessState {
     revision: u64,
+    scan: u64,
+    listeners: Vec<flume::Sender<()>>,
     known: HashMap<String, AttachedAccess>,
 }
 
@@ -448,6 +460,9 @@ impl AccessBook {
         if state.revision != revision {
             return;
         }
+        let changed = state.known.get(device).is_none_or(|known| {
+            known.identity != attachment || known.storages.get(storage) != Some(&access)
+        });
         if state
             .known
             .get(device)
@@ -467,20 +482,72 @@ impl AccessBook {
         if let Some(known) = state.known.get_mut(device) {
             known.storages.insert(storage.to_owned(), access);
         }
+        if changed {
+            state.notify();
+        }
+    }
+
+    /// Coalesced capability changes for UI consumers. Reading remains memory-only.
+    pub fn subscribe(&self) -> flume::Receiver<()> {
+        let (sender, receiver) = flume::bounded(1);
+        self.state.lock().listeners.push(sender);
+        receiver
+    }
+
+    /// Begins discovery without throwing away answers for attachments that may be unchanged.
+    pub fn begin_scan(&self) -> u64 {
+        let mut state = self.state.lock();
+        state.scan = state.scan.wrapping_add(1);
+        state.scan
+    }
+
+    /// Retains only verified, unchanged attachments from the newest completed discovery.
+    pub fn finish_scan(&self, scan: u64, attachments: &HashMap<String, Option<String>>) {
+        let mut state = self.state.lock();
+        if scan != state.scan {
+            return;
+        }
+        let before = state.known.len();
+        state.known.retain(|device, known| {
+            attachments.get(device).and_then(Option::as_ref) == Some(&known.identity)
+        });
+        // Reject capability requests that began before this discovery, even if no answer was
+        // cached yet. Unchanged cached answers remain authoritative.
+        state.revision = state.revision.wrapping_add(1);
+        if state.known.len() != before {
+            state.notify();
+        }
     }
 
     /// Forgets a device, rejecting capability requests already in flight.
     pub fn forget(&self, device: &str) {
         let mut state = self.state.lock();
         state.revision = state.revision.wrapping_add(1);
-        state.known.remove(device);
+        if state.known.remove(device).is_some() {
+            state.notify();
+        }
     }
 
     /// Invalidates every attachment on a topology notification, before discovery starts.
     pub fn invalidate(&self) {
         let mut state = self.state.lock();
         state.revision = state.revision.wrapping_add(1);
-        state.known.clear();
+        state.scan = state.scan.wrapping_add(1);
+        if !state.known.is_empty() {
+            state.known.clear();
+            state.notify();
+        }
+    }
+}
+
+impl AccessState {
+    fn notify(&mut self) {
+        self.listeners.retain(|sender| {
+            !matches!(
+                sender.try_send(()),
+                Err(flume::TrySendError::Disconnected(()))
+            )
+        });
     }
 }
 
@@ -608,6 +675,27 @@ mod tests {
             ..every
         };
         assert!(!Access::of(StorageAccess::ReadWrite, no_folders, None).create);
+    }
+
+    #[test]
+    fn late_discovery_and_capability_results_cannot_restore_an_old_attachment() {
+        let book = AccessBook::default();
+        book.set("phone", "old", "Card", Access::ALL, book.revision());
+        let stale_capability = book.revision();
+        let old_scan = book.begin_scan();
+        let new_scan = book.begin_scan();
+        book.finish_scan(
+            new_scan,
+            &HashMap::from([("phone".into(), Some("new".into()))]),
+        );
+        assert_eq!(book.get("phone", "/Card"), None);
+        book.set("phone", "new", "Card", Access::default(), book.revision());
+        book.finish_scan(
+            old_scan,
+            &HashMap::from([("phone".into(), Some("old".into()))]),
+        );
+        book.set("phone", "old", "Card", Access::ALL, stale_capability);
+        assert_eq!(book.get("phone", "/Card"), Some(Access::default()));
     }
 
     #[test]

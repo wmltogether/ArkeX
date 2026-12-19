@@ -11,7 +11,8 @@
 //! - A move between the device's folders is the device's own where it has one; otherwise the
 //!   caller copies by way of the PC ([`Remotes::moves_on_device`]), as it does for every copy.
 
-use std::io::Read;
+use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -20,10 +21,33 @@ use arke_core::remote::RemoteUrl;
 use super::{Remotes, TransferSink};
 use crate::error::{RemoteError, RemoteResult};
 use crate::mtp::{
-    Access, AccessBook, Object, WriteFailure, child_path, parent_and_name, storage_of,
+    Access, AccessBook, Device, Object, Portable, WriteFailure, child_path, parent_and_name,
+    storage_of,
 };
 
 impl Remotes {
+    /// Shares the hub's services while binding every portable source and destination for one
+    /// complete operation, including recursive copying, source removal, cleanup and rollback.
+    /// Collect the locations before the first I/O of that operation.
+    pub fn for_operation(&self, urls: &[RemoteUrl]) -> RemoteResult<Self> {
+        let mut bound = HashMap::new();
+        for url in urls.iter().filter(|url| url.scheme.is_portable()) {
+            if !bound.contains_key(&url.host)
+                && let Some(adapter) = self.portable_for(url)?.bind_attachment(&url.host)?
+            {
+                bound.insert(url.host.clone(), adapter);
+            }
+        }
+        let mut operation = self.clone();
+        if !bound.is_empty() {
+            operation.portable = Arc::new(OperationDevices {
+                base: Arc::clone(&self.portable),
+                bound,
+            });
+        }
+        Ok(operation)
+    }
+
     /// What the devices said they allow, for the checks that have no hub at hand (a drop).
     pub fn phone_access_book(&self) -> Arc<AccessBook> {
         Arc::clone(&self.phones)
@@ -32,6 +56,9 @@ impl Remotes {
     /// What the device of `url` allows in the storage `url` is in, as it said when last asked;
     /// `None` when it wasn't asked yet. Memory only: for the UI thread.
     pub fn phone_access(&self, url: &RemoteUrl) -> Option<Access> {
+        if url.scheme == arke_core::remote::Scheme::Afc {
+            return Some(Access::default());
+        }
         self.portable_for(url).ok()?;
         self.phones.get(&url.host, &url.path)
     }
@@ -48,7 +75,11 @@ impl Remotes {
         let revision = self.phones.revision();
         let result = (|| {
             let attachment = adapter.attachment_identity(&url.host)?;
-            let access = adapter.access(&url.host, &url.path)?;
+            let access = if url.scheme == arke_core::remote::Scheme::Afc {
+                Access::default()
+            } else {
+                adapter.access(&url.host, &url.path)?
+            };
             if attachment != adapter.attachment_identity(&url.host)? {
                 return Err(RemoteError::DeviceGone);
             }
@@ -260,5 +291,85 @@ impl Remotes {
                 return Ok(name);
             }
         }
+    }
+}
+
+/// Routes each device through the attachment captured for this operation.
+struct OperationDevices {
+    base: Arc<dyn Portable>,
+    bound: HashMap<String, Arc<dyn Portable>>,
+}
+
+impl OperationDevices {
+    fn adapter(&self, device: &str) -> &dyn Portable {
+        self.bound.get(device).unwrap_or(&self.base).as_ref()
+    }
+}
+
+impl Portable for OperationDevices {
+    fn devices(&self) -> RemoteResult<Vec<Device>> {
+        self.base.devices()
+    }
+    fn scheme(&self, device: &str) -> arke_core::remote::Scheme {
+        self.adapter(device).scheme(device)
+    }
+    fn supports_preview(&self, path: &str, is_folder: bool) -> bool {
+        self.base.supports_preview(path, is_folder)
+    }
+    fn requires_local_preview(&self, device: &str, path: &str) -> bool {
+        self.adapter(device).requires_local_preview(device, path)
+    }
+    fn list(&self, device: &str, path: &str) -> RemoteResult<Vec<Object>> {
+        self.adapter(device).list(device, path)
+    }
+    fn stat(&self, device: &str, path: &str) -> RemoteResult<Object> {
+        self.adapter(device).stat(device, path)
+    }
+    fn attachment_identity(&self, device: &str) -> RemoteResult<Option<String>> {
+        self.adapter(device).attachment_identity(device)
+    }
+    fn bind_attachment(&self, device: &str) -> RemoteResult<Option<Arc<dyn Portable>>> {
+        self.adapter(device).bind_attachment(device)
+    }
+    fn access(&self, device: &str, path: &str) -> RemoteResult<Access> {
+        self.adapter(device).access(device, path)
+    }
+    fn read(
+        &self,
+        device: &str,
+        path: &str,
+        out: &mut dyn Write,
+        max: u64,
+        sink: &dyn TransferSink,
+    ) -> RemoteResult<u64> {
+        self.adapter(device).read(device, path, out, max, sink)
+    }
+    fn read_head(&self, device: &str, path: &str, len: u64) -> RemoteResult<Vec<u8>> {
+        self.adapter(device).read_head(device, path, len)
+    }
+    fn thumbnail(&self, device: &str, path: &str) -> RemoteResult<Option<Vec<u8>>> {
+        self.adapter(device).thumbnail(device, path)
+    }
+    fn create_folder(&self, device: &str, path: &str) -> RemoteResult<()> {
+        self.adapter(device).create_folder(device, path)
+    }
+    fn write(
+        &self,
+        device: &str,
+        path: &str,
+        input: &mut dyn Read,
+        len: u64,
+        sink: &dyn TransferSink,
+    ) -> Result<u64, WriteFailure> {
+        self.adapter(device).write(device, path, input, len, sink)
+    }
+    fn delete(&self, device: &str, path: &str) -> RemoteResult<()> {
+        self.adapter(device).delete(device, path)
+    }
+    fn rename(&self, device: &str, path: &str, name: &str) -> RemoteResult<()> {
+        self.adapter(device).rename(device, path, name)
+    }
+    fn move_into(&self, device: &str, path: &str, folder: &str) -> RemoteResult<()> {
+        self.adapter(device).move_into(device, path, folder)
     }
 }

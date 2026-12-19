@@ -33,6 +33,9 @@ fn on_device(path: &Path) -> Option<RemoteUrl> {
 /// device, or the device wasn't asked yet. Memory only, for the UI thread: the drop policy.
 pub(crate) fn phone_access(path: &Path) -> Option<Access> {
     let url = on_device(path)?;
+    if url.scheme == arke_core::remote::Scheme::Afc {
+        return Some(Access::default());
+    }
     PHONE_ACCESS.get()?.get(&url.host, &url.path)
 }
 

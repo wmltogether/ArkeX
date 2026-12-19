@@ -76,12 +76,12 @@ const ENTRIES: &[EntryPoint] = &[
     ),
     works(
         "opening the archive: a double click, Enter, Open, its path typed",
-        "goes into it, or to the program chosen for its type",
+        "uses the enabled extension, otherwise goes into it",
         "an_archive_opens_as_its_type_does",
     ),
     works(
         "opening the archive in a new tab or the other pane",
-        "the same, and nothing when a program has the type",
+        "the same opening policy as an ordinary open",
         "archives_open_in_tabs_and_the_other_pane",
     ),
     works(
@@ -108,7 +108,7 @@ const ENTRIES: &[EntryPoint] = &[
     ),
     works(
         "opening an archive in the archive",
-        "goes into it, or opens a copy with the program chosen for its type",
+        "uses the enabled extension for a copy, otherwise goes into it",
         "an_archive_in_an_archive_opens_as_a_folder",
     ),
     works(
@@ -317,7 +317,7 @@ const ENTRIES: &[EntryPoint] = &[
     works(
         "`arke <path>`, \"Open with\" and a type that opens with Arke",
         "goes into it",
-        "an_archive_on_the_command_line_is_gone_into",
+        "command_line_preserves_archive_file_intent_and_resolves_explicit_inner_paths",
     ),
     works(
         "an archive a program opens as a folder in File Explorer",
@@ -543,7 +543,6 @@ fn wait_tab(ws: &Entity<Workspace>, cx: &mut VisualTestContext, what: &str, plac
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn an_archive_opens_as_its_type_does(cx: &mut TestAppContext) {
     let world = World::new();
-    world.shell.folder_types.lock().push("zip");
     let (_ws, view, cx) = world.window(cx, r"C:\t");
     let opened = || world.shell.opened.lock().clone();
 
@@ -565,18 +564,19 @@ fn an_archive_opens_as_its_type_does(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("alt-left");
     wait_until(cx, &view, "one step back", loaded(r"C:\t\docs"));
 
-    let other = PathBuf::from(r"C:\t\pack.7z");
     go(&view, cx, r"C:\t");
     click_drawn(cx, "name:pack.7z");
     cx.simulate_keystrokes("enter");
-    wait_shell_in(cx, "its program has it", || opened() == [other.clone()]);
-    view.update(cx, |v, _| assert!(loaded(r"C:\t")(v)));
+    wait_until(
+        cx,
+        &view,
+        "a third-party association does not change archive policy",
+        loaded(ROOTS[1]),
+    );
+    assert!(opened().is_empty());
     go(&view, cx, r"C:\t\docs");
     type_path(cx, r"C:\t\pack.7z");
-    wait_shell_in(cx, "typed, too", || opened().len() == 2);
-    wait_until(cx, &view, "beside it", |v| {
-        loaded(r"C:\t")(v) && selected_names(v) == ["pack.7z"]
-    });
+    wait_until(cx, &view, "typed, too", loaded(ROOTS[1]));
 
     // With a separator at its end the path asks for a folder, whatever opens the file.
     type_path(cx, r"C:\t\pack.7z\");
@@ -587,7 +587,7 @@ fn an_archive_opens_as_its_type_does(cx: &mut TestAppContext) {
     wait_until(cx, &view, "elsewhere again", loaded(r"C:\t\docs"));
     type_path(cx, r"C:\t\pack.7z");
     wait_until(cx, &view, "Arke's own type", loaded(ROOTS[1]));
-    assert_eq!(opened().len(), 2);
+    assert!(opened().is_empty());
     world.assert_kept_in(cx);
 }
 
@@ -596,15 +596,20 @@ fn an_archive_opens_as_its_type_does(cx: &mut TestAppContext) {
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn archives_open_in_tabs_and_the_other_pane(cx: &mut TestAppContext) {
     let world = World::new();
-    world.shell.folder_types.lock().push("zip");
     let (ws, view, cx) = world.window(cx, r"C:\t");
     middle_click_drawn(cx, "name:pack.zip");
     wait_tab(&ws, cx, "a middle click", ROOTS[0]);
     assert!(view.update(cx, |v, _| loaded(r"C:\t")(v)));
 
     middle_click_drawn(cx, "name:pack.7z");
+    wait_tab(
+        &ws,
+        cx,
+        "another archive regardless of its association",
+        ROOTS[1],
+    );
     world.assert_kept_in(cx);
-    assert_eq!(ws.update(cx, |ws, cx| tab_paths(ws, cx)).len(), 2);
+    assert_eq!(ws.update(cx, |ws, cx| tab_paths(ws, cx)).len(), 3);
     assert!(world.shell.opened.lock().is_empty());
 
     click_drawn(cx, "name:pack.zip");

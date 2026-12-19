@@ -127,7 +127,16 @@ impl Explorer {
                 cx.notify();
             }
             AppEvent::OpenFolder(path) => self.open_default_folder(path, cx),
-            AppEvent::OpenCopiedFiles(paths) => self.open_files(paths, cx),
+            AppEvent::OpenArchive { generation, folder } => {
+                if generation == self.dir_service.current_gen() {
+                    self.open_default_folder(folder, cx);
+                }
+            }
+            AppEvent::OpenCopiedFiles { generation, paths } => {
+                if generation == self.dir_service.current_gen() {
+                    self.open_files(paths, cx);
+                }
+            }
             AppEvent::OpenCopiedContribution {
                 paths,
                 extension,
@@ -144,8 +153,14 @@ impl Explorer {
                     }
                 }
             }
-            AppEvent::EnterArchives { folders, how } => {
-                self.open_default_archive_tabs(folders, how, cx);
+            AppEvent::EnterArchives {
+                generation,
+                folders,
+                how,
+            } => {
+                if generation == self.dir_service.current_gen() {
+                    self.open_default_archive_tabs(folders, how, cx);
+                }
             }
             AppEvent::ArchiveFacts {
                 dir,
@@ -835,33 +850,45 @@ impl Explorer {
             .pending
             .as_ref()
             .is_some_and(|p| p.kind == NavKind::Refresh);
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.file_arrival == super::FileArrival::Reveal)
+        {
+            self.arrived_at_plain_file(path, cx);
+            return;
+        }
         match super::enter::as_folder(&path) {
-            Some(folder) if !refresh => self.arrived_at_archive(path, folder),
+            Some(folder) if !refresh => self.arrived_at_archive(path, folder, cx),
             _ => self.arrived_at_plain_file(path, cx),
         }
     }
 
-    /// The location opened was a file to open with its default app; its folder shows with it
-    /// selected, like Explorer.
+    /// A file's parent shows it selected; ordinary opening also launches the file, while API
+    /// navigation and refresh only reveal it.
     pub(super) fn arrived_at_plain_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let pending = self.pending.take();
         let kind = pending.as_ref().map_or(NavKind::New, |p| p.kind);
+        let file_arrival = pending
+            .as_ref()
+            .map_or(super::FileArrival::Open, |pending| pending.file_arrival);
+        let mut select = pending
+            .as_ref()
+            .filter(|pending| pending.file_arrival == super::FileArrival::Reveal)
+            .map_or_else(Vec::new, |pending| pending.select.clone());
         if let Some(pending) = pending {
             self.folder_view_on_fail(pending.folder_view, cx);
         }
         self.show_loading = false;
         self.loading_task = None;
         // A refresh of a folder that has since become a file only shows the folder around it.
-        let kind = if kind == NavKind::Refresh {
-            NavKind::New
-        } else {
-            self.open_file(path.clone(), cx);
-            kind
-        };
+        let open = kind != NavKind::Refresh && file_arrival == super::FileArrival::Open;
+        let kind = if open { kind } else { NavKind::New };
         match (arke_core::path::parent(&path), path.file_name()) {
             (Some(parent), Some(name)) => {
                 let name: Arc<str> = name.to_string_lossy().into();
-                self.navigate_selecting(parent, kind, Some(name), cx);
+                select.insert(0, name);
+                self.navigate_selecting_all(parent, kind, select, cx);
             }
             // No folder to show (can't happen for a file); restore watching the current one.
             _ => {
@@ -869,6 +896,14 @@ impl Explorer {
                     self.navigate(back, NavKind::Refresh, cx);
                 }
             }
+        }
+        if let Some(pending) = &mut self.pending {
+            pending.file_arrival = file_arrival;
+        }
+        // Staging belongs to the parent selection's generation, so this internal navigation
+        // does not invalidate its own file-open completion.
+        if open {
+            self.open_file(path, cx);
         }
         cx.notify();
     }
@@ -1038,6 +1073,10 @@ fn child_toward(dir: &Path, inner: &Path) -> Option<Arc<str>> {
 impl Explorer {
     pub(crate) fn queue_event_for_test(&self, event: AppEvent) {
         let _ = self.events_tx.send(event);
+    }
+
+    pub(crate) fn archive_waiting_for_settings_for_test(&self) -> bool {
+        self.deferred_archive.is_some()
     }
 
     pub(crate) fn listing_generation_for_test(&self) -> Gen {

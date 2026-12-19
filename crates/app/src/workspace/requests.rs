@@ -242,10 +242,12 @@ impl Workspace {
                 // A pinned tab keeps its folder: one beside it, or the tab already on it.
                 self.open_folder_tab(path.clone(), at, true, window, cx);
             }
-            if !select.is_empty() {
-                self.active_view()
-                    .update(cx, |e, cx| e.select_in_folder(&path, select, cx));
-            }
+            self.active_view().update(cx, |view, cx| {
+                view.reveal_file_on_arrival();
+                if !select.is_empty() {
+                    view.select_in_folder(&path, select, cx);
+                }
+            });
             cx.notify();
             return;
         }
@@ -265,6 +267,7 @@ impl Workspace {
                 e.navigate_selecting_all(path, NavKind::New, select, cx);
             });
         }
+        view.update(cx, |view, _| view.reveal_file_on_arrival());
         self.focus_active(window, cx);
         cx.notify();
     }

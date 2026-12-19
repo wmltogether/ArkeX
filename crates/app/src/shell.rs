@@ -884,6 +884,41 @@ pub(crate) enum CloudPin {
     Default,
 }
 
+/// Cloud commands a shell can offer without probing a particular file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CloudMenuCapability {
+    #[default]
+    None,
+    Pinning,
+    Download,
+}
+
+/// Commands available to the context-menu editor, independent of a current selection.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MenuCapabilities {
+    pub(crate) native_context_menu: bool,
+    pub(crate) cloud: CloudMenuCapability,
+}
+
+impl MenuCapabilities {
+    pub(crate) fn of(shell: &dyn Shell) -> Self {
+        Self {
+            native_context_menu: shell.supports_shell_menu(),
+            cloud: shell.cloud_menu_capability(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<bool> for MenuCapabilities {
+    fn from(native_context_menu: bool) -> Self {
+        Self {
+            native_context_menu,
+            cloud: CloudMenuCapability::Pinning,
+        }
+    }
+}
+
 /// Known folder kind; picks the sidebar icon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KnownFolder {
@@ -1170,6 +1205,10 @@ pub(crate) enum VolumeLookup {
 pub(crate) const SHARE_VERB: &str = "Windows.ModernShare";
 
 pub(crate) trait Shell: Send + Sync + 'static {
+    fn cloud_menu_capability(&self) -> CloudMenuCapability {
+        CloudMenuCapability::None
+    }
+
     fn network_capabilities(&self) -> NetworkCapabilities {
         NetworkCapabilities::default()
     }
@@ -1348,14 +1387,6 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// Arke's own exe (#913). Handing such a file to [`Self::open`] only starts Arke with it again,
     /// so it is never handed over. Background thread.
     fn opens_with_arke(&self, path: &Path) -> bool {
-        let _ = path;
-        false
-    }
-    /// Whether the system shows `path`, an archive, as a folder in its file manager, or has no
-    /// program for its type: then Arke goes into it instead of handing it over. Asked each time one
-    /// is opened (a couple of registry reads), so a program chosen meanwhile counts at once.
-    /// Background thread.
-    fn opens_as_folder(&self, path: &Path) -> bool {
         let _ = path;
         false
     }

@@ -11,5 +11,8 @@ arke-core.workspace = true
 arke-extension-api.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+arke-lang.workspace = true
+
 [lints]
 workspace = true

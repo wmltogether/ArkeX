@@ -13,7 +13,7 @@ it that way. [CONTRIBUTING.md](../CONTRIBUTING.md) has the ground rules for the 
 | `arke-notes` | The changeset format and the changelogs (app and xtask) | nothing of Arke |
 | `arke-core` | The directory model, sorting, filtering, the index, archives, `wide()` | formats |
 | `arke-extension-api` | Lockstep data model and service traits between the extension host and bundled extension libraries; no GPUI | nothing of Arke |
-| `arkex-plugin-archiver-metadata` | Archive extension manifest, locale resources and target matchers used by the normal application process | core, extension-api |
+| `arkex-plugin-archiver-metadata` | Archive extension manifest, locale resources and target matchers used by the normal application process | core, extension-api; lang for test coverage |
 | `arkex-plugin-archiver` | Bundled archive previewer library; owns its window composition, search, code pages, extraction and ZIP update policy | core, extension-api, archiver-metadata |
 | `arke-lang` | Supported language metadata and locale matching | nothing of Arke |
 | `arke-remote` | SFTP, WebDAV, FTP, SMB and portable devices behind the `Fs` trait | core |
@@ -39,6 +39,21 @@ Bundled extensions are lockstep dynamic libraries loaded only by the internal `a
 extension-host mode; the normal application process never calls the loader and reads only
 compiled metadata crates. The host owns generic window, image, drag, job and modal-progress
 mechanics, while each extension owns its labels, layout, target claims and domain behavior.
+
+The generation-2 extension interface adds generic prompts, multiple selection, native clipboard
+and opening requests. Host commands and imports are serialized; replies carry request identities
+and are discarded after their owner closes. Session resources and worker joins outlive neither
+the library guard nor the auxiliary host process.
+
+The archive extension uses the shared detected `ArchiveTree`, extraction and transactional ZIP
+change engine. Ordinary archive opening waits for persisted settings: an enabled extension opens
+its independent window, otherwise the main window browses the archive. Explicit Open with keeps
+external application intent; explicit archive locations and Open as folder keep navigation intent.
+The integration API reveals ordinary files in their parent instead of executing them.
+ZIP deletion/replacement has no undo; reversible additions and moves use the shared inverse
+changes. A cut within one extension window becomes an atomic archive move after matching clipboard
+ownership. External cut inputs are imported as copies after confirmation. Materialized resources
+stay in the host-supplied cache after closing so external consumers can finish reading them.
 
 GPUI and its Windows platform are patched copies of the crates.io packages in `third_party/`;
 the changes are kept as patch files there, and `cargo xtask gpui-patches check` compares the
@@ -227,6 +242,11 @@ Device image previews keep the first image's layout shape through the final
 resolution update so their details do not move. One serialized client owns bounded
 transactions and staged publication. Existing Windows WPD and Linux GVfs adapters retain their
 mutation defaults. [MTP acceptance](macos-development.md#mtp-acceptance) documents limits.
+
+Multi-step macOS portable operations capture their original attachments before I/O, and adapters
+validate that identity in the same session as each read or mutation, including cleanup and rollback.
+Read-only capability answers remain cached across unchanged discovery scans and notify dependent
+menus when they change. Unknown portable access is conservative; AFC is always read-only.
 
 `portable::Devices` combines the USB MTP/PTP adapter with an independent iPhone photo adapter.
 `macos::iphone` verifies USB usbmuxd identity and lockdown ProductType, then uses idevice's

@@ -4,12 +4,11 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use arke_core::takeover::Target;
 use gpui::App;
 
-use crate::app_windows::{bring_to_front, last_window};
+use crate::app_windows::{bring_to_front, last_window, open_revealing};
 use crate::explorer::Services;
-use crate::open_request::{open_fresh, open_target};
+use crate::open_request::open_fresh;
 use crate::workspace::Workspace;
 use crate::{api, bench_index, commands, instance, platform};
 
@@ -71,7 +70,8 @@ fn apply_api(cx: &mut App, services: &Services, action: api::Action) {
                 }
             }
             // No window open (only the notification area icon): one opens on it.
-            open_target(cx, services, Target::Folder(path), &select, None);
+            let names = select.into_iter().map(Arc::from).collect();
+            open_revealing(cx, services, path, names);
         }
         api::Action::Run { target, id } => {
             let Some(command) = commands::find(id) else {
@@ -96,6 +96,11 @@ fn apply_api(cx: &mut App, services: &Services, action: api::Action) {
             }
         }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn apply_api_for_test(cx: &mut App, services: &Services, action: api::Action) {
+    apply_api(cx, services, action);
 }
 
 /// `arkex.exe --api <json>`: asks the resident Arke and prints its reply. With no Arke running,

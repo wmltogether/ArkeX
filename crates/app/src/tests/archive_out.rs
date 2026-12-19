@@ -323,7 +323,6 @@ fn files_open_as_copies(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_archive_in_an_archive_opens_as_a_folder(cx: &mut TestAppContext) {
     let world = World::new();
-    world.shell.folder_types.lock().push("zip");
     let outer = world.path("box.zip");
     let mut zip = zip::ZipWriter::new(std::fs::File::create(&outer).unwrap());
     zip.start_file("inner.zip", zip::write::SimpleFileOptions::default())

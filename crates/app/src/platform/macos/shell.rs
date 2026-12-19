@@ -103,6 +103,10 @@ impl MacShell {
 }
 
 impl Shell for MacShell {
+    fn cloud_menu_capability(&self) -> crate::shell::CloudMenuCapability {
+        crate::shell::CloudMenuCapability::Download
+    }
+
     fn beep(&self) {
         arke_platform::macos::system::beep();
     }
@@ -309,14 +313,6 @@ impl Shell for MacShell {
             },
             |path| self.open(path, sort),
         )
-    }
-
-    fn opens_as_folder(&self, path: &Path) -> bool {
-        debug_assert!(
-            !arke_core::fs::is_ui_thread(),
-            "archive association lookup must run off the UI thread"
-        );
-        arke_platform::macos::opens_archive_as_folder(path)
     }
 
     fn opens_with_arke(&self, path: &Path) -> bool {

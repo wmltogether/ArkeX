@@ -256,6 +256,12 @@ pub fn remote_cache_dir() -> PathBuf {
     std::env::temp_dir().join(APP_DIR).join("remote")
 }
 
+/// Owned materialized resources from bundled extension documents.
+pub fn extension_cache_dir() -> PathBuf {
+    cache_file("extensions")
+        .unwrap_or_else(|| std::env::temp_dir().join(APP_DIR).join("extensions"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

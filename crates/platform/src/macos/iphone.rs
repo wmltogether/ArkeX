@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::io::{self, Write};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use arke_remote::error::{RemoteError, RemoteResult};
@@ -26,8 +27,10 @@ const CHUNK: usize = 256 * 1024;
 const THUMB_MAX: u64 = 8 * 1024 * 1024;
 const KEY_PREFIX: &str = "iphone-afc-";
 
-#[derive(Default)]
-pub(super) struct Iphone;
+#[derive(Clone, Default)]
+pub(super) struct Iphone {
+    bound: Option<(String, String)>,
+}
 
 pub(super) fn owns(key: &str) -> bool {
     key.starts_with(KEY_PREFIX)
@@ -110,13 +113,30 @@ async fn identify(device: &UsbmuxdDevice) -> RemoteResult<Option<String>> {
     ))
 }
 
+fn attachment_identity(device: &UsbmuxdDevice) -> String {
+    format!("afc:{}:{}", device.udid, device.device_id)
+}
+
+fn require_attachment(
+    host: &str,
+    bound: Option<&(String, String)>,
+    device: &UsbmuxdDevice,
+) -> RemoteResult<()> {
+    if bound.is_some_and(|(expected_host, expected)| {
+        expected_host != host || *expected != attachment_identity(device)
+    }) {
+        return Err(RemoteError::DeviceGone);
+    }
+    Ok(())
+}
+
 struct Connected {
     client: AfcClient,
     device: UsbmuxdDevice,
 }
 
 impl Connected {
-    async fn open(host: &str) -> RemoteResult<Self> {
+    async fn open(host: &str, bound: Option<&(String, String)>) -> RemoteResult<Self> {
         let mut devices = usb_devices()
             .await?
             .into_iter()
@@ -125,6 +145,7 @@ impl Connected {
         if devices.next().is_some() {
             return Err(invalid_data());
         }
+        require_attachment(host, bound, &device)?;
         if identify(&device).await?.is_none() {
             return Err(RemoteError::DeviceGone);
         }
@@ -437,10 +458,35 @@ impl Portable for Iphone {
         })
     }
 
+    fn attachment_identity(&self, host: &str) -> RemoteResult<Option<String>> {
+        Self::run(DISCOVERY_TIMEOUT, async {
+            let mut matching = usb_devices()
+                .await?
+                .into_iter()
+                .filter(|device| key(&device.udid) == host);
+            let device = matching.next().ok_or(RemoteError::DeviceGone)?;
+            if matching.next().is_some() {
+                return Err(invalid_data());
+            }
+            let identity = attachment_identity(&device);
+            require_attachment(host, self.bound.as_ref(), &device)?;
+            Ok(Some(identity))
+        })
+    }
+
+    fn bind_attachment(&self, host: &str) -> RemoteResult<Option<Arc<dyn Portable>>> {
+        let identity = self
+            .attachment_identity(host)?
+            .ok_or(RemoteError::DeviceGone)?;
+        Ok(Some(Arc::new(Self {
+            bound: Some((host.to_owned(), identity)),
+        })))
+    }
+
     fn list(&self, host: &str, path: &str) -> RemoteResult<Vec<Object>> {
         parts(path)?;
         Self::run(TIMEOUT, async {
-            let mut c = Connected::open(host).await?;
+            let mut c = Connected::open(host, self.bound.as_ref()).await?;
             let entries = listing(&mut c.client, path).await?;
             c.finish(entries).await
         })
@@ -450,7 +496,7 @@ impl Portable for Iphone {
         let parts = parts(path)?;
         let name = parts.last().copied().unwrap_or("iPhone").to_owned();
         Self::run(TIMEOUT, async {
-            let mut c = Connected::open(host).await?;
+            let mut c = Connected::open(host, self.bound.as_ref()).await?;
             let info = metadata(&mut c.client, path).await?;
             if !info.folder && !photo(path) {
                 return Err(RemoteError::NotFound);
@@ -485,7 +531,7 @@ impl Portable for Iphone {
             TIMEOUT,
             cancellable(
                 async {
-                    let mut c = Connected::open(host).await?;
+                    let mut c = Connected::open(host, self.bound.as_ref()).await?;
                     let count = copy(&mut c.client, path, out, max, false, sink).await?;
                     c.finish(count).await
                 },
@@ -500,7 +546,7 @@ impl Portable for Iphone {
             return Ok(Vec::new());
         }
         Self::run(TIMEOUT, async {
-            let mut c = Connected::open(host).await?;
+            let mut c = Connected::open(host, self.bound.as_ref()).await?;
             let mut bytes = Vec::new();
             copy(&mut c.client, path, &mut bytes, len, true, &NoProgress).await?;
             c.finish(bytes).await
@@ -512,7 +558,7 @@ impl Portable for Iphone {
             return Ok(None);
         }
         Self::run(TIMEOUT, async {
-            let mut c = Connected::open(host).await?;
+            let mut c = Connected::open(host, self.bound.as_ref()).await?;
             let picture = thumbnail(&mut c.client, path).await?;
             c.finish(picture).await
         })
@@ -541,7 +587,7 @@ async fn thumbnail(client: &mut AfcClient, path: &str) -> RemoteResult<Option<Ve
     if let Ok(thumb) = arke_core::thumbs::decode_thumbnail(&bytes, 384) {
         return super::portable::encode_thumbnail(thumb).map(Some);
     }
-    if !Iphone.requires_local_preview("", path) {
+    if !Iphone::default().requires_local_preview("", path) {
         return Ok(None);
     }
     let mut file = tempfile::Builder::new().suffix(".heic").tempfile()?;

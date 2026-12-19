@@ -9,7 +9,7 @@ use arke_core::takeover::Target;
 use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, size};
 
 use crate::bench::Bench;
-use crate::explorer::Services;
+use crate::explorer::{FileArrival, Services};
 use crate::window_place::{
     clear_of_open_windows, default_window_size, later_window_bounds, restored_bounds,
 };
@@ -93,15 +93,20 @@ pub(crate) fn open_session_windows(
                 return;
             }
             session::restored(&stack, cx);
-            let stacked: Vec<_> = stack
-                .iter()
-                .filter_map(|h| {
-                    h.update(cx, |_, window, _| crate::shell::window_ref(window))
-                        .ok()
-                        .flatten()
-                })
-                .collect();
-            platform::sys::stack_windows(&stacked);
+            #[cfg(target_os = "macos")]
+            arke_ui::chrome::stack_windows(&stack, cx);
+            #[cfg(not(target_os = "macos"))]
+            {
+                let stacked: Vec<_> = stack
+                    .iter()
+                    .filter_map(|h| {
+                        h.update(cx, |_, window, _| crate::shell::window_ref(window))
+                            .ok()
+                            .flatten()
+                    })
+                    .collect();
+                platform::sys::stack_windows(&stacked);
+            }
             if front
                 .update(cx, |_, window, _| window.activate_window())
                 .is_ok()
@@ -201,11 +206,33 @@ pub(crate) fn open_in_front(
     true
 }
 
+/// An integration API request reveals late-discovered files before the first window frame.
+pub(crate) fn open_revealing(
+    cx: &mut App,
+    services: &Services,
+    path: PathBuf,
+    select: Vec<Arc<str>>,
+) -> bool {
+    let asked = Asked {
+        target: Target::Folder(path),
+        select,
+        file_arrival: FileArrival::Reveal,
+    };
+    let now = Instant::now();
+    let Some(handle) = open_explorer_window(cx, services, Some(asked), None, now, Some(now)) else {
+        return false;
+    };
+    let _ = handle.update(cx, |_, window, _| bring_to_front(window, None));
+    cx.activate(true);
+    true
+}
+
 /// What a window is opened for: a folder (from the command line, another program or a second
 /// `arkex.exe`), Home or the Recycle Bin, with the items to select in it.
 pub(crate) struct Asked {
     pub(crate) target: Target,
     pub(crate) select: Vec<Arc<str>>,
+    pub(crate) file_arrival: FileArrival,
 }
 
 impl Asked {
@@ -213,6 +240,7 @@ impl Asked {
         Self {
             target: Target::Folder(path),
             select: Vec::new(),
+            file_arrival: FileArrival::Open,
         }
     }
 }
@@ -303,6 +331,9 @@ pub(crate) fn open_explorer_window(
             display: restored.and_then(|r| r.display),
             focus: true,
             asked: match asked.target {
+                Target::Folder(_) if asked.file_arrival == FileArrival::Reveal => {
+                    AskedFolder::Revealing
+                }
                 Target::Folder(_) if asked.select.is_empty() => AskedFolder::Plain,
                 Target::Folder(_) => AskedFolder::Selecting,
                 Target::Home | Target::RecycleBin => AskedFolder::None,
@@ -364,6 +395,11 @@ pub(crate) fn open_explorer_window(
     if let Some(asked) = as_tab {
         let _ = handle.update(cx, |workspace, window, cx| {
             workspace.open_external(asked.target, asked.select, window, cx);
+            if asked.file_arrival == FileArrival::Reveal {
+                workspace
+                    .active_view()
+                    .update(cx, |view, _| view.reveal_file_on_arrival());
+            }
         });
     }
     if sessions.len() > 1 {
@@ -429,6 +465,8 @@ enum AskedFolder {
     /// With items to select in it. The list only knows where to scroll for them once it was laid
     /// out, so it comes after the first frame.
     Selecting,
+    /// The API reveals a file even when its initial probe could not determine the type.
+    Revealing,
 }
 
 /// What Arke's windows go by for the desktop (Wayland's `app_id`, X11's `WM_CLASS`): the id of its
@@ -509,6 +547,11 @@ fn open_workspace_window(
                 }
                 if start.asked != AskedFolder::None {
                     workspace.mark_opened_on_folder();
+                }
+                if start.asked == AskedFolder::Revealing {
+                    workspace
+                        .active_view()
+                        .update(cx, |view, _| view.reveal_file_on_arrival());
                 }
                 if start.asked == AskedFolder::Plain {
                     workspace.list_in_first_frame(cx);

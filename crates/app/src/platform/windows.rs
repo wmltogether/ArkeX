@@ -1347,13 +1347,6 @@ impl Shell for WinShell {
         name(&program).is_some_and(|program| ours.as_deref().and_then(name) == Some(program))
     }
 
-    fn opens_as_folder(&self, path: &Path) -> bool {
-        arke_core::takeover::archive_opens_as_folder(
-            handler_progid(path).as_deref(),
-            handler_exe(path).as_deref(),
-        )
-    }
-
     fn open_many(
         &self,
         paths: &[PathBuf],
@@ -1881,6 +1874,14 @@ impl Shell for WinShell {
 
     fn supports_shell_menu(&self) -> bool {
         true
+    }
+
+    fn cloud_menu_capability(&self) -> crate::shell::CloudMenuCapability {
+        if crate::platform::sys::cloud_files_available() {
+            crate::shell::CloudMenuCapability::Pinning
+        } else {
+            crate::shell::CloudMenuCapability::None
+        }
     }
 
     fn shell_menu(

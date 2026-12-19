@@ -1200,6 +1200,21 @@ fn system_portable() -> Arc<dyn arke_remote::mtp::Portable> {
     system
 }
 
+/// Refreshes command snapshots and stationary drags when a portable attachment changes access.
+pub(crate) fn watch_portable_access(remotes: &Remotes, cx: &gpui::App) {
+    let changes = remotes.phone_access_book().subscribe();
+    cx.spawn(async move |cx| {
+        while changes.recv_async().await.is_ok() {
+            cx.update(|cx| {
+                crate::explorer::refresh_hover_access(cx);
+                crate::workspace::close_portable_menus_everywhere(cx);
+                cx.refresh_windows();
+            });
+        }
+    })
+    .detach();
+}
+
 /// The app's remote hub: host keys in `%APPDATA%\Arke\known_hosts`, downloads
 /// under `%TEMP%\Arke\remote`, passwords in Credential Manager. Applies the saved locations' key
 /// files. Touches no network.
@@ -1221,6 +1236,7 @@ pub(crate) fn start(
         portable: system_portable(),
     });
     phone::keep_book(&remotes);
+    watch_portable_access(&remotes, cx);
     let mut places = Vec::new();
     for place in &store.read(cx).settings.remote_places {
         if let Some(url) = remote(&place.url) {
@@ -1308,6 +1324,12 @@ pub(crate) fn allow_redirect(remotes: &Remotes, path: &Path, server: &str, cx: &
     crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
         s.update(|st| st.set_dav_redirect(&origin, server, true), cx);
     });
+}
+
+/// Publishes owned device metadata to the same global capability view as native discovery.
+#[cfg(test)]
+pub(crate) fn keep_phone_access_for_test(remotes: &Remotes) {
+    phone::keep_book(remotes);
 }
 
 /// A hub for tests: keys in memory, nothing remembered, no HTTP.
@@ -1477,7 +1499,19 @@ impl RemoteShell {
         owner: Option<WindowRef>,
         progress: &Arc<OpProgress>,
     ) -> Result<(), ShellError> {
-        let remotes = &*self.remotes;
+        let urls: Vec<_> = match op {
+            FileOp::Delete { paths, .. } => paths.iter().filter_map(|path| remote(path)).collect(),
+            FileOp::Rename { path, .. } => remote(path).into_iter().collect(),
+            FileOp::RenameMany { items } => {
+                items.iter().filter_map(|(path, _)| remote(path)).collect()
+            }
+            FileOp::NewFolder { parent, .. } | FileOp::NewFile { parent, .. } => {
+                remote(parent).into_iter().collect()
+            }
+            FileOp::Copy { .. } | FileOp::Move { .. } => Vec::new(),
+        };
+        let operation = self.remotes.for_operation(&urls)?;
+        let remotes = &operation;
         let sink = Sink(progress);
         match op {
             // Not settled with the user: every item under its own name, and one whose name is
@@ -1515,34 +1549,39 @@ impl RemoteShell {
     }
 
     /// The names in `folder`, local or on a server, lowercased.
-    fn names_in(&self, folder: &Path) -> HashSet<String> {
+    fn names_in(remotes: &Remotes, folder: &Path) -> Result<HashSet<String>, RemoteError> {
         match remote(folder) {
-            Some(url) => self
-                .remotes
-                .list(&url)
-                .map_or_default(|entries| entries.iter().map(|e| e.name.to_lowercase()).collect()),
-            None => local_names(folder),
+            Some(url) => Ok(remotes
+                .list(&url)?
+                .iter()
+                .map(|entry| entry.name.to_lowercase())
+                .collect()),
+            None => Ok(local_names(folder)),
         }
     }
 
     /// What is at `target` now, on a server or here.
-    fn found_at(&self, target: &Path) -> Option<Found> {
+    fn found_at(remotes: &Remotes, target: &Path) -> Result<Option<Found>, RemoteError> {
         let found = |is_dir: bool, size: u64, modified: Option<SystemTime>| Found {
             is_dir,
             size,
             modified,
         };
         match remote(target) {
-            Some(url) => match self.remotes.stat(&url) {
-                Ok(e) => Some(found(e.is_dir_like(), e.size, e.modified)),
-                Err(RemoteError::NotFound) => None,
-                Err(_) => Some(Found::UNKNOWN),
+            Some(url) => match remotes.stat(&url) {
+                Ok(entry) => Ok(Some(found(entry.is_dir_like(), entry.size, entry.modified))),
+                Err(RemoteError::NotFound) => Ok(None),
+                Err(error) => Err(error),
             },
-            None => match std::fs::symlink_metadata(target) {
-                Ok(m) => Some(found(m.is_dir(), m.len(), m.modified().ok())),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            None => Ok(match std::fs::symlink_metadata(target) {
+                Ok(metadata) => Some(found(
+                    metadata.is_dir(),
+                    metadata.len(),
+                    metadata.modified().ok(),
+                )),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
                 Err(_) => Some(Found::UNKNOWN),
-            },
+            }),
         }
     }
 
@@ -1560,7 +1599,14 @@ impl RemoteShell {
         owner: Option<WindowRef>,
         progress: &Arc<OpProgress>,
     ) -> Result<(), ShellError> {
-        let remotes = &*self.remotes;
+        let urls: Vec<_> = op
+            .items
+            .iter()
+            .flat_map(|item| [&item.source, &item.folder])
+            .filter_map(|path| remote(path))
+            .collect();
+        let operation = self.remotes.for_operation(&urls)?;
+        let remotes = &operation;
         let sink = Sink(progress);
         let is_move = op.is_move();
         let (local, items): (Vec<Placed>, Vec<Placed>) = op
@@ -1574,11 +1620,10 @@ impl RemoteShell {
         for item in &items {
             let size = match remote(&item.source) {
                 None => Some(local_size(&item.source)),
-                Some(url) => remotes
-                    .stat(&url)
-                    .ok()
-                    .filter(|e| e.kind == EntryKind::File)
-                    .map(|e| e.size),
+                Some(url) => {
+                    let entry = remotes.stat(&url)?;
+                    (entry.kind == EntryKind::File).then_some(entry.size)
+                }
             };
             if let Some(size) = size {
                 sink.add_total(size);
@@ -1614,9 +1659,12 @@ impl RemoteShell {
             let name = match &item.landing {
                 Landing::Renamed(name) => name.clone(),
                 Landing::Duplicate => {
-                    let taken = names
-                        .entry(arke_core::path::key(&item.folder))
-                        .or_insert_with(|| self.names_in(&item.folder));
+                    let taken = match names.entry(arke_core::path::key(&item.folder)) {
+                        std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                        std::collections::hash_map::Entry::Vacant(entry) => {
+                            entry.insert(Self::names_in(remotes, &item.folder)?)
+                        }
+                    };
                     let name = free_name(&own, is_dir, taken);
                     taken.insert(name.to_lowercase());
                     name
@@ -1624,7 +1672,7 @@ impl RemoteShell {
                 Landing::Free | Landing::Replaces => own,
             };
             let target = arke_core::path::join(&item.folder, &name);
-            let found = self.found_at(&target);
+            let found = Self::found_at(remotes, &target)?;
             let replacing = item.landing == Landing::Replaces;
             let replaced: &[Seen] = if replacing { &op.replaced } else { &[] };
             if !SettledOp::may_write(replaced, None, &target, found.as_ref()) {
@@ -1842,10 +1890,6 @@ impl Shell for RemoteShell {
     fn opens_with_arke(&self, path: &Path) -> bool {
         // By its type: a downloaded copy of it would open the same way.
         self.inner.opens_with_arke(path)
-    }
-    fn opens_as_folder(&self, path: &Path) -> bool {
-        // By its type, as above.
-        self.inner.opens_as_folder(path)
     }
     fn expand_env(&self, input: &str) -> String {
         self.inner.expand_env(input)
@@ -2388,6 +2432,10 @@ impl Shell for RemoteShell {
     }
     fn supports_shell_menu(&self) -> bool {
         self.inner.supports_shell_menu()
+    }
+
+    fn cloud_menu_capability(&self) -> crate::shell::CloudMenuCapability {
+        self.inner.cloud_menu_capability()
     }
     fn shell_menu(
         &self,
@@ -2938,7 +2986,6 @@ pub(crate) fn phones_changed(remotes: Arc<Remotes>, cx: &mut gpui::App) {
 }
 
 fn read_phones(remotes: Arc<Remotes>, again: &'static [Duration], cx: &mut gpui::App) {
-    remotes.phone_access_book().invalidate();
     let generation = PHONES.lock().begin_scan();
     let superseded = move || PHONES.lock().generation != generation;
     cx.spawn(async move |cx| {

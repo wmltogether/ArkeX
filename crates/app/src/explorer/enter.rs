@@ -1,14 +1,7 @@
-//! Going into archives (#515). An archive that is opened, by whichever way a file opens, becomes a
-//! folder in Arke when the system has its own file manager for the type or nothing at all
-//! (`Shell::opens_as_folder`), or Arke itself; a program the user chose for the type gets the file
-//! instead. "Open as a folder" in the menus goes in either way, and so does a path that leads
-//! through the archive.
-//!
-//! What the default program is comes from the system, so it is asked on the thread the file would
-//! have been handed over on: the UI thread only looks at the name.
+//! Archive file opening follows the enabled extension, then the main browser. Explicit
+//! folder navigation always stays in the browser; external applications use Open with.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use arke_core::NavKind;
 use arke_core::archive::Unchangeable;
@@ -16,8 +9,7 @@ use arke_core::archive_path::{ArchivePath, in_archive};
 use gpui::Context;
 
 use super::search_select::MAX_LOCATION_TABS;
-use super::{AppEvent, Explorer, ExplorerEvent, spawn_thread};
-use crate::shell::Shell;
+use super::{AppEvent, Explorer, ExplorerEvent};
 
 /// Where an archive opens as a folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,43 +56,42 @@ pub(crate) fn place_through(path: &Path) -> Option<PathBuf> {
     ArchivePath::find(&arke_core::RealFs, path).map(|place| place.to_path())
 }
 
-/// Whether opening the archive `path` goes into it rather than to a program. Background thread.
-pub(crate) fn opens_here(shell: &dyn Shell, path: &Path) -> bool {
-    shell.opens_as_folder(path) || shell.opens_with_arke(path)
+pub(super) enum DeferredArchiveOpen {
+    Arrived { path: PathBuf, folder: PathBuf },
+    Folder(PathBuf),
+    Tabs { folders: Vec<PathBuf>, how: EnterIn },
 }
 
 impl Explorer {
     /// Ctrl+Enter, a middle click and the like on files: the archives among them that Arke goes
     /// into open where `how` says; nothing happens for the rest.
-    pub(super) fn open_archives_in(&self, paths: &[PathBuf], how: EnterIn, cx: &gpui::App) {
-        let archives: Vec<(PathBuf, PathBuf, bool)> = paths
+    pub(super) fn open_archives_in(&self, paths: &[PathBuf], how: EnterIn, _cx: &gpui::App) {
+        let folders = paths
             .iter()
-            .filter_map(|path| {
-                let folder = as_folder(path)?;
-                let extension = crate::extensions::claims_default_open(cx, path);
-                Some((path.clone(), folder, extension))
-            })
+            .filter_map(|path| as_folder(path))
             .take(MAX_LOCATION_TABS)
-            .collect();
-        if archives.is_empty() {
-            return;
+            .collect::<Vec<_>>();
+        if !folders.is_empty() {
+            let _ = self.events_tx.send(AppEvent::EnterArchives {
+                generation: self.dir_service.current_gen(),
+                folders,
+                how,
+            });
         }
-        let shell = Arc::clone(&self.services.shell);
-        let tx = self.events_tx.clone();
-        spawn_thread("archive-opens", move || {
-            let folders: Vec<PathBuf> = archives
-                .into_iter()
-                .filter(|(path, _, extension)| *extension || opens_here(&*shell, path))
-                .map(|(_, folder, _)| folder)
-                .collect();
-            if !folders.is_empty() {
-                let _ = tx.send(AppEvent::EnterArchives { folders, how });
-            }
-        });
     }
 
     /// A background ordinary-open decision is applied with the current extension settings.
     pub(super) fn open_default_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        if !crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .opening_ready()
+        {
+            self.deferred_archive = Some((
+                self.dir_service.current_gen(),
+                DeferredArchiveOpen::Folder(folder),
+            ));
+            return;
+        }
         if !self.open_archive_extension(&folder, cx) {
             self.navigate(folder, NavKind::New, cx);
         }
@@ -112,6 +103,16 @@ impl Explorer {
         how: EnterIn,
         cx: &mut Context<Self>,
     ) {
+        if !crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .opening_ready()
+        {
+            self.deferred_archive = Some((
+                self.dir_service.current_gen(),
+                DeferredArchiveOpen::Tabs { folders, how },
+            ));
+            return;
+        }
         let folders = folders
             .into_iter()
             .filter(|folder| !self.open_archive_extension(folder, cx))
@@ -170,21 +171,47 @@ impl Explorer {
         }
     }
 
-    /// The location being opened turned out to be the archive `path`, which is `folder` as a
-    /// folder. Goes into it or opens it as any other file, once it is known what opens it; the
-    /// pane waits as for a listing meanwhile.
-    pub(super) fn arrived_at_archive(&self, path: PathBuf, folder: PathBuf) {
-        let shell = Arc::clone(&self.services.shell);
-        let tx = self.events_tx.clone();
+    /// An archive found by the pane's listing waits for persisted extension settings before
+    /// choosing its ordinary-open route. The listing generation owns the deferred decision.
+    pub(super) fn arrived_at_archive(
+        &mut self,
+        path: PathBuf,
+        folder: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
         let generation = self.dir_service.current_gen();
-        spawn_thread("archive-opens", move || {
-            let here = opens_here(&*shell, &path);
-            let _ = tx.send(AppEvent::ArchiveOpens {
-                generation,
-                path,
-                folder: here.then_some(folder),
-            });
+        if !crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .opening_ready()
+        {
+            self.deferred_archive =
+                Some((generation, DeferredArchiveOpen::Arrived { path, folder }));
+            return;
+        }
+        let _ = self.events_tx.send(AppEvent::ArchiveOpens {
+            generation,
+            path,
+            folder: Some(folder),
         });
+    }
+
+    pub(super) fn finish_deferred_archive(&mut self, cx: &mut Context<Self>) {
+        if crate::settings::SettingsStore::global(cx)
+            .read(cx)
+            .opening_ready()
+            && let Some((generation, opening)) = self.deferred_archive.take()
+            && generation == self.dir_service.current_gen()
+        {
+            match opening {
+                DeferredArchiveOpen::Arrived { path, folder } => {
+                    self.archive_opens(generation, path, Some(folder), cx);
+                }
+                DeferredArchiveOpen::Folder(folder) => self.open_default_folder(folder, cx),
+                DeferredArchiveOpen::Tabs { folders, how } => {
+                    self.open_default_archive_tabs(folders, how, cx);
+                }
+            }
+        }
     }
 
     /// The answer to [`Self::arrived_at_archive`]: into `folder`, or `path` is a file like any.
@@ -212,10 +239,10 @@ impl Explorer {
     /// What is being opened is really at `place`: goes on there, in the same step of the history
     /// and with the same items to select.
     pub(super) fn go_on_to(&mut self, place: PathBuf, cx: &mut Context<Self>) {
-        let (kind, select) = self
-            .pending
-            .as_ref()
-            .map_or((NavKind::New, Vec::new()), |p| (p.kind, p.select.clone()));
+        let (kind, select, file_arrival) = self.pending.as_ref().map_or(
+            (NavKind::New, Vec::new(), super::FileArrival::Open),
+            |pending| (pending.kind, pending.select.clone(), pending.file_arrival),
+        );
         // A refresh that finds an archive where a folder was is a move like any other.
         let kind = if kind == NavKind::Refresh {
             NavKind::New
@@ -223,5 +250,8 @@ impl Explorer {
             kind
         };
         self.go_to(place, kind, select, cx);
+        if let Some(pending) = &mut self.pending {
+            pending.file_arrival = file_arrival;
+        }
     }
 }

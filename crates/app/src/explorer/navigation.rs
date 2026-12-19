@@ -10,8 +10,9 @@ use arke_core::{History, ListOptions, Location, NavKind, NavPage, Selection};
 use gpui::{App, Context, ScrollStrategy, SharedString, Window};
 
 use super::{
-    AppEvent, ErrorAction, Explorer, ExplorerEvent, GoBack, GoForward, GoUp, HISTORY_MENU_MAX,
-    PageClosed, PendingNav, Refresh, ToggleExtensions, ToggleHidden, same_folder, spawn_thread,
+    AppEvent, ErrorAction, Explorer, ExplorerEvent, FileArrival, GoBack, GoForward, GoUp,
+    HISTORY_MENU_MAX, PageClosed, PendingNav, Refresh, ToggleExtensions, ToggleHidden, same_folder,
+    spawn_thread,
 };
 use crate::settings::SettingsStore;
 
@@ -115,6 +116,13 @@ impl Explorer {
         self.go_to(path, kind, select, cx);
     }
 
+    /// Marks this pending generation as navigation only, including a late file stat result.
+    pub(crate) fn reveal_file_on_arrival(&mut self) {
+        if let Some(pending) = &mut self.pending {
+            pending.file_arrival = FileArrival::Reveal;
+        }
+    }
+
     /// The pane keeps its folder and `path` is another one.
     pub(super) fn locked_elsewhere(&self, path: &Path) -> bool {
         self.keeps_folder()
@@ -140,14 +148,18 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         let path = arke_core::site::canonical(path);
-        if arke_core::site::off_disk(&path) || path.file_name().is_none() {
+        if arke_core::site::off_disk(&path)
+            || path.file_name().is_none()
+            || (super::enter::as_folder(&path).is_some()
+                && !SettingsStore::global(cx).read(cx).opening_ready())
+        {
             cx.emit(ExplorerEvent::LockedNav { path, select });
             return;
         }
         let fs = Arc::clone(&self.services.fs);
-        let shell = Arc::clone(&self.services.shell);
         let probe = path.clone();
         let extension = crate::extensions::claims_default_open(cx, &path);
+        let generation = self.dir_service.current_gen();
         let (tx, rx) = flume::bounded(1);
         spawn_thread("locked-nav-probe", move || {
             let (stat_tx, stat_rx) = flume::bounded(1);
@@ -156,22 +168,26 @@ impl Explorer {
                 let is_file = !arke_core::path::ends_with_separator(&probe)
                     && fs.stat(&probe).is_ok_and(|e| !e.is_dir_like());
                 // An archive Arke goes into is a folder to open a tab on.
-                let folder = super::enter::as_folder(&probe)
-                    .filter(|_| is_file && !extension && super::enter::opens_here(&*shell, &probe));
+                let folder = super::enter::as_folder(&probe).filter(|_| is_file && !extension);
                 let _ = stat_tx.send((is_file, folder));
             });
             let _ = tx.send(stat_rx.recv_timeout(LOCKED_PROBE_WAIT).unwrap_or_default());
         });
         cx.spawn(async move |this, cx| {
             let (is_file, folder) = rx.recv_async().await.unwrap_or_default();
-            let _ = this.update(cx, |this, cx| match folder {
-                Some(folder) if !crate::extensions::claims_default_open(cx, &path) => {
-                    cx.emit(ExplorerEvent::LockedNav {
-                        path: folder,
-                        select,
-                    });
+            let _ = this.update(cx, |this, cx| {
+                if this.dir_service.current_gen() != generation {
+                    return;
                 }
-                _ => this.finish_locked_nav(path, select, is_file, cx),
+                match folder {
+                    Some(folder) if !crate::extensions::claims_default_open(cx, &path) => {
+                        cx.emit(ExplorerEvent::LockedNav {
+                            path: folder,
+                            select,
+                        });
+                    }
+                    _ => this.finish_locked_nav(path, select, is_file, cx),
+                }
             });
         })
         .detach();
@@ -265,6 +281,7 @@ impl Explorer {
             path,
             kind,
             select,
+            file_arrival: FileArrival::Open,
             folder_view,
             fresh: false,
         });
@@ -340,7 +357,7 @@ impl Explorer {
         match action {
             ErrorAction::Retry(path) | ErrorAction::BrokenDrive(path) => self.retry(path, cx),
             ErrorAction::RetryOp(op) => self.retry_op(*op, cx),
-            ErrorAction::OpenDefault(path) => self.open_file(path, cx),
+            ErrorAction::OpenDefault(path) => self.open_with_default_app(path, cx),
             ErrorAction::ArchivePassword(path) => self.give_password(path),
             ErrorAction::Login(path) => {
                 // Arke's own dialog (opened by Workspace) asks for credentials and reopens this tab
@@ -926,12 +943,15 @@ impl Explorer {
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         // Navigation in flight: resend it (e.g. when toggling hidden files) instead of refreshing
         // the old folder.
-        if let Some((path, kind, select)) = self
+        if let Some((path, kind, select, file_arrival)) = self
             .pending
             .as_ref()
-            .map(|p| (p.path.clone(), p.kind, p.select.clone()))
+            .map(|p| (p.path.clone(), p.kind, p.select.clone(), p.file_arrival))
         {
             self.navigate_selecting_all(path, kind, select, cx);
+            if let Some(pending) = &mut self.pending {
+                pending.file_arrival = file_arrival;
+            }
         } else if let Some(path) = self.current_path().map(Path::to_path_buf) {
             self.navigate(path, NavKind::Refresh, cx);
             self.tree_relist();

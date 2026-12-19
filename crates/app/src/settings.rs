@@ -2146,6 +2146,11 @@ impl SettingsStore {
         }
     }
 
+    /// File-opening policy must not use defaults while persisted extension settings are loading.
+    pub(crate) fn opening_ready(&self) -> bool {
+        self.loaded || self.path.is_none()
+    }
+
     /// Global settings if they were set up, for callers that can't create them.
     pub(crate) fn try_global(cx: &App) -> Option<Entity<Self>> {
         cx.try_global::<GlobalSettings>().map(|g| g.0.clone())

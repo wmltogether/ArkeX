@@ -259,6 +259,7 @@ pub(crate) fn move_window(
 }
 
 /// Stacks Arke's windows front to back: left to the system here.
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn stack_windows(_front_to_back: &[WindowRef]) {}
 
 /// Restores `window` from maximized or minimized: left as it is here.

@@ -1023,7 +1023,10 @@ impl SettingsPanel {
         {
             self.show_category(ix, cx);
         }
-        let editor = super::menu_editor::Editor::new(self.shell.supports_shell_menu(), cx);
+        let editor = super::menu_editor::Editor::new(
+            crate::shell::MenuCapabilities::of(self.shell.as_ref()),
+            cx,
+        );
         window.focus(&editor.page, cx);
         self.menu_editor = Some(editor);
         self.dropdown = None;

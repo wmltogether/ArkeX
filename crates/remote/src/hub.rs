@@ -88,9 +88,10 @@ type SmbSlot = Arc<tokio::sync::Mutex<Option<Arc<SmbConn>>>>;
 type Slot = Arc<tokio::sync::Mutex<Option<Arc<SftpConn>>>>;
 
 /// All remote servers (see the module docs).
+#[derive(Clone)]
 pub struct Remotes {
     /// Runs SMB and SSH; `None` if the OS refused the worker threads.
-    rt: Option<tokio::runtime::Runtime>,
+    rt: Option<Arc<tokio::runtime::Runtime>>,
     known: Arc<KnownHosts>,
     secrets: Arc<dyn SecretStore>,
     transport: Arc<dyn Transport>,
@@ -99,17 +100,17 @@ pub struct Remotes {
     phones: Arc<AccessBook>,
     cache_dir: PathBuf,
     /// Passwords typed this session, by origin.
-    session: Mutex<HashMap<String, String>>,
+    session: Arc<Mutex<HashMap<String, String>>>,
     /// SFTP key files, by origin.
-    key_files: Mutex<HashMap<String, PathBuf>>,
+    key_files: Arc<Mutex<HashMap<String, PathBuf>>>,
     /// Origins the user allowed to sign in unencrypted (Basic auth over plain http, or FTP).
-    insecure: Mutex<HashSet<String>>,
+    insecure: Arc<Mutex<HashSet<String>>>,
     /// By origin, the other servers the user allowed that location's requests to be redirected
     /// to ([`crate::redirect::server_of`] form, #381).
-    redirects: Mutex<HashMap<String, HashSet<String>>>,
-    conns: Mutex<HashMap<String, Slot>>,
-    smb_conns: Mutex<HashMap<String, SmbSlot>>,
-    ftp: Mutex<HashMap<String, Arc<ftp::Server>>>,
+    redirects: Arc<Mutex<HashMap<String, HashSet<String>>>>,
+    conns: Arc<Mutex<HashMap<String, Slot>>>,
+    smb_conns: Arc<Mutex<HashMap<String, SmbSlot>>>,
+    ftp: Arc<Mutex<HashMap<String, Arc<ftp::Server>>>>,
 }
 
 async fn timed<T>(limit: Duration, fut: impl Future<Output = RemoteResult<T>>) -> RemoteResult<T> {
@@ -160,20 +161,20 @@ impl Remotes {
             .inspect_err(|e| log::error!("cannot start the remote runtime: {e}"))
             .ok();
         Arc::new(Self {
-            rt,
+            rt: rt.map(Arc::new),
             known: Arc::new(KnownHosts::new(config.known_hosts)),
             secrets: config.secrets,
             transport: config.transport,
             portable: config.portable,
             phones: Arc::default(),
             cache_dir: config.cache_dir,
-            session: Mutex::default(),
-            key_files: Mutex::default(),
-            insecure: Mutex::default(),
-            redirects: Mutex::default(),
-            conns: Mutex::default(),
-            smb_conns: Mutex::default(),
-            ftp: Mutex::default(),
+            session: Arc::default(),
+            key_files: Arc::default(),
+            insecure: Arc::default(),
+            redirects: Arc::default(),
+            conns: Arc::default(),
+            smb_conns: Arc::default(),
+            ftp: Arc::default(),
         })
     }
 
@@ -557,8 +558,22 @@ impl Remotes {
 
     /// The phones and other portable devices connected now.
     pub fn portable_devices(&self) -> RemoteResult<Vec<Device>> {
-        self.phones.invalidate();
-        self.portable.devices()
+        let scan = self.phones.begin_scan();
+        let devices = self.portable.devices()?;
+        let attachments = devices
+            .iter()
+            .map(|device| {
+                (
+                    device.key.clone(),
+                    self.portable
+                        .attachment_identity(&device.key)
+                        .ok()
+                        .flatten(),
+                )
+            })
+            .collect();
+        self.phones.finish_scan(scan, &attachments);
+        Ok(devices)
     }
 
     fn portable_for(&self, url: &RemoteUrl) -> RemoteResult<&dyn Portable> {
@@ -700,7 +715,9 @@ impl Remotes {
             return self.with_smb(url, |conn| async move { conn.mkdir(&target).await });
         }
         if url.scheme.is_portable() {
-            return self.phone_mkdir(url);
+            return self
+                .for_operation(std::slice::from_ref(url))?
+                .phone_mkdir(url);
         }
         if url.scheme.is_dav() {
             return self.dav(url).mkdir(&url.path);
@@ -735,7 +752,9 @@ impl Remotes {
             );
         }
         if from.scheme.is_portable() {
-            return self.phone_rename(from, to);
+            return self
+                .for_operation(&[from.clone(), to.clone()])?
+                .phone_rename(from, to);
         }
         if from.scheme.is_dav() {
             let is_dir = self.stat(from)?.is_dir_like();
@@ -760,7 +779,10 @@ impl Remotes {
             smb::item_path(url)?;
         }
         if url.scheme.is_portable() {
-            self.phone_may_delete(url)?;
+            let operation = self.for_operation(std::slice::from_ref(url))?;
+            operation.phone_may_delete(url)?;
+            let entry = operation.stat(url)?;
+            return operation.delete_tree(url, &entry, sink);
         }
         let entry = self.stat(url)?;
         if url.scheme.is_dav() {
@@ -959,7 +981,9 @@ impl Remotes {
             });
         }
         if url.scheme.is_portable() {
-            return self.phone_upload(url, reader, len, sink);
+            return self
+                .for_operation(std::slice::from_ref(url))?
+                .phone_upload(url, reader, len, sink);
         }
         if url.scheme.is_dav() {
             let mut last = 0u64;

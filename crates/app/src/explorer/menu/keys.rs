@@ -292,6 +292,32 @@ impl Explorer {
         self.close_menu(window, cx);
     }
 
+    /// Capability changes invalidate command snapshots, including background and drop menus.
+    pub(crate) fn close_portable_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let portable = |path: &std::path::Path| {
+            matches!(arke_core::site::site_of(path),
+            arke_core::site::Site::Server(url) if url.scheme.is_portable())
+        };
+        let touches = |menu: &super::ContextMenu| {
+            menu.targets.iter().any(|(path, _)| portable(path))
+                || (menu.targets.is_empty() && self.display_path().is_some_and(portable))
+        };
+        let affected = self.context_menu.open.as_ref().is_some_and(touches)
+            || self
+                .context_menu
+                .early
+                .as_ref()
+                .is_some_and(|early| touches(&early.menu))
+            || self.pending_drop.as_ref().is_some_and(|drop| {
+                drop.sources.iter().any(|path| portable(path))
+                    || drop.dest.as_deref().is_some_and(portable)
+            });
+        if affected {
+            self.cancel_early_menu();
+            self.close_menu(window, cx);
+        }
+    }
+
     /// Dismiss the menu (Escape, clicking outside): it fades out. Running a command closes it
     /// instantly instead (`run_menu_command`).
     pub(super) fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {

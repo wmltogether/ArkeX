@@ -313,7 +313,7 @@ impl RemoteShell {
                 Landing::Free | Landing::Replaces | Landing::Duplicate => local_name(&place.name()),
             };
             let target = item.folder.join(name);
-            let found = self.found_at(&target);
+            let found = Self::found_at(&self.remotes, &target)?;
             let agreed = item.landing == Landing::Replaces;
             let replaced: &[Seen] = if agreed { &op.replaced } else { &[] };
             if !SettledOp::may_write(replaced, None, &target, found.as_ref()) {

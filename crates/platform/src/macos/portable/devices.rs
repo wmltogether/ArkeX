@@ -1,6 +1,7 @@
 //! Routes the existing portable-location facade to USB MTP/PTP or independent iPhone AFC.
 
 use std::io::{Read, Write};
+use std::sync::Arc;
 
 use arke_remote::TransferSink;
 use arke_remote::error::{RemoteError, RemoteResult};
@@ -89,6 +90,9 @@ impl Portable for Devices {
     }
     fn attachment_identity(&self, key: &str) -> RemoteResult<Option<String>> {
         self.adapter(key).attachment_identity(key)
+    }
+    fn bind_attachment(&self, key: &str) -> RemoteResult<Option<Arc<dyn Portable>>> {
+        self.adapter(key).bind_attachment(key)
     }
     fn access(&self, key: &str, path: &str) -> RemoteResult<Access> {
         self.adapter(key).access(key, path)

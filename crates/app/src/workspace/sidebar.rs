@@ -1276,6 +1276,20 @@ pub(crate) fn leave_drive_everywhere(drive: &Path, cx: &mut App) {
     }
 }
 
+/// A portable capability notification invalidates menus whose command lists were snapshotted.
+pub(crate) fn close_portable_menus_everywhere(cx: &mut App) {
+    for window in cx.windows() {
+        if let Some(workspace) = window.downcast::<Workspace>() {
+            let _ = workspace.update(cx, |workspace, window, cx| {
+                for pane in workspace.tabs.iter().flat_map(|tab| &tab.panes) {
+                    pane.view
+                        .update(cx, |view, cx| view.close_portable_menu(window, cx));
+                }
+            });
+        }
+    }
+}
+
 pub(crate) fn invalidate_folder_totals_everywhere(cx: &mut App) {
     for window in cx.windows() {
         if let Some(workspace) = window.downcast::<Workspace>() {

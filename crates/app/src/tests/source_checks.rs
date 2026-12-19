@@ -2039,12 +2039,28 @@ const MOVE_LATER_AT_MOST: usize = 0;
 /// can't use the window instead.
 const TEST_HOOKS: &[(&str, &str)] = &[
     (
+        "app/remote_shell.rs keep_phone_access_for_test",
+        "supplies authoritative external portable-device metadata for UI drop fixtures; production discovery publishes the same capability book",
+    ),
+    (
+        "app/api_host.rs apply_api_for_test",
+        "injects a queued integration request at the real application dispatch boundary, including the no-window case",
+    ),
+    (
         "app/explorer/events.rs queue_event_for_test",
         "injects a late background event after real navigation so generation rejection is deterministic",
     ),
     (
         "app/explorer/events.rs listing_generation_for_test",
         "tags a synthetic late event with the real request generation; no visible control exposes this asynchronous identity",
+    ),
+    (
+        "app/explorer/events.rs archive_waiting_for_settings_for_test",
+        "waits for the asynchronous settings barrier before releasing persisted opening policy; no rendered state distinguishes this phase",
+    ),
+    (
+        "app/workspace/home_page.rs home_view_for_test",
+        "retains the original Home event owner while navigating or switching panes to verify stale event rejection",
     ),
     (
         "app/extensions.rs record_launches_for_test",
@@ -2549,10 +2565,6 @@ const HANDED_ON_UNASKED: &[(&str, &str)] = &[
          one",
     ),
     (
-        "opens_as_folder",
-        "by the type in its name: the system sees no path",
-    ),
-    (
         "opens_with_arke",
         "by the type in its name: the system sees no path",
     ),
@@ -2619,6 +2631,11 @@ fn the_remote_shell_keeps_other_paths_from_the_system() {
 /// drawn, or state no view can follow. Everything else changes a store or a global through `cx`,
 /// and the views that draw it follow it (`redraw::follow`).
 const WINDOW_REFRESHES: &[(&str, usize, &str)] = &[
+    (
+        "remote_shell.rs",
+        1,
+        "portable access changes update stationary drag eligibility (DropHover, listed in NOT_DRAWN) and cached menu capabilities in every open window",
+    ),
     (
         "explorer/dnd.rs",
         1,

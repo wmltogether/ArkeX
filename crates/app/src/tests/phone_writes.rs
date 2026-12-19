@@ -336,3 +336,274 @@ fn moves_on_a_phone_without_them_go_by_way_of_the_pc() {
         "{journal:?}"
     );
 }
+
+#[gpui::test]
+fn a_portable_access_notification_closes_old_mutation_menus(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(DCIM, vec![file("a.jpg", 1)]);
+    fs.insert_dir("/local-menu-fixture", vec![file("note.txt", 1)]);
+    let remotes = crate::remote_shell::test_remotes();
+    let book = remotes.phone_access_book();
+    book.set(
+        PHONE,
+        "owned-attachment",
+        "Internal",
+        Access::ALL,
+        book.revision(),
+    );
+    cx.update(|cx| crate::remote_shell::watch_portable_access(&remotes, cx));
+    let services = Services {
+        fs,
+        shell: Arc::new(FakeShell::default()),
+        remotes,
+    };
+    let (ws, cx) = setup_workspace_services(cx, services, PathBuf::from(DCIM));
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "portable fixture", loaded(DCIM));
+    right_click(&view, cx, Some(0));
+    let labels = menu_labels(&view, cx).unwrap();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label.contains(&*t!("menu.rename"))),
+        "{labels:?}"
+    );
+    book.set(
+        PHONE,
+        "owned-attachment",
+        "Internal",
+        Access::default(),
+        book.revision(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while menu_labels(&view, cx).is_some() {
+        cx.run_until_parked();
+        assert!(Instant::now() < deadline, "stale portable menu stayed open");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    right_click(&view, cx, Some(0));
+    let labels = menu_labels(&view, cx).unwrap();
+    assert!(
+        !labels
+            .iter()
+            .any(|label| label.contains(&*t!("menu.rename"))),
+        "{labels:?}"
+    );
+    assert!(
+        labels.iter().any(|label| label.contains(&*t!("menu.copy"))),
+        "{labels:?}"
+    );
+    cx.simulate_keystrokes("escape");
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from("/local-menu-fixture"), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "local fixture", loaded("/local-menu-fixture"));
+    right_click(&view, cx, Some(0));
+    book.set(
+        PHONE,
+        "owned-attachment",
+        "Internal",
+        Access::ALL,
+        book.revision(),
+    );
+    cx.run_until_parked();
+    assert!(
+        menu_labels(&view, cx).is_some(),
+        "local menu keeps its snapshot"
+    );
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MetadataRead {
+    List,
+    Stat,
+}
+
+struct MetadataReadGate {
+    operation: MetadataRead,
+    once: std::sync::atomic::AtomicBool,
+    reached: flume::Sender<()>,
+    resume: flume::Receiver<()>,
+    results: parking_lot::Mutex<Vec<(String, bool)>>,
+}
+
+impl MetadataReadGate {
+    fn wait(&self, operation: MetadataRead) {
+        if operation == self.operation && self.once.swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            self.reached.send(()).unwrap();
+            self.resume.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+    }
+}
+
+#[derive(Clone)]
+struct GatedMetadata {
+    backend: Arc<dyn Portable>,
+    gate: Arc<MetadataReadGate>,
+}
+
+impl Portable for GatedMetadata {
+    fn devices(&self) -> arke_remote::RemoteResult<Vec<Device>> {
+        self.backend.devices()
+    }
+
+    fn attachment_identity(&self, device: &str) -> arke_remote::RemoteResult<Option<String>> {
+        self.backend.attachment_identity(device)
+    }
+
+    fn bind_attachment(
+        &self,
+        device: &str,
+    ) -> arke_remote::RemoteResult<Option<Arc<dyn Portable>>> {
+        let backend = self
+            .backend
+            .bind_attachment(device)?
+            .unwrap_or_else(|| Arc::clone(&self.backend));
+        Ok(Some(Arc::new(Self {
+            backend,
+            gate: Arc::clone(&self.gate),
+        })))
+    }
+
+    fn list(&self, device: &str, path: &str) -> arke_remote::RemoteResult<Vec<Object>> {
+        self.gate.wait(MetadataRead::List);
+        let result = self.backend.list(device, path);
+        self.gate
+            .results
+            .lock()
+            .push((format!("list {path}"), result.is_ok()));
+        result
+    }
+
+    fn stat(&self, device: &str, path: &str) -> arke_remote::RemoteResult<Object> {
+        self.gate.wait(MetadataRead::Stat);
+        let result = self.backend.stat(device, path);
+        self.gate
+            .results
+            .lock()
+            .push((format!("stat {path}"), result.is_ok()));
+        result
+    }
+
+    fn access(&self, device: &str, path: &str) -> arke_remote::RemoteResult<Access> {
+        self.backend.access(device, path)
+    }
+
+    fn read(
+        &self,
+        device: &str,
+        path: &str,
+        out: &mut dyn std::io::Write,
+        max: u64,
+        sink: &dyn arke_remote::TransferSink,
+    ) -> arke_remote::RemoteResult<u64> {
+        self.backend.read(device, path, out, max, sink)
+    }
+
+    fn write(
+        &self,
+        device: &str,
+        path: &str,
+        input: &mut dyn std::io::Read,
+        len: u64,
+        sink: &dyn arke_remote::TransferSink,
+    ) -> Result<u64, arke_remote::mtp::WriteFailure> {
+        self.backend.write(device, path, input, len, sink)
+    }
+}
+
+#[test]
+fn transfer_metadata_rejects_replacement_before_duplicate_or_target_checks_continue() {
+    use crate::shell::{Landing, Placed, SettledOp};
+
+    for operation in [MetadataRead::List, MetadataRead::Stat] {
+        let devices = Arc::new(FakeDevices::default());
+        devices.plug(
+            PHONE,
+            "Phone",
+            Node::folder([(
+                "Internal",
+                Node::folder([(
+                    "Download",
+                    Node::folder([
+                        ("first.txt", Node::file(b"first device file")),
+                        ("second.txt", Node::file(b"second device file")),
+                    ]),
+                )]),
+            )]),
+        );
+        let (reached, waiting) = flume::bounded(1);
+        let (resume, resumed) = flume::bounded(1);
+        let gate = Arc::new(MetadataReadGate {
+            operation,
+            once: std::sync::atomic::AtomicBool::new(true),
+            reached,
+            resume: resumed,
+            results: parking_lot::Mutex::new(Vec::new()),
+        });
+        let adapter = Arc::new(GatedMetadata {
+            backend: Arc::clone(&devices) as Arc<dyn Portable>,
+            gate: Arc::clone(&gate),
+        });
+        let (local, shell, dir) = phone_as(adapter);
+        let sources = vec![
+            local_file(&dir, "first.txt", "first local file"),
+            local_file(&dir, "second.txt", "second local file"),
+        ];
+        let folder = PathBuf::from(DOWNLOAD);
+        let settled = SettledOp {
+            items: sources
+                .iter()
+                .map(|source| Placed {
+                    source: source.clone(),
+                    folder: folder.clone(),
+                    landing: if operation == MetadataRead::List {
+                        Landing::Duplicate
+                    } else {
+                        Landing::Free
+                    },
+                })
+                .collect(),
+            ..SettledOp::plain(FileOp::Copy {
+                sources: sources.clone(),
+                dest: folder,
+            })
+        };
+        let reattached = Arc::clone(&devices);
+        let replacement = std::thread::spawn(move || {
+            waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+            reattached.unplug(PHONE);
+            reattached.replug(PHONE);
+            resume.send(()).unwrap();
+        });
+        let (result, _) = shell.file_op_settled(&settled, None, &Arc::new(OpProgress::default()));
+        replacement.join().unwrap();
+        assert!(
+            matches!(result, Err(ShellError::Remote(RemoteError::DeviceGone))),
+            "{result:?}"
+        );
+        let expected = if operation == MetadataRead::List {
+            "list /Internal/Download"
+        } else {
+            "stat /Internal/Download/first.txt"
+        };
+        assert_eq!(
+            *gate.results.lock(),
+            [(expected.to_owned(), false)],
+            "the failed read ends the job before another item or replacement metadata is read"
+        );
+        assert!(devices.journal().is_empty());
+        assert!(local.ops.lock().is_empty());
+        assert_eq!(
+            devices
+                .list(PHONE, "/Internal/Download")
+                .unwrap()
+                .iter()
+                .map(|object| object.name.as_str())
+                .collect::<Vec<_>>(),
+            ["first.txt", "second.txt"]
+        );
+        assert!(sources.iter().all(|source| source.is_file()));
+    }
+}

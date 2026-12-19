@@ -174,6 +174,19 @@ fn macos_external_file_drop_is_copied_and_exit_leaves_no_operation(cx: &mut Test
         let shell = Arc::new(FakeShell::default());
         let (view, cx) = setup(cx, fs, Arc::clone(&shell), destination);
         wait_until(cx, &view, "load", loaded(destination));
+        if destination.starts_with("mtp:") {
+            view.update(cx, |view, _| {
+                let book = view.services.remotes.phone_access_book();
+                book.set(
+                    "phone",
+                    "owned-drop-attachment",
+                    "Internal",
+                    arke_remote::mtp::Access::ALL,
+                    book.revision(),
+                );
+                crate::remote_shell::keep_phone_access_for_test(&view.services.remotes);
+            });
+        }
         let (bounds, row) = view.update(cx, |v, _| (v.list_bounds_for_test(), v.row_height()));
         let position = point(bounds.left() + px(180.), bounds.top() + row * 4.);
         let source = PathBuf::from("/source/報告 #1.txt");
@@ -205,6 +218,66 @@ fn macos_external_file_drop_is_copied_and_exit_leaves_no_operation(cx: &mut Test
                 dest: PathBuf::from(destination),
             }]
         );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_external_device_drop_requires_known_writable_access(cx: &mut TestAppContext) {
+    use arke_remote::mtp::Access;
+    use gpui::{ExternalPaths, FileDropEvent, point, px};
+    let destination = "mtp://phone/Internal";
+    let fs = FakeFs::new();
+    fs.insert_dir(destination, Vec::new());
+    fs.insert_dir("/source", vec![file("report.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), destination);
+    wait_until(cx, &view, "portable destination", loaded(destination));
+    let book = view.update(cx, |view, _| {
+        crate::remote_shell::keep_phone_access_for_test(&view.services.remotes);
+        view.services.remotes.phone_access_book()
+    });
+    let (bounds, row) = view.update(cx, |view, _| {
+        (view.list_bounds_for_test(), view.row_height())
+    });
+    let position = point(bounds.left() + px(180.), bounds.top() + row * 4.);
+    let source = PathBuf::from("/source/report.txt");
+    for access in [None, Some(Access::default()), Some(Access::ALL)] {
+        if let Some(access) = access {
+            book.set(
+                "phone",
+                "owned-drop-attachment",
+                "Internal",
+                access,
+                book.revision(),
+            );
+        }
+        cx.simulate_event(FileDropEvent::Entered {
+            position,
+            paths: ExternalPaths(std::iter::once(source.clone()).collect()),
+        });
+        cx.simulate_event(FileDropEvent::Pending { position });
+        cx.simulate_event(FileDropEvent::Submit { position });
+        cx.run_until_parked();
+        if access == Some(Access::ALL) {
+            wait_shell_in(cx, "copy into a verified writable device", || {
+                !shell.ops().is_empty()
+            });
+            assert_eq!(
+                shell.ops(),
+                [FileOp::Copy {
+                    sources: vec![source.clone()],
+                    dest: PathBuf::from(destination)
+                }]
+            );
+        } else {
+            assert!(
+                shell.ops().is_empty(),
+                "unknown and read-only destinations reject writes"
+            );
+        }
+        cx.simulate_event(FileDropEvent::Exited);
+        cx.simulate_event(FileDropEvent::Ended);
     }
 }
 

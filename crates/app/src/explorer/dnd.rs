@@ -1152,12 +1152,26 @@ pub(crate) fn refresh_hover_volumes(
         let payload_volume = source_volume(&input.paths);
         let dest_vol = input.dest.as_ref().and_then(|d| dest_volume(&d.path));
         let dest = input.dest.as_ref().map(|d| Dest {
-            kind: d.kind,
+            kind: if matches!(d.kind, DestKind::Phone | DestKind::FixedPhone) {
+                dest_kind(&d.path)
+            } else {
+                d.kind
+            },
             supports_shortcuts: d.supports_shortcuts,
             volume: dest_vol.as_deref(),
             useful: d.useful,
             here: d.here,
         });
+        let allowed = if matches!(input.source, Source::Files | Source::Shelf)
+            && input.paths.iter().any(|path| on_portable_device(path))
+        {
+            Allowed {
+                moves: !input.paths.iter().any(|path| keeps_dragged_item(path)),
+                ..input.allowed
+            }
+        } else {
+            input.allowed
+        };
         let next = policy::decide(&DropInput {
             source: input.source,
             payload: Payload {
@@ -1165,7 +1179,7 @@ pub(crate) fn refresh_hover_volumes(
                 in_temp: input.in_temp,
                 volume: payload_volume.as_deref(),
             },
-            allowed: input.allowed,
+            allowed,
             target: input.target,
             zone: input.zone,
             dest,
@@ -1182,9 +1196,37 @@ pub(crate) fn refresh_hover_volumes(
     }
 }
 
+fn on_portable_device(path: &Path) -> bool {
+    matches!(site_of(path), Site::Server(url) if url.scheme.is_portable())
+}
+
+fn keeps_dragged_item(path: &Path) -> bool {
+    super::facts::fixed_by_path(path).is_some()
+        || (on_portable_device(path)
+            && crate::remote_shell::phone_access(path).is_none_or(|access| !access.delete))
+}
+
+/// Re-evaluates a stationary drag after the portable capability cache changes.
+pub(crate) fn refresh_hover_access(cx: &mut App) {
+    let Some(input) = cx
+        .try_global::<DropHover>()
+        .and_then(|hover| hover.place.as_ref())
+        .and_then(|place| place.redecide.as_ref())
+        .cloned()
+    else {
+        return;
+    };
+    let source = source_volume_arc(&input.paths, cx);
+    let destination = input
+        .dest
+        .as_ref()
+        .and_then(|dest| dest_volume(&dest.path, cx));
+    refresh_hover_volumes(cx, |_| source.clone(), |_| destination.clone());
+}
+
 /// What kind of place the folder at `path` is, for the drop policy. A device's folder where it
-/// said nothing can go (a read-only storage, its top) takes nothing (#737); one it wasn't asked
-/// about yet is taken at its word when the operation asks it.
+/// said nothing can go (a read-only storage, its top) takes nothing (#737). Unknown device
+/// capabilities grant no write affordance until the background query completes.
 pub(crate) fn dest_kind(path: &Path) -> DestKind {
     kind_of(path, crate::remote_shell::phone_access)
 }
@@ -1193,7 +1235,7 @@ pub(crate) fn dest_kind(path: &Path) -> DestKind {
 fn kind_of(path: &Path, allows: impl Fn(&Path) -> Option<arke_remote::mtp::Access>) -> DestKind {
     match site_of(path) {
         Site::Server(url) if url.scheme.is_portable() => {
-            let fixed = allows(path).is_some_and(|access| !access.create);
+            let fixed = allows(path).is_none_or(|access| !access.create);
             return if fixed {
                 DestKind::FixedPhone
             } else {
@@ -1393,12 +1435,8 @@ impl FileDrag {
         // Out of an archive that can't be changed, or a device that keeps its items, items are
         // only copied. (They come from one folder; on the shelf others may be among them, which
         // the move then says.)
-        let fixed = |path: &PathBuf| {
-            super::facts::fixed_by_path(path).is_some()
-                || crate::remote_shell::phone_access(path).is_some_and(|access| !access.delete)
-        };
         let allowed = Allowed {
-            moves: !paths.first().is_some_and(fixed),
+            moves: !paths.iter().any(|path| keeps_dragged_item(path)),
             ..Allowed::ALL
         };
         Some(Self {
@@ -3311,14 +3349,13 @@ mod tests {
     }
 
     /// A device's folder takes what the device said it takes there (#737): nothing on a
-    /// read-only storage or at its top, and what it wasn't asked about yet is offered, to be
-    /// asked as the drop runs.
+    /// read-only storage, at its top, or while its capability is unknown.
     #[test]
     fn a_device_folder_takes_what_the_device_said() {
         use arke_remote::mtp::Access;
         let folder = Path::new("mtp://camera/Card/DCIM");
         let said = |access: Option<Access>| kind_of(folder, move |_| access);
-        assert_eq!(said(None), DestKind::Phone);
+        assert_eq!(said(None), DestKind::FixedPhone);
         assert_eq!(said(Some(Access::ALL)), DestKind::Phone);
         assert_eq!(said(Some(Access::default())), DestKind::FixedPhone);
         let deletes_only = Access {

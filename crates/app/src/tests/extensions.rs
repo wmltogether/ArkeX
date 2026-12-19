@@ -228,7 +228,6 @@ fn typed_archive_paths_follow_extensions_and_explicit_folder_intent(cx: &mut Tes
     );
 
     enable_archiver(cx, false);
-    world.shell.folder_types.lock().push("zip");
     typed_path(cx, &archive);
     wait_until(
         cx,
@@ -258,19 +257,14 @@ fn typed_archive_paths_follow_extensions_and_explicit_folder_intent(cx: &mut Tes
 
     super::archive_out::go(&view, cx, world.dir.path());
     enable_archiver(cx, false);
-    world.shell.folder_types.lock().clear();
     typed_path(cx, &archive);
-    wait_shell_in(
-        cx,
-        "a separately chosen application still opens the archive",
-        || *world.shell.opened.lock() == [archive.clone()],
-    );
     wait_until(
         cx,
         &view,
-        "the parent stays visible",
-        loaded(&world.dir.path().to_string_lossy()),
+        "the browser owns archives despite a third-party default association",
+        loaded(&root.to_string_lossy()),
     );
+    assert!(world.shell.opened.lock().is_empty());
     assert!(take_launches(cx).is_empty());
 }
 
@@ -310,12 +304,30 @@ fn archives_opened_from_another_archive_route_the_staged_copy_to_the_extension(
         staged,
         "the explicit contribution also receives a staged copy"
     );
+    // Typing the nested file first selects its parent; that internal navigation must keep
+    // the staged open alive while a later user navigation still invalidates it.
+    typed_path(cx, &world.root("box.zip").join("inner.zip"));
+    assert_eq!(next_launch(cx), staged);
     assert!(world.shell.opened.lock().is_empty());
-    assert!(
-        view.update(cx, |v, _| loaded(&world.root("box.zip").to_string_lossy())(
-            v
-        ))
+    wait_until(
+        cx,
+        &view,
+        "the nested archive's parent remains selected",
+        loaded(&world.root("box.zip").to_string_lossy()),
     );
+    view.update_in(cx, |view, window, cx| {
+        view.error_action = Some(crate::explorer::ErrorAction::OpenDefault(
+            world.root("box.zip").join("inner.zip"),
+        ));
+        view.run_error_action(window, cx);
+    });
+    wait_shell_in(
+        cx,
+        "explicit system fallback opens the staged nested archive",
+        || !world.shell.opened.lock().is_empty(),
+    );
+    assert_eq!(*world.shell.opened.lock(), [staged]);
+    assert!(take_launches(cx).is_empty());
 }
 
 #[gpui::test]
@@ -365,9 +377,249 @@ fn delayed_archive_answers_recheck_extension_enablement(cx: &mut TestAppContext)
 
     super::archive_out::go(&view, cx, world.dir.path());
     view.update(cx, |v, _| {
-        v.queue_event_for_test(AppEvent::OpenCopiedFiles(vec![archive.clone()]));
+        v.queue_event_for_test(AppEvent::OpenCopiedFiles {
+            generation: v.listing_generation_for_test(),
+            paths: vec![archive.clone()],
+        });
     });
     enable_archiver(cx, true);
     assert_eq!(next_launch(cx), archive);
     assert!(world.shell.opened.lock().is_empty());
+}
+
+#[gpui::test]
+fn home_recent_archive_uses_extension_then_browser_without_association_lookup(
+    cx: &mut TestAppContext,
+) {
+    let world = super::archive_out::World::new();
+    let archive = world.path("pack.zip");
+    world.shell.recent.lock().push(crate::home::RecentFile {
+        path: archive.clone(),
+        used: std::time::SystemTime::now(),
+    });
+    let (ws, view, cx) = world.window(cx, world.dir.path());
+    record_launches(cx);
+    open_home(cx, false);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while cx.debug_bounds("home-recent pack.zip").is_none() {
+        cx.run_until_parked();
+        assert!(Instant::now() < deadline, "recent archive was not drawn");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cx.simulate_keystrokes("end");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(next_launch(cx), archive);
+    assert!(ws.update(cx, |ws, _| ws.home_view_for_test().is_some()));
+    enable_archiver(cx, false);
+    cx.simulate_keystrokes("enter");
+    wait_until(
+        cx,
+        &view,
+        "Home opens the archive in its owner",
+        loaded(&world.root("pack.zip").to_string_lossy()),
+    );
+    assert!(world.shell.opened.lock().is_empty());
+    assert!(take_launches(cx).is_empty());
+}
+
+#[gpui::test]
+fn a_home_event_from_an_inactive_or_navigated_owner_is_discarded(cx: &mut TestAppContext) {
+    let world = super::archive_out::World::new();
+    let other = world.folder("other");
+    let (ws, owner, cx) = world.window(cx, world.dir.path());
+    open_home(cx, false);
+    let home = ws.update(cx, |ws, _| ws.home_view_for_test().unwrap());
+    // The gated completion retains its source entity, like a background lookup would.
+    let (release, gate) = flume::bounded(1);
+    let stale_home = home.clone();
+    let folder = world.root("pack.zip");
+    cx.update(|_, cx| {
+        cx.spawn(async move |cx| {
+            let _ = gate.recv_async().await;
+            stale_home.update(cx, |_, cx| {
+                cx.emit(crate::home::HomeEvent::OpenFolder(folder));
+            });
+        })
+        .detach();
+    });
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_tab(other.clone(), 1, true, window, cx);
+    });
+    let active = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &active, "other tab", loaded(&other.to_string_lossy()));
+    release.send(()).unwrap();
+    cx.run_until_parked();
+    assert!(active.update(cx, |view, _| loaded(&other.to_string_lossy())(view)));
+    assert!(
+        owner.update(cx, |view, _| loaded(&world.dir.path().to_string_lossy())(
+            view
+        ))
+    );
+    // Navigating the old owner invalidates its Home even before the next paint removes it.
+    ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+    owner.update(cx, |view, cx| {
+        view.navigate(other.clone(), NavKind::New, cx);
+    });
+    home.update(cx, |_, cx| {
+        cx.emit(crate::home::HomeEvent::OpenFolder(world.root("pack.zip")));
+    });
+    wait_until(
+        cx,
+        &owner,
+        "owner navigated",
+        loaded(&other.to_string_lossy()),
+    );
+    ws.update_in(cx, |ws, window, cx| ws.close_tab(0, window, cx));
+    home.update(cx, |_, cx| {
+        cx.emit(crate::home::HomeEvent::OpenFolder(world.root("pack.zip")));
+    });
+    cx.run_until_parked();
+    assert!(active.update(cx, |view, _| loaded(&other.to_string_lossy())(view)));
+}
+
+#[gpui::test]
+fn an_archive_open_waits_for_persisted_extension_settings(cx: &mut TestAppContext) {
+    let world = super::archive_out::World::new();
+    let settings_path = world.path("settings.json");
+    let mut saved = crate::settings::Settings::default();
+    saved
+        .disabled_extensions
+        .push("arkex-plugin-archiver".into());
+    std::fs::write(&settings_path, serde_json::to_vec(&saved).unwrap()).unwrap();
+    let store =
+        cx.update(|cx| crate::settings::SettingsStore::reading_slowly(settings_path.clone(), cx));
+    let (_ws, view, cx) = world.window(cx, world.dir.path());
+    record_launches(cx);
+    view.update(cx, |v, cx| {
+        v.navigate(world.path("pack.zip"), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "the archive stat waits for settings", |v| {
+        v.archive_waiting_for_settings_for_test()
+    });
+    assert!(take_launches(cx).is_empty());
+    store.update(cx, |store, cx| store.finish_reading(&settings_path, cx));
+    wait_until(
+        cx,
+        &view,
+        "persisted disablement opens the browser",
+        loaded(&world.root("pack.zip").to_string_lossy()),
+    );
+    assert!(take_launches(cx).is_empty());
+    assert!(world.shell.opened.lock().is_empty());
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn explicit_open_with_bypasses_archive_opening_policy(cx: &mut TestAppContext) {
+    let world = super::archive_out::World::new();
+    let archive = world.path("pack.zip");
+    let app = PathBuf::from("/Applications/Archive Reader.app");
+    let (_ws, view, cx) = world.window(cx, world.dir.path());
+    record_launches(cx);
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |store, _| {
+            store.settings.open_with_extra = vec![app.clone()];
+        });
+    });
+    let ix = view.update(cx, |v, _| {
+        view_names(v)
+            .iter()
+            .position(|name| name == "pack.zip")
+            .unwrap()
+    });
+    for enabled in [true, false] {
+        enable_archiver(cx, enabled);
+        right_click(&view, cx, Some(ix));
+        run_command(&view, cx, MenuCommand::OpenWith(0));
+        let count = if enabled { 1 } else { 2 };
+        wait_shell_in(cx, "the chosen external app receives the archive", || {
+            world.shell.programs_run.lock().len() == count
+        });
+        assert_eq!(
+            world.shell.programs_run.lock()[count - 1],
+            (app.clone(), vec![archive.clone()])
+        );
+        assert!(take_launches(cx).is_empty());
+    }
+}
+
+#[gpui::test]
+fn a_late_archive_copy_cannot_navigate_the_next_location(cx: &mut TestAppContext) {
+    use crate::explorer::AppEvent;
+    let world = super::archive_out::World::new();
+    let other = world.folder("other");
+    let (_ws, view, cx) = world.window(cx, world.dir.path());
+    let generation = view.update(cx, |v, _| v.listing_generation_for_test());
+    super::archive_out::go(&view, cx, &other);
+    view.update(cx, |v, _| {
+        v.queue_event_for_test(AppEvent::OpenCopiedFiles {
+            generation,
+            paths: vec![world.path("pack.zip")],
+        });
+    });
+    cx.run_until_parked();
+    assert!(view.update(cx, |v, _| loaded(&other.to_string_lossy())(v)));
+}
+
+#[gpui::test]
+fn a_delayed_archive_open_keeps_its_home_pane_after_a_split_switch(cx: &mut TestAppContext) {
+    use crate::explorer::AppEvent;
+    let world = super::archive_out::World::new();
+    let other = world.folder("other");
+    let root = world.root("pack.zip");
+    let (ws, owner, cx) = world.window(cx, world.dir.path());
+    open_home(cx, false);
+    let generation = owner.update(cx, |v, _| v.listing_generation_for_test());
+    let (release, gate) = flume::bounded(1);
+    let source = owner.clone();
+    let folder = root.clone();
+    cx.update(|_, cx| {
+        cx.spawn(async move |cx| {
+            let _ = gate.recv_async().await;
+            source.update(cx, |v, _| {
+                v.queue_event_for_test(AppEvent::OpenArchive { generation, folder });
+            });
+        })
+        .detach();
+    });
+    ws.update_in(cx, |ws, window, cx| ws.split(0, other.clone(), window, cx));
+    let active = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(
+        cx,
+        &active,
+        "other split side",
+        loaded(&other.to_string_lossy()),
+    );
+    release.send(()).unwrap();
+    wait_until(
+        cx,
+        &owner,
+        "the original pane opens its archive",
+        loaded(&root.to_string_lossy()),
+    );
+    assert!(active.update(cx, |v, _| loaded(&other.to_string_lossy())(v)));
+    assert_eq!(
+        ws.update(cx, |ws, _| ws.active_view().entity_id()),
+        active.entity_id()
+    );
+}
+
+#[gpui::test]
+fn explicit_default_fallback_does_not_relaunch_arke(cx: &mut TestAppContext) {
+    let world = super::archive_out::World::new();
+    let path = world.path("pack.zip");
+    world.shell.arke_types.lock().push("zip".into());
+    let (_ws, view, cx) = world.window(cx, world.dir.path());
+    record_launches(cx);
+    view.update_in(cx, |view, window, cx| {
+        view.error_action = Some(crate::explorer::ErrorAction::OpenDefault(path));
+        view.run_error_action(window, cx);
+    });
+    wait_until(cx, &view, "self-associated defaults are refused", |view| {
+        view.error.as_ref().is_some_and(|error| {
+            error.contains(&crate::shell::ShellError::OpensWithArke.to_string())
+        })
+    });
+    assert!(world.shell.opened.lock().is_empty());
+    assert!(take_launches(cx).is_empty());
 }

@@ -99,7 +99,6 @@ pub(crate) use sizes::{FolderSize, outdate as outdate_sizes};
 mod view;
 mod viewopts;
 
-pub(crate) use dnd::refresh_hover_volumes;
 pub(crate) use dnd::{
     Added, DragPreview, DraggedFiles, DraggingOutside, DropPlace, Edges, FileDrag, Look,
     PendingDragOut, PendingDrop, RecycledDrag, RightDrag, ScrollAxis, ShelfDrag, TakesDrops,
@@ -109,6 +108,7 @@ pub(crate) use dnd::{
 };
 #[cfg(test)]
 pub(crate) use dnd::{ListDragStart, decide_for_test, drop_for_test, drop_hover_for_test};
+pub(crate) use dnd::{refresh_hover_access, refresh_hover_volumes};
 pub(crate) use facts::fixed_by_path;
 pub(crate) use icons::IconSize;
 // The icon sizes' Ctrl+wheel and pinch steps, which the Recycle Bin's views take too (#1042).
@@ -509,8 +509,16 @@ pub(crate) enum AppEvent {
     },
     /// Open this folder in Arke (e.g. a shortcut to a folder).
     OpenFolder(PathBuf),
+    /// Ordinary archive opening belongs to the pane generation that requested it.
+    OpenArchive {
+        generation: Gen,
+        folder: PathBuf,
+    },
     /// Files unpacked for ordinary open, routed with the current extension settings.
-    OpenCopiedFiles(Vec<PathBuf>),
+    OpenCopiedFiles {
+        generation: Gen,
+        paths: Vec<PathBuf>,
+    },
     /// Staged files for an explicitly selected extension contribution.
     OpenCopiedContribution {
         paths: Vec<PathBuf>,
@@ -520,6 +528,7 @@ pub(crate) enum AppEvent {
     /// Archives opened in a new tab or the other pane that Arke goes into, as folders
     /// (`explorer/enter.rs`).
     EnterArchives {
+        generation: Gen,
         folders: Vec<PathBuf>,
         how: enter::EnterIn,
     },
@@ -938,6 +947,12 @@ pub(crate) enum PageClosed {
     Stepped,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FileArrival {
+    Open,
+    Reveal,
+}
+
 struct PendingNav {
     generation: Gen,
     path: PathBuf,
@@ -945,6 +960,8 @@ struct PendingNav {
     /// Names to select once listed (e.g. "Open file location", or the items another program
     /// asked to show selected).
     select: Vec<Arc<str>>,
+    /// The integration API reveals files even when their type was not known before listing.
+    file_arrival: FileArrival,
     /// Per-folder view state to save or put back when this finishes.
     folder_view: folder_view::PendingView,
     /// Arriving starts the history over (the drive the folder was on is gone).
@@ -1074,6 +1091,8 @@ pub(crate) struct Explorer {
     pub(crate) search: search::Search,
     pub(crate) model: Option<DirModel>,
     pending: Option<PendingNav>,
+    /// An ordinary archive open waiting for persisted extension settings.
+    deferred_archive: Option<(Gen, enter::DeferredArchiveOpen)>,
     pub(crate) history: History,
     /// The page the workspace shows over this pane (Home, the Recycle Bin), which is where the
     /// pane is as far as the history goes: the folder under it stays loaded. Set when a page
@@ -1525,6 +1544,7 @@ impl Explorer {
             search: search::Search::new(search),
             model: None,
             pending: None,
+            deferred_archive: None,
             history: History::default(),
             page: None,
             global_nav: None,
@@ -1705,6 +1725,7 @@ impl Explorer {
     }
 
     fn on_settings_changed(&mut self, settings: Entity<SettingsStore>, cx: &mut Context<Self>) {
+        self.finish_deferred_archive(cx);
         let settings = settings.read(cx).settings.clone();
         // Saved SFTP locations may sign in with a key file (settings load after startup).
         for place in &settings.remote_places {

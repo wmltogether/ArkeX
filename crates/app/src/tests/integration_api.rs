@@ -348,3 +348,195 @@ fn commands_lists_what_run_takes(cx: &mut TestAppContext) {
     let refresh = commands.iter().find(|c| c["id"] == "refresh").unwrap();
     assert_eq!(refresh["name"], &*t!("cmd.refresh"));
 }
+
+struct UnknownPath;
+
+impl api::Env for UnknownPath {
+    fn snapshot(&self) -> Snapshot {
+        Snapshot::default()
+    }
+    fn probe(&self, _: &Path) -> Probe {
+        Probe::Unknown
+    }
+    fn search(&self, _: &str, _: usize) -> Result<Vec<api::Hit>, api::ApiError> {
+        Err(api::ApiError::new(api::ErrorCode::Unavailable, "no index"))
+    }
+}
+
+fn unknown_open(path: &Path, new_tab: bool) -> Action {
+    let request = json!({ "v": 1, "cmd": "open", "path": path, "new_tab": new_tab });
+    api::answer(
+        request.to_string().as_bytes(),
+        Target::LastUsed,
+        &UnknownPath,
+    )
+    .action
+    .unwrap()
+}
+
+#[gpui::test]
+fn late_api_file_stats_reveal_in_existing_new_and_pinned_tabs(cx: &mut TestAppContext) {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let start = root.join("start");
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        root,
+        vec![dir("start"), file("pack.zip", 1), file("note.txt", 1)],
+    );
+    fs.insert_dir(&start, Vec::new());
+    let shell = Arc::new(FakeShell::default());
+    let services = Services {
+        fs: Arc::clone(&fs) as Arc<dyn arke_core::fs::Fs>,
+        shell: Arc::clone(&shell) as Arc<dyn Shell>,
+        remotes: crate::remote_shell::test_remotes(),
+    };
+    let (ws, cx) = setup_workspace_services(cx, services.clone(), start.clone());
+    let original = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(
+        cx,
+        &original,
+        "initial folder",
+        loaded(&start.to_string_lossy()),
+    );
+    cx.update(|_, cx| crate::extensions::record_launches_for_test(cx));
+    for (new_tab, pinned, enabled, name) in [
+        (false, false, true, "pack.zip"),
+        (true, false, true, "pack.zip"),
+        (false, true, true, "pack.zip"),
+        (false, false, true, "note.txt"),
+        (false, false, false, "pack.zip"),
+    ] {
+        ws.update_in(cx, |ws, window, cx| ws.activate(0, window, cx));
+        original.update(cx, |view, cx| {
+            view.navigate(start.clone(), NavKind::New, cx);
+        });
+        wait_until(
+            cx,
+            &original,
+            "reset source",
+            loaded(&start.to_string_lossy()),
+        );
+        cx.update(|_, cx| {
+            crate::settings::SettingsStore::global(cx).update(cx, |store, _| {
+                store.settings.disabled_extensions = if enabled {
+                    Vec::new()
+                } else {
+                    vec!["arkex-plugin-archiver".into()]
+                };
+            });
+        });
+        if pinned {
+            ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
+        }
+        let path = root.join(name);
+        let before = fs.listings_of(&path);
+        fs.hang(&path);
+        cx.cx.update(|cx| {
+            crate::api_host::apply_api_for_test(cx, &services, unknown_open(&path, new_tab));
+        });
+        let view = ws.update(cx, |ws, _| ws.active_view().clone());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while fs.listings_of(&path) == before {
+            cx.run_until_parked();
+            assert!(Instant::now() < deadline, "API listing did not start");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        fs.release(&path);
+        let expectation =
+            format!("API reveals {name}, new_tab={new_tab}, pinned={pinned}, enabled={enabled}");
+        wait_until(cx, &view, &expectation, |view| {
+            loaded(&root.to_string_lossy())(view) && selected_names(view) == [name]
+        });
+        assert!(shell.opened.lock().is_empty());
+        assert!(
+            cx.update(|_, cx| crate::extensions::take_launches_for_test(cx))
+                .is_empty()
+        );
+        if pinned {
+            assert!(original.update(cx, |view, _| loaded(&start.to_string_lossy())(view)));
+            ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
+        }
+    }
+}
+
+#[gpui::test]
+fn api_no_window_marks_reveal_before_its_first_file_result(cx: &mut TestAppContext) {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let path = root.join("pack.zip");
+    let fs = FakeFs::new();
+    fs.insert_dir(root, vec![file("pack.zip", 1)]);
+    fs.hang(&path);
+    let shell = Arc::new(FakeShell::default());
+    let services = Services {
+        fs: Arc::clone(&fs) as Arc<dyn arke_core::fs::Fs>,
+        shell: Arc::clone(&shell) as Arc<dyn Shell>,
+        remotes: crate::remote_shell::test_remotes(),
+    };
+    arke_core::fs::mark_ui_thread();
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        crate::text_input::bind_keys(cx);
+        crate::explorer::bind_keys(cx);
+        crate::workspace::bind_keys(cx);
+        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+            store.settings.single_window = false;
+            store.mark_loaded(cx);
+        });
+        crate::extensions::record_launches_for_test(cx);
+        crate::api_host::apply_api_for_test(cx, &services, unknown_open(&path, false));
+    });
+    let window = cx
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<Workspace>())
+        .unwrap();
+    let view = cx.update(|cx| window.read(cx).unwrap().active_view().clone());
+    let mut visual = VisualTestContext::from_window(window.into(), cx);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while fs.listings_of(&path) == 0 {
+        visual.run_until_parked();
+        assert!(
+            Instant::now() < deadline,
+            "initial API file listing did not start"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    fs.release(&path);
+    wait_until(
+        &mut visual,
+        &view,
+        "new API window reveals the file",
+        |view| loaded(&root.to_string_lossy())(view) && selected_names(view) == ["pack.zip"],
+    );
+    assert!(shell.opened.lock().is_empty());
+    assert!(
+        visual
+            .update(|_, cx| crate::extensions::take_launches_for_test(cx))
+            .is_empty()
+    );
+}
+
+#[gpui::test]
+fn api_archive_locators_keep_explicit_browser_navigation(cx: &mut TestAppContext) {
+    let world = super::archive_out::World::new();
+    let (ws, view, cx) = world.window(cx, world.dir.path());
+    cx.update(|_, cx| crate::extensions::record_launches_for_test(cx));
+    for path in [world.root("pack.zip"), world.root("pack.zip").join("docs")] {
+        ws.update_in(cx, |ws, window, cx| {
+            ws.api_open(path.clone(), false, Vec::new(), window, cx);
+        });
+        wait_until(
+            cx,
+            &view,
+            "API opens the explicit archive location",
+            loaded(&path.to_string_lossy()),
+        );
+        assert!(
+            cx.update(|_, cx| crate::extensions::take_launches_for_test(cx))
+                .is_empty()
+        );
+        assert!(world.shell.opened.lock().is_empty());
+    }
+}

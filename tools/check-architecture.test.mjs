@@ -47,6 +47,18 @@ test('rejects GPUI in a domain crate even when renamed or target-specific', () =
   }
 });
 
+test('extension metadata can verify locale coverage against the language registry without GPUI', () => {
+  assert.deepEqual(architectureProblems(fixture(
+    ['arke-lang'],
+    ['arkex-plugin-archiver-metadata', [{ name: 'arke-lang', kind: 'dev' }]],
+  )), []);
+  const problems = architectureProblems(fixture(
+    ['arkex-plugin-archiver-metadata', [{ name: 'gpui-pre', rename: 'gpui', kind: 'dev' }]],
+  ));
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /GPUI belongs/);
+});
+
 test('new members require an explicit domain boundary', () => {
   assert.match(architectureProblems(fixture(['arke-new']))[0], /declare its dependency boundary/);
 });

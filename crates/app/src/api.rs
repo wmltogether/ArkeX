@@ -1780,6 +1780,37 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_archive_api_requests_select_files_without_executing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("pack.zip");
+        let request = json!({ "v": 1, "cmd": "open", "path": file }).to_string();
+        let (_, action) = reply(&request, Probe::File);
+        assert_eq!(
+            action,
+            Some(Action::Open {
+                target: Target::LastUsed,
+                path: dir.path().to_path_buf(),
+                new_tab: false,
+                select: vec!["pack.zip".into()],
+            })
+        );
+        let folder = arke_core::archive_path::ArchivePath::new(&file, "photos")
+            .unwrap()
+            .to_path();
+        let request = json!({ "v": 1, "cmd": "open", "path": file.join("photos") }).to_string();
+        let (_, action) = reply(&request, Probe::Archive(folder.clone()));
+        assert_eq!(
+            action,
+            Some(Action::Open {
+                target: Target::LastUsed,
+                path: folder,
+                new_tab: false,
+                select: Vec::new(),
+            })
+        );
+    }
+
+    #[test]
     fn existing_and_missing_paths_probe() {
         let here = std::env::current_dir().unwrap();
         assert_eq!(probe(&here), Probe::Folder);

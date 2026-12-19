@@ -103,9 +103,11 @@ fn open_with_recovery<T>(
 }
 
 /// The macOS portable-device adapter, with explicit file operations and image-only previews.
+#[derive(Clone)]
 pub struct Mtp {
     sessions: Arc<Mutex<HashMap<String, Session>>>,
-    protocols: protocol::Protocols,
+    protocols: Arc<protocol::Protocols>,
+    bound: Option<(String, String)>,
     _lifetime: flume::Sender<()>,
 }
 
@@ -231,7 +233,8 @@ impl Mtp {
         });
         Self {
             sessions,
-            protocols: protocol::Protocols::default(),
+            protocols: Arc::default(),
+            bound: None,
             _lifetime: lifetime,
         }
     }
@@ -311,13 +314,24 @@ impl Mtp {
             .discover()?
             .into_iter()
             .filter(|(info, scheme)| describe(info, *scheme).key == key);
-        let (info, _) = candidates.next().ok_or(RemoteError::DeviceGone)?;
+        let (info, scheme) = candidates.next().ok_or(RemoteError::DeviceGone)?;
         if candidates.next().is_some() {
             return Err(invalid_data());
         }
         let fingerprint = Fingerprint::from(&info);
         let attachment = attachment_at(info.location_id)?;
         let mut sessions = self.sessions.lock();
+        // Discovery can wait behind another operation: validate the token only after acquiring
+        // the session lock, before reusing or opening anything for this operation.
+        let live = attachment_at(info.location_id)?;
+        if live != attachment
+            || self.bound.as_ref().is_some_and(|(device, expected)| {
+                device != key
+                    || attachment_identity(scheme, &fingerprint, live).as_ref() != Some(expected)
+            })
+        {
+            return Err(RemoteError::DeviceGone);
+        }
         let cached = match sessions.remove(key) {
             Some(session) if session.reusable(&fingerprint, attachment) => Some(session),
             Some(session) => {
@@ -374,6 +388,14 @@ impl Mtp {
         }
         result
     }
+}
+
+fn attachment_identity(
+    scheme: Scheme,
+    fingerprint: &Fingerprint,
+    attachment: Option<nusb::DeviceId>,
+) -> Option<String> {
+    attachment.map(|attachment| format!("{scheme:?}:{fingerprint:?}:{attachment:?}"))
 }
 
 fn attachment_at(location: u64) -> RemoteResult<Option<nusb::DeviceId>> {
@@ -513,8 +535,28 @@ impl Portable for Mtp {
         if matching.next().is_some() {
             return Err(invalid_data());
         }
-        Ok(attachment_at(info.location_id)?
-            .map(|attachment| format!("{scheme:?}:{:?}:{attachment:?}", Fingerprint::from(&info))))
+        let identity = attachment_identity(
+            scheme,
+            &Fingerprint::from(&info),
+            attachment_at(info.location_id)?,
+        );
+        if self
+            .bound
+            .as_ref()
+            .is_some_and(|(device, expected)| device != key || identity.as_ref() != Some(expected))
+        {
+            return Err(RemoteError::DeviceGone);
+        }
+        Ok(identity)
+    }
+
+    fn bind_attachment(&self, key: &str) -> RemoteResult<Option<Arc<dyn Portable>>> {
+        let identity = self
+            .attachment_identity(key)?
+            .ok_or(RemoteError::DeviceGone)?;
+        let mut bound = self.clone();
+        bound.bound = Some((key.to_owned(), identity));
+        Ok(Some(Arc::new(bound)))
     }
 
     fn access(&self, key: &str, path: &str) -> RemoteResult<Access> {

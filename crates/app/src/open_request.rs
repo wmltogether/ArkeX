@@ -28,10 +28,9 @@ pub(crate) fn unix_ms_now() -> u64 {
 /// How long a launch waits to learn whether what it was given is an archive.
 const ARCHIVE_PROBE_WAIT: Duration = Duration::from_secs(1);
 
-/// What `arke.exe <path>` opens: an archive, or a path through one, as the place in it. Arke was
-/// asked to open it ("Open with", a type that opens with Arke, #1063), so what else opens the type
-/// doesn't matter. Any other path comes back as it is, and so does one on a share that doesn't
-/// answer in time: the tab finds out what it is. Only a name an archive could have is looked at.
+/// Resolves an explicit path through an archive while preserving ordinary archive-file intent.
+/// The latter must wait for the current extension settings in the owning pane. Slow shares are
+/// left to that pane's normal listing, and only plausible archive names are probed here.
 pub(crate) fn into_archive(path: PathBuf) -> PathBuf {
     let named_so = path
         .iter()
@@ -44,9 +43,13 @@ pub(crate) fn into_archive(path: PathBuf) -> PathBuf {
     explorer::spawn_thread("archive-probe", move || {
         let _ = tx.send(explorer::enter::place_through(&asked));
     });
-    rx.recv_timeout(ARCHIVE_PROBE_WAIT)
-        .ok()
-        .flatten()
+    let place = rx.recv_timeout(ARCHIVE_PROBE_WAIT).ok().flatten();
+    place
+        .filter(|place| {
+            arke_core::archive_path::ArchivePath::from_path(place).is_some_and(|place| {
+                !place.is_root() || arke_core::path::ends_with_separator(&path)
+            })
+        })
         .unwrap_or(path)
 }
 
@@ -397,8 +400,11 @@ fn open_target_in(
     }
     // Win+E (File Explorer's Home) with no window open: Arke starting, as "New windows open to"
     // says (the last session, say).
-    let asked =
-        (target != Target::Home || last_window(cx).is_some()).then_some(Asked { target, select });
+    let asked = (target != Target::Home || last_window(cx).is_some()).then_some(Asked {
+        target,
+        select,
+        file_arrival: explorer::FileArrival::Open,
+    });
     let window = open_explorer_window(cx, services, asked, None, Instant::now(), received)?;
     let shown = window.update(cx, |_, window, _| {
         bring_to_front(window, explorer_thread);
@@ -660,10 +666,9 @@ pub(crate) fn show_properties(
 mod tests {
     use super::*;
 
-    /// `arke.exe x.zip` goes into the archive, also given a path through it; a folder called like
-    /// one and any other file stay what they are (#1063).
+    /// CLI files retain ordinary-open intent; explicit inner paths remain browser locations.
     #[test]
-    fn an_archive_on_the_command_line_is_gone_into() {
+    fn command_line_preserves_archive_file_intent_and_resolves_explicit_inner_paths() {
         let dir = tempfile::tempdir().unwrap();
         let at = |name: &str| dir.path().join(name);
         std::fs::write(at("pack.zip"), b"PK").unwrap();
@@ -673,7 +678,7 @@ mod tests {
             let place = arke_core::archive_path::ArchivePath::new(&at("pack.zip"), inner);
             place.unwrap().to_path()
         };
-        assert_eq!(into_archive(at("pack.zip")), place(""));
+        assert_eq!(into_archive(at("pack.zip")), at("pack.zip"));
         assert_eq!(
             into_archive(at("pack.zip").join("in").join("b")),
             place("in/b")

@@ -70,6 +70,8 @@ pub fn text_with(locale: &str, key: &str, args: &[(&str, String)]) -> String {
     reason = "compile-time manifest and locale assertions are test fixtures"
 )]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
 
     #[test]
@@ -87,20 +89,47 @@ mod tests {
             text_with("zh-CN", "preview.extracted", &[("count", "3".into())]),
             "已解压 3 个文件"
         );
-        let english = locales().get("en").and_then(Value::as_object).unwrap();
-        for locale in [
-            "zh-CN", "zh-TW", "de", "es", "pt-BR", "ja", "ru", "fr", "ko", "th",
-        ] {
-            let table = locales()
+    }
+
+    #[expect(
+        clippy::expect_used,
+        reason = "a malformed fixture placeholder must fail the locale test"
+    )]
+    fn placeholders(message: &str) -> BTreeSet<&str> {
+        message
+            .split("%{")
+            .skip(1)
+            .map(|part| part.split_once('}').expect("closed placeholder").0)
+            .collect()
+    }
+
+    #[test]
+    fn locales_cover_the_language_registry_with_matching_placeholders() {
+        let locales = locales().as_object().unwrap();
+        let supported: BTreeSet<_> = arke_lang::codes().collect();
+        assert_eq!(
+            locales.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+            supported,
+            "extension locales follow the application's supported-language registry"
+        );
+        let english = locales.get("en").and_then(Value::as_object).unwrap();
+        for locale in arke_lang::codes() {
+            let table = locales
                 .get(locale)
                 .and_then(Value::as_object)
                 .unwrap_or_else(|| panic!("missing locale {locale}"));
+            assert_eq!(table.len(), english.len(), "{locale} has different keys");
             for key in english.keys() {
                 let value = table
                     .get(key)
                     .and_then(Value::as_str)
                     .unwrap_or_else(|| panic!("{locale} is missing {key}"));
                 assert!(!value.trim().is_empty(), "{locale} has an empty {key}");
+                assert_eq!(
+                    placeholders(value),
+                    placeholders(english[key].as_str().unwrap()),
+                    "{locale} has different placeholders in {key}"
+                );
             }
         }
     }

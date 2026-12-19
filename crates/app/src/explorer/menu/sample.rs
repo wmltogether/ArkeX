@@ -12,14 +12,14 @@ use rust_i18n::t;
 use super::access::own_access;
 use super::build::{
     add_cloud_items, archive_menu, buttons_as_rows, file_pin_label, hide_entries, more_options,
-    order_slot, pin_label, remote_menu,
+    order_slot, pin_label, properties_shortcut_hint, remote_menu,
 };
 use super::open_with::open_with_submenu;
 use super::{KEYED, MenuCommand, MenuEntry, MenuItem, action, decorate, item, lab, lab_with};
 use crate::assets::Icon;
 use crate::menu_layout::{self, Place, Plan, Slot, Token};
 use crate::settings::Settings;
-use crate::shell::Access;
+use crate::shell::{Access, CloudMenuCapability, MenuCapabilities};
 
 /// What a name of a file stands for in a sample's row.
 const NAME: &str = "…";
@@ -89,17 +89,36 @@ impl MenuKind {
 
     /// Every row this kind of menu can have, as built.
     fn built(self) -> Vec<MenuEntry> {
+        self.built_with(CloudMenuCapability::Pinning)
+    }
+
+    fn built_with(self, cloud: CloudMenuCapability) -> Vec<MenuEntry> {
         match self {
-            Self::File => file(false),
-            Self::Folder => folder(),
+            Self::File => file(false, cloud),
+            Self::Folder => folder(cloud),
             Self::Background => background(),
-            Self::Several => several(),
+            Self::Several => several(cloud),
             // Of the items in it, as a right click on one opens; its empty space has the rows of
             // a folder's.
-            Self::Archive => archive_menu(file(false), false),
-            Self::Remote => remote_menu(file(false)),
-            Self::Search => file(true),
+            Self::Archive => archive_menu(file(false, cloud), false),
+            Self::Remote => remote_menu(file(false, cloud)),
+            Self::Search => file(true, cloud),
             Self::Side => side(),
+        }
+    }
+
+    fn built_for(self, capabilities: MenuCapabilities) -> Vec<MenuEntry> {
+        let built = self.built_with(capabilities.cloud);
+        if capabilities.native_context_menu {
+            built
+        } else {
+            hide_entries(
+                built
+                    .into_iter()
+                    .filter(|entry| !matches!(entry, MenuEntry::Submenu { shell: true, .. }))
+                    .collect(),
+                &[],
+            )
         }
     }
 }
@@ -166,22 +185,12 @@ pub(crate) fn sample(kind: MenuKind, settings: &Settings) -> Vec<Shown> {
 pub(crate) fn sample_with_shell(
     kind: MenuKind,
     settings: &Settings,
-    shell_menu: bool,
+    shell_menu: impl Into<MenuCapabilities>,
 ) -> Vec<Shown> {
+    let capabilities: MenuCapabilities = shell_menu.into();
     let pinned = &settings.menu_pinned;
     let plan = menu_layout::plan(&settings.menu_layout, pinned);
-    let built = kind.built();
-    let built = if shell_menu {
-        built
-    } else {
-        hide_entries(
-            built
-                .into_iter()
-                .filter(|entry| !matches!(entry, MenuEntry::Submenu { shell: true, .. }))
-                .collect(),
-            &[],
-        )
-    };
+    let built = kind.built_for(capabilities);
     let layout = if plan.is_some() {
         menu_layout::resolve(&settings.menu_layout, pinned)
     } else {
@@ -455,7 +464,12 @@ fn moving_rows() -> [MenuEntry; 5] {
 
 /// The rows every menu of items ends with: the shelf, the paths, File Explorer, Properties, "More
 /// options" and the icon row.
-fn closing_rows(rows: &mut Vec<MenuEntry>, new_folder: bool, rename: bool) {
+fn closing_rows(
+    rows: &mut Vec<MenuEntry>,
+    new_folder: bool,
+    rename: bool,
+    cloud: CloudMenuCapability,
+) {
     use MenuCommand as C;
     rows.extend([
         item(lab("shelf", t!("menu.add_to_shelf")), KEYED, C::AddToShelf),
@@ -472,7 +486,7 @@ fn closing_rows(rows: &mut Vec<MenuEntry>, new_folder: bool, rename: bool) {
         ),
         item(
             lab("props", t!("menu.properties")),
-            Some("Alt+Enter"),
+            Some(properties_shortcut_hint()),
             C::Properties,
         ),
         MenuEntry::Separator,
@@ -480,11 +494,11 @@ fn closing_rows(rows: &mut Vec<MenuEntry>, new_folder: bool, rename: bool) {
         MenuEntry::Separator,
         buttons(new_folder, rename),
     ]);
-    add_cloud_items(rows, false);
+    add_cloud_items(rows, cloud, false);
 }
 
 /// One file's menu (`search`: a search result's), every row it can have.
-fn file(search: bool) -> Vec<MenuEntry> {
+fn file(search: bool, cloud: CloudMenuCapability) -> Vec<MenuEntry> {
     use MenuCommand as C;
     let mut rows = vec![
         item(lab("open", t!("menu.open")), Some("Enter"), C::Open),
@@ -542,12 +556,12 @@ fn file(search: bool) -> Vec<MenuEntry> {
     }
     rows.push(open_with_submenu(&[]));
     rows.push(item(file_pin_label(false), None, C::TogglePin));
-    closing_rows(&mut rows, false, !search);
+    closing_rows(&mut rows, false, !search, cloud);
     rows
 }
 
 /// One folder's menu, every row it can have.
-fn folder() -> Vec<MenuEntry> {
+fn folder(cloud: CloudMenuCapability) -> Vec<MenuEntry> {
     use MenuCommand as C;
     let mut rows = vec![
         item(lab("open", t!("menu.open")), Some("Enter"), C::Open),
@@ -593,12 +607,12 @@ fn folder() -> Vec<MenuEntry> {
             C::GoToLinkTarget,
         ),
     ]);
-    closing_rows(&mut rows, true, true);
+    closing_rows(&mut rows, true, true, cloud);
     rows
 }
 
 /// Several items' menu, every row it can have.
-fn several() -> Vec<MenuEntry> {
+fn several(cloud: CloudMenuCapability) -> Vec<MenuEntry> {
     use MenuCommand as C;
     let mut rows = vec![
         item(lab("open", t!("menu.open")), Some("Enter"), C::Open),
@@ -629,7 +643,7 @@ fn several() -> Vec<MenuEntry> {
             C::OpenInNewWindow,
         ),
     ]);
-    closing_rows(&mut rows, false, true);
+    closing_rows(&mut rows, false, true, cloud);
     rows
 }
 
@@ -660,7 +674,7 @@ fn background() -> Vec<MenuEntry> {
         item(pin_label(false), None, C::TogglePin),
         item(
             lab("props", t!("menu.properties")),
-            Some("Alt+Enter"),
+            Some(properties_shortcut_hint()),
             C::Properties,
         ),
         MenuEntry::Separator,
@@ -705,7 +719,7 @@ fn side() -> Vec<MenuEntry> {
         item(lab("copy_path", t!("menu.copy_path")), None, C::CopyPath),
         item(
             lab("props", t!("menu.properties")),
-            Some("Alt+Enter"),
+            Some(properties_shortcut_hint()),
             C::Properties,
         ),
         more_options(),
@@ -857,5 +871,85 @@ mod tests {
         assert!(super::sample_with_shell(MenuKind::Folder, &settings, true).iter().any(|shown| matches!(shown, Shown::Row(row) if row.owner == Some(Owner::Pin("Alpha".into())))));
         assert_eq!(settings.menu_pinned, ["Alpha"]);
         assert!(settings.menu_layout.is_empty());
+    }
+
+    #[test]
+    fn cloud_samples_follow_shell_capabilities_and_keep_the_shared_layout_owner() {
+        use super::{CloudMenuCapability, MenuCapabilities};
+        use crate::explorer::menu::MenuCommand;
+
+        let settings = Settings {
+            menu_layout: vec!["cloud".into(), "open".into()],
+            ..Settings::default()
+        };
+        for (cloud, expected) in [
+            (CloudMenuCapability::None, Vec::new()),
+            (
+                CloudMenuCapability::Download,
+                vec![MenuCommand::DownloadOnce],
+            ),
+            (
+                CloudMenuCapability::Pinning,
+                vec![MenuCommand::KeepOnDevice, MenuCommand::FreeUpSpace],
+            ),
+        ] {
+            let built = MenuKind::File.built_with(cloud);
+            let commands: Vec<_> = built
+                .iter()
+                .filter_map(|entry| match entry {
+                    MenuEntry::Item(item)
+                        if matches!(
+                            item.command,
+                            MenuCommand::DownloadOnce
+                                | MenuCommand::KeepOnDevice
+                                | MenuCommand::FreeUpSpace
+                        ) =>
+                    {
+                        Some(item.command)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(commands, expected);
+            let capabilities = MenuCapabilities {
+                native_context_menu: false,
+                cloud,
+            };
+            let cloud_rows = |settings: &Settings| {
+                super::sample_with_shell(MenuKind::File, settings, capabilities)
+                    .iter()
+                    .filter(|shown| {
+                        matches!(shown, Shown::Row(row) if row.owner == Some(Owner::Entry("cloud")))
+                    })
+                    .count()
+            };
+            assert_eq!(cloud_rows(&settings), expected.len());
+            let hidden = Settings {
+                menu_hidden: vec!["cloud".into()],
+                ..settings.clone()
+            };
+            assert_eq!(cloud_rows(&hidden), 0);
+        }
+        assert_eq!(settings.menu_layout, ["cloud", "open"]);
+    }
+
+    #[test]
+    fn property_samples_use_the_native_shortcut_in_every_menu() {
+        use crate::explorer::menu::MenuCommand;
+
+        let expected = if cfg!(target_os = "macos") {
+            "⌘I"
+        } else {
+            "Alt+Enter"
+        };
+        for kind in MenuKind::ALL {
+            for entry in kind.built() {
+                if let MenuEntry::Item(item) = entry
+                    && item.command == MenuCommand::Properties
+                {
+                    assert_eq!(item.shortcut.as_deref(), Some(expected), "{kind:?}");
+                }
+            }
+        }
     }
 }

@@ -10,7 +10,7 @@ use arke_core::archive_path::{ArchivePath, in_archive};
 use gpui::{App, Context};
 use rust_i18n::t;
 
-use super::enter::{EnterIn, as_folder, opens_here};
+use super::enter::{EnterIn, as_folder};
 use super::preview::PreviewPane;
 use super::{AppEvent, ErrorAction, Explorer, spawn_thread};
 use crate::op_center::OpCenter;
@@ -25,12 +25,30 @@ impl Explorer {
     /// archives among them as it does outside of one (`enter.rs`).
     pub(super) fn open_packed(&self, paths: Vec<PathBuf>, cx: &mut App) {
         let tx = self.events_tx.clone();
+        let generation = self.dir_service.current_gen();
         self.with_copies(
             paths,
             true,
             move |_, copies| {
-                let _ = tx.send(AppEvent::OpenCopiedFiles(copies.to_vec()));
+                let _ = tx.send(AppEvent::OpenCopiedFiles {
+                    generation,
+                    paths: copies.to_vec(),
+                });
                 Ok(())
+            },
+            cx,
+        );
+    }
+
+    /// Explicit system fallback stages virtual files without ordinary archive routing.
+    pub(super) fn open_packed_default(&self, path: PathBuf, cx: &mut App) {
+        self.with_copies(
+            vec![path],
+            false,
+            |shell, copies| {
+                copies
+                    .iter()
+                    .try_for_each(|copy| super::selection::open_using_system(shell, copy, None))
             },
             cx,
         );
@@ -135,21 +153,27 @@ impl Explorer {
             .filter(|path| crate::extensions::claims_default_open(cx, path))
             .cloned()
             .collect();
+        let generation = self.dir_service.current_gen();
         spawn_thread("open-packed", move || {
-            let goes_in = |p: &PathBuf| {
-                enter && !claimed.contains(p) && as_folder(p).is_some() && opens_here(&*shell, p)
-            };
+            let goes_in = |p: &PathBuf| enter && !claimed.contains(p) && as_folder(p).is_some();
             let (archives, paths): (Vec<PathBuf>, Vec<PathBuf>) =
                 paths.into_iter().partition(goes_in);
             let mut folders: Vec<PathBuf> = archives.iter().filter_map(|p| as_folder(p)).collect();
             if paths.is_empty() && folders.len() == 1 {
                 // As for one folder: here.
-                let _ = tx.send(AppEvent::OpenFolder(folders.remove(0)));
+                let _ = tx.send(AppEvent::OpenArchive {
+                    generation,
+                    folder: folders.remove(0),
+                });
                 return;
             }
             if !folders.is_empty() {
                 let how = EnterIn::Tab { activate: true };
-                let _ = tx.send(AppEvent::EnterArchives { folders, how });
+                let _ = tx.send(AppEvent::EnterArchives {
+                    generation,
+                    folders,
+                    how,
+                });
             }
             if paths.is_empty() {
                 return;

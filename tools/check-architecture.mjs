@@ -8,7 +8,7 @@ const INTERNAL = {
   'arke-formats': [],
   'arke-extension-api': [],
   'arkex-plugin-archiver': ['arke-core', 'arke-extension-api', 'arkex-plugin-archiver-metadata'],
-  'arkex-plugin-archiver-metadata': ['arke-core', 'arke-extension-api'],
+  'arkex-plugin-archiver-metadata': ['arke-core', 'arke-extension-api', 'arke-lang'],
   'arke-notes': [],
   'arke-core': ['arke-formats'],
   'arke-lang': [],

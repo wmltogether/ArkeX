@@ -48,7 +48,7 @@ fn afc_metadata_rejects_links_and_preserves_wire_time() {
 
 #[test]
 fn iphone_mutations_are_refused_without_opening_a_device() {
-    let adapter = Iphone;
+    let adapter = Iphone::default();
     assert!(matches!(
         adapter.create_folder("absent", "/DCIM/new"),
         Err(RemoteError::ReadOnly)
@@ -372,7 +372,7 @@ fn portable_facade_routes_iphone_mutations_to_read_only_afc() {
         Err(RemoteError::ReadOnly)
     ));
     assert!(
-        Iphone
+        Iphone::default()
             .read_head(&host, "/DCIM/a.jpg", 0)
             .unwrap()
             .is_empty()
@@ -428,5 +428,33 @@ async fn mux_notifications_follow_usb_attachments_and_ignore_network_duplicates(
         forward_events(futures_lite::stream::pending(), HashSet::new(), &tx)
             .await
             .is_ok()
+    );
+}
+
+#[test]
+fn afc_operation_identity_rejects_a_replacement_before_opening_a_connection() {
+    let device = UsbmuxdDevice {
+        udid: "owned-phone".into(),
+        device_id: 17,
+        connection_type: Connection::Usb,
+    };
+    let host = key(&device.udid);
+    let expected = (host.clone(), attachment_identity(&device));
+    assert!(require_attachment(&host, Some(&expected), &device).is_ok());
+    let replacement = UsbmuxdDevice {
+        device_id: 18,
+        ..device.clone()
+    };
+    assert!(matches!(
+        require_attachment(&host, Some(&expected), &replacement),
+        Err(RemoteError::DeviceGone)
+    ));
+    assert!(matches!(
+        require_attachment("another-host", Some(&expected), &device),
+        Err(RemoteError::DeviceGone)
+    ));
+    assert_ne!(
+        attachment_identity(&device),
+        attachment_identity(&replacement)
     );
 }

@@ -170,6 +170,7 @@ mod thumbnails;
 
 type OpHook = Box<dyn Fn(&FileOp) + Send + Sync>;
 type ClipboardDataHook = Arc<dyn Fn() -> Result<(), ShellError> + Send + Sync>;
+type ClipboardFilesHook = Arc<dyn Fn(&ClipboardFiles) + Send + Sync>;
 
 /// Where a test puts its [`OpHook`]: set with `*slot.lock() = Some(..)`, and called by several
 /// operations at once (one held inside it doesn't keep another out).
@@ -385,6 +386,8 @@ pub(crate) struct FakeShell {
     data_clipboard: Mutex<Option<crate::shell::ClipboardData>>,
     /// Hook run on the background thread when `clipboard_data` is read (to test stale/error/cancel).
     on_clipboard_data: Mutex<Option<ClipboardDataHook>>,
+    /// Gates a write before its files become visible, without keeping other writes out.
+    pub(crate) on_clipboard_files: Mutex<Option<ClipboardFilesHook>>,
     /// The local time `local_parts` tells (`None`: it can't be told).
     clock: Mutex<Option<[u16; 6]>>,
     seq: AtomicU32,
@@ -684,9 +687,6 @@ pub(crate) struct FakeShell {
     pub(crate) namespace_opened: Mutex<Vec<String>>,
     /// Extensions (lowercase, no dot) Windows opens with Arke itself (`opens_with_arke`, #913).
     pub(crate) arke_types: Mutex<Vec<String>>,
-    /// Extensions of archives File Explorer shows as folders (`opens_as_folder`); any other opens
-    /// in a program of its own.
-    pub(crate) folder_types: Mutex<Vec<&'static str>>,
     /// Operations run as administrator ("Continue as administrator", #586).
     elevated: Mutex<Vec<crate::shell::SettledOp>>,
     /// Copies and moves run as settled with the user (`Shell::file_op_settled`).
@@ -920,15 +920,6 @@ impl Shell for FakeShell {
         };
         let ext = ext.to_string_lossy().to_lowercase();
         self.arke_types.lock().contains(&ext)
-    }
-
-    fn opens_as_folder(&self, path: &Path) -> bool {
-        assert!(
-            !arke_core::fs::is_ui_thread(),
-            "opens_as_folder called on the UI thread"
-        );
-        let ext = path.extension().map(|ext| ext.to_string_lossy());
-        ext.is_some_and(|ext| self.folder_types.lock().iter().any(|t| *t == ext))
     }
 
     fn expand_env(&self, input: &str) -> String {
@@ -1454,6 +1445,10 @@ impl Shell for FakeShell {
             !arke_core::fs::is_ui_thread(),
             "clipboard opened on the UI thread"
         );
+        let hook = self.on_clipboard_files.lock().clone();
+        if let Some(hook) = hook {
+            hook(files);
+        }
         let gate = self.clipboard_gate.lock().clone();
         if let Some(gate) = gate {
             let _ = gate.recv();

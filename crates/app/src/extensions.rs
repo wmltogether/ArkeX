@@ -548,6 +548,24 @@ pub(crate) fn claims_default_open(cx: &App, path: &Path) -> bool {
     default_open_contribution(cx, path).is_some()
 }
 
+/// Ordinary file opening, shared by the browser, Home and extension hosts. Explicit folder
+/// navigation and an explicitly chosen external application bypass this decision.
+pub(crate) enum DefaultOpenRoute {
+    Extension,
+    ArchiveFolder(PathBuf),
+    System,
+}
+
+pub(crate) fn default_open_route(path: &Path, cx: &App) -> DefaultOpenRoute {
+    if claims_default_open(cx, path) {
+        DefaultOpenRoute::Extension
+    } else if let Some(folder) = crate::explorer::enter::as_folder(path) {
+        DefaultOpenRoute::ArchiveFolder(folder)
+    } else {
+        DefaultOpenRoute::System
+    }
+}
+
 /// Starts the default enabled contribution for `path`, if one claims it.
 pub(crate) fn open_default(path: &Path, cx: &mut App) -> bool {
     let Some((extension, contribution)) = default_open_contribution(cx, path) else {
