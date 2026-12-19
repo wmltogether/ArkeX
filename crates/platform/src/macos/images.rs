@@ -50,7 +50,7 @@ fn request(
     icon: bool,
     cancelled: &dyn Fn() -> bool,
 ) -> io::Result<FileImage> {
-    if !path.is_absolute() || arke_core::remote::is_remote(path) {
+    if !path.is_absolute() || arke_core::site::off_disk(path) {
         return Err(io::ErrorKind::Unsupported.into());
     }
     autoreleasepool(|_| {

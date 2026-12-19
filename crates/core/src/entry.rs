@@ -214,11 +214,7 @@ impl Entry {
         attributes: u32,
     ) -> Self {
         let name: Arc<str> = name.into();
-        let sort_key: Arc<str> = if name.chars().any(char::is_uppercase) {
-            name.to_lowercase().into()
-        } else {
-            Arc::clone(&name)
-        };
+        let sort_key = lowercase(&name);
         Self {
             name,
             sort_key,
@@ -415,7 +411,7 @@ impl Entry {
         #[cfg(target_os = "macos")]
         {
             let path = path();
-            if !crate::remote::is_remote(&path) {
+            if !crate::site::off_disk(&path) {
                 crate::fs::debug_assert_not_ui_thread("package metadata", &path);
                 if let Some(package) = macos::is_package(&path) {
                     let _ = self.package.set(package);
@@ -592,6 +588,26 @@ impl Entry {
     }
 }
 
+/// `name` in lowercase, the same `Arc` when it has no capitals. Run for every item listed, so an
+/// ASCII name (nearly all of them) takes one allocation and no walk over its `char`s.
+fn lowercase(name: &Arc<str>) -> Arc<str> {
+    if !name.is_ascii() {
+        return if name.chars().any(char::is_uppercase) {
+            name.to_lowercase().into()
+        } else {
+            Arc::clone(name)
+        };
+    }
+    if !name.bytes().any(|b| b.is_ascii_uppercase()) {
+        return Arc::clone(name);
+    }
+    let mut lower: Arc<str> = Arc::from(&**name);
+    if let Some(lower) = Arc::get_mut(&mut lower) {
+        lower.make_ascii_lowercase();
+    }
+    lower
+}
+
 /// Read-only attribute bit.
 const FILE_ATTRIBUTE_READONLY: u32 = 0x1;
 /// Archive attribute bit.
@@ -730,6 +746,30 @@ mod tests {
         assert_eq!(e.extension(), "");
         let e = Entry::new(format!("a.b{sep}Notes.TXT"), EntryKind::File, 1, None, 0);
         assert_eq!(e.extension(), "txt");
+    }
+
+    /// The sort key is the name in lowercase, whatever its script, and the name itself (not a
+    /// copy) when there is nothing to change.
+    #[test]
+    fn the_sort_key_is_the_name_in_lowercase() {
+        for name in [
+            "",
+            "Report 12 FINAL.Txt",
+            "ÉCLAIR.TXT",
+            "ΟΔΟΣ.md",
+            "İstanbul",
+            "報告 A.docx",
+            "\u{1F389} Party",
+            "ｆｕｌｌ Ｗｉｄｅ",
+            "\u{FFFD}B",
+        ] {
+            let entry = Entry::new(name, EntryKind::File, 0, None, 0);
+            assert_eq!(*entry.sort_key, *name.to_lowercase(), "{name}");
+        }
+        for name in ["plain-name_01.txt", "報告.docx", "éclair"] {
+            let entry = Entry::new(name, EntryKind::File, 0, None, 0);
+            assert!(Arc::ptr_eq(&entry.name, &entry.sort_key), "{name}");
+        }
     }
 
     /// As `ls -l` writes them, special bits in the `x` places; the file type bits don't show.

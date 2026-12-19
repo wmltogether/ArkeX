@@ -1095,6 +1095,133 @@ fn drawn_in(
     popup_cx.debug_bounds(selector)
 }
 
+const ACTION_BUTTONS: [(&str, &str, &str); 5] = [
+    (
+        "menu-action-NewFolderIn",
+        "menu-action-label-NewFolderIn",
+        "menu.new_folder",
+    ),
+    ("menu-action-Cut", "menu-action-label-Cut", "menu.cut"),
+    ("menu-action-Copy", "menu-action-label-Copy", "menu.copy"),
+    (
+        "menu-action-Rename",
+        "menu-action-label-Rename",
+        "menu.rename",
+    ),
+    (
+        "menu-action-Delete",
+        "menu-action-label-Delete",
+        "menu.delete",
+    ),
+];
+
+/// Measure the complete localized label, its own drawn box, the hit target and the row's edges.
+fn assert_action_label_geometry(
+    popup_cx: &mut VisualTestContext,
+    buttons: &[(&'static str, &'static str, &'static str)],
+    locale: &str,
+    scale: u32,
+) {
+    use crate::theme;
+    let panel = drawn_in(popup_cx, "context-menu-0").expect("the menu drawn");
+    let tolerance = px(0.5);
+    let mut previous: Option<Bounds<gpui::Pixels>> = None;
+    let mut minimum = theme::s_8() * 2. + theme::s_8() * buttons.len().saturating_sub(1) as f32;
+    for &(selector, label_selector, key) in buttons {
+        let button = drawn_in(popup_cx, selector).expect("the button drawn");
+        let label_box = drawn_in(popup_cx, label_selector).expect("the label drawn");
+        let label = t!(key).into_owned();
+        let run = gpui::TextRun {
+            len: label.len(),
+            font: theme::ui_font_at(gpui::FontWeight::NORMAL),
+            color: gpui::Hsla::default(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let text = popup_cx.update(|window, _| {
+            window
+                .text_system()
+                .shape_line(label.into(), theme::fs_12(), &[run], None)
+                .width
+        });
+        assert!(
+            label_box.size.width + tolerance >= text,
+            "{locale} at {scale}%: {key} label {label_box:?}, full text {text:?}"
+        );
+        assert!(
+            button.size.width + tolerance >= text.max(theme::icon()) + theme::s_12() * 2.,
+            "{locale} at {scale}%: {key} hit target {button:?}, full text {text:?}"
+        );
+        assert!(
+            label_box.left() - button.left() + tolerance >= theme::s_12()
+                && button.right() - label_box.right() + tolerance >= theme::s_12(),
+            "{locale} at {scale}%: {key} label padding: {button:?}, {label_box:?}"
+        );
+        if let Some(previous) = previous {
+            assert!(
+                button.left() - previous.right() + tolerance >= theme::s_8(),
+                "{locale} at {scale}%: adjacent action targets overlap or crowd"
+            );
+        } else {
+            assert!(
+                button.left() - panel.left() + tolerance >= theme::s_8(),
+                "{locale} at {scale}%: the first target keeps the row's outer margin"
+            );
+        }
+        minimum += text.max(theme::icon()) + theme::s_12() * 2.;
+        previous = Some(button);
+    }
+    if let Some(last) = previous {
+        assert!(
+            panel.right() - last.right() + tolerance >= theme::s_8(),
+            "{locale} at {scale}%: the last target keeps the row's outer margin: panel {panel:?}, last {last:?}, required {:?}",
+            theme::s_8()
+        );
+    }
+    assert!(
+        panel.size.width + tolerance >= minimum,
+        "{locale} at {scale}%: menu {panel:?}, full action row needs {minimum:?}"
+    );
+}
+
+/// Folder actions grow to fit their complete labels in every supported language and scale.
+/// A file's four actions keep the same padding and gaps while fitting their own labels.
+#[gpui::test]
+fn icon_buttons_have_room_for_their_labels(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(LOCAL_FOLDER, vec![dir("docs"), file("a.txt", 1)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), LOCAL_FOLDER);
+    wait_until(cx, &view, "load", loaded(LOCAL_FOLDER));
+    for locale in arke_lang::codes() {
+        rust_i18n::set_locale(locale);
+        right_click(&view, cx, Some(0));
+        let (popup, _) = level_popup(&view, cx, 0).expect("the menu has a window");
+        let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
+        for scale in [100, 125] {
+            crate::theme::set_scale(scale);
+            assert_action_label_geometry(&mut popup_cx, &ACTION_BUTTONS, locale, scale);
+        }
+        crate::theme::set_scale(100);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+
+    for locale in arke_lang::codes() {
+        rust_i18n::set_locale(locale);
+        right_click(&view, cx, Some(1));
+        let (popup, _) = level_popup(&view, cx, 0).expect("the menu has a window");
+        let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
+        for scale in [100, 125] {
+            crate::theme::set_scale(scale);
+            assert_action_label_geometry(&mut popup_cx, &ACTION_BUTTONS[1..], locale, scale);
+        }
+        crate::theme::set_scale(100);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+}
+
 /// In Chinese the icon buttons' text is the label alone, never "剪下(T)", which crowds them. The
 /// key shows beside the top of the icon once the underlines do, with a gap, without moving the
 /// button, and works whether it is shown or not (#422).
@@ -2156,55 +2283,18 @@ fn localized_folder_actions_keep_label_padding_and_separate_hit_targets(cx: &mut
     fs.insert_dir(LOCAL_FOLDER, vec![dir("folder")]);
     let (view, cx) = setup(cx, fs, Arc::default(), LOCAL_FOLDER);
     wait_until(cx, &view, "folder loaded", loaded(LOCAL_FOLDER));
-    for locale in ["en", "zh-CN", "de", "th"] {
+    for locale in arke_lang::codes() {
         rust_i18n::set_locale(locale);
         right_click(&view, cx, Some(0));
         let (popup, _) = level_popup(&view, cx, 0).expect("folder menu has a window");
         let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
         for scale in [100, 125] {
             crate::theme::set_scale(scale);
-            popup_cx.update(|window, _| window.refresh());
-            popup_cx.run_until_parked();
-            let mut previous: Option<Bounds<gpui::Pixels>> = None;
-            for (selector, label) in [
-                ("menu-action-NewFolderIn", "menu.new_folder"),
-                ("menu-action-Cut", "menu.cut"),
-                ("menu-action-Copy", "menu.copy"),
-                ("menu-action-Rename", "menu.rename"),
-                ("menu-action-Delete", "menu.delete"),
-            ] {
-                let bounds =
-                    drawn_in(&mut popup_cx, selector).expect("upstream action is retained");
-                let label = t!(label).into_owned();
-                let text = popup_cx.update(|window, _| {
-                    let run = gpui::TextRun {
-                        len: label.len(),
-                        font: crate::theme::ui_font_at(gpui::FontWeight::NORMAL),
-                        color: gpui::Hsla::default(),
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    };
-                    window
-                        .text_system()
-                        .shape_line(label.into(), crate::theme::fs_12(), &[run], None)
-                        .width
-                });
-                assert!(
-                    bounds.size.width >= text + crate::theme::s_12() * 2.,
-                    "{locale}: {selector}: {bounds:?}, text {text:?}"
-                );
-                if let Some(previous) = previous {
-                    assert!(
-                        bounds.left() >= previous.right() + crate::theme::s_8(),
-                        "{locale}: adjacent action targets overlap or crowd"
-                    );
-                }
-                previous = Some(bounds);
-            }
+            assert_action_label_geometry(&mut popup_cx, &ACTION_BUTTONS, locale, scale);
         }
         crate::theme::set_scale(100);
         cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
     }
     rust_i18n::set_locale("en");
 }

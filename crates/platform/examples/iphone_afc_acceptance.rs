@@ -119,25 +119,28 @@ fn verify_read_only(
     // Policy checks use an unattached identity and a synthetic path, never a user's photo.
     let host = "iphone-afc-owned-policy-probe";
     let path = "/DCIM/arkex-policy-probe/photo.jpg";
-    if !matches!(
-        adapter.delete(host, path, &NoProgress),
-        Err(RemoteError::ReadOnly)
-    ) || !matches!(
-        adapter.mkdir(host, "/DCIM/arkex-refused"),
-        Err(RemoteError::ReadOnly)
-    ) || !matches!(
-        adapter.rename(host, path, "/DCIM/arkex-refused.jpg"),
-        Err(RemoteError::ReadOnly)
-    ) || !matches!(
-        adapter.upload(
-            host,
-            "/DCIM/arkex-refused.jpg",
-            &mut std::io::empty(),
-            0,
-            &NoProgress
-        ),
-        Err(RemoteError::ReadOnly)
-    ) {
+    if !matches!(adapter.delete(host, path), Err(RemoteError::ReadOnly))
+        || !matches!(
+            adapter.create_folder(host, "/DCIM/arkex-refused"),
+            Err(RemoteError::ReadOnly)
+        )
+        || !matches!(
+            adapter.rename(host, path, "/DCIM/arkex-refused.jpg"),
+            Err(RemoteError::ReadOnly)
+        )
+        || !matches!(
+            adapter
+                .write(
+                    host,
+                    "/DCIM/arkex-refused.jpg",
+                    &mut std::io::empty(),
+                    0,
+                    &NoProgress
+                )
+                .map_err(|failure| failure.error),
+            Err(RemoteError::ReadOnly)
+        )
+    {
         return Err("Read-only policy failure".into());
     }
     Ok(())

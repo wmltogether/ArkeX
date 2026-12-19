@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 
 use arke_remote::TransferSink;
 use arke_remote::error::{RemoteError, RemoteResult};
-use arke_remote::mtp::{Device, Object, Portable};
+use arke_remote::mtp::{Access, Device, Object, Portable, WriteFailure};
 
 use super::Mtp;
 use crate::macos::iphone::{self, Iphone};
@@ -87,23 +87,32 @@ impl Portable for Devices {
     ) -> RemoteResult<u64> {
         self.adapter(key).read(key, path, out, max, sink)
     }
-    fn mkdir(&self, key: &str, path: &str) -> RemoteResult<()> {
-        self.adapter(key).mkdir(key, path)
+    fn attachment_identity(&self, key: &str) -> RemoteResult<Option<String>> {
+        self.adapter(key).attachment_identity(key)
     }
-    fn upload(
+    fn access(&self, key: &str, path: &str) -> RemoteResult<Access> {
+        self.adapter(key).access(key, path)
+    }
+    fn create_folder(&self, key: &str, path: &str) -> RemoteResult<()> {
+        self.adapter(key).create_folder(key, path)
+    }
+    fn write(
         &self,
         key: &str,
         path: &str,
         input: &mut dyn Read,
         len: u64,
         sink: &dyn TransferSink,
-    ) -> RemoteResult<()> {
-        self.adapter(key).upload(key, path, input, len, sink)
+    ) -> Result<u64, WriteFailure> {
+        self.adapter(key).write(key, path, input, len, sink)
     }
-    fn delete(&self, key: &str, path: &str, sink: &dyn TransferSink) -> RemoteResult<()> {
-        self.adapter(key).delete(key, path, sink)
+    fn delete(&self, key: &str, path: &str) -> RemoteResult<()> {
+        self.adapter(key).delete(key, path)
     }
-    fn rename(&self, key: &str, from: &str, to: &str) -> RemoteResult<()> {
-        self.adapter(key).rename(key, from, to)
+    fn rename(&self, key: &str, path: &str, name: &str) -> RemoteResult<()> {
+        self.adapter(key).rename(key, path, name)
+    }
+    fn move_into(&self, key: &str, path: &str, folder: &str) -> RemoteResult<()> {
+        self.adapter(key).move_into(key, path, folder)
     }
 }

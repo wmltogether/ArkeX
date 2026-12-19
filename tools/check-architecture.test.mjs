@@ -11,8 +11,9 @@ test('accepts the domain chain and UI-owned GPUI dependency', () => {
   assert.deepEqual(architectureProblems(fixture(
     ['arke-formats'],
     ['arke-core', [{ name: 'arke-formats' }]],
+    ['arke-lang'],
     ['arke-remote', [{ name: 'arke-core' }]],
-    ['arke-platform', [{ name: 'arke-core' }, { name: 'arke-remote' }]],
+    ['arke-platform', [{ name: 'arke-core' }, { name: 'arke-remote' }, { name: 'arke-lang' }]],
     ['arke-ui', [{ name: 'arke-core' }, { name: 'gpui-pre', rename: 'gpui' }]],
   )), []);
 });

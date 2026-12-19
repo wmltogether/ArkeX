@@ -430,6 +430,24 @@ pub(crate) fn extension_library_path(extension: &BundledExtension) -> Option<Pat
 type HostKey = (PathBuf, String, PathBuf);
 type HostTable = parking_lot::Mutex<HashMap<HostKey, Child>>;
 
+#[cfg(test)]
+#[derive(Default)]
+struct TestLaunches(Vec<PathBuf>);
+
+#[cfg(test)]
+impl gpui::Global for TestLaunches {}
+
+/// Records successful extension launches only in tests that explicitly opt in.
+#[cfg(test)]
+pub(crate) fn record_launches_for_test(cx: &mut App) {
+    cx.set_global(TestLaunches::default());
+}
+
+#[cfg(test)]
+pub(crate) fn take_launches_for_test(cx: &mut App) -> Vec<PathBuf> {
+    std::mem::take(&mut cx.global_mut::<TestLaunches>().0)
+}
+
 /// Starts one extension contribution's host for `path`.
 #[expect(
     clippy::significant_drop_tightening,
@@ -441,7 +459,15 @@ pub(crate) fn launch_contribution(
     contribution: &Contribution,
     cx: &mut App,
 ) -> bool {
-    if cfg!(test) || !is_enabled(cx, extension) {
+    if !is_enabled(cx, extension) {
+        return false;
+    }
+    #[cfg(test)]
+    if cx.has_global::<TestLaunches>() {
+        cx.global_mut::<TestLaunches>().0.push(path.to_path_buf());
+        return true;
+    }
+    if cfg!(test) {
         return false;
     }
     let Some(library) = extension_library_path(extension) else {
@@ -512,6 +538,15 @@ fn activate_host_process(pid: u32) {
 
 #[cfg(not(target_os = "macos"))]
 fn activate_host_process(_pid: u32) {}
+
+/// Whether an ordinary open can be claimed before a virtual file is staged.
+pub(crate) fn claims_default_open(cx: &App, path: &Path) -> bool {
+    #[cfg(test)]
+    if !cx.has_global::<TestLaunches>() {
+        return false;
+    }
+    default_open_contribution(cx, path).is_some()
+}
 
 /// Starts the default enabled contribution for `path`, if one claims it.
 pub(crate) fn open_default(path: &Path, cx: &mut App) -> bool {

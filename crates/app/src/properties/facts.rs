@@ -1,10 +1,11 @@
 //! What the window says about the items, worked out from what was read and counted: the
 //! lines under the name, the facts of the General and Time cards, where the space goes.
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use arke_core::dirsize::{Category, Usage};
 use arke_core::format::{format_count, format_size, type_label};
+use arke_core::path::{folder_of, shown_text};
 use rust_i18n::t;
 
 use super::{Counting, InfoRow, Properties, Row, SpaceView, count_usize, leaf, on_disk_of};
@@ -146,6 +147,21 @@ impl Properties {
         lines
     }
 
+    /// Where the items are: the folder all of them are in, if it is one.
+    fn location_row(&self) -> Option<InfoRow> {
+        let rows = self.rows();
+        let folders: Option<Vec<PathBuf>> = rows.iter().map(|r| folder_of(&r.path)).collect();
+        let folders = folders?;
+        let first = folders.first()?;
+        if folders.iter().any(|folder| folder != first) {
+            return None;
+        }
+        let shows = self.single().map_or(first, |row| &row.path).clone();
+        let text = shown_text(first);
+        let row = InfoRow::link("props-location", t!("col.location"), text, Some(shows));
+        Some(row)
+    }
+
     /// The facts of the General card, then the Time card, in order.
     pub(super) fn info_rows(&self) -> Vec<InfoRow> {
         let Some(loaded) = self.loaded.as_ref() else {
@@ -154,19 +170,7 @@ impl Properties {
         let shell = &self.services.shell;
         let mut out = Vec::new();
         let single = self.single();
-        // Where: the shared folder of the items.
-        let parents: Vec<&Path> = loaded.rows.iter().filter_map(|r| r.path.parent()).collect();
-        if let Some(first) = parents.first()
-            && parents.iter().all(|p| p == first)
-            && parents.len() == loaded.rows.len()
-        {
-            out.push(InfoRow::link(
-                "props-location",
-                t!("col.location"),
-                first.display().to_string(),
-                Some(single.map_or_else(|| first.to_path_buf(), |r| r.path.clone())),
-            ));
-        }
+        out.extend(self.location_row());
         let calculating = t!("props.calculating").into_owned();
         if loaded.drive.is_none() {
             let walking = self.walking();
@@ -185,22 +189,22 @@ impl Properties {
             let mut size_row = InfoRow::plain("props-size", t!("col.size"), size);
             size_row.stoppable = walking;
             out.push(size_row);
-            if !self.partial_size() {
+            if loaded.archived.is_some() {
+                out.extend(self.archived_rows());
+            } else if !self.partial_size() {
                 out.push(InfoRow::plain(
                     "props-ondisk",
                     t!("props.size_on_disk"),
                     on_disk.map_or(calculating, Self::size_text),
                 ));
-                if self.any_folder() {
-                    out.push(InfoRow::plain(
-                        "props-contains",
-                        t!("props.contains_label"),
-                        self.usage().map_or_else(
-                            || t!("props.calculating").into_owned(),
-                            Self::contains_text,
-                        ),
-                    ));
-                }
+            }
+            if self.any_folder() && !self.partial_size() {
+                out.push(InfoRow::plain(
+                    "props-contains",
+                    t!("props.contains_label"),
+                    self.usage()
+                        .map_or_else(|| t!("props.calculating").into_owned(), Self::contains_text),
+                ));
             }
             // A picture's size in pixels, which was only in the line under the name.
             if let Some(photo) = loaded.photo.as_ref() {
@@ -247,7 +251,8 @@ impl Properties {
         let space = self.space.as_ref()?;
         // An empty folder, once counted, has nothing to break down.
         let empty = space.usage.bytes == 0 && matches!(self.counting, Counting::Done);
-        if !self.any_folder() || empty {
+        // An archive says how much, not of what.
+        if !self.any_folder() || empty || self.is_archived() {
             return None;
         }
         let mut categories: Vec<(Category, u64)> = Category::ALL

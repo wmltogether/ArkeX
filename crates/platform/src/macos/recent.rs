@@ -255,7 +255,7 @@ fn store_lock(path: &Path) -> Arc<Mutex<()>> {
 /// inputs rather than lossily transforming them.
 fn normalize_path(path: &Path) -> io::Result<PathBuf> {
     if !path.is_absolute()
-        || arke_core::remote::is_remote(path)
+        || arke_core::site::off_disk(path)
         || path.as_os_str().as_bytes().contains(&0)
         || path.components().any(|part| part == Component::ParentDir)
     {

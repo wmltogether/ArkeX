@@ -21,7 +21,8 @@ use gpui::{Context, Global};
 use rust_i18n::t;
 
 use super::{
-    ContextMenu, MenuCommand, MenuEntry, ShellMenuEvent, decorate, item, item_with_shortcut, lab,
+    ContextMenu, KEYED, MenuCommand, MenuEntry, ShellMenuEvent, decorate, item, item_with_shortcut,
+    lab,
 };
 use crate::explorer::{AppEvent, Explorer, spawn_thread};
 use crate::media::MenuIcon;
@@ -75,11 +76,11 @@ impl Global for Known {}
 /// The rows of a folder's "New": Folder (F), Shortcut (S), then the types by name. The text
 /// document is Arke's own command (its name, its key T); without a registration for it (or before
 /// the first read) it is Arke's own row.
-pub(super) fn new_rows(list: &NewList, cx: &gpui::App) -> Vec<MenuEntry> {
+pub(super) fn new_rows(list: &NewList, _cx: &gpui::App) -> Vec<MenuEntry> {
     use MenuCommand as C;
     let mut rows = vec![item_with_shortcut(
         lab("new_sub_folder", t!("menu.new_sub_folder")),
-        crate::commands::hint("new_folder", cx).map(Into::into),
+        KEYED.map(Into::into),
         C::NewFolder,
     )];
     if list.shortcut.is_some() {
@@ -141,7 +142,8 @@ impl ContextMenu {
         }) else {
             return;
         };
-        let rows = new_rows(list, cx);
+        let mut rows = new_rows(list, cx);
+        super::show_keys(&mut rows, cx);
         let count = rows.len();
         if let Some(MenuEntry::Submenu { children, .. }) = self.entries.get_mut(at) {
             *children = rows;

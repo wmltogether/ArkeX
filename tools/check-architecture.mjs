@@ -11,16 +11,17 @@ const INTERNAL = {
   'arkex-plugin-archiver-metadata': ['arke-core', 'arke-extension-api'],
   'arke-notes': [],
   'arke-core': ['arke-formats'],
+  'arke-lang': [],
   'arke-remote': ['arke-core'],
   'arke-ui': ['arke-core'],
-  'arke-platform': ['arke-core', 'arke-remote'],
+  'arke-platform': ['arke-core', 'arke-remote', 'arke-lang'],
   'arke-indexd': ['arke-core'],
   'arke-video': [],
   'arke-video-host': ['arke-video'],
-  'arke-app': ['arke-core', 'arke-extension-api', 'arkex-plugin-archiver-metadata', 'arke-notes', 'arke-platform', 'arke-remote', 'arke-ui', 'arke-indexd', 'arke-video'],
+  'arke-app': ['arke-lang', 'arke-core', 'arke-extension-api', 'arkex-plugin-archiver-metadata', 'arke-notes', 'arke-platform', 'arke-remote', 'arke-ui', 'arke-indexd', 'arke-video'],
   genfiles: [],
   genicon: [],
-  xtask: ['arke-notes'],
+  xtask: ['arke-notes', 'arke-lang'],
 };
 
 const NATIVE_SDK = /^(?:windows|windows-core|windows-sys|windows-collections|winreg|objc2(?:-.+)?|block2|dispatch2|core-foundation(?:-sys)?|core-graphics(?:-types)?)$/;

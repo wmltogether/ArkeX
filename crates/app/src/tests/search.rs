@@ -79,48 +79,61 @@ fn this_mac_indexes_visible_home_entries_only_after_opt_in(cx: &mut TestAppConte
 
 /// Whether `name` is one the pane's search box goes by. A screen reader names the box by its
 /// placeholder, which says where it searches: this folder, its subfolders, this PC.
-fn is_search_box_name(name: &str) -> bool {
+fn is_search_box_name(name: &str, find_key: &str) -> bool {
     let plain = [
-        t!("filter.placeholder"),
-        t!("filter.search_placeholder"),
-        t!("filter.computer_placeholder"),
+        format!("{}{find_key}", t!("filter.placeholder")),
+        t!("filter.search_placeholder").into_owned(),
+        t!("filter.computer_placeholder").into_owned(),
     ];
     if plain.iter().any(|message| message == name) {
         return true;
     }
     [
-        t!("filter.placeholder_in", folder = HOLE),
-        t!("filter.search_in_placeholder", name = HOLE),
+        (t!("filter.placeholder_in", folder = HOLE), find_key),
+        (t!("filter.search_in_placeholder", name = HOLE), ""),
     ]
     .iter()
-    .filter_map(|message| message.split_once(HOLE))
-    .any(|(before, after)| {
-        name.len() > before.len() + after.len() && name.starts_with(before) && name.ends_with(after)
+    .filter_map(|(message, key)| {
+        message
+            .split_once(HOLE)
+            .map(|(b, a)| (b, format!("{a}{key}")))
     })
+    .any(|(before, after)| {
+        name.len() > before.len() + after.len()
+            && name.starts_with(before)
+            && name.ends_with(&after)
+    })
+}
+
+/// The current key, formatted exactly as the search box's accessible placeholder shows it.
+fn find_key_suffix(cx: &mut VisualTestContext) -> String {
+    cx.update(|_, cx| crate::commands::with_key("", "focus_filter", cx))
 }
 
 /// Whether `node` is the pane's search box: a text box named like it, and not the Recycle Bin's
 /// own box, whose name "Search Recycle Bin (Ctrl+F)" reads like "Search %{folder} (Ctrl+F)".
-fn is_search_box(node: &screen::Node<'_>) -> bool {
+fn is_search_box(node: &screen::Node<'_>, find_key: &str) -> bool {
     node.role() == "TextInput"
-        && is_search_box_name(node.label())
-        && node.label() != t!("recycle.search_placeholder")
+        && is_search_box_name(node.label(), find_key)
+        && node.label() != format!("{}{find_key}", t!("recycle.search_placeholder"))
 }
 
 /// Whether the keyboard is in the pane's search box, as a screen reader finds it.
 pub(super) fn in_search_box(cx: &mut VisualTestContext) -> bool {
+    let find_key = find_key_suffix(cx);
     screen::connect(cx);
     screen::Screen::read(cx)
         .focused()
-        .is_some_and(|n| is_search_box(&n))
+        .is_some_and(|n| is_search_box(&n, &find_key))
 }
 
 /// The name a screen reader reads for the pane's search box: its placeholder.
 pub(super) fn search_box_name(cx: &mut VisualTestContext) -> String {
+    let find_key = find_key_suffix(cx);
     screen::connect(cx);
     let names: Vec<String> = screen::Screen::read(cx)
         .with_role("TextInput")
-        .filter(is_search_box)
+        .filter(|node| is_search_box(node, &find_key))
         .map(|n| n.label().to_owned())
         .collect();
     assert_eq!(names.len(), 1, "one search box: {names:?}");

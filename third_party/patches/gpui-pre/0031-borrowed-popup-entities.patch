@@ -3,9 +3,10 @@ Keep borrowed popup entities associated with their owner window without repainti
 Opt-in per transient window; invalidation still reaches both windows.
 
 diff --git a/src/app.rs b/src/app.rs
+index 61243907852e6c85069fea97ce87a16c43e3bacb..6d32605ec33b2541897acae0e23082cb346c5263 100644
 --- a/src/app.rs
 +++ b/src/app.rs
-@@ -1490,6 +1490,7 @@
+@@ -1490,6 +1490,7 @@ impl App {
      pub(crate) fn record_entities_accessed(
          &mut self,
          window_handle: AnyWindowHandle,
@@ -13,7 +14,7 @@ diff --git a/src/app.rs b/src/app.rs
          invalidator: WindowInvalidator,
          entities: &FxHashSet<EntityId>,
      ) {
-@@ -1507,8 +1508,13 @@
+@@ -1507,8 +1508,13 @@ impl App {
                  .entry(*entity)
                  .or_default()
                  .insert(window_handle.id, invalidator.clone());
@@ -29,9 +30,10 @@ diff --git a/src/app.rs b/src/app.rs
          tracked_entities.clear();
          tracked_entities.extend(entities.iter().copied());
 diff --git a/src/window.rs b/src/window.rs
+index 604a938bceafc2e0c56fcd92ae97555557f803a4..0d591309b6dec4d2adc2461bd3b20acfcda8b844 100644
 --- a/src/window.rs
 +++ b/src/window.rs
-@@ -1251,6 +1251,7 @@
+@@ -1251,6 +1251,7 @@ pub struct Window {
      pub(crate) viewport_size: Size<Pixels>,
      layout_engine: Option<TaffyLayoutEngine>,
      pub(crate) root: Option<AnyView>,
@@ -39,7 +41,7 @@ diff --git a/src/window.rs b/src/window.rs
      pub(crate) element_id_stack: ElementIdStack,
      pub(crate) text_style_stack: Vec<TextStyleRefinement>,
      pub(crate) rendered_entity_stack: Vec<EntityId>,
-@@ -2495,6 +2496,7 @@
+@@ -2499,6 +2500,7 @@ impl Window {
              viewport_size: content_size,
              layout_engine: Some(TaffyLayoutEngine::new()),
              root: None,
@@ -47,7 +49,7 @@ diff --git a/src/window.rs b/src/window.rs
              element_id_stack: ElementIdStack::default(),
              text_style_stack: Vec::new(),
              rendered_entity_stack: Vec::new(),
-@@ -3566,6 +3568,13 @@
+@@ -3571,6 +3573,13 @@ impl Window {
              .set_background_appearance(background_appearance);
      }
  
@@ -61,7 +63,7 @@ diff --git a/src/window.rs b/src/window.rs
      /// Mark the window as dirty at the platform level.
      pub fn set_window_edited(&mut self, edited: bool) {
          self.platform_window.set_edited(edited);
-@@ -4101,6 +4110,7 @@
+@@ -4120,6 +4129,7 @@ impl Window {
          let handle = self.handle;
          cx.record_entities_accessed(
              handle,

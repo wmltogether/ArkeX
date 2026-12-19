@@ -143,6 +143,8 @@ zhcn.KeepSettings=要保留 ArkeX 的设置、固定的文件夹和工作区，�
 #endif
 
 [Tasks]
+; Shortcuts are made on a first install only (`Updating`, #1712): Setup would otherwise tick this
+; again as the last install left it and bring back a shortcut the user deleted or moved.
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
@@ -156,8 +158,9 @@ Type: files; Name: "{app}\arkex.exe.kept*"
 [Icons]
 ; The installed copy's AppUserModelID (`crates/platform/src/windows/app_id.rs`): pinned from
 ; these, ArkeX shares the taskbar button of its windows (#589).
-Name: "{autoprograms}\ArkeX"; Filename: "{app}\arkex.exe"; AppUserModelID: "wmltogether.ArkeX"
-Name: "{autodesktop}\ArkeX"; Filename: "{app}\arkex.exe"; AppUserModelID: "wmltogether.ArkeX"; Tasks: desktopicon
+; Updates preserve shortcuts the user deleted or moved.
+Name: "{autoprograms}\ArkeX"; Filename: "{app}\arkex.exe"; AppUserModelID: "wmltogether.ArkeX"; Check: IsFirstInstall
+Name: "{autodesktop}\ArkeX"; Filename: "{app}\arkex.exe"; AppUserModelID: "wmltogether.ArkeX"; Tasks: desktopicon; Check: IsFirstInstall
 
 [Registry]
 ; All users only (#451): "Open folders in ArkeX" points folders at ArkeX's COM class from HKCU, but a
@@ -194,13 +197,29 @@ var
   Installed: Boolean;
   { [Run] starts whatever arkex.exe is there, the old one too. }
   StartedByRun: Boolean;
+  { An Arke of this install mode is there already (set before anything is installed: Setup writes
+    its own entry at the end). }
+  Updating: Boolean;
 
 function HasParam(Name: String): Boolean;
 begin
   Result := Pos(Uppercase(Name), Uppercase(GetCmdTail)) > 0;
 end;
 
-{ ArkeX's updater passes /LAUNCH so the new version starts when the silent update is done. }
+{ For [Icons]: a Check names a function. }
+function IsFirstInstall: Boolean;
+begin
+  Result := not Updating;
+end;
+
+{ An update has nothing to ask on the tasks page: its only task is a shortcut, and an update makes
+  none. The page would offer the box ticked as the last install left it (#1712). }
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = wpSelectTasks) and RegKeyExists(HKA, UninstallKey);
+end;
+
+{ Arke's updater passes /LAUNCH so the new version starts when the silent update is done. }
 function LaunchAfterUpdate: Boolean;
 begin
   Result := WizardSilent and HasParam('/LAUNCH') and not HasParam('/BACKGROUND');
@@ -292,6 +311,7 @@ begin
   Result := '';
   Exe := ExpandConstant('{app}\arkex.exe');
   Kept := Exe + '.kept';
+  Updating := RegKeyExists(HKA, UninstallKey);
   if not RegQueryStringValue(HKA, UninstallKey, 'DisplayVersion', KeptVersion) then
     KeptVersion := '';
   if FileExists(Exe) then

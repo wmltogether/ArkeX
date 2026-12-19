@@ -35,6 +35,7 @@ cc = "1"
 
 [dependencies]
 arke-core.workspace = true
+arke-lang.workspace = true
 flume.workspace = true
 image.workspace = true
 log.workspace = true

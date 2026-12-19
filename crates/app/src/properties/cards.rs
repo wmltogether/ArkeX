@@ -476,7 +476,8 @@ impl Properties {
         if !capabilities.read_default_app {
             return None;
         }
-        self.single().filter(|r| !r.entry.is_dir_like())?;
+        self.single()
+            .filter(|r| !r.entry.is_dir_like() && !self.is_archived())?;
         let app = self
             .loaded
             .as_ref()

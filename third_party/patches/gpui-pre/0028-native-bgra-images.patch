@@ -142,10 +142,10 @@ index ee8b9c8f985f1a297c4280da742533252d4564c9..188f3d58c06036c8d37844478abf9d3c
      #[cfg(target_os = "windows")]
      pub texture: crate::SharedTexture,
 diff --git a/src/window.rs b/src/window.rs
-index 030388022b110e71c7e609b0be71521ff097d5f1..a763ec992cad8669c462fb87a42e1223db337bdc 100644
+index a0ba1fa35c8e03a75ab1660f9353fb0b248aba7f..5c6d521c2a2231542137a8d53c26aba927887812 100644
 --- a/src/window.rs
 +++ b/src/window.rs
-@@ -5663,6 +5663,25 @@ impl Window {
+@@ -5675,6 +5675,25 @@ impl Window {
              return Ok(());
          }
  
@@ -171,7 +171,7 @@ index 030388022b110e71c7e609b0be71521ff097d5f1..a763ec992cad8669c462fb87a42e1223
          let params = RenderImageParams {
              image_id: data.id,
              frame_index,
-@@ -5762,6 +5781,10 @@ impl Window {
+@@ -5774,6 +5793,10 @@ impl Window {
              bounds,
              content_mask,
              image_buffer,

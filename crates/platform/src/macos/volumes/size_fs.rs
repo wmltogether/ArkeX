@@ -46,7 +46,7 @@ fn private_library(path: &Path, home: Option<&Path>) -> bool {
 
 impl FolderSizeFs {
     fn require_folder(&self, path: &Path) -> io::Result<()> {
-        if arke_core::remote::is_remote(path) {
+        if arke_core::site::off_disk(path) {
             return Ok(());
         }
         if private_library(path, self.home.as_deref()) {
@@ -66,7 +66,7 @@ impl Fs for FolderSizeFs {
     fn read_dir(&self, path: &Path) -> io::Result<DirIter> {
         self.require_folder(path)?;
         let entries = self.fs.read_dir(path)?;
-        if arke_core::remote::is_remote(path) {
+        if arke_core::site::off_disk(path) {
             return Ok(entries);
         }
         let parent = path.to_owned();

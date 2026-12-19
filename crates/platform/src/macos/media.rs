@@ -147,7 +147,7 @@ pub fn media_details(path: &Path) -> Result<Option<MediaDetails>, PlatformError>
 
 fn is_safe_local_path(path: &Path) -> bool {
     path.is_absolute()
-        && !arke_core::remote::is_remote(path)
+        && !arke_core::site::off_disk(path)
         && !path.as_os_str().as_encoded_bytes().contains(&0)
         && !path.components().any(|part| part == Component::ParentDir)
 }

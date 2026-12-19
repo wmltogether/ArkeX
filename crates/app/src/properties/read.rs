@@ -20,6 +20,10 @@ const HERO_DECODE: u32 = 320;
 ///
 /// `ready` is called with what counting needs (the rows, their details and the drive's cluster
 /// size) as soon as that is read, before the slower shell calls (picture, program, places).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one background snapshot publishes the initial rows before collecting native details"
+)]
 pub(super) fn read_items(
     services: &Services,
     targets: &[(PathBuf, bool)],
@@ -99,9 +103,18 @@ pub(super) fn read_items(
             label: volume.label,
             file_system: volume.file_system,
             space,
+            native_tools: shell.native_disk_tools_for(&r.path),
         }
     });
-    let (icon, picture, photo) = single.map_or((None, false, None), |r| hero_of(services, r));
+    // A symbolic link to a file shows what it leads to, as in the list (#1854).
+    let leads_to = single
+        .filter(|r| crate::media::is_file_link(&r.entry))
+        .and_then(|r| crate::media::link_leads_to(shell.as_ref(), services.fs.as_ref(), &r.path))
+        .map(|(path, entry)| Row { path, entry });
+    let (icon, picture, photo) = leads_to
+        .as_ref()
+        .or(single)
+        .map_or((None, false, None), |r| hero_of(services, r));
     // The mark is looked for on files that are here; a cloud file that is not is left alone.
     let blocked = single
         .filter(|r| !r.entry.is_dir_like() && !r.entry.is_cloud_placeholder())
@@ -124,6 +137,7 @@ pub(super) fn read_items(
         blocked,
         places,
         posix_perms,
+        archived: None,
     }
 }
 

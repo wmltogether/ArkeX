@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use super::{ArchiveError, ArchiveKind, ArchiveListing, ExtractOptions, ExtractSummary};
+use super::{
+    ArchiveError, ArchiveKind, ArchiveListing, Each, ExtractOptions, ExtractSummary, Places, Watch,
+};
 
 const UNAVAILABLE: ArchiveError = ArchiveError::SystemReaderMissing {
     format: ArchiveKind::Rar.label(),
@@ -16,8 +18,22 @@ pub(super) fn list(
 
 pub(super) fn extract(
     _archive: &Path,
-    _dest: &Path,
+    _places: &Places<'_>,
     _opts: &ExtractOptions<'_>,
 ) -> Result<ExtractSummary, ArchiveError> {
+    Err(UNAVAILABLE)
+}
+
+// This module is selected only on platforms without the bundled libarchive backend.
+pub(super) fn size(_path: &Path) -> Option<u64> {
+    None
+}
+
+pub(super) fn scan(
+    _path: &Path,
+    _watch: Watch<'_>,
+    _decode_legacy: &dyn Fn(&[u8]) -> String,
+    _each: Each<'_>,
+) -> Result<(), ArchiveError> {
     Err(UNAVAILABLE)
 }

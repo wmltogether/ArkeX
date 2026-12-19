@@ -7,7 +7,7 @@ index 72bcb800446c7b9c75907881003571043d190824..6a7b59d9b1c7f4a7623a16e5ec27dff4
 @@ -155,6 +155,13 @@ pub struct MetalRenderer {
      headless_render_target: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
  }
-
+ 
 +#[derive(Default)]
 +struct SurfaceResources {
 +    textures: Vec<CFRetained<CVMetalTexture>>,
@@ -32,7 +32,7 @@ index 72bcb800446c7b9c75907881003571043d190824..6a7b59d9b1c7f4a7623a16e5ec27dff4
 -            &mut surface_textures,
 +            &mut surface_resources,
          )?;
-
+ 
          let instance_buffer_pool = self.instance_buffer_pool.clone();
 -        let frame_resources = Cell::new(Some((writer.finish(), surface_textures)));
 +        let frame_resources = Cell::new(Some((writer.finish(), surface_resources)));
@@ -113,7 +113,7 @@ index 72bcb800446c7b9c75907881003571043d190824..6a7b59d9b1c7f4a7623a16e5ec27dff4
 +            if let Some(frame) = leased_frame {
 +                surface_resources.frames.push(frame);
              }
-
+ 
              // SAFETY: This draws one instance within the uploaded scene's surface range.
 @@ -1912,6 +1939,8 @@ mod tests {
              bounds,

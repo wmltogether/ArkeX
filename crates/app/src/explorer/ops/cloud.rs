@@ -128,6 +128,7 @@ impl Explorer {
         // subscription belongs to this job alone. Taking it claims the single finish.
         let pending = std::rc::Rc::new(std::cell::Cell::new(None));
         let weak = std::rc::Rc::downgrade(&pending);
+        let observed_progress = Arc::clone(&progress);
         pending.set(Some(cx.observe_global::<OpCenter>(move |pane, cx| {
             if !OpCenter::jobs(cx)
                 .iter()
@@ -135,7 +136,7 @@ impl Explorer {
                 && let Some(pending) = weak.upgrade()
                 && pending.take().is_some()
             {
-                pane.running.finish();
+                pane.running.finish(Some(&observed_progress));
                 cx.notify();
             }
         })));
@@ -161,7 +162,7 @@ impl Explorer {
             }
             let count = progress.done.load(Ordering::Relaxed);
             let _ = this.update(cx, |this, cx| {
-                this.running.finish();
+                this.running.finish(Some(&progress));
                 match result {
                     Ok(OpOutcome::Done) if !progress.cancel.load(Ordering::Relaxed) => {
                         this.report_notice(

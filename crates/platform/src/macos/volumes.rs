@@ -345,7 +345,7 @@ pub fn logical_volume_id(path: &Path, query: VolumeQuery) -> io::Result<String> 
 
 fn validate_local_path(path: &Path) -> io::Result<()> {
     if !path.is_absolute()
-        || arke_core::remote::is_remote(path)
+        || arke_core::site::off_disk(path)
         || path.as_os_str().as_bytes().contains(&0)
         || path.components().any(|part| part == Component::ParentDir)
     {

@@ -16,7 +16,7 @@ index c34b39d24499f73e224ce45bd3d45baa19a23c29..92ddc07546452fa1f6db123cbc8ac11c
 +    target_os = "freebsd"
 +))]
  use std::sync::Arc;
-
+ 
  /// A source of a surface's content.
  #[derive(Clone, Debug, PartialEq, Eq)]
  pub enum SurfaceSource {
@@ -29,7 +29,7 @@ index c34b39d24499f73e224ce45bd3d45baa19a23c29..92ddc07546452fa1f6db123cbc8ac11c
 @@ -31,6 +39,82 @@ impl From<CFRetained<CVPixelBuffer>> for SurfaceSource {
      }
  }
-
+ 
 +/// Arke: a native immutable frame and the ownership token that pins its producer storage.
 +#[cfg(target_os = "macos")]
 +pub struct NativeSurfaceFrame {
@@ -142,10 +142,10 @@ index 188f3d58c06036c8d37844478abf9d3cc0284ed9..a15107d21794c9c1daa68374d855ceef
      pub corner_bounds: Bounds<ScaledPixels>,
      #[cfg(any(target_os = "macos", target_os = "ios"))]
 diff --git a/src/window.rs b/src/window.rs
-index 23abd66ad9ef4bddcc400ca96875d83a6a6bee3e..47f5ef77862922b3c64856c26475cd636f07df1d 100644
+index 9ece7252d16ecad498a755f52afc731508f6ac59..f97d57a583180f2572df38e23105aef8651f63c6 100644
 --- a/src/window.rs
 +++ b/src/window.rs
-@@ -5685,6 +5685,8 @@ impl Window {
+@@ -5704,6 +5704,8 @@ impl Window {
                  bounds: self.snap_bounds(image_bounds),
                  content_mask,
                  image_buffer: buffer.clone(),
@@ -154,7 +154,7 @@ index 23abd66ad9ef4bddcc400ca96875d83a6a6bee3e..47f5ef77862922b3c64856c26475cd63
                  corner_bounds: visible,
                  corner_radii: corner_radii.clamp_radii_for_quad_size(visible_bounds.size)
                      .scale(self.scale_factor()),
-@@ -5793,6 +5795,29 @@ impl Window {
+@@ -5812,6 +5814,29 @@ impl Window {
              bounds,
              content_mask,
              image_buffer,

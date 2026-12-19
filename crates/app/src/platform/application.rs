@@ -27,7 +27,7 @@ pub(crate) async fn select_application(
     owner: AnyWindowHandle,
     cx: &mut AsyncApp,
 ) -> Result<ApplicationSelection, ShellError> {
-    if arke_core::remote::is_remote(&path) {
+    if arke_core::site::off_disk(&path) {
         return Err(ShellError::NotOnRemote);
     }
     #[cfg(target_os = "macos")]

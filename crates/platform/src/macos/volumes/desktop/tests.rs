@@ -332,3 +332,65 @@ fn network_disconnect_never_detaches_an_ordinary_local_folder() {
     ));
     assert!(folder.path().is_dir());
 }
+
+#[test]
+fn local_media_identity_allows_uuidless_ejection_but_rejects_reused_devices() {
+    let mut image = fixture("/Volumes/fixture", None);
+    image.identity = Some(VolumeIdentity {
+        key: VolumeKey::Media(42),
+        fsid: [1, 2],
+        device: 3,
+        inode: 4,
+    });
+    assert!(image.eligible());
+    assert!(eject_checked(&image, &image, |_| Ok(())).is_ok());
+    let mut replacement = image.clone();
+    replacement.identity.as_mut().unwrap().key = VolumeKey::Media(43);
+    assert!(matches!(
+        eject_checked(&image, &replacement, |_| panic!(
+            "replacement must remain mounted"
+        )),
+        Err(EjectError::NotFound)
+    ));
+    replacement.identity.as_mut().unwrap().key = VolumeKey::Media(0);
+    assert!(!replacement.eligible());
+    image.volume.local = false;
+    assert!(!image.eligible());
+}
+
+#[test]
+#[ignore = "requires an externally attached disposable ISO fixture"]
+fn macos_desktop_owned_iso_without_uuid_can_eject() {
+    let root = PathBuf::from(std::env::var_os("ARKEX_ISO_TEST_MOUNT").expect("owned ISO mount"));
+    assert!(
+        root.parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("arkex-desktop-iso-")
+    );
+    assert_eq!(
+        std::fs::read(root.join("README.txt")).unwrap(),
+        b"ArkeX owned ISO mount acceptance fixture.\n"
+    );
+    let record = read_desktop_record(&root).unwrap();
+    assert!(matches!(record.identity.as_ref().unwrap().key, VolumeKey::Media(id) if id != 0));
+    assert_eq!(record.volume.media, crate::types::DriveMedia::Optical);
+    assert!(record.volume.ejectable);
+    assert!(matches!(
+        crate::macos::disk_tools::volume(&root),
+        Err(crate::disk_tools::Error::Unsupported)
+    ));
+    assert!(
+        desktop_volumes()
+            .unwrap()
+            .iter()
+            .any(|volume| volume.root == root && volume.ejectable)
+    );
+    assert!(is_ejectable(&root));
+    eject_drive(&root).unwrap();
+    assert!(!super::super::mount_points().unwrap().contains(&root));
+    assert!(!is_ejectable(&root));
+}

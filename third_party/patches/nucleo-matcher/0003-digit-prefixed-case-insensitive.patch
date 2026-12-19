@@ -1,0 +1,35 @@
+Search digit-prefixed patterns with case folding (upstream Koimsurai/Arke#1364).
+
+diff --git a/src/exact.rs b/src/exact.rs
+index b57b3962920c3b23c912af74f5775cb98e349c8f..e8461d034e79cc74dc6eef5388ba4cd09bc129f1 100644
+--- a/src/exact.rs
++++ b/src/exact.rs
+@@ -122,7 +122,9 @@ impl Matcher {
+                         return None;
+                     }
+                 }
+-                Some(1) => {
++                // Its first char is no letter (Arke: upstream looked for a needle with two or more
++                // of them in front, `1080p`, as it is, so it missed `1080P` and one at the end).
++                Some(_) => {
+                     (max_score, max_pos) = self.substring_match_ascii_with_prefilter(
+                         haystack,
+                         needle,
+@@ -133,17 +135,6 @@ impl Matcher {
+                         return None;
+                     }
+                 }
+-                Some(len) => {
+-                    (max_score, max_pos) = self.substring_match_ascii_with_prefilter(
+-                        haystack,
+-                        needle,
+-                        1,
+-                        memmem::find_iter(&haystack[..haystack.len() - needle.len() + len], needle),
+-                    );
+-                    if max_score == 0 {
+-                        return None;
+-                    }
+-                }
+                 // in case we don't have any letter in the needle
+                 // we can treat the search as case sensitive and use memmem directly which is way faster
+                 None => (),

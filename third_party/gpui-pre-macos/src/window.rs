@@ -652,6 +652,34 @@ enum FrameSource {
     DisplayLink(Option<WindowFrameSource>),
 }
 
+// AppKit delivers insertText and doCommand synchronously while interpreting a key event.
+// Keep repeat state only for that dispatch; later candidate/emoji commits are independent input.
+#[derive(Clone, Default)]
+struct KeyDownRepeat(Rc<Cell<bool>>);
+
+impl KeyDownRepeat {
+    fn begin(&self, repeated: bool) -> KeyDownRepeatDispatch {
+        self.0.set(repeated);
+        KeyDownRepeatDispatch(self.clone())
+    }
+
+    fn get(&self) -> bool {
+        self.0.get()
+    }
+
+    fn clear(&self) {
+        self.0.set(false);
+    }
+}
+
+struct KeyDownRepeatDispatch(KeyDownRepeat);
+
+impl Drop for KeyDownRepeatDispatch {
+    fn drop(&mut self) {
+        self.0.clear();
+    }
+}
+
 struct MacWindowState {
     handle: AnyWindowHandle,
     foreground_executor: ForegroundExecutor,
@@ -679,6 +707,7 @@ struct MacWindowState {
     appearance_changed_callback: Option<Box<dyn FnMut()>>,
     input_handler: Option<PlatformInputHandler>,
     last_key_equivalent: Option<KeyDownEvent>,
+    key_down_repeat: KeyDownRepeat,
     last_left_mouse_down_event: Option<Retained<AnyObject>>,
     synthetic_drag_counter: usize,
     traffic_light_position: Option<Point<Pixels>>,
@@ -1184,6 +1213,7 @@ impl MacWindow {
                 appearance_changed_callback: None,
                 input_handler: None,
                 last_key_equivalent: None,
+                key_down_repeat: KeyDownRepeat::default(),
                 last_left_mouse_down_event: None,
                 synthetic_drag_counter: 0,
                 traffic_light_position: titlebar
@@ -1753,6 +1783,10 @@ impl PlatformWindow for MacWindow {
 
     fn capslock(&self) -> Capslock {
         current_capslock()
+    }
+
+    fn last_key_down_repeated(&self) -> bool {
+        self.0.lock().key_down_repeat.get()
     }
 
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
@@ -2951,6 +2985,8 @@ extern "C" fn handle_key_event(
 
     match event {
         PlatformInput::KeyDown(key_down_event) => {
+            // `is_held` comes from NSEvent::isARepeat before the IME can consume the key.
+            let _repeat_dispatch = lock.key_down_repeat.begin(key_down_event.is_held);
             // For certain keystrokes, macOS will first dispatch a "key equivalent" event.
             // If that event isn't handled, it will then dispatch a "key down" event. GPUI
             // makes no distinction between these two types of events, so we need to ignore
@@ -3068,6 +3104,7 @@ extern "C" fn handle_key_event(
         }
 
         PlatformInput::KeyUp(_) => {
+            lock.key_down_repeat.clear();
             drop(lock);
             run_callback(event)
         }
@@ -3434,6 +3471,9 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
     let window_state = unsafe { get_window_state(this) };
     let lock = window_state.lock();
     let is_active = lock.native_window().isKeyWindow();
+    if !is_active {
+        lock.key_down_repeat.clear();
+    }
 
     // AppKit also unhides the cursor on activation changes, so mirror that here.
     lock.cursor_visible.store(true, Ordering::Relaxed);
@@ -3831,19 +3871,23 @@ extern "C" fn attributed_substring_for_proposed_range(
     .unwrap_or(ptr::null_mut::<AnyObject>())
 }
 
-// We ignore which selector it asks us to do because the user may have
-// bound the shortcut to something else.
-extern "C" fn do_command_by_selector(this: &AnyObject, _: Sel, _: Sel) {
+// Keybindings choose the action even when AppKit requests a different command.
+// Native cancellation also ends the current IME repeat context.
+extern "C" fn do_command_by_selector(this: &AnyObject, _: Sel, command: Sel) {
     let state = unsafe { get_window_state(this) };
     let mut lock = state.as_ref().lock();
     let keystroke = lock.keystroke_for_do_command.take();
+    let is_held = lock.key_down_repeat.get();
+    if command == sel!(cancelOperation:) {
+        lock.key_down_repeat.clear();
+    }
     let mut event_callback = lock.event_callback.take();
     drop(lock);
 
     if let Some((keystroke, callback)) = keystroke.zip(event_callback.as_mut()) {
         let handled = (callback)(PlatformInput::KeyDown(KeyDownEvent {
             keystroke,
-            is_held: false,
+            is_held,
             prefer_character_input: false,
         }));
         state.as_ref().lock().do_command_handled = Some(!handled.propagate);
@@ -4325,6 +4369,43 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_key_repeat_reaches_ime_text_only_during_its_dispatch() {
+        autoreleasepool(|_| {
+            let repeat = KeyDownRepeat::default();
+            for is_repeat in [false, true, false] {
+                let event = objc2_app_kit::NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                    NSEventType::KeyDown,
+                    NSPoint::new(0.0, 0.0),
+                    NSEventModifierFlags::empty(),
+                    0.0,
+                    0,
+                    None,
+                    &NSString::from_str(" "),
+                    &NSString::from_str(" "),
+                    is_repeat,
+                    49,
+                ).expect("native Space event");
+                let dispatch = repeat.begin(event.isARepeat());
+                // insertText/doCommand read the same state before the key reaches GPUI.
+                assert_eq!(repeat.get(), is_repeat);
+                drop(dispatch);
+                assert!(
+                    !repeat.get(),
+                    "a later IME commit is independent of a released key"
+                );
+            }
+            let dispatch = repeat.begin(true);
+            repeat.clear(); // A native cancel, key-up or focus loss may precede return.
+            assert!(!repeat.get());
+            drop(dispatch);
+            assert!(
+                !repeat.get(),
+                "returning must not restore cleared repeat state"
+            );
+        });
+    }
 
     #[test]
     fn display_id_for_screen_handles_missing_metadata() {

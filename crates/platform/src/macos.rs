@@ -36,8 +36,8 @@ pub use index_service::{
 pub use launch::{
     OPEN_BATCH_MAX_FILES, associated_apps, default_application_name, default_application_path,
     is_application_bundle_path, local_file_url_path, open_batch_chunks, open_file, open_terminal,
-    open_web_url, open_with_application, opens_individually, opens_with_current_app,
-    run_shell_script, set_default_application, show_in_finder,
+    open_web_url, open_with_application, opens_archive_as_folder, opens_individually,
+    opens_with_current_app, run_shell_script, set_default_application, show_in_finder,
 };
 pub use volumes::{VolumeInfo, mount_points, volume_info, watch_drives};
 

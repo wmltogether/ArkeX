@@ -93,7 +93,7 @@ fn observe_transfers(cx: &mut App) {
 pub(super) fn write_remote(
     items: &std::sync::Arc<crate::remote_shell::RemoteItems>,
 ) -> Result<u32, crate::shell::ShellError> {
-    use arke_platform::macos::file_handoff::{self, OfferedFile};
+    use arke_platform::macos::file_handoff;
     use std::sync::Arc;
     debug_assert!(
         !arke_core::fs::is_ui_thread(),
@@ -105,28 +105,7 @@ pub(super) fn write_remote(
         .prefix("clipboard-")
         .tempdir_in(cache)?;
     let root = directory.path().to_owned();
-    let mut offered = Vec::new();
-    for (index, source) in items.sources.iter().enumerate() {
-        if let Some(url) = arke_core::remote::RemoteUrl::from_path(source) {
-            let name = url
-                .name()
-                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?
-                .to_owned();
-            arke_core::path::validate_posix_file_name(&name)
-                .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
-            let parent = root.join(index.to_string());
-            std::fs::create_dir(&parent)?;
-            offered.push(OfferedFile {
-                path: parent.join(name),
-                ready: false,
-            });
-        } else {
-            offered.push(OfferedFile {
-                path: source.clone(),
-                ready: true,
-            });
-        }
-    }
+    let offered = offered_files(&items.sources, &root)?;
     let files = offered.clone();
     let sources = Arc::clone(items);
     let directory = parking_lot::Mutex::new(Some(directory));
@@ -153,12 +132,7 @@ pub(super) fn write_remote(
             &progress,
         )));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            super::drag::fulfill_promise(
-                &sources.remotes,
-                &sources.sources[index],
-                &file.path,
-                &progress,
-            )
+            super::drag::fulfill_promise(&sources, &sources.sources[index], &file.path, &progress)
         }))
         .unwrap_or_else(|_| Err(std::io::Error::other("Clipboard transfer failed").into()));
         let reported = result
@@ -185,4 +159,61 @@ pub(super) fn write_remote(
     })?;
     clipboard::general().adopt_file_write(sequence, items.cut)?;
     Ok(sequence)
+}
+
+fn offered_files(
+    sources: &[std::path::PathBuf],
+    root: &std::path::Path,
+) -> Result<Vec<arke_platform::macos::file_handoff::OfferedFile>, std::io::Error> {
+    use arke_platform::macos::file_handoff::OfferedFile;
+    let mut offered = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        if arke_core::site::off_disk(source) {
+            let name = super::drag::handoff_name(source)
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+            arke_core::path::validate_posix_file_name(&name)
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+            let parent = root.join(index.to_string());
+            std::fs::create_dir(&parent)?;
+            offered.push(OfferedFile {
+                path: parent.join(name),
+                ready: false,
+            });
+        } else {
+            offered.push(OfferedFile {
+                path: source.clone(),
+                ready: true,
+            });
+        }
+    }
+    Ok(offered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn archive_and_remote_offers_defer_real_paths_while_local_paths_stay_ready() {
+        let fixture = tempfile::tempdir().unwrap();
+        let packed = arke_core::archive_path::ArchivePath::new(
+            &fixture.path().join("cold.zip"),
+            "folder/item.txt",
+        )
+        .unwrap()
+        .to_path();
+        let local = fixture.path().join("local.txt");
+        let remote = PathBuf::from("ptp://camera/DCIM/photo.jpg");
+        let offered = offered_files(&[local.clone(), packed, remote], fixture.path()).unwrap();
+        assert_eq!(offered.len(), 3);
+        assert_eq!(offered[0].path, local);
+        assert!(offered[0].ready);
+        assert_eq!(offered[1].path, fixture.path().join("1/item.txt"));
+        assert_eq!(offered[2].path, fixture.path().join("2/photo.jpg"));
+        assert!(offered[1..].iter().all(|file| !file.ready
+            && !arke_core::site::off_disk(&file.path)
+            && !file.path.exists()));
+        assert!(offered_files(&[PathBuf::from("archive://invalid")], fixture.path()).is_err());
+    }
 }

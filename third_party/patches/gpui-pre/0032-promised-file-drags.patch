@@ -67,10 +67,10 @@ index 738f61ec82968b6773aa009e54fedcf4bff13f0e..ff471791677517c6ef155cd65059bae7
  /// provided by the caller to avoid querying it when the platform drag starts.
  #[derive(Debug, Clone, Default, Eq, PartialEq)]
 diff --git a/src/platform/test/window.rs b/src/platform/test/window.rs
-index db9958d1c6f67399d5e57dc5a6774ff6eecde851..9be7158d69af6e8739318483af4f36238739cbd2 100644
+index aa920ac2b9a4e70c3444f7437864b4a10ea47bfc..765025bad87ff2553b9573c132c401133f46d6b4 100644
 --- a/src/platform/test/window.rs
 +++ b/src/platform/test/window.rs
-@@ -767,6 +767,13 @@ impl PlatformWindow for TestWindow {
+@@ -786,6 +786,13 @@ impl PlatformWindow for TestWindow {
              crate::ExternalDragPayload::Files(paths) => {
                  state.external_drag_files.extend_from_slice(paths.entries());
              }

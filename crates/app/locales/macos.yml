@@ -1,6 +1,4 @@
 _version: 2
-# macos.<key> overrides the shared translation when compiling the macOS app.
-
 macos.settings.about:
   en: About
   zh-TW: 關於
@@ -14,6 +12,10 @@ macos.settings.about:
   ko: "정보"
   th: "เกี่ยวกับ"
 
+  vi: "Giới thiệu"
+  it: "Informazioni"
+  pl: "Informacje"
+  uk: "Про програму"
 macos.settings.about_tagline:
   en: A fast, modern file explorer for macOS
   zh-TW: 為 macOS 打造的快速、現代化檔案管理器
@@ -27,6 +29,10 @@ macos.settings.about_tagline:
   ko: macOS용 빠르고 현대적인 파일 탐색기
   th: "ตัวจัดการไฟล์ที่รวดเร็วและทันสมัยสำหรับ macOS"
 
+  vi: "Trình quản lý tệp nhanh, hiện đại cho macOS"
+  it: "Un gestore di file veloce e moderno per macOS"
+  pl: "Szybki, nowoczesny menedżer plików dla macOS"
+  uk: "Швидкий сучасний файловий менеджер для macOS"
 macos.settings.theme_desc:
   en: Light, dark, or follow macOS
   zh-TW: 淺色、深色，或跟隨 macOS
@@ -40,6 +46,10 @@ macos.settings.theme_desc:
   ko: "라이트, 다크 또는 macOS 설정 따르기"
   th: "สว่าง มืด หรือตาม macOS"
 
+  vi: "Sáng, tối hoặc theo macOS"
+  it: "Chiaro, scuro o come macOS"
+  pl: "Jasny, ciemny lub zgodny z macOS"
+  uk: "Світла, темна або як у macOS"
 macos.settings.reset_all_message:
   en: Appearance, browsing and tab settings return to their defaults. ArkeX keeps your favorites, context menu, shortcuts and search exclusions.
   zh-TW: 外觀、瀏覽與分頁設定會恢復預設值。ArkeX 會保留最愛、右鍵選單、快速鍵及搜尋排除項目。
@@ -53,6 +63,10 @@ macos.settings.reset_all_message:
   ko: "모양, 탐색 및 탭 설정을 기본값으로 되돌립니다. 즐겨찾기, 바로 가기 메뉴, 단축키 및 검색 제외 항목은 유지합니다."
   th: "คืนค่ารูปลักษณ์ การเรียกดู และแท็บเป็นค่าเริ่มต้น ArkeX จะเก็บรายการโปรด เมนูบริบท ปุ่มลัด และข้อยกเว้นการค้นหาไว้"
 
+  vi: "Giao diện, cách duyệt và cài đặt thẻ sẽ về mặc định. ArkeX giữ lại mục yêu thích, menu ngữ cảnh, phím tắt và các mục loại trừ tìm kiếm."
+  it: "Le impostazioni di aspetto, navigazione e schede tornano ai valori predefiniti. ArkeX conserva preferiti, menu contestuale, scorciatoie ed esclusioni dalla ricerca."
+  pl: "Ustawienia wyglądu, przeglądania i kart zostaną przywrócone do domyślnych. ArkeX zachowa ulubione, menu kontekstowe, skróty i wykluczenia wyszukiwania."
+  uk: "Параметри вигляду, перегляду й вкладок повернуться до типових значень. ArkeX збереже вибране, контекстне меню, скорочення та виключення з пошуку."
 macos.onboarding.settings_desc:
   en: Choose an appearance and a layout based on the file manager you know.
   zh-TW: 選擇外觀，以及以熟悉的檔案管理器為基礎的版面。
@@ -66,6 +80,10 @@ macos.onboarding.settings_desc:
   ko: "모양과 익숙한 파일 관리자를 바탕으로 한 배치를 선택합니다."
   th: "เลือกรูปลักษณ์และเค้าโครงตามตัวจัดการไฟล์ที่คุณคุ้นเคย"
 
+  vi: "Chọn giao diện và bố cục dựa trên trình quản lý tệp bạn quen dùng."
+  it: "Scegli aspetto e disposizione in base al gestore di file che conosci."
+  pl: "Wybierz wygląd i układ na podstawie znanego Ci menedżera plików."
+  uk: "Виберіть вигляд і компонування на основі звичного файлового менеджера."
 macos.op.recycle:
   en: "Move to Trash"
   zh-TW: "移到垃圾桶"
@@ -79,6 +97,10 @@ macos.op.recycle:
   ko: "휴지통으로 이동"
   th: "ย้ายไปถังขยะ"
 
+  vi: "Chuyển vào Thùng rác"
+  it: "Sposta nel Cestino"
+  pl: "Przenieś do Kosza"
+  uk: "Перемістити в Смітник"
 macos.menu.open_in_explorer:
   en: "Open in Finder"
   zh-TW: "在 Finder 中開啟"
@@ -92,6 +114,10 @@ macos.menu.open_in_explorer:
   ko: "Finder에서 열기"
   th: "เปิดใน Finder"
 
+  vi: "Mở trong Finder"
+  it: "Apri nel Finder"
+  pl: "Otwórz w Finderze"
+  uk: "Відкрити у Finder"
 macos.menu.reveal_in_explorer:
   en: "Show in Finder"
   zh-TW: "在 Finder 中顯示"
@@ -105,6 +131,10 @@ macos.menu.reveal_in_explorer:
   ko: "Finder에서 보기"
   th: "แสดงใน Finder"
 
+  vi: "Hiển thị trong Finder"
+  it: "Mostra nel Finder"
+  pl: "Pokaż w Finderze"
+  uk: "Показати у Finder"
 macos.error.reveal_failed:
   en: "Couldn't open Finder: %{error}"
   zh-TW: "無法開啟 Finder：%{error}"
@@ -118,6 +148,10 @@ macos.error.reveal_failed:
   ko: "Finder를 열 수 없습니다: %{error}"
   th: "เปิด Finder ไม่ได้: %{error}"
 
+  vi: "Không thể mở Finder: %{error}"
+  it: "Impossibile aprire il Finder: %{error}"
+  pl: "Nie można otworzyć Findera: %{error}"
+  uk: "Не вдалося відкрити Finder: %{error}"
 macos.filter.computer_placeholder:
   en: "Search this Mac"
   zh-TW: "搜尋這台 Mac"
@@ -131,6 +165,10 @@ macos.filter.computer_placeholder:
   ko: "이 Mac 검색"
   th: "ค้นหา Mac เครื่องนี้"
 
+  vi: "Tìm kiếm trên máy Mac này"
+  it: "Cerca in questo Mac"
+  pl: "Szukaj na tym Macu"
+  uk: "Шукати на цьому Mac"
 macos.scope.computer:
   en: "This Mac"
   zh-TW: "這台 Mac"
@@ -144,6 +182,10 @@ macos.scope.computer:
   ko: "이 Mac"
   th: "Mac เครื่องนี้"
 
+  vi: "Máy Mac này"
+  it: "Questo Mac"
+  pl: "Ten Mac"
+  uk: "Цей Mac"
 macos.scope.computer_off:
   en: "Searching this Mac is off"
   zh-TW: "還沒開啟搜尋這台 Mac"
@@ -157,6 +199,10 @@ macos.scope.computer_off:
   ko: "이 Mac 검색이 꺼져 있습니다"
   th: "ปิดการค้นหา Mac เครื่องนี้อยู่"
 
+  vi: "Tìm kiếm trên máy Mac này đang tắt"
+  it: "La ricerca in questo Mac è disattivata"
+  pl: "Wyszukiwanie na tym Macu jest wyłączone"
+  uk: "Пошук на цьому Mac вимкнено"
 macos.scope.computer_prompt:
   en: "Type a name to search this Mac"
   zh-TW: "輸入名稱搜尋這台 Mac"
@@ -170,6 +216,10 @@ macos.scope.computer_prompt:
   ko: "이름을 입력하여 이 Mac 검색"
   th: "พิมพ์ชื่อเพื่อค้นหา Mac เครื่องนี้"
 
+  vi: "Nhập tên để tìm kiếm trên máy Mac này"
+  it: "Digita un nome per cercare in questo Mac"
+  pl: "Wpisz nazwę, aby przeszukać tego Maca"
+  uk: "Введіть назву для пошуку на цьому Mac"
 macos.scope.widen_computer:
   en: "Search this Mac"
   zh-TW: "搜尋這台 Mac"
@@ -183,6 +233,10 @@ macos.scope.widen_computer:
   ko: "이 Mac 검색"
   th: "ค้นหา Mac เครื่องนี้"
 
+  vi: "Tìm kiếm trên máy Mac này"
+  it: "Cerca in questo Mac"
+  pl: "Szukaj na tym Macu"
+  uk: "Шукати на цьому Mac"
 macos.scope.contents_unavailable:
   en: "This Mac can't search inside files"
   zh-TW: "這台 Mac無法搜尋檔案內容"
@@ -196,6 +250,10 @@ macos.scope.contents_unavailable:
   ko: "이 Mac에서는 파일 내용을 검색할 수 없습니다"
   th: "Mac เครื่องนี้ไม่สามารถค้นหาภายในไฟล์ได้"
 
+  vi: "Máy Mac này không thể tìm kiếm bên trong tệp"
+  it: "Questo Mac non può cercare nei file"
+  pl: "Ten Mac nie może przeszukiwać zawartości plików"
+  uk: "Цей Mac не може шукати всередині файлів"
 macos.filter.contents_unavailable:
   en: "Not available for This Mac: the index only knows names"
   zh-TW: "這台 Mac無法使用：索引只有檔名"
@@ -209,6 +267,10 @@ macos.filter.contents_unavailable:
   ko: "이 Mac에서는 사용할 수 없습니다. 인덱스에는 이름만 있습니다"
   th: "ใช้ไม่ได้กับ Mac เครื่องนี้: ดัชนีมีเฉพาะชื่อ"
 
+  vi: "Không khả dụng cho Máy Mac này: chỉ mục chỉ chứa tên"
+  it: "Non disponibile per Questo Mac: l’indice conosce solo i nomi"
+  pl: "Niedostępne dla Tego Maca: indeks zawiera tylko nazwy"
+  uk: "Недоступно для «Цей Mac»: індекс містить лише назви"
 macos.search.index_updating:
   en: "This Mac: %{count} items · updating"
   zh-TW: "這台 Mac %{count} 項 · 更新中"
@@ -222,6 +284,10 @@ macos.search.index_updating:
   ko: "이 Mac: 항목 %{count}개 · 업데이트하는 중"
   th: "Mac เครื่องนี้: %{count} รายการ · กำลังอัปเดต"
 
+  vi: "Máy Mac này: %{count} mục · đang cập nhật"
+  it: "Questo Mac: %{count} elementi · aggiornamento"
+  pl: "Ten Mac: %{count} elementów · aktualizowanie"
+  uk: "Цей Mac: %{count} об’єктів · оновлення"
 macos.search.index_ready:
   en: "This Mac: %{count} items"
   zh-TW: "這台 Mac %{count} 項"
@@ -235,6 +301,10 @@ macos.search.index_ready:
   ko: "이 Mac: 항목 %{count}개"
   th: "Mac เครื่องนี้: %{count} รายการ"
 
+  vi: "Máy Mac này: %{count} mục"
+  it: "Questo Mac: %{count} elementi"
+  pl: "Ten Mac: %{count} elementów"
+  uk: "Цей Mac: %{count} об’єктів"
 macos.search.index_live:
   en: "This Mac: %{count} items · live"
   zh-TW: "這台 Mac %{count} 項 · 即時更新"
@@ -248,6 +318,10 @@ macos.search.index_live:
   ko: "이 Mac: 항목 %{count}개 · 실시간"
   th: "Mac เครื่องนี้: %{count} รายการ · อัปเดตแบบสด"
 
+  vi: "Máy Mac này: %{count} mục · trực tiếp"
+  it: "Questo Mac: %{count} elementi · in tempo reale"
+  pl: "Ten Mac: %{count} elementów · na bieżąco"
+  uk: "Цей Mac: %{count} об’єктів · наживо"
 macos.settings.sidebar_follow:
   en: "Open This Mac to the current folder"
   zh-TW: "這台 Mac跟著目前資料夾展開"
@@ -261,6 +335,10 @@ macos.settings.sidebar_follow:
   ko: "이 Mac를 현재 폴더까지 펼치기"
   th: "เปิด Mac เครื่องนี้ไปยังโฟลเดอร์ปัจจุบัน"
 
+  vi: "Mở Máy Mac này tại thư mục hiện tại"
+  it: "Apri Questo Mac nella cartella attuale"
+  pl: "Otwórz Tego Maca w bieżącym folderze"
+  uk: "Відкривати «Цей Mac» у поточній папці"
 macos.settings.global_search:
   en: "Search this Mac"
   zh-TW: "搜尋這台 Mac"
@@ -274,6 +352,10 @@ macos.settings.global_search:
   ko: "이 Mac 검색"
   th: "ค้นหา Mac เครื่องนี้"
 
+  vi: "Tìm kiếm trên máy Mac này"
+  it: "Cerca in questo Mac"
+  pl: "Szukaj na tym Macu"
+  uk: "Шукати на цьому Mac"
 macos.settings.search_history_desc:
   en: "Files you open often come first; the history stays on this Mac"
   zh-TW: "常開的檔案排前面；記錄只存在這台 Mac"
@@ -287,6 +369,10 @@ macos.settings.search_history_desc:
   ko: "자주 여는 파일이 먼저 표시됩니다. 기록은 이 Mac에만 저장됩니다"
   th: "ไฟล์ที่เปิดบ่อยจะแสดงก่อน ประวัติจะอยู่บน Mac เครื่องนี้"
 
+  vi: "Tệp thường mở xuất hiện trước; lịch sử được lưu trên máy Mac này"
+  it: "I file aperti più spesso vengono prima; la cronologia resta su questo Mac"
+  pl: "Często otwierane pliki są wyświetlane jako pierwsze; historia pozostaje na tym Macu"
+  uk: "Часто відкривані файли показуються першими; історія залишається на цьому Mac"
 macos.settings.index_status_off:
   en: "This Mac search is off, so no index is kept"
   zh-TW: "「搜尋這台 Mac」已關閉，沒有建立索引"
@@ -300,6 +386,10 @@ macos.settings.index_status_off:
   ko: "이 Mac 검색이 꺼져 있어 인덱스를 유지하지 않습니다"
   th: "ปิดการค้นหา Mac เครื่องนี้อยู่ จึงไม่เก็บดัชนี"
 
+  vi: "Tìm kiếm trên Máy Mac này đang tắt nên không lưu chỉ mục"
+  it: "La ricerca in Questo Mac è disattivata, quindi non viene conservato alcun indice"
+  pl: "Wyszukiwanie na Tym Macu jest wyłączone, więc indeks nie jest przechowywany"
+  uk: "Пошук «Цей Mac» вимкнено, тому індекс не зберігається"
 macos.sidebar.this_pc:
   en: "This Mac"
   zh-TW: "這台 Mac"
@@ -313,6 +403,10 @@ macos.sidebar.this_pc:
   ko: "이 Mac"
   th: "Mac เครื่องนี้"
 
+  vi: "Máy Mac này"
+  it: "Questo Mac"
+  pl: "Ten Mac"
+  uk: "Цей Mac"
 macos.cmd.focus_computer_search:
   en: "Search this Mac"
   zh-TW: "搜尋這台 Mac"
@@ -326,6 +420,10 @@ macos.cmd.focus_computer_search:
   ko: "이 Mac 검색"
   th: "ค้นหา Mac เครื่องนี้"
 
+  vi: "Tìm kiếm trên máy Mac này"
+  it: "Cerca in questo Mac"
+  pl: "Szukaj na tym Macu"
+  uk: "Шукати на цьому Mac"
 macos.cmd.global_search:
   en: "Bring Arke forward and search this Mac"
   zh-TW: "叫出 Arke 並搜尋這台 Mac"
@@ -339,6 +437,10 @@ macos.cmd.global_search:
   ko: "Arke를 앞으로 가져와 이 Mac 검색"
   th: "นำ ArkeX ขึ้นมาด้านหน้าแล้วค้นหา Mac เครื่องนี้"
 
+  vi: "Đưa Arke ra trước và tìm kiếm trên máy Mac này"
+  it: "Porta Arke in primo piano e cerca in questo Mac"
+  pl: "Przenieś Arke na pierwszy plan i przeszukaj tego Maca"
+  uk: "Вивести Arke на передній план і шукати на цьому Mac"
 macos.backup.export:
   en: "Export…"
   zh-TW: "匯出…"
@@ -352,188 +454,10 @@ macos.backup.export:
   ko: "내보내기…"
   th: "ส่งออก…"
 
-macos.filter.placeholder:
-  en: "Search (⌘F)"
-  zh-TW: "搜尋（⌘F）"
-  zh-CN: "搜索（⌘F）"
-  de: "Suchen (⌘F)"
-  es: "Buscar (⌘F)"
-  pt-BR: "Pesquisar (⌘F)"
-  ja: "検索 (⌘F)"
-  ru: "Поиск (⌘F)"
-  fr: "Rechercher (⌘F)"
-  ko: "검색 (⌘F)"
-  th: "ค้นหา (⌘F)"
-
-macos.filter.placeholder_in:
-  en: "Search %{folder} (⌘F)"
-  zh-TW: "搜尋「%{folder}」（⌘F）"
-  zh-CN: "搜索“%{folder}”（⌘F）"
-  de: "In %{folder} suchen (⌘F)"
-  es: "Buscar en %{folder} (⌘F)"
-  pt-BR: "Pesquisar em %{folder} (⌘F)"
-  ja: "%{folder} を検索 (⌘F)"
-  ru: "Поиск в «%{folder}» (⌘F)"
-  fr: "Rechercher dans %{folder} (⌘F)"
-  ko: "%{folder} 검색 (⌘F)"
-  th: "ค้นหา %{folder} (⌘F)"
-
-macos.recycle.search_placeholder:
-  en: "Search Recycle Bin (⌘F)"
-  zh-TW: "搜尋資源回收筒（⌘F）"
-  zh-CN: "搜索回收站（⌘F）"
-  de: "Papierkorb durchsuchen (⌘F)"
-  es: "Buscar en la Papelera de reciclaje (⌘F)"
-  pt-BR: "Pesquisar na Lixeira (⌘F)"
-  ja: "ごみ箱を検索 (⌘F)"
-  ru: "Поиск в корзине (⌘F)"
-  fr: "Rechercher dans la Corbeille (⌘F)"
-  ko: "휴지통 검색 (⌘F)"
-  th: "ค้นหาถังขยะ (⌘F)"
-
-macos.path.edit_tip:
-  en: "Click to type a path (⌘L)"
-  zh-TW: "按一下以輸入路徑（⌘L）"
-  zh-CN: "单击以输入路径（⌘L）"
-  de: "Klicken, um einen Pfad einzugeben (⌘L)"
-  es: "Haga clic para escribir una ruta (⌘L)"
-  pt-BR: "Clique para digitar um caminho (⌘L)"
-  ja: "クリックしてパスを入力 (⌘L)"
-  ru: "Нажмите, чтобы ввести путь (⌘L)"
-  fr: "Cliquez pour saisir un chemin (⌘L)"
-  ko: "클릭하여 경로 입력 (⌘L)"
-  th: "คลิกเพื่อพิมพ์เส้นทาง (⌘L)"
-
-macos.list.failed_edit:
-  en: "Edit path (⌘L)"
-  zh-TW: "修改路徑（⌘L）"
-  zh-CN: "编辑路径（⌘L）"
-  de: "Pfad bearbeiten (⌘L)"
-  es: "Editar ruta (⌘L)"
-  pt-BR: "Editar caminho (⌘L)"
-  ja: "パスを編集 (⌘L)"
-  ru: "Изменить путь (⌘L)"
-  fr: "Modifier le chemin (⌘L)"
-  ko: "경로 편집 (⌘L)"
-  th: "แก้ไขเส้นทาง (⌘L)"
-
-macos.settings.search_default_desc:
-  en: "Where an empty search box starts, whether you press ⌘F or click into it"
-  zh-TW: "空的搜尋框從哪個範圍開始，不論按 ⌘F 或用滑鼠點進去"
-  zh-CN: "空的搜索框从哪个范围开始，无论按 ⌘F 还是用鼠标点进去"
-  de: "Womit ein leeres Suchfeld beginnt, ob per ⌘F oder per Klick"
-  es: "Dónde empieza un cuadro de búsqueda vacío, con ⌘F o al hacer clic"
-  pt-BR: "Onde uma caixa de pesquisa vazia começa, com ⌘F ou ao clicar nela"
-  ja: "空の検索ボックスがどの範囲で始まるか。⌘F でもクリックでも同じです"
-  ru: "С чего начинается пустое поле поиска — по ⌘F или по щелчку в нём"
-  fr: "Où commence une zone de recherche vide, que vous appuyiez sur ⌘F ou cliquiez dedans"
-  ko: "⌘F를 누르거나 클릭할 때 빈 검색 상자가 시작하는 범위"
-  th: "ตำแหน่งเริ่มต้นของช่องค้นหาที่ว่าง ไม่ว่าจะกด ⌘F หรือคลิกในช่อง"
-
-macos.palette.find_files_hint:
-  en: "Find files: search box at the top right (⌘F)"
-  zh-TW: "找檔案：右上角的搜尋框（⌘F）"
-  zh-CN: "查找文件：右上角的搜索框（⌘F）"
-  de: "Dateien suchen: Suchfeld oben rechts (⌘F)"
-  es: "Buscar archivos: cuadro de búsqueda arriba a la derecha (⌘F)"
-  pt-BR: "Procurar arquivos: caixa de pesquisa no canto superior direito (⌘F)"
-  ja: "ファイルを探す: 右上の検索ボックス (⌘F)"
-  ru: "Поиск файлов: поле поиска вверху справа (⌘F)"
-  fr: "Rechercher des fichiers : zone de recherche en haut à droite (⌘F)"
-  ko: "파일 찾기: 오른쪽 위의 검색 상자 (⌘F)"
-  th: "ค้นหาไฟล์: ช่องค้นหามุมขวาบน (⌘F)"
-
-macos.nav.back:
-  en: Back (⌘[)
-  zh-TW: 返回（⌘[）
-  zh-CN: 后退（⌘[）
-  de: Zurück (⌘[)
-  es: Atrás (⌘[)
-  pt-BR: Voltar (⌘[)
-  ja: 戻る (⌘[)
-  ru: "Назад (⌘[)"
-  fr: "Précédent (⌘[)"
-  ko: "뒤로 (⌘[)"
-  th: "ย้อนกลับ (⌘[)"
-
-macos.nav.forward:
-  en: Forward (⌘])
-  zh-TW: 前進（⌘]）
-  zh-CN: 前进（⌘]）
-  de: Vorwärts (⌘])
-  es: Adelante (⌘])
-  pt-BR: Avançar (⌘])
-  ja: 進む (⌘])
-  ru: "Вперед (⌘])"
-  fr: "Suivant (⌘])"
-  ko: "앞으로 (⌘])"
-  th: "ไปข้างหน้า (⌘])"
-
-macos.nav.back_to:
-  en: "Back to %{folder} (⌘[)"
-  zh-TW: "返回「%{folder}」（⌘[）"
-  zh-CN: "后退到“%{folder}”（⌘[）"
-  de: "Zurück zu %{folder} (⌘[)"
-  es: "Atrás a %{folder} (⌘[)"
-  pt-BR: "Voltar para %{folder} (⌘[)"
-  ja: "%{folder} に戻る (⌘[)"
-  ru: "Назад в «%{folder}» (⌘[)"
-  fr: "Retour à %{folder} (⌘[)"
-  ko: "%{folder}(으)로 뒤로 (⌘[)"
-  th: "ย้อนกลับไปยัง %{folder} (⌘[)"
-
-macos.nav.forward_to:
-  en: "Forward to %{folder} (⌘])"
-  zh-TW: "前進到「%{folder}」（⌘]）"
-  zh-CN: "前进到“%{folder}”（⌘]）"
-  de: "Vorwärts zu %{folder} (⌘])"
-  es: "Adelante a %{folder} (⌘])"
-  pt-BR: "Avançar para %{folder} (⌘])"
-  ja: "%{folder} に進む (⌘])"
-  ru: "Вперед в «%{folder}» (⌘])"
-  fr: "Avancer à %{folder} (⌘])"
-  ko: "%{folder}(으)로 앞으로 (⌘])"
-  th: "ไปข้างหน้าไปยัง %{folder} (⌘])"
-
-macos.nav.refresh:
-  en: Refresh (⌘R)
-  zh-TW: 重新整理（⌘R）
-  zh-CN: 刷新（⌘R）
-  de: Aktualisieren (⌘R)
-  es: Actualizar (⌘R)
-  pt-BR: Atualizar (⌘R)
-  ja: 最新の情報に更新 (⌘R)
-  ru: "Обновить (⌘R)"
-  fr: "Actualiser (⌘R)"
-  ko: "새로 고침 (⌘R)"
-  th: "รีเฟรช (⌘R)"
-
-macos.info.hidden:
-  en: "%{count} hidden (⇧⌘. to show)"
-  zh-TW: 另有 %{count} 個隱藏（⇧⌘. 顯示）
-  zh-CN: 另有 %{count} 个隐藏项（⇧⌘. 显示）
-  de: "%{count} ausgeblendet (⇧⌘. zum Anzeigen)"
-  es: "%{count} ocultos (⇧⌘. para mostrar)"
-  pt-BR: "%{count} ocultos (⇧⌘. para mostrar)"
-  ja: "%{count} 個非表示 (⇧⌘. で表示)"
-  ru: "Скрыто: %{count} (⇧⌘. — показать)"
-  fr: "%{count} masqués (⇧⌘. pour afficher)"
-  ko: "%{count}개 숨김 (⇧⌘.로 표시)"
-  th: "ซ่อนอยู่ %{count} รายการ (⇧⌘. เพื่อแสดง)"
-
-macos.shelf.tip:
-  en: "Collect files from different folders here, then copy or move them together. Drop files here or press ⇧⌘A."
-  zh-TW: "把不同資料夾的檔案先收集到這裡，再一起複製或移動。把檔案拖到這裡，或按 ⇧⌘A。"
-  zh-CN: "把不同文件夹的文件先收集到这里，再一起复制或移动。把文件拖到这里，或按 ⇧⌘A。"
-  de: Sammeln Sie hier Dateien aus verschiedenen Ordnern und kopieren oder verschieben Sie sie gemeinsam. Dateien hierher ziehen oder ⇧⌘A drücken.
-  es: Reúna aquí archivos de distintas carpetas y cópielos o muévalos juntos. Suelte archivos aquí o presione ⇧⌘A.
-  pt-BR: Reúna aqui arquivos de pastas diferentes e depois copie ou mova todos juntos. Solte arquivos aqui ou pressione ⇧⌘A.
-  ja: 別々のフォルダーのファイルをここに集めて、まとめてコピーや移動ができます。ここにファイルをドロップするか、⇧⌘A を押してください。
-  ru: "Собирайте здесь файлы из разных папок, а затем копируйте или перемещайте их вместе. Перетащите файлы сюда или нажмите ⇧⌘A."
-  fr: "Rassemblez ici des fichiers de différents dossiers, puis copiez-les ou déplacez-les ensemble. Déposez des fichiers ici ou appuyez sur ⇧⌘A."
-  ko: "서로 다른 폴더의 파일을 여기에 모아 한꺼번에 복사하거나 이동할 수 있습니다. 여기에 파일을 놓거나 ⇧⌘A를 누르세요."
-  th: "รวบรวมไฟล์จากหลายโฟลเดอร์ไว้ที่นี่ แล้วคัดลอกหรือย้ายพร้อมกัน วางไฟล์ที่นี่หรือกด ⇧⌘A"
-
+  vi: "Xuất…"
+  it: "Esporta…"
+  pl: "Eksportuj…"
+  uk: "Експортувати…"
 macos.settings.checkboxes_desc:
   en: "Select several items without holding ⌘"
   zh-TW: "不按 ⌘ 也能用滑鼠多選"
@@ -547,6 +471,10 @@ macos.settings.checkboxes_desc:
   ko: "⌘ 키를 누르지 않고 여러 항목 선택"
   th: "เลือกหลายรายการโดยไม่ต้องกด ⌘ ค้างไว้"
 
+  vi: "Chọn nhiều mục mà không cần giữ ⌘"
+  it: "Seleziona più elementi senza tenere premuto ⌘"
+  pl: "Wybieraj wiele elementów bez przytrzymywania ⌘"
+  uk: "Вибирайте кілька об’єктів, не утримуючи ⌘"
 macos.settings.single_click_desc:
   en: "⌘+click or ⇧+click to select"
   zh-TW: "按住 ⌘ 或 ⇧ 再按一下即可選取"
@@ -560,6 +488,10 @@ macos.settings.single_click_desc:
   ko: "⌘+클릭 또는 ⇧+클릭으로 선택"
   th: "คลิกพร้อมกด ⌘ หรือ ⇧ เพื่อเลือก"
 
+  vi: "⌘+nhấp hoặc ⇧+nhấp để chọn"
+  it: "⌘+clic o ⇧+clic per selezionare"
+  pl: "⌘+kliknięcie lub ⇧+kliknięcie, aby zaznaczyć"
+  uk: "⌘+клацання або ⇧+клацання для вибору"
 macos.nav.up:
   en: Up (⌥↑)
   zh-TW: 上一層（⌥↑）
@@ -573,6 +505,10 @@ macos.nav.up:
   ko: "위로 (⌥↑)"
   th: "ขึ้น (⌥↑)"
 
+  vi: "Lên trên (⌥↑)"
+  it: "Livello superiore (⌥↑)"
+  pl: "W górę (⌥↑)"
+  uk: "Угору (⌥↑)"
 finder_service.skipped_one:
   en: "Skipped 1 unavailable or non-folder item from Finder"
   zh-TW: "已略過 1 個來自 Finder 且無法存取或非資料夾的項目"
@@ -586,6 +522,10 @@ finder_service.skipped_one:
   ko: "Finder에서 사용할 수 없거나 폴더가 아닌 항목 1개를 건너뛰었습니다"
   th: "ข้าม 1 รายการจาก Finder ที่ใช้ไม่ได้หรือไม่ใช่โฟลเดอร์"
 
+  vi: "Đã bỏ qua 1 mục không khả dụng hoặc không phải thư mục từ Finder"
+  it: "Ignorato 1 elemento del Finder non disponibile o che non è una cartella"
+  pl: "Pominięto 1 niedostępny element lub element niebędący folderem z Findera"
+  uk: "Пропущено 1 недоступний об’єкт або об’єкт, що не є папкою, з Finder"
 finder_service.skipped_other:
   en: "Skipped %{count} unavailable or non-folder items from Finder"
   zh-TW: "已略過 %{count} 個來自 Finder 且無法存取或非資料夾的項目"
@@ -599,6 +539,10 @@ finder_service.skipped_other:
   ko: "Finder에서 사용할 수 없거나 폴더가 아닌 항목 %{count}개를 건너뛰었습니다"
   th: "ข้าม %{count} รายการจาก Finder ที่ใช้ไม่ได้หรือไม่ใช่โฟลเดอร์"
 
+  vi: "Đã bỏ qua %{count} mục không khả dụng hoặc không phải thư mục từ Finder"
+  it: "Ignorati %{count} elementi del Finder non disponibili o che non sono cartelle"
+  pl: "Pominięto %{count} niedostępnych elementów lub elementów niebędących folderami z Findera"
+  uk: "Пропущено %{count} недоступних об’єктів або об’єктів, що не є папками, з Finder"
 finder_service.none_valid:
   en: "Could not open any selected folder from Finder"
   zh-TW: "無法開啟來自 Finder 的任何所選資料夾"
@@ -612,6 +556,10 @@ finder_service.none_valid:
   ko: "Finder에서 선택한 폴더를 열 수 없습니다"
   th: "ไม่สามารถเปิดโฟลเดอร์ที่เลือกจาก Finder ได้"
 
+  vi: "Không thể mở thư mục đã chọn nào từ Finder"
+  it: "Impossibile aprire le cartelle selezionate nel Finder"
+  pl: "Nie można otworzyć żadnego wybranego folderu z Findera"
+  uk: "Не вдалося відкрити жодну вибрану папку з Finder"
 macos.settings.service_desc:
   en: "Keep tracking changes while ArkeX is closed. Manage background permission for your account in Login Items."
   zh-TW: "ArkeX 關閉時繼續追蹤變更。您帳號的背景執行權限可在登入項目中管理。"
@@ -625,6 +573,10 @@ macos.settings.service_desc:
   ko: "ArkeX가 닫혀 있을 때도 변경 사항을 추적합니다. 계정의 백그라운드 권한은 로그인 항목에서 관리하세요."
   th: "ติดตามการเปลี่ยนแปลงต่อเมื่อปิด ArkeX จัดการสิทธิ์เบื้องหลังสำหรับบัญชีของคุณได้ในรายการเข้าสู่ระบบ"
 
+  vi: "Tiếp tục theo dõi thay đổi khi ArkeX đóng. Quản lý quyền chạy nền cho tài khoản trong Mục đăng nhập."
+  it: "Continua a rilevare le modifiche quando ArkeX è chiuso. Gestisci l’autorizzazione in background del tuo account in Elementi login."
+  pl: "Śledź zmiany także po zamknięciu ArkeX. Zarządzaj uprawnieniem działania w tle konta w Rzeczach otwieranych podczas logowania."
+  uk: "Продовжуйте відстежувати зміни, коли ArkeX закрито. Керуйте дозволом на фонову роботу свого облікового запису в розділі «Об’єкти входу»."
 macos.settings.service_install:
   en: "Enable"
   zh-TW: "啟用"
@@ -638,6 +590,10 @@ macos.settings.service_install:
   ko: "활성화"
   th: "เปิดใช้"
 
+  vi: "Bật"
+  it: "Abilita"
+  pl: "Włącz"
+  uk: "Увімкнути"
 macos.settings.service_remove:
   en: "Disable"
   zh-TW: "停用"
@@ -651,6 +607,10 @@ macos.settings.service_remove:
   ko: "비활성화"
   th: "ปิดใช้"
 
+  vi: "Tắt"
+  it: "Disabilita"
+  pl: "Wyłącz"
+  uk: "Вимкнути"
 macos.search.service_busy:
   en: "Applying changes…"
   zh-TW: "正在套用變更…"
@@ -664,6 +624,10 @@ macos.search.service_busy:
   ko: "변경 사항 적용 중…"
   th: "กำลังใช้การเปลี่ยนแปลง…"
 
+  vi: "Đang áp dụng thay đổi…"
+  it: "Applicazione delle modifiche…"
+  pl: "Stosowanie zmian…"
+  uk: "Застосування змін…"
 macos.search.service_install:
   en: "Enable the background service to keep tracking changes while ArkeX is closed. Manage permission in Login Items."
   zh-TW: "啟用背景服務，在 ArkeX 關閉時繼續追蹤變更。權限可在登入項目中管理。"
@@ -677,6 +641,10 @@ macos.search.service_install:
   ko: "백그라운드 서비스를 활성화하면 ArkeX가 닫혀 있을 때도 변경 사항을 추적합니다. 권한은 로그인 항목에서 관리하세요."
   th: "เปิดใช้บริการเบื้องหลังเพื่อติดตามการเปลี่ยนแปลงเมื่อปิด ArkeX จัดการสิทธิ์ได้ในรายการเข้าสู่ระบบ"
 
+  vi: "Bật dịch vụ nền để tiếp tục theo dõi thay đổi khi ArkeX đóng. Quản lý quyền trong Mục đăng nhập."
+  it: "Abilita il servizio in background per rilevare le modifiche quando ArkeX è chiuso. Gestisci l’autorizzazione in Elementi login."
+  pl: "Włącz usługę w tle, aby śledzić zmiany po zamknięciu ArkeX. Zarządzaj uprawnieniem w Rzeczach otwieranych podczas logowania."
+  uk: "Увімкніть фонову службу, щоб відстежувати зміни, коли ArkeX закрито. Керуйте дозволом у розділі «Об’єкти входу»."
 macos.search.service_live:
   en: "Updating live. Click to disable the background service."
   zh-TW: "即時更新中。按一下停用背景服務。"
@@ -690,6 +658,10 @@ macos.search.service_live:
   ko: "실시간으로 업데이트하는 중입니다. 클릭하면 백그라운드 서비스가 비활성화됩니다."
   th: "กำลังอัปเดตแบบสด คลิกเพื่อปิดบริการเบื้องหลัง"
 
+  vi: "Đang cập nhật trực tiếp. Nhấp để tắt dịch vụ nền."
+  it: "Aggiornamento in tempo reale. Fai clic per disabilitare il servizio in background."
+  pl: "Aktualizowanie na bieżąco. Kliknij, aby wyłączyć usługę w tle."
+  uk: "Оновлення наживо. Клацніть, щоб вимкнути фонову службу."
 macos.search.service_building:
   en: "Building the index; live updates start when it is ready. Click to disable the background service."
   zh-TW: "正在建立索引，完成後開始即時更新。按一下停用背景服務。"
@@ -703,6 +675,10 @@ macos.search.service_building:
   ko: "색인 생성 중입니다. 완료되면 실시간 업데이트가 시작됩니다. 클릭하면 백그라운드 서비스가 비활성화됩니다."
   th: "กำลังสร้างดัชนี จะอัปเดตแบบสดเมื่อพร้อม คลิกเพื่อปิดบริการเบื้องหลัง"
 
+  vi: "Đang tạo chỉ mục; cập nhật trực tiếp sẽ bắt đầu khi hoàn tất. Nhấp để tắt dịch vụ nền."
+  it: "Creazione dell’indice; gli aggiornamenti in tempo reale inizieranno quando sarà pronto. Fai clic per disabilitare il servizio in background."
+  pl: "Budowanie indeksu; aktualizacje na bieżąco rozpoczną się po jego ukończeniu. Kliknij, aby wyłączyć usługę w tle."
+  uk: "Створення індексу; оновлення наживо почнуться, коли він буде готовий. Клацніть, щоб вимкнути фонову службу."
 macos.search.service_offline:
   en: "The background service is not connected; using normal updates for now. Click to disable it."
   zh-TW: "背景服務尚未連線，暫時使用一般更新。按一下停用服務。"
@@ -716,6 +692,10 @@ macos.search.service_offline:
   ko: "백그라운드 서비스에 연결되어 있지 않아 현재 일반 업데이트를 사용합니다. 클릭하면 비활성화됩니다."
   th: "บริการเบื้องหลังไม่ได้เชื่อมต่อ ขณะนี้ใช้การอัปเดตปกติ คลิกเพื่อปิดบริการ"
 
+  vi: "Dịch vụ nền chưa kết nối; tạm dùng cách cập nhật thông thường. Nhấp để tắt dịch vụ."
+  it: "Il servizio in background non è connesso; per ora vengono usati gli aggiornamenti normali. Fai clic per disabilitarlo."
+  pl: "Usługa w tle nie jest połączona; na razie używane są zwykłe aktualizacje. Kliknij, aby ją wyłączyć."
+  uk: "Фонову службу не підключено; поки використовуються звичайні оновлення. Клацніть, щоб вимкнути її."
 macos.settings.copy_path_style_desc:
   en: How Copy path writes a path to the clipboard
   zh-TW: 「複製路徑」寫入剪貼簿的格式
@@ -729,6 +709,10 @@ macos.settings.copy_path_style_desc:
   ko: 경로를 클립보드에 복사하는 형식
   th: รูปแบบเส้นทางเมื่อคัดลอกไปยังคลิปบอร์ด
 
+  vi: "Cách Sao chép đường dẫn ghi đường dẫn vào bảng nhớ tạm"
+  it: "Come Copia percorso scrive il percorso negli appunti"
+  pl: "Sposób zapisywania ścieżki w schowku przez opcję Kopiuj ścieżkę"
+  uk: "Як команда «Скопіювати шлях» записує шлях у буфер обміну"
 macos.settings.copy_path_quoted:
   en: In quotes (/a/b)
   zh-TW: 加引號（/a/b）
@@ -742,6 +726,10 @@ macos.settings.copy_path_quoted:
   ko: 따옴표 포함 (/a/b)
   th: ใส่เครื่องหมายอัญประกาศ (/a/b)
 
+  vi: "Trong dấu ngoặc kép (/a/b)"
+  it: "Tra virgolette (/a/b)"
+  pl: "W cudzysłowie (/a/b)"
+  uk: "У лапках (/a/b)"
 macos.settings.copy_path_plain:
   en: Plain (/a/b)
   zh-TW: 不加引號（/a/b）
@@ -755,6 +743,10 @@ macos.settings.copy_path_plain:
   ko: 따옴표 없음 (/a/b)
   th: ไม่ใส่เครื่องหมายอัญประกาศ (/a/b)
 
+  vi: "Văn bản thuần (/a/b)"
+  it: "Semplice (/a/b)"
+  pl: "Zwykły tekst (/a/b)"
+  uk: "Звичайний текст (/a/b)"
 macos.net.remember:
   en: "Remember my credentials (kept by Keychain)"
   zh-TW: "記住我的認證（由鑰匙圈保存）"
@@ -768,6 +760,10 @@ macos.net.remember:
   ko: "내 자격 증명 기억(키체인에 보관)"
   th: "จดจำข้อมูลประจำตัวของฉัน (เก็บโดยพวงกุญแจ)"
 
+  vi: "Ghi nhớ thông tin đăng nhập (lưu trong Chuỗi khóa)"
+  it: "Ricorda le mie credenziali (nel Portachiavi)"
+  pl: "Zapamiętaj moje dane logowania (w Pęku kluczy)"
+  uk: "Запам’ятати мої облікові дані (у В’язці ключів)"
 macos.net.remember_locked:
   en: "Signed in for this session, but credentials were not saved (Keychain is locked)"
   zh-TW: "已登入本次工作階段，但未儲存認證（鑰匙圈已鎖定）"
@@ -781,6 +777,10 @@ macos.net.remember_locked:
   ko: "이 세션에 로그인했지만 자격 증명을 저장하지 못했습니다(키체인이 잠겨 있음)"
   th: "ลงชื่อเข้าใช้สำหรับเซสชันนี้แล้ว แต่ไม่ได้บันทึกข้อมูลประจำตัว (พวงกุญแจถูกล็อก)"
 
+  vi: "Đã đăng nhập cho phiên này nhưng chưa lưu thông tin đăng nhập (Chuỗi khóa bị khóa)"
+  it: "Accesso effettuato per questa sessione, ma le credenziali non sono state salvate (il Portachiavi è bloccato)"
+  pl: "Zalogowano na tę sesję, ale dane logowania nie zostały zapisane (Pęk kluczy jest zablokowany)"
+  uk: "Вхід виконано для цього сеансу, але облікові дані не збережено (В’язку ключів замкнено)"
 macos.net.remember_unavailable:
   en: "Signed in for this session, but credentials were not saved (Keychain is unavailable)"
   zh-TW: "已登入本次工作階段，但未儲存認證（鑰匙圈無法使用）"
@@ -794,6 +794,10 @@ macos.net.remember_unavailable:
   ko: "이 세션에 로그인했지만 자격 증명을 저장하지 못했습니다(키체인을 사용할 수 없음)"
   th: "ลงชื่อเข้าใช้สำหรับเซสชันนี้แล้ว แต่ไม่ได้บันทึกข้อมูลประจำตัว (พวงกุญแจไม่พร้อมใช้งาน)"
 
+  vi: "Đã đăng nhập cho phiên này nhưng chưa lưu thông tin đăng nhập (Chuỗi khóa không khả dụng)"
+  it: "Accesso effettuato per questa sessione, ma le credenziali non sono state salvate (il Portachiavi non è disponibile)"
+  pl: "Zalogowano na tę sesję, ale dane logowania nie zostały zapisane (Pęk kluczy jest niedostępny)"
+  uk: "Вхід виконано для цього сеансу, але облікові дані не збережено (В’язка ключів недоступна)"
 macos.settings.home_recent_files_desc:
   en: "Files opened in ArkeX. Turning this off hides the list and stops recording new opens without clearing saved history; removing an item leaves the file intact."
   zh-TW: "顯示在 ArkeX 中開啟的檔案。關閉後會隱藏清單並停止記錄新的開啟項目，但不會清除已儲存的記錄；移除項目不會影響原本的檔案。"
@@ -807,6 +811,10 @@ macos.settings.home_recent_files_desc:
   ko: "ArkeX에서 연 파일입니다. 끄면 목록을 숨기고 새 항목 기록을 중단하지만 저장된 기록은 지우지 않으며, 항목을 제거해도 원본 파일은 그대로 유지됩니다."
   th: "ไฟล์ที่เปิดใน ArkeX การปิดจะซ่อนรายการและหยุดบันทึกการเปิดใหม่โดยไม่ล้างประวัติที่บันทึกไว้ การลบรายการจะไม่กระทบไฟล์ต้นฉบับ"
 
+  vi: "Tệp đã mở trong ArkeX. Tắt mục này sẽ ẩn danh sách và ngừng ghi nhận lần mở mới, không xóa lịch sử đã lưu; xóa một mục khỏi danh sách không ảnh hưởng tệp."
+  it: "File aperti in ArkeX. Disattivando questa opzione si nasconde l’elenco e si smette di registrare nuove aperture senza cancellare la cronologia salvata; rimuovere una voce lascia intatto il file."
+  pl: "Pliki otwarte w ArkeX. Wyłączenie tej opcji ukrywa listę i zatrzymuje rejestrowanie nowych otwarć bez usuwania zapisanej historii; usunięcie wpisu nie usuwa pliku."
+  uk: "Файли, відкриті в ArkeX. Вимкнення приховує список і припиняє запис нових відкриттів, не очищаючи збережену історію; вилучення запису не змінює сам файл."
 macos.menu.ctrl_click:
   en: ⌘click
   zh-TW: ⌘按一下
@@ -820,6 +828,10 @@ macos.menu.ctrl_click:
   ko: ⌘클릭
   th: ⌘คลิก
 
+  vi: "⌘+nhấp"
+  it: "⌘+clic"
+  pl: "⌘+kliknięcie"
+  uk: "⌘+клацання"
 macos.settings.external_roots:
   en: "Additional search folders"
   zh-TW: "其他搜尋檔案夾"
@@ -833,6 +845,10 @@ macos.settings.external_roots:
   ko: "추가 검색 폴더"
   th: "โฟลเดอร์ค้นหาเพิ่มเติม"
 
+  vi: "Thư mục tìm kiếm bổ sung"
+  it: "Cartelle di ricerca aggiuntive"
+  pl: "Dodatkowe foldery wyszukiwania"
+  uk: "Додаткові папки пошуку"
 macos.settings.external_desc:
   en: "Choose folders outside your home folder, including mounted drives. Network results may lag behind changes."
   zh-TW: "選擇個人專屬檔案夾以外的檔案夾，包括已掛載的磁碟。網路搜尋結果可能會延遲更新。"
@@ -846,6 +862,10 @@ macos.settings.external_desc:
   ko: "홈 폴더 밖이나 마운트된 드라이브에서 폴더를 선택하세요. 네트워크 변경 사항은 늦게 반영될 수 있습니다."
   th: "เลือกโฟลเดอร์นอกโฟลเดอร์บ้าน รวมถึงไดรฟ์ที่เมาท์อยู่ ผลลัพธ์จากเครือข่ายอาจอัปเดตช้า"
 
+  vi: "Chọn thư mục ngoài thư mục chính, kể cả ổ đĩa đã gắn. Kết quả mạng có thể cập nhật chậm hơn thay đổi thực tế."
+  it: "Scegli cartelle esterne alla cartella Inizio, anche su dischi montati. I risultati di rete potrebbero riflettere le modifiche in ritardo."
+  pl: "Wybierz foldery poza folderem domowym, także na zamontowanych dyskach. Wyniki sieciowe mogą uwzględniać zmiany z opóźnieniem."
+  uk: "Виберіть папки поза своєю домівкою, зокрема на змонтованих дисках. Мережеві результати можуть відставати від змін."
 macos.settings.external_add:
   en: "Add folder…"
   zh-TW: "加入檔案夾…"
@@ -859,6 +879,10 @@ macos.settings.external_add:
   ko: "폴더 추가…"
   th: "เพิ่มโฟลเดอร์…"
 
+  vi: "Thêm thư mục…"
+  it: "Aggiungi cartella…"
+  pl: "Dodaj folder…"
+  uk: "Додати папку…"
 macos.settings.external_exclude:
   en: "Exclude subfolder…"
   zh-TW: "排除子檔案夾…"
@@ -872,6 +896,10 @@ macos.settings.external_exclude:
   ko: "하위 폴더 제외…"
   th: "ยกเว้นโฟลเดอร์ย่อย…"
 
+  vi: "Loại trừ thư mục con…"
+  it: "Escludi sottocartella…"
+  pl: "Wyklucz podfolder…"
+  uk: "Виключити підпапку…"
 macos.settings.external_offline:
   en: "Unavailable. Reconnect the drive."
   zh-TW: "無法使用。請重新連接磁碟。"
@@ -885,6 +913,10 @@ macos.settings.external_offline:
   ko: "사용할 수 없습니다. 드라이브를 다시 연결하세요."
   th: "ไม่พร้อมใช้งาน โปรดเชื่อมต่อไดรฟ์อีกครั้ง"
 
+  vi: "Không khả dụng. Hãy kết nối lại ổ đĩa."
+  it: "Non disponibile. Ricollega il disco."
+  pl: "Niedostępny. Podłącz dysk ponownie."
+  uk: "Недоступно. Підключіть диск знову."
 macos.settings.external_changed:
   en: "Identity unverified. Remove and add the folder again."
   zh-TW: "無法確認身分。請移除並重新加入檔案夾。"
@@ -898,6 +930,10 @@ macos.settings.external_changed:
   ko: "확인할 수 없습니다. 폴더를 제거한 후 다시 추가하세요."
   th: "ยืนยันตัวตนไม่ได้ โปรดเอาโฟลเดอร์ออกแล้วเพิ่มอีกครั้ง"
 
+  vi: "Chưa xác minh danh tính. Hãy xóa rồi thêm lại thư mục."
+  it: "Identità non verificata. Rimuovi e aggiungi di nuovo la cartella."
+  pl: "Tożsamość niezweryfikowana. Usuń folder z listy i dodaj go ponownie."
+  uk: "Ідентичність не перевірено. Вилучіть папку зі списку й додайте її знову."
 macos.settings.external_partial:
   en: " · Incomplete coverage"
   zh-TW: " · 涵蓋範圍不完整"
@@ -911,6 +947,10 @@ macos.settings.external_partial:
   ko: " · 일부만 포함"
   th: " · ครอบคลุมไม่ครบ"
 
+  vi: " · Phạm vi bao phủ chưa đầy đủ"
+  it: " · Copertura incompleta"
+  pl: " · Niepełne pokrycie"
+  uk: " · Неповне охоплення"
 macos.settings.external_error:
   en: "Can’t index this folder. Check access, the folder name and overlapping search folders."
   zh-TW: "無法建立索引。請檢查存取權、檔案夾名稱和搜尋範圍是否重疊。"
@@ -924,6 +964,10 @@ macos.settings.external_error:
   ko: "색인을 생성할 수 없습니다. 접근 권한, 이름 및 검색 폴더 중복을 확인하세요."
   th: "สร้างดัชนีไม่ได้ ตรวจสอบสิทธิ์ ชื่อ และโฟลเดอร์ค้นหาที่ซ้อนกัน"
 
+  vi: "Không thể lập chỉ mục thư mục này. Hãy kiểm tra quyền truy cập, tên thư mục và các thư mục tìm kiếm chồng lấn."
+  it: "Impossibile indicizzare questa cartella. Verifica l’accesso, il nome della cartella e le sovrapposizioni tra le cartelle di ricerca."
+  pl: "Nie można zindeksować tego folderu. Sprawdź uprawnienia dostępu, nazwę folderu i nakładające się foldery wyszukiwania."
+  uk: "Не вдалося індексувати цю папку. Перевірте доступ, назву папки й перекриття папок пошуку."
 # ─── System Information panel (macOS app menu)
 system_info.title:
   en: System Information
@@ -937,6 +981,10 @@ system_info.title:
   fr: "Informations système"
   ko: "시스템 정보"
   th: "ข้อมูลระบบ"
+  vi: "Thông tin hệ thống"
+  it: "Informazioni di sistema"
+  pl: "Informacje o systemie"
+  uk: "Системна інформація"
 system_info.os:
   en: OS
   zh-TW: 作業系統
@@ -949,6 +997,10 @@ system_info.os:
   fr: "Système d’exploitation"
   ko: "운영체제"
   th: "ระบบปฏิบัติการ"
+  vi: "Hệ điều hành"
+  it: "Sistema operativo"
+  pl: "System operacyjny"
+  uk: "Операційна система"
 system_info.host:
   en: Host
   zh-TW: 主機
@@ -961,6 +1013,10 @@ system_info.host:
   fr: "Hôte"
   ko: "호스트"
   th: "โฮสต์"
+  vi: "Máy chủ"
+  it: "Host"
+  pl: "Host"
+  uk: "Хост"
 system_info.kernel:
   en: Kernel
   zh-TW: 核心
@@ -973,6 +1029,10 @@ system_info.kernel:
   fr: "Noyau"
   ko: "커널"
   th: "เคอร์เนล"
+  vi: "Nhân hệ thống"
+  it: "Kernel"
+  pl: "Jądro"
+  uk: "Ядро"
 system_info.uptime:
   en: Uptime
   zh-TW: 開機時間
@@ -985,6 +1045,10 @@ system_info.uptime:
   fr: "Durée de fonctionnement"
   ko: "가동 시간"
   th: "เวลาทำงาน"
+  vi: "Thời gian hoạt động"
+  it: "Tempo di attività"
+  pl: "Czas działania"
+  uk: "Час роботи"
 system_info.packages:
   en: Packages
   zh-TW: 套件
@@ -997,6 +1061,10 @@ system_info.packages:
   fr: "Paquets"
   ko: "패키지"
   th: "แพ็กเกจ"
+  vi: "Gói"
+  it: "Pacchetti"
+  pl: "Pakiety"
+  uk: "Пакети"
 system_info.shell:
   en: Shell
   zh-TW: Shell
@@ -1009,6 +1077,10 @@ system_info.shell:
   fr: "Shell"
   ko: "셸"
   th: "เชลล์"
+  vi: "Trình bao"
+  it: "Shell"
+  pl: "Powłoka"
+  uk: "Оболонка"
 system_info.resolution:
   en: Resolution
   zh-TW: 解析度
@@ -1021,6 +1093,10 @@ system_info.resolution:
   fr: "Résolution"
   ko: "해상도"
   th: "ความละเอียด"
+  vi: "Độ phân giải"
+  it: "Risoluzione"
+  pl: "Rozdzielczość"
+  uk: "Роздільність"
 system_info.de:
   en: Desktop environment
   zh-TW: 桌面環境
@@ -1033,6 +1109,10 @@ system_info.de:
   fr: "Environnement de bureau"
   ko: "데스크톱 환경"
   th: "สภาพแวดล้อมเดสก์ท็อป"
+  vi: "Môi trường màn hình nền"
+  it: "Ambiente desktop"
+  pl: "Środowisko graficzne"
+  uk: "Стільничне середовище"
 system_info.wm:
   en: Window manager
   zh-TW: 視窗管理程式
@@ -1045,6 +1125,10 @@ system_info.wm:
   fr: "Gestionnaire de fenêtres"
   ko: "창 관리자"
   th: "ตัวจัดการหน้าต่าง"
+  vi: "Trình quản lý cửa sổ"
+  it: "Gestore delle finestre"
+  pl: "Menedżer okien"
+  uk: "Менеджер вікон"
 system_info.wm_theme:
   en: WM theme
   zh-TW: 視窗主題
@@ -1057,6 +1141,10 @@ system_info.wm_theme:
   fr: "Thème du gestionnaire de fenêtres"
   ko: "창 관리자 테마"
   th: "ธีมตัวจัดการหน้าต่าง"
+  vi: "Chủ đề trình quản lý cửa sổ"
+  it: "Tema del gestore delle finestre"
+  pl: "Motyw menedżera okien"
+  uk: "Тема менеджера вікон"
 system_info.terminal:
   en: Terminal
   zh-TW: 終端機
@@ -1069,6 +1157,10 @@ system_info.terminal:
   fr: "Terminal"
   ko: "터미널"
   th: "เทอร์มินัล"
+  vi: "Thiết bị đầu cuối"
+  it: "Terminale"
+  pl: "Terminal"
+  uk: "Термінал"
 system_info.cpu:
   en: CPU
   zh-TW: 處理器
@@ -1081,6 +1173,10 @@ system_info.cpu:
   fr: "Processeur"
   ko: "CPU"
   th: "ซีพียู"
+  vi: "CPU"
+  it: "CPU"
+  pl: "CPU"
+  uk: "ЦП"
 system_info.gpu:
   en: GPU
   zh-TW: 顯示卡
@@ -1093,6 +1189,10 @@ system_info.gpu:
   fr: "Carte graphique"
   ko: "GPU"
   th: "จีพียู"
+  vi: "GPU"
+  it: "GPU"
+  pl: "GPU"
+  uk: "ГП"
 system_info.memory:
   en: Memory
   zh-TW: 記憶體
@@ -1105,6 +1205,10 @@ system_info.memory:
   fr: "Mémoire"
   ko: "메모리"
   th: "หน่วยความจำ"
+  vi: "Bộ nhớ"
+  it: "Memoria"
+  pl: "Pamięć"
+  uk: "Пам’ять"
 system_info.days_one:
   en: "%{count} day"
   zh-TW: "%{count} 天"
@@ -1115,8 +1219,12 @@ system_info.days_one:
   ja: "%{count} 日"
   ru: "%{count} день"
   fr: "%{count} jour"
-  ko: "{count}일"
+  ko: "%{count}일"
   th: "%{count} วัน"
+  vi: "%{count} ngày"
+  it: "%{count} giorno"
+  pl: "%{count} dzień"
+  uk: "%{count} день"
 system_info.days_other:
   en: "%{count} days"
   zh-TW: "%{count} 天"
@@ -1127,8 +1235,12 @@ system_info.days_other:
   ja: "%{count} 日"
   ru: "%{count} дней"
   fr: "%{count} jours"
-  ko: "{count}일"
+  ko: "%{count}일"
   th: "%{count} วัน"
+  vi: "%{count} ngày"
+  it: "%{count} giorni"
+  pl: "%{count} dni"
+  uk: "%{count} днів"
 system_info.hours_one:
   en: "%{count} hour"
   zh-TW: "%{count} 小時"
@@ -1139,8 +1251,12 @@ system_info.hours_one:
   ja: "%{count} 時間"
   ru: "%{count} час"
   fr: "%{count} heure"
-  ko: "{count}시간"
+  ko: "%{count}시간"
   th: "%{count} ชั่วโมง"
+  vi: "%{count} giờ"
+  it: "%{count} ora"
+  pl: "%{count} godzina"
+  uk: "%{count} година"
 system_info.hours_other:
   en: "%{count} hours"
   zh-TW: "%{count} 小時"
@@ -1151,8 +1267,12 @@ system_info.hours_other:
   ja: "%{count} 時間"
   ru: "%{count} часов"
   fr: "%{count} heures"
-  ko: "{count}시간"
+  ko: "%{count}시간"
   th: "%{count} ชั่วโมง"
+  vi: "%{count} giờ"
+  it: "%{count} ore"
+  pl: "%{count} godzin"
+  uk: "%{count} годин"
 system_info.minutes_one:
   en: "%{count} min"
   zh-TW: "%{count} 分鐘"
@@ -1163,8 +1283,12 @@ system_info.minutes_one:
   ja: "%{count} 分"
   ru: "%{count} минута"
   fr: "%{count} minute"
-  ko: "{count}분"
+  ko: "%{count}분"
   th: "%{count} นาที"
+  vi: "%{count} phút"
+  it: "%{count} min"
+  pl: "%{count} min"
+  uk: "%{count} хв"
 system_info.minutes_other:
   en: "%{count} mins"
   zh-TW: "%{count} 分鐘"
@@ -1175,5 +1299,9 @@ system_info.minutes_other:
   ja: "%{count} 分"
   ru: "%{count} минут"
   fr: "%{count} minutes"
-  ko: "{count}분"
+  ko: "%{count}분"
   th: "%{count} นาที"
+  vi: "%{count} phút"
+  it: "%{count} min"
+  pl: "%{count} min"
+  uk: "%{count} хв"

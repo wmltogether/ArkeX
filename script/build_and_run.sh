@@ -42,4 +42,5 @@ if [[ -d "$bundle" ]]; then
 fi
 mv "$staged_bundle" "$bundle"
 if [[ ${1:-} == --build-only ]]; then exit 0; fi
-/usr/bin/open "$bundle" --args "$@"
+# Launch this bundle even when the installed app has the same bundle identifier.
+/usr/bin/open -n "$bundle" --args "$@"

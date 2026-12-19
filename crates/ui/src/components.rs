@@ -38,7 +38,7 @@ pub use checkbox::{CheckState, Checkbox};
 pub use chip::{Chip, ChipTone};
 pub use dialog::{Dialog, DialogWidth, SnapToDefault, error_line, set_snap_to_default};
 pub use dialog_buttons::DialogButtons;
-pub use dropdown::{Dropdown, DropdownOption, dropdown_divider};
+pub use dropdown::{Dropdown, DropdownOption, dropdown_button, dropdown_divider};
 pub use field::{field, field_frame, search_field, search_frame, toolbar_search_field};
 pub use icon_button::{IconButton, IconButtonSize};
 pub use keycap::Keycap;

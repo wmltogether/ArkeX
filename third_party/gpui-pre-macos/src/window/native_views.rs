@@ -853,6 +853,9 @@ extern "C" fn send_event(this: &AnyObject, _: Sel, event: *mut AnyObject) {
 
         let event_type: NSEventType = msg_send![event, type];
         if event_type == NSEventType::KeyUp {
+            if let Some(lock) = window_state.try_lock() {
+                lock.key_down_repeat.clear();
+            }
             let key_code: u16 = msg_send![event, keyCode];
             let was_taken = window_state.try_lock().is_some_and(|mut lock| {
                 let taken = &mut lock.native_views.keys_taken_before_view;
@@ -1417,9 +1420,12 @@ extern "C" fn resign_first_responder(this: &AnyObject, _: Sel) -> Bool {
         let Some(window_state) = window_state_if_set(this) else {
             return accepted;
         };
-        let has_native_views = window_state
-            .try_lock()
-            .is_some_and(|lock| !lock.native_views.views.is_empty());
+        let has_native_views = window_state.try_lock().is_some_and(|lock| {
+            if accepted.as_bool() {
+                lock.key_down_repeat.clear();
+            }
+            !lock.native_views.views.is_empty()
+        });
         if accepted.as_bool() && has_native_views {
             // Keyboard input is leaving GPUI, so an unfinished composition ends here,
             // as it would in a native text view.

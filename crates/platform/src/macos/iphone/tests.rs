@@ -50,11 +50,13 @@ fn afc_metadata_rejects_links_and_preserves_wire_time() {
 fn iphone_mutations_are_refused_without_opening_a_device() {
     let adapter = Iphone;
     assert!(matches!(
-        adapter.mkdir("absent", "/DCIM/new"),
+        adapter.create_folder("absent", "/DCIM/new"),
         Err(RemoteError::ReadOnly)
     ));
     assert!(matches!(
-        adapter.upload("absent", "/DCIM/a.jpg", &mut io::empty(), 0, &NoProgress),
+        adapter
+            .write("absent", "/DCIM/a.jpg", &mut io::empty(), 0, &NoProgress)
+            .map_err(|failure| failure.error),
         Err(RemoteError::ReadOnly)
     ));
     assert!(matches!(
@@ -62,7 +64,7 @@ fn iphone_mutations_are_refused_without_opening_a_device() {
         Err(RemoteError::ReadOnly)
     ));
     assert!(matches!(
-        adapter.delete("absent", "/DCIM/a.jpg", &NoProgress),
+        adapter.delete("absent", "/DCIM/a.jpg"),
         Err(RemoteError::ReadOnly)
     ));
 }
@@ -352,11 +354,13 @@ fn portable_facade_routes_iphone_mutations_to_read_only_afc() {
     let devices = crate::macos::portable::Devices::new();
     let host = key("owned-device");
     assert!(matches!(
-        devices.mkdir(&host, "/DCIM/new"),
+        devices.create_folder(&host, "/DCIM/new"),
         Err(RemoteError::ReadOnly)
     ));
     assert!(matches!(
-        devices.upload(&host, "/DCIM/a.jpg", &mut io::empty(), 0, &NoProgress),
+        devices
+            .write(&host, "/DCIM/a.jpg", &mut io::empty(), 0, &NoProgress)
+            .map_err(|failure| failure.error),
         Err(RemoteError::ReadOnly)
     ));
     assert!(matches!(
@@ -364,7 +368,7 @@ fn portable_facade_routes_iphone_mutations_to_read_only_afc() {
         Err(RemoteError::ReadOnly)
     ));
     assert!(matches!(
-        devices.delete(&host, "/DCIM/a.jpg", &NoProgress),
+        devices.delete(&host, "/DCIM/a.jpg"),
         Err(RemoteError::ReadOnly)
     ));
     assert!(

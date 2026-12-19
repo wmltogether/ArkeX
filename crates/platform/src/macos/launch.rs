@@ -6,7 +6,7 @@ use std::process::Command;
 use block2::RcBlock;
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSWorkspace;
-use objc2_foundation::{NSError, NSFileManager, NSString, NSURL};
+use objc2_foundation::{NSBundle, NSError, NSFileManager, NSString, NSURL};
 
 use crate::error::PlatformError;
 use crate::types::TypeApp;
@@ -205,6 +205,36 @@ pub fn default_application_path(path: &Path) -> Option<PathBuf> {
         let application = NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url)?;
         application.to_file_path()
     })
+}
+
+/// Whether the system's archive handler is the default, or no application handles the item.
+/// Only protected CoreServices bundles with a verified bundle identifier qualify. Call off UI.
+pub fn opens_archive_as_folder(path: &Path) -> bool {
+    let Some(handler) = default_application_path(path) else {
+        return true;
+    };
+    let Ok(handler) = std::fs::canonicalize(handler) else {
+        return false;
+    };
+    let system = Path::new("/System/Library/CoreServices");
+    if !handler.starts_with(system) {
+        return false;
+    }
+    autoreleasepool(|_| {
+        let Some(bundle) =
+            NSBundle::bundleWithPath(&NSString::from_str(&handler.to_string_lossy()))
+        else {
+            return false;
+        };
+        bundle
+            .bundleIdentifier()
+            .is_some_and(|id| system_archive_handler(&handler, &id.to_string()))
+    })
+}
+
+fn system_archive_handler(bundle: &Path, identifier: &str) -> bool {
+    bundle.starts_with("/System/Library/CoreServices")
+        && matches!(identifier, "com.apple.archiveutility" | "com.apple.finder")
 }
 
 /// The display name of the default application for an existing local item.
@@ -1131,6 +1161,21 @@ mod tests {
                 matches!(set_default_application(&document, app), Err(PlatformError::Io(error)) if error.kind() == kind)
             );
         }
+    }
+
+    #[test]
+    fn archive_handler_policy_requires_protected_scope_and_bundle_identity() {
+        let system = Path::new("/System/Library/CoreServices/Applications/Archive Utility.app");
+        assert!(system_archive_handler(system, "com.apple.archiveutility"));
+        assert!(!system_archive_handler(system, "org.example.viewer"));
+        assert!(!system_archive_handler(
+            Path::new("/Applications/Archive Utility.app"),
+            "com.apple.archiveutility"
+        ));
+        assert!(!system_archive_handler(
+            Path::new("/System/Library/CoreServices-Lookalike/Finder.app"),
+            "com.apple.finder"
+        ));
     }
 
     #[test]

@@ -15,10 +15,13 @@ use sha2::Digest as _;
 use crate::creds::{SecretError, SecretStore};
 use crate::dav::{DavClient, Transport};
 use crate::error::{HostKey, RemoteError, RemoteResult};
+use crate::ftp;
 use crate::known_hosts::KnownHosts;
-use crate::mtp::{Device, Portable};
+use crate::mtp::{AccessBook, Device, Portable};
 use crate::sftp::{self, SftpConn, SshAuth};
 use crate::smb::{self, SmbConn};
+
+mod phone;
 
 /// One metadata operation (listing a folder may take a while on slow links).
 const OP_TIMEOUT: Duration = Duration::from_secs(60);
@@ -60,7 +63,10 @@ pub struct SignInOutcome {
 /// Protocols that may load, save, or delete remembered credentials in [`SecretStore`].
 /// App-managed SMB stays session-only by policy.
 const fn supports_saved_secret(url: &RemoteUrl) -> bool {
-    matches!(url.scheme, Scheme::Sftp | Scheme::Dav | Scheme::Davs)
+    matches!(
+        url.scheme,
+        Scheme::Sftp | Scheme::Dav | Scheme::Davs | Scheme::Ftp
+    )
 }
 
 /// Where Remotes keeps things.
@@ -89,18 +95,21 @@ pub struct Remotes {
     secrets: Arc<dyn SecretStore>,
     transport: Arc<dyn Transport>,
     portable: Arc<dyn Portable>,
+    /// What the devices said they let be done, as last asked (`hub/phone.rs`).
+    phones: Arc<AccessBook>,
     cache_dir: PathBuf,
     /// Passwords typed this session, by origin.
     session: Mutex<HashMap<String, String>>,
     /// SFTP key files, by origin.
     key_files: Mutex<HashMap<String, PathBuf>>,
-    /// Origins the user allowed to sign in over plain http (Basic auth, password unencrypted).
+    /// Origins the user allowed to sign in unencrypted (Basic auth over plain http, or FTP).
     insecure: Mutex<HashSet<String>>,
     /// By origin, the other servers the user allowed that location's requests to be redirected
     /// to ([`crate::redirect::server_of`] form, #381).
     redirects: Mutex<HashMap<String, HashSet<String>>>,
     conns: Mutex<HashMap<String, Slot>>,
     smb_conns: Mutex<HashMap<String, SmbSlot>>,
+    ftp: Mutex<HashMap<String, Arc<ftp::Server>>>,
 }
 
 async fn timed<T>(limit: Duration, fut: impl Future<Output = RemoteResult<T>>) -> RemoteResult<T> {
@@ -156,6 +165,7 @@ impl Remotes {
             secrets: config.secrets,
             transport: config.transport,
             portable: config.portable,
+            phones: Arc::default(),
             cache_dir: config.cache_dir,
             session: Mutex::default(),
             key_files: Mutex::default(),
@@ -163,6 +173,7 @@ impl Remotes {
             redirects: Mutex::default(),
             conns: Mutex::default(),
             smb_conns: Mutex::default(),
+            ftp: Mutex::default(),
         })
     }
 
@@ -189,9 +200,9 @@ impl Remotes {
         };
     }
 
-    /// Allows (or takes back) sending the password over plain http to this location. Keyed by
-    /// origin like passwords are; a private address is not trusted by itself, so this is per
-    /// location, never per network.
+    /// Allows (or takes back) sending the password unencrypted (plain http, FTP) to this location.
+    /// Keyed by origin like passwords are; a private address is not trusted by itself, so this is
+    /// per location, never per network.
     pub fn set_insecure_allowed(&self, url: &RemoteUrl, allowed: bool) {
         let mut set = self.insecure.lock();
         if allowed {
@@ -201,7 +212,7 @@ impl Remotes {
         }
     }
 
-    /// Whether the user allowed plain-http sign-in to this location.
+    /// Whether the user allowed unencrypted sign-in to this location.
     pub fn insecure_allowed(&self, url: &RemoteUrl) -> bool {
         self.insecure.lock().contains(&url.origin())
     }
@@ -324,6 +335,15 @@ impl Remotes {
         })
     }
 
+    /// Signs in to the server of `url` with `password` for the rest of this session, without
+    /// saving it: one typed in the address (`ftp://user:password@host`, #1169). Its open
+    /// connections close, so the next request signs in with it. Whether a server that doesn't
+    /// encrypt may have it is still asked.
+    pub fn use_typed_password(&self, url: &RemoteUrl, password: String) {
+        self.session.lock().insert(url.origin(), password);
+        self.disconnect(url);
+    }
+
     /// Forgets the server: session password, saved password and open connection.
     pub fn forget(&self, url: &RemoteUrl) {
         let _ = self.forget_with_status(url);
@@ -351,6 +371,7 @@ impl Remotes {
     pub fn disconnect(&self, url: &RemoteUrl) {
         self.conns.lock().remove(&url.origin());
         self.smb_conns.lock().remove(&url.origin());
+        self.ftp.lock().remove(&url.origin());
     }
 
     fn slot(&self, url: &RemoteUrl) -> Slot {
@@ -453,8 +474,90 @@ impl Remotes {
         .following(self.redirects_allowed(url))
     }
 
+    fn ftp_server(&self, url: &RemoteUrl) -> Arc<ftp::Server> {
+        Arc::clone(
+            self.ftp
+                .lock()
+                .entry(url.origin())
+                .or_insert_with(|| Arc::new(ftp::Server::new(ftp::Tuning::default()))),
+        )
+    }
+
+    /// Runs one FTP operation on a connection of the server, which is made first when none is
+    /// idle. With `retry`, one that finds the connection dropped runs again on a new one.
+    fn ftp_run<T>(
+        &self,
+        url: &RemoteUrl,
+        retry: bool,
+        cancel: ftp::Cancel<'_>,
+        op: impl FnMut(&mut ftp::Session) -> RemoteResult<T>,
+    ) -> RemoteResult<T> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "remote I/O on the UI thread"
+        );
+        let login = ftp::Login {
+            shown: url.host_port(),
+            host: url.host.clone(),
+            port: url.port,
+            user: url.user.clone(),
+            password: self.auth(url).secret,
+            allow_insecure: self.insecure_allowed(url),
+        };
+        self.ftp_server(url).run(&login, cancel, retry, op)
+    }
+
+    /// Uploads to an FTP server under a name of its own beside the file's, and renames it into
+    /// place when it is whole: a transfer that is cut off never leaves half a file under the name.
+    /// (SFTP and WebDAV write to the name itself, and remove what is there when it fails.)
+    fn upload_ftp(
+        &self,
+        url: &RemoteUrl,
+        reader: &mut dyn std::io::Read,
+        sink: &dyn TransferSink,
+    ) -> RemoteResult<()> {
+        let cancel = || sink.cancelled();
+        let target = url.path.as_str();
+        let server = self.ftp_server(url);
+        if server.uploads_direct() {
+            return self.ftp_run(url, false, &cancel, |s| {
+                s.store(target, reader, &cancel, &mut |n| sink.add_bytes(n))
+            });
+        }
+        let temp = ftp::temp_path(target);
+        let stored = self.ftp_run(url, false, &cancel, |s| {
+            s.store(&temp, reader, &cancel, &mut |n| sink.add_bytes(n))
+        });
+        if let Err(err) = stored {
+            self.discard_ftp_file(url, &temp);
+            return Err(err);
+        }
+        let moved = self.ftp_run(url, true, &|| false, |s| {
+            s.replace(&temp, target, &|| false)
+        });
+        if let Err(err) = moved {
+            self.discard_ftp_file(url, &temp);
+            if matches!(err, RemoteError::Denied | RemoteError::Server(_)) {
+                // Not a server that renames: the next uploads go to the name itself.
+                log::info!(
+                    "{}: no rename after upload ({err}); uploading in place",
+                    url.host
+                );
+                server.upload_direct();
+            }
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// Removes an upload that did not finish; nothing to do when it can't be.
+    fn discard_ftp_file(&self, url: &RemoteUrl, path: &str) {
+        let _ = self.ftp_run(url, true, &|| false, |s| s.remove_file(path, &|| false));
+    }
+
     /// The phones and other portable devices connected now.
     pub fn portable_devices(&self) -> RemoteResult<Vec<Device>> {
+        self.phones.invalidate();
         self.portable.devices()
     }
 
@@ -511,11 +614,19 @@ impl Remotes {
             return self.with_smb(url, |conn| async move { conn.list(&target).await });
         }
         if url.scheme.is_portable() {
-            let objects = self.portable_for(url)?.list(&url.host, &url.path)?;
+            let objects = self.portable_for(url)?.list(&url.host, &url.path);
+            if matches!(objects, Err(RemoteError::DeviceGone)) {
+                self.phones.forget(&url.host);
+            }
+            let objects = objects?;
+            self.learn_access(url, &objects);
             return Ok(objects.iter().map(crate::mtp::Object::entry).collect());
         }
         if url.scheme.is_dav() {
             return self.dav(url).list(&url.path);
+        }
+        if url.scheme.is_ftp() {
+            return self.ftp_run(url, true, &|| false, |s| s.list(&url.path, &|| false));
         }
         let path = url.path.clone();
         self.with_sftp(url, |c| {
@@ -535,6 +646,9 @@ impl Remotes {
         }
         if url.scheme.is_dav() {
             return self.dav(url).stat(&url.path);
+        }
+        if url.scheme.is_ftp() {
+            return self.ftp_run(url, true, &|| false, |s| s.stat(&url.path, &|| false));
         }
         let path = url.path.clone();
         self.with_sftp(url, |c| {
@@ -567,6 +681,11 @@ impl Remotes {
         if url.scheme.is_dav() {
             return self.dav(url).read_head(&url.path, len);
         }
+        if url.scheme.is_ftp() {
+            return self.ftp_run(url, true, &|| false, |s| {
+                s.read_head(&url.path, len, &|| false)
+            });
+        }
         let path = url.path.clone();
         self.with_sftp(url, |c| {
             let path = path.clone();
@@ -581,10 +700,13 @@ impl Remotes {
             return self.with_smb(url, |conn| async move { conn.mkdir(&target).await });
         }
         if url.scheme.is_portable() {
-            return self.portable_for(url)?.mkdir(&url.host, &url.path);
+            return self.phone_mkdir(url);
         }
         if url.scheme.is_dav() {
             return self.dav(url).mkdir(&url.path);
+        }
+        if url.scheme.is_ftp() {
+            return self.ftp_run(url, true, &|| false, |s| s.mkdir(&url.path, &|| false));
         }
         let path = url.path.clone();
         self.with_sftp(url, |c| {
@@ -595,25 +717,15 @@ impl Remotes {
 
     /// Creates an empty file; fails if the name is taken.
     pub fn create_empty(&self, url: &RemoteUrl) -> RemoteResult<()> {
-        if url.scheme == Scheme::Smb {
-            return self.upload_file(Path::new(""), url, &mut std::io::empty(), 0, &NoProgress);
-        }
-        if url.scheme.is_portable() {
-            return self.portable_for(url)?.upload(
-                &url.host,
-                &url.path,
-                &mut std::io::empty(),
-                0,
-                &NoProgress,
-            );
-        }
         if self.stat(url).is_ok() {
             return Err(RemoteError::Exists);
         }
         self.upload_file(Path::new(""), url, &mut std::io::empty(), 0, &NoProgress)
     }
 
-    /// Renames or moves on the same server; never replaces an existing item.
+    /// Renames or moves on the same server; never replaces an existing item. On a device that
+    /// can't move between its folders itself ([`Self::moves_on_device`]), a move is refused
+    /// ([`RemoteError::Unsupported`]): the caller copies by way of the PC.
     pub fn rename(&self, from: &RemoteUrl, to: &RemoteUrl) -> RemoteResult<()> {
         if from.scheme == Scheme::Smb {
             let (source, target) = (from.clone(), to.clone());
@@ -623,16 +735,16 @@ impl Remotes {
             );
         }
         if from.scheme.is_portable() {
-            if !from.same_origin(to) {
-                return Err(RemoteError::ReadOnly);
-            }
-            return self
-                .portable_for(from)?
-                .rename(&from.host, &from.path, &to.path);
+            return self.phone_rename(from, to);
         }
         if from.scheme.is_dav() {
             let is_dir = self.stat(from)?.is_dir_like();
             return self.dav(from).rename(&from.path, &to.path, is_dir);
+        }
+        if from.scheme.is_ftp() {
+            return self.ftp_run(from, true, &|| false, |s| {
+                s.rename(&from.path, &to.path, &|| false)
+            });
         }
         let (a, b) = (from.path.clone(), to.path.clone());
         self.with_sftp(from, |c| {
@@ -648,7 +760,7 @@ impl Remotes {
             smb::item_path(url)?;
         }
         if url.scheme.is_portable() {
-            return self.portable_for(url)?.delete(&url.host, &url.path, sink);
+            self.phone_may_delete(url)?;
         }
         let entry = self.stat(url)?;
         if url.scheme.is_dav() {
@@ -659,6 +771,9 @@ impl Remotes {
         self.delete_tree(url, &entry, sink)
     }
 
+    /// Deletes an item of an SFTP or FTP server or of a device, a folder after what is in it
+    /// (none has a call that removes a folder with its contents everywhere). It stops at the first
+    /// item that can't be deleted: what went before is gone, the rest stays.
     fn delete_tree(
         &self,
         url: &RemoteUrl,
@@ -668,7 +783,6 @@ impl Remotes {
         if sink.cancelled() {
             return Err(RemoteError::Cancelled);
         }
-        let path = url.path.clone();
         // A link is removed itself, never followed into.
         if entry.kind == EntryKind::Dir {
             for child in self.list(url)? {
@@ -691,18 +805,46 @@ impl Remotes {
                     conn.remove(&target, EntryKind::Dir).await
                 });
             }
-            return self.with_sftp(url, |c| {
-                let path = path.clone();
-                async move { c.remove_dir(&path).await }
+            return self.remove_one(url, true);
+        }
+        self.remove_one(url, false)
+    }
+
+    /// Removes one file or empty folder of an SFTP or FTP server or of a device.
+    fn remove_one(&self, url: &RemoteUrl, is_dir: bool) -> RemoteResult<()> {
+        let path = url.path.clone();
+        if url.scheme.is_portable() {
+            return self.portable_for(url)?.delete(&url.host, &path);
+        }
+        if url.scheme.is_ftp() {
+            return self.ftp_run(url, true, &|| false, |s| {
+                if is_dir {
+                    s.remove_dir(&path, &|| false)
+                } else {
+                    s.remove_file(&path, &|| false)
+                }
             });
         }
         if url.scheme == Scheme::Smb {
-            let (target, kind) = (url.clone(), entry.kind);
+            let (target, kind) = (
+                url.clone(),
+                if is_dir {
+                    EntryKind::Dir
+                } else {
+                    EntryKind::File
+                },
+            );
             return self.with_smb(url, |conn| async move { conn.remove(&target, kind).await });
         }
         self.with_sftp(url, |c| {
             let path = path.clone();
-            async move { c.remove_file(&path).await }
+            async move {
+                if is_dir {
+                    c.remove_dir(&path).await
+                } else {
+                    c.remove_file(&path).await
+                }
+            }
         })
     }
 
@@ -773,6 +915,12 @@ impl Remotes {
                 !sink.cancelled()
             });
         }
+        if url.scheme.is_ftp() {
+            let cancel = || sink.cancelled();
+            return self.ftp_run(url, false, &cancel, |s| {
+                s.download(&url.path, out, &cancel, &mut |n| sink.add_bytes(n))
+            });
+        }
         let path = url.path.clone();
         let mut file = self.with_sftp(url, |c| {
             let path = path.clone();
@@ -811,9 +959,7 @@ impl Remotes {
             });
         }
         if url.scheme.is_portable() {
-            return self
-                .portable_for(url)?
-                .upload(&url.host, &url.path, reader, len, sink);
+            return self.phone_upload(url, reader, len, sink);
         }
         if url.scheme.is_dav() {
             let mut last = 0u64;
@@ -822,6 +968,9 @@ impl Remotes {
                 last = sent;
                 !sink.cancelled()
             });
+        }
+        if url.scheme.is_ftp() {
+            return self.upload_ftp(url, reader, sink);
         }
         let path = url.path.clone();
         let mut file = self.with_sftp(url, |c| {
@@ -1182,6 +1331,7 @@ mod tests {
                 Node::folder([("photo.jpg", Node::file(b"ptp-photo"))]),
             )]),
         );
+        devices.set_access("fixture", crate::mtp::Access::default());
         assert_eq!(
             hub.portable_devices().unwrap()[0].location().scheme,
             Scheme::Ptp
@@ -1197,7 +1347,10 @@ mod tests {
             hub.delete(&ptp, &NoProgress),
             Err(RemoteError::ReadOnly)
         ));
-        assert!(matches!(hub.rename(&ptp, &mtp), Err(RemoteError::ReadOnly)));
+        assert!(matches!(
+            hub.rename(&ptp, &mtp),
+            Err(RemoteError::Unsupported)
+        ));
     }
 
     #[test]

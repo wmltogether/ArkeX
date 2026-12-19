@@ -31,6 +31,18 @@ fn compressed_tar_reads_across_stream_boundaries() {
         let summary = extract(&path, &dest, kind, &opts(&cancel, &|_| {})).unwrap();
         assert_eq!(summary.files, 1, "{name}");
         assert_eq!(fs::read(dest.join("sample.txt")).unwrap(), data, "{name}");
+        let tree = super::tree::tree_of(&path);
+        let item = tree.find("sample.txt").unwrap();
+        assert_eq!(tree.node(item).size, data.len() as u64, "{name}");
+        let content = read_item(&path, &tree, item, 1024, &opts(&cancel, &|_| {}))
+            .unwrap()
+            .unwrap();
+        assert!(content.whole, "{name}");
+        assert_eq!(content.bytes, data, "{name}");
+        let cancelled = AtomicBool::new(true);
+        let tree = read_tree(&path, kind, &super::tree::tree_opts(&cancelled)).unwrap();
+        assert!(!tree.is_complete(), "{name}");
+        assert!(tree.is_empty(), "{name}");
     }
 }
 
@@ -59,6 +71,20 @@ fn gzip_lists_and_extracts_members_as_one_file() {
     assert_eq!(summary.files, 1);
     let result = dest.join("sample.txt");
     assert_eq!(fs::read(&result).unwrap(), b"onetwo");
+    let tree = super::tree::tree_of(&path);
+    let item = tree.find("sample.txt").unwrap();
+    assert_eq!(tree.kind(), ArchiveKind::Gzip);
+    assert_eq!(tree.node(item).size, 6);
+    let content = read_item(&path, &tree, item, 100, &options)
+        .unwrap()
+        .unwrap();
+    assert_eq!(content.bytes, b"onetwo");
+    assert!(content.whole);
+    let selected = sb.0.join("selected");
+    let summary = extract_items(&path, &tree, &[item], &selected, &options).unwrap();
+    assert_eq!(summary.files, 1);
+    assert_eq!(fs::read(selected.join("sample.txt")).unwrap(), b"onetwo");
+
     fs::write(&result, b"keep this file").unwrap();
     let summary = extract(&path, &dest, ArchiveKind::Gzip, &options).unwrap();
     assert_eq!(summary.skipped_existing, 1);

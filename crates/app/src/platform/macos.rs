@@ -27,5 +27,5 @@ fn is_local_path(path: &Path) -> bool {
     path.is_absolute()
         && !path.as_os_str().as_encoded_bytes().contains(&0)
         && !path.components().any(|part| part == Component::ParentDir)
-        && !arke_core::remote::is_remote(path)
+        && !arke_core::site::off_disk(path)
 }

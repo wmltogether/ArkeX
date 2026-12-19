@@ -332,7 +332,7 @@ impl Explorer {
     #[cfg(target_os = "macos")]
     pub(crate) fn choose_app(&self, path: PathBuf, window: &gpui::Window, cx: &mut Context<Self>) {
         let tx = self.events_tx.clone();
-        if arke_core::remote::is_remote(&path) {
+        if arke_core::site::off_disk(&path) && !arke_core::archive_path::in_archive(&path) {
             let _ = tx.send(open_with_failure(
                 &path,
                 crate::shell::ShellError::NotOnRemote,
@@ -340,10 +340,42 @@ impl Explorer {
             return;
         }
         let shell = Arc::clone(&self.services.shell);
+        let copy = arke_core::archive_path::in_archive(&path).then(|| {
+            let shell = Arc::clone(&shell);
+            let path = path.clone();
+            let (sent, ready) = flume::bounded(1);
+            spawn_thread("open-with-copy", move || {
+                let progress = crate::shell::OpProgress::default();
+                let result = shell
+                    .local_copies(&[path], true, &progress)
+                    .and_then(|mut paths| {
+                        paths.pop().ok_or(crate::shell::ShellError::NotInArchive)
+                    });
+                let _ = sent.send(result);
+            });
+            ready
+        });
         let owner = window.window_handle();
         let title = t!("openwith.pick_title").into_owned();
         cx.spawn(async move |this, cx| {
             use crate::platform::application::{self, ApplicationAction, ApplicationSelection};
+            let path = if let Some(copy) = copy {
+                match copy.recv_async().await {
+                    Ok(Ok(path)) => path,
+                    Ok(Err(error)) => {
+                        if !error.is_cancelled() {
+                            let _ = tx.send(open_with_failure(&path, error));
+                        }
+                        return;
+                    }
+                    Err(_) => return,
+                }
+            } else {
+                path
+            };
+            if owner.update(cx, |_, _, _| ()).is_err() {
+                return;
+            }
             let result = application::select_application(
                 shell,
                 path.clone(),

@@ -297,3 +297,16 @@ fn volume_information_uses_generic_filesystems_and_omits_unavailable_native_fact
     assert!(has_fact(cx, t!("disk.volume_used").as_ref()));
     assert!(!has_fact(cx, t!("disk.snapshot_used").as_ref()));
 }
+
+#[gpui::test]
+fn unsupported_volume_keeps_general_properties_without_disk_tools(cx: &mut TestAppContext) {
+    use super::properties_window::{props, ready};
+    let fs = FakeFs::new();
+    let shell = fixture();
+    shell.native_disk.lock().as_mut().unwrap().actions.clear();
+    let (view, cx) = props(cx, &fs, &shell, &[(fixture_root(), true)]);
+    ready(cx, &view);
+    assert!(cx.debug_bounds("props-tab-tools").is_none());
+    assert!(cx.debug_bounds("props-col-left").is_some());
+    assert_eq!(shell.native_disk_reads.load(Ordering::Relaxed), 0);
+}

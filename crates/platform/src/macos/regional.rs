@@ -612,7 +612,7 @@ mod tests {
                     let k_langs = NSString::from_str("AppleLanguages");
                     let k_locale = NSString::from_str("AppleLocale");
                     let langs = NSArray::from_slice(&[
-                        &*NSString::from_str("it-IT"),
+                        &*NSString::from_str("nl-NL"),
                         &*NSString::from_str("th-TH"),
                         &*NSString::from_str("en-US"),
                     ]);

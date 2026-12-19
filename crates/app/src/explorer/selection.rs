@@ -8,6 +8,7 @@ use std::time::Instant;
 use arke_core::{Entry, NavKind, SearchHit, Selection};
 use gpui::{App, Context, KeyDownEvent, MouseDownEvent, Pixels, ScrollStrategy, Window};
 
+use super::enter::{EnterIn, as_folder, opens_here};
 use super::{
     AppEvent, CursorFirst, CursorLast, CursorLeft, CursorNext, CursorPrev, CursorRight, Escape,
     Explorer, ExplorerEvent, ExtendFirst, ExtendLast, ExtendLeft, ExtendNext, ExtendPageDown,
@@ -104,9 +105,11 @@ impl Explorer {
         } else if let Some(view) = self.view() {
             // Arrow keys never land in a collapsed section; type to select and the like open it.
             self.reveal_item(ix);
+            self.similar.unfocus();
             self.selection.select_only(&view, ix);
             self.cursor = Some(ix);
             self.scroll_to_cursor = None;
+            self.follow_current();
             self.scroll_to_index(ix, ScrollStrategy::Nearest);
         }
         cx.notify();
@@ -126,9 +129,11 @@ impl Explorer {
             return;
         }
         let ix = ix.min(view.len() - 1);
+        self.similar.unfocus();
         self.selection.extend_to(&view, ix, false);
         self.drop_hidden_selection();
         self.cursor = Some(ix);
+        self.follow_current();
         self.scroll_to_index(ix, ScrollStrategy::Nearest);
         cx.notify();
     }
@@ -191,8 +196,8 @@ impl Explorer {
             self.tree_clear();
         }
         if mode != ViewMode::Columns {
-            // Stops the parent column's watch, also in a tab not drawn right now.
-            self.column_view.close_parent();
+            // Stops the columns' watches, also in a tab not drawn right now.
+            self.column_view.close();
         }
         if let Some(ix) = self.cursor {
             self.scroll_to_index(ix, ScrollStrategy::Center);
@@ -233,7 +238,9 @@ impl Explorer {
             return;
         }
         if self.side_by_side() {
-            self.select_index(self.target(Step::Left, w), cx);
+            if !self.search_move(Step::Left, w, cx) {
+                self.select_index(self.target(Step::Left, w), cx);
+            }
         } else if self.columns_active() {
             // Column view: Left goes up.
             self.go_up(&GoUp, w, cx);
@@ -254,7 +261,9 @@ impl Explorer {
             return;
         }
         if self.side_by_side() {
-            self.select_index(self.target(Step::Right, w), cx);
+            if !self.search_move(Step::Right, w, cx) {
+                self.select_index(self.target(Step::Right, w), cx);
+            }
         } else if self.columns_active()
             && let Some(ix) = self.current_cursor()
             && self.path_at(ix).is_some_and(|(_, is_dir)| is_dir)
@@ -291,7 +300,7 @@ impl Explorer {
     }
 
     /// Where `step` goes, skipping the items of collapsed sections.
-    fn target(&self, step: Step, window: &Window) -> usize {
+    pub(super) fn target(&self, step: Step, window: &Window) -> usize {
         let to = self.target_unchecked(step, window);
         if !self.sections.any_collapsed() || self.search.mode {
             return to;
@@ -433,12 +442,12 @@ impl Explorer {
         self.extend_index(self.target(Step::Next, w), cx);
     }
     pub(super) fn extend_left(&mut self, _: &ExtendLeft, w: &mut Window, cx: &mut Context<Self>) {
-        if self.side_by_side() {
+        if self.side_by_side() && !self.search_extend_move(Step::Left, w, cx) {
             self.extend_index(self.target(Step::Left, w), cx);
         }
     }
     pub(super) fn extend_right(&mut self, _: &ExtendRight, w: &mut Window, cx: &mut Context<Self>) {
-        if self.side_by_side() {
+        if self.side_by_side() && !self.search_extend_move(Step::Right, w, cx) {
             self.extend_index(self.target(Step::Right, w), cx);
         }
     }
@@ -504,9 +513,11 @@ impl Explorer {
                 .scroll_to_item(row, ScrollStrategy::Nearest);
         } else if let Some(view) = self.view() {
             self.reveal_item(ix);
+            self.similar.unfocus();
             self.selection.move_cursor(&view, ix);
             self.cursor = Some(ix);
             self.scroll_to_cursor = None;
+            self.follow_current();
             self.scroll_to_index(ix, ScrollStrategy::Nearest);
         }
         cx.notify();
@@ -592,7 +603,7 @@ impl Explorer {
     ) {
         let elsewhere = !self.list_focus.is_focused(window)
             || self.confirm_dialog.is_open()
-            || (self.search.mode && self.similar_focused())
+            || self.similar_focused()
             || self.typeahead.is_typing(Instant::now());
         if elsewhere {
             cx.propagate();
@@ -600,12 +611,19 @@ impl Explorer {
         }
         // A key between the clicks and the rename: no rename (#89).
         self.press.rename_wait = None;
+        // The keyboard repeating a held key is no new press: nothing runs, and nothing else gets
+        // the key either (#1801). Wherever the focus is: the window knows what it is dispatching.
+        // Run from a menu or the command list there is no key press, so this is false.
+        if window.key_event_is_held() {
+            return;
+        }
         self.space_preview(cx);
     }
 
     /// Esc: clears the filter first, then the selection.
     pub(super) fn escape(&mut self, _: &Escape, _: &mut Window, cx: &mut Context<Self>) {
-        if self.close_view_options(cx) || self.close_sort_options(cx) || self.close_photo_jump(cx) {
+        if self.close_view_options(cx) || self.escape_sort_options(cx) || self.close_photo_jump(cx)
+        {
             return;
         }
         // A video in fullscreen leaves fullscreen first, as players do; Esc again closes Quick Look.
@@ -632,7 +650,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         // "Similar results" isn't an item: Enter opens or closes them.
-        if self.search.mode && self.similar_focused() {
+        if self.similar_focused() {
             self.toggle_similar(cx);
             return;
         }
@@ -664,7 +682,8 @@ impl Explorer {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if Self::open_folders_in_tabs(&self.menu_targets(), cx) {
+        let targets = self.menu_targets();
+        if Self::open_folders_in_tabs(&targets, cx) {
             return;
         }
         if let Some(ix) = self.current_cursor()
@@ -674,7 +693,10 @@ impl Explorer {
                 path,
                 activate: true,
             });
+            return;
         }
+        let files: Vec<PathBuf> = targets.into_iter().map(|(path, _)| path).collect();
+        self.open_archives_in(&files, EnterIn::Tab { activate: true }, cx);
     }
 
     /// Opens the folders among `targets`, each in a tab of its own with the first in front. Does
@@ -703,10 +725,10 @@ impl Explorer {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(ix) = self.current_cursor()
-            && let Some((path, true)) = self.path_at(ix)
-        {
-            cx.emit(ExplorerEvent::OpenInSplit { path });
+        match self.current_cursor().and_then(|ix| self.path_at(ix)) {
+            Some((path, true)) => cx.emit(ExplorerEvent::OpenInSplit { path }),
+            Some((path, false)) => self.open_archives_in(&[path], EnterIn::Split, cx),
+            None => {}
         }
     }
 
@@ -809,7 +831,8 @@ impl Explorer {
 
     /// Opens with the default app, in this view's sort order (Photos steps through the folder in
     /// it). ShellExecuteExW loads third-party shell extensions, so it runs on a dedicated STA
-    /// thread. Shortcuts (`.lnk`) to folders open in Arke instead of Explorer. A file whose type
+    /// thread. Shortcuts (`.lnk`) to folders open in Arke instead of Explorer, and so do archives
+    /// the system has no program of its own for (`explorer/enter.rs`). Any other file whose type
     /// Windows opens with Arke itself isn't handed over: that would only start Arke with it again,
     /// over and over (#913); the tab says so instead.
     pub(super) fn open_file(&self, path: PathBuf, cx: &mut App) {
@@ -823,6 +846,10 @@ impl Explorer {
     }
 
     fn open_file_sorted(&self, path: PathBuf, sort: Option<arke_core::SortSpec>, cx: &mut App) {
+        if arke_core::archive_path::in_archive(&path) {
+            self.open_packed(vec![path], cx);
+            return;
+        }
         // Opened files rank first among same-name results in "This PC" search.
         crate::search_history::SearchHistory::record(&path, false, cx);
         if crate::extensions::open_default(&path, cx) {
@@ -833,7 +860,14 @@ impl Explorer {
         let shortcut = path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+        let archive = as_folder(&path);
         spawn_thread("shell-open", move || {
+            if let Some(folder) = archive
+                && opens_here(&*shell, &path)
+            {
+                let _ = tx.send(AppEvent::OpenFolder(folder));
+                return;
+            }
             if shortcut && let Some((target, true)) = shell.shortcut_target(&path) {
                 let _ = tx.send(AppEvent::OpenFolder(target));
                 return;
@@ -886,6 +920,12 @@ impl Explorer {
             }
             return;
         }
+        // Files in archives are unpacked together.
+        let (packed, mut paths): (Vec<_>, Vec<_>) = paths
+            .into_iter()
+            .partition(|path| arke_core::archive_path::in_archive(path));
+        self.open_packed(packed, cx);
+        paths.retain(|path| !crate::extensions::open_default(path, cx));
         let is_shortcut =
             |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
         let (shortcuts, files): (Vec<_>, Vec<_>) = paths.into_iter().partition(is_shortcut);
@@ -905,6 +945,15 @@ impl Explorer {
         let tx = self.events_tx.clone();
         let sort = self.sort;
         spawn_thread("shell-open", move || {
+            // Archives Arke goes into, each in a tab.
+            let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) = files
+                .into_iter()
+                .partition(|p| as_folder(p).is_some() && opens_here(&*shell, p));
+            if !folders.is_empty() {
+                let folders = folders.iter().filter_map(|p| as_folder(p)).collect();
+                let how = EnterIn::Tab { activate: true };
+                let _ = tx.send(AppEvent::EnterArchives { folders, how });
+            }
             // As in `open_file`: what opens with Arke itself isn't handed over (#913).
             let (ours, files): (Vec<_>, Vec<_>) =
                 files.into_iter().partition(|p| shell.opens_with_arke(p));
@@ -964,6 +1013,7 @@ impl Explorer {
         if self.search.mode {
             self.search_press(ix, m, event.click_count, cx);
         } else if let Some(view) = self.view() {
+            self.similar.unfocus();
             self.press.on_release =
                 press_selection(&mut self.selection, &view, ix, m, event.click_count, cx)
                     .map(|what| (ix, what));
@@ -998,14 +1048,8 @@ impl Explorer {
         // Secondary+double-click (Cmd on macOS, Ctrl elsewhere) on a folder: a new tab, in the
         // background; with Shift too, in front, as Ctrl+click on a link in a browser (#291).
         // Secondary+click alone selects, as in File Explorer and Finder.
-        if is_double_click(event.click_count)
-            && secondary
-            && let Some((path, true)) = self.path_at(ix)
-        {
-            cx.emit(ExplorerEvent::OpenInNewTab {
-                path,
-                activate: m.shift,
-            });
+        if is_double_click(event.click_count) && secondary {
+            self.open_row_in_tab(ix, m.shift, cx);
         }
         if let Some(base) = marquee_base {
             self.start_row_marquee(ix, event.position, base);
@@ -1271,8 +1315,15 @@ impl Explorer {
 
     /// Middle click on a folder: a new tab in the background, in front with Ctrl (#591).
     pub(super) fn on_row_middle_down(&mut self, ix: usize, activate: bool, cx: &mut Context<Self>) {
-        if let Some((path, true)) = self.path_at(ix) {
-            cx.emit(ExplorerEvent::OpenInNewTab { path, activate });
+        self.open_row_in_tab(ix, activate, cx);
+    }
+
+    /// Opens item `ix` in a new tab when it is a folder, or an archive Arke goes into.
+    fn open_row_in_tab(&self, ix: usize, activate: bool, cx: &mut Context<Self>) {
+        match self.path_at(ix) {
+            Some((path, true)) => cx.emit(ExplorerEvent::OpenInNewTab { path, activate }),
+            Some((path, false)) => self.open_archives_in(&[path], EnterIn::Tab { activate }, cx),
+            None => {}
         }
     }
 
@@ -1312,7 +1363,7 @@ impl Explorer {
             cx.stop_propagation();
             return;
         }
-        if text == " " && self.search.mode && self.similar_focused() {
+        if text == " " && self.similar_focused() {
             self.toggle_similar(cx);
             cx.stop_propagation();
             return;

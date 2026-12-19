@@ -1,0 +1,19 @@
+Arke: the pointer's last position is put outside the window when it leaves with no button held, so what it jumped off from is no longer hovered and its tooltip goes.
+
+diff --git a/src/window.rs b/src/window.rs
+index f97d57a583180f2572df38e23105aef8651f63c6..604a938bceafc2e0c56fcd92ae97555557f803a4 100644
+--- a/src/window.rs
++++ b/src/window.rs
+@@ -6379,6 +6379,12 @@ impl Window {
+             }
+             PlatformInput::MouseExited(mouse_exited) => {
+                 self.modifiers = mouse_exited.modifiers;
++                // Arke: no longer over what it was last seen over. Left at that point, the hover
++                // and the tooltip there stayed, and a tooltip still came up after the pointer had
++                // gone. A drag goes on past the edge and keeps its place.
++                if mouse_exited.pressed_button.is_none() {
++                    self.mouse_position = point(px(-10_000.), px(-10_000.));
++                }
+                 PlatformInput::MouseExited(mouse_exited)
+             }
+             PlatformInput::ModifiersChanged(modifiers_changed) => {

@@ -903,6 +903,38 @@ fn upload_cancel_removes_only_its_own_staging_and_can_retry() {
 }
 
 #[test]
+fn portable_single_delete_never_recurses_and_protects_storage_roots() {
+    let fixture = Fixture::new(|root, config| {
+        config.storages[0].read_only = false;
+        std::fs::create_dir(root.join("folder")).unwrap();
+        std::fs::write(root.join("folder/file"), b"owned fixture").unwrap();
+    });
+    future::block_on(async {
+        for path in ["/", "/Internal"] {
+            assert!(matches!(
+                mutations::remove_one(&fixture.device, path).await,
+                Err(RemoteError::ReadOnly)
+            ));
+        }
+        assert!(
+            matches!(mutations::remove_one(&fixture.device, "/Internal/folder").await,
+            Err(RemoteError::Local(error)) if error.kind() == io::ErrorKind::DirectoryNotEmpty)
+        );
+        assert_eq!(
+            std::fs::read(fixture.root.path().join("folder/file")).unwrap(),
+            b"owned fixture"
+        );
+        mutations::remove_one(&fixture.device, "/Internal/folder/file")
+            .await
+            .unwrap();
+        mutations::remove_one(&fixture.device, "/Internal/folder")
+            .await
+            .unwrap();
+        assert!(!fixture.root.path().join("folder").exists());
+    });
+}
+
+#[test]
 fn delete_is_postorder_cancellable_and_protects_device_and_storage_roots() {
     let fixture = Fixture::new(|root, config| {
         config.storages[0].read_only = false;

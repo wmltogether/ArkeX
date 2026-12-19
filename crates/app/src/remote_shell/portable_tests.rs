@@ -1,11 +1,12 @@
 use super::*;
-use arke_remote::mtp::{Device, Object, Portable};
+use arke_remote::mtp::{Access, Device, Object, Portable, WriteFailure};
 use std::io::Write;
 
 struct FileDevice {
     root: PathBuf,
     fail_upload: bool,
     uncertain_rename: bool,
+    typed_unsupported: bool,
 }
 
 impl FileDevice {
@@ -61,30 +62,48 @@ impl Portable for FileDevice {
             out,
         )?)
     }
-    fn upload(
+    fn write(
         &self,
         _: &str,
         path: &str,
         input: &mut dyn std::io::Read,
         len: u64,
         sink: &dyn TransferSink,
-    ) -> Result<(), RemoteError> {
+    ) -> Result<u64, WriteFailure> {
         if self.fail_upload || sink.cancelled() {
-            return Err(RemoteError::Cancelled);
+            return Err(WriteFailure::before(RemoteError::Cancelled));
         }
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(self.path(path))?;
-        assert_eq!(std::io::copy(input, &mut file)?, len);
-        Ok(())
+            .open(self.path(path))
+            .map_err(|error| WriteFailure::before(error.into()))?;
+        let copied =
+            std::io::copy(input, &mut file).map_err(|error| WriteFailure::after(error.into()))?;
+        assert_eq!(copied, len);
+        Ok(copied)
     }
-    fn delete(&self, _: &str, path: &str, _: &dyn TransferSink) -> Result<(), RemoteError> {
+    fn access(&self, _: &str, _: &str) -> Result<Access, RemoteError> {
+        Ok(Access::ALL)
+    }
+    fn create_folder(&self, _: &str, path: &str) -> Result<(), RemoteError> {
+        Ok(std::fs::create_dir(self.path(path))?)
+    }
+    fn delete(&self, _: &str, path: &str) -> Result<(), RemoteError> {
         Ok(std::fs::remove_file(self.path(path))?)
+    }
+    fn move_into(&self, _: &str, _: &str, _: &str) -> Result<(), RemoteError> {
+        if self.uncertain_rename {
+            Err(RemoteError::Lost)
+        } else {
+            Err(RemoteError::Unsupported)
+        }
     }
     fn rename(&self, _: &str, _: &str, _: &str) -> Result<(), RemoteError> {
         if self.uncertain_rename {
             Err(RemoteError::Lost)
+        } else if self.typed_unsupported {
+            Err(RemoteError::Unsupported)
         } else {
             Err(std::io::Error::from(std::io::ErrorKind::Unsupported).into())
         }
@@ -93,7 +112,12 @@ impl Portable for FileDevice {
 
 #[test]
 fn keep_both_move_falls_back_only_after_an_unsupported_rename() {
-    for (fail_upload, uncertain_rename) in [(false, false), (true, false), (false, true)] {
+    for (fail_upload, uncertain_rename, typed_unsupported) in [
+        (false, false, false),
+        (false, false, true),
+        (true, false, false),
+        (false, true, false),
+    ] {
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path().join("device");
         std::fs::create_dir_all(root.join("Internal/source")).unwrap();
@@ -106,6 +130,7 @@ fn keep_both_move_falls_back_only_after_an_unsupported_rename() {
                 root: root.clone(),
                 fail_upload,
                 uncertain_rename,
+                typed_unsupported,
             }),
             fixture.path().join("cache"),
         );
@@ -136,5 +161,46 @@ fn keep_both_move_falls_back_only_after_an_unsupported_rename() {
             std::fs::read(root.join("Internal/dest/report.txt")).unwrap(),
             b"existing"
         );
+    }
+}
+
+#[test]
+fn camera_and_iphone_read_only_capabilities_refuse_changes_before_work_begins() {
+    use arke_core::remote::Scheme;
+    use arke_remote::testing_mtp::{FakeDevices, Node};
+    for scheme in [Scheme::Ptp, Scheme::Afc] {
+        let cache = tempfile::tempdir().unwrap();
+        let devices = Arc::new(FakeDevices::default());
+        devices.plug_with_scheme(
+            scheme,
+            "owned",
+            "Owned device",
+            Node::folder([("DCIM", Node::folder([]))]),
+        );
+        devices.set_access("owned", Access::default());
+        let remotes =
+            test_remotes_with(Arc::<FakeDevices>::clone(&devices), cache.path().to_owned());
+        let source = PathBuf::from(format!("{}://owned/DCIM/photo.jpg", scheme.as_str()));
+        let folder = PathBuf::from(format!("{}://owned/DCIM", scheme.as_str()));
+        for op in [
+            FileOp::Copy {
+                sources: vec![cache.path().join("file")],
+                dest: folder,
+            },
+            FileOp::Move {
+                sources: vec![source.clone()],
+                dest: cache.path().to_owned(),
+            },
+            FileOp::Rename {
+                path: source,
+                new_name: "renamed.jpg".into(),
+            },
+        ] {
+            assert!(matches!(
+                phone::refused(&remotes, &op),
+                Some(ShellError::Remote(RemoteError::ReadOnly))
+            ));
+        }
+        assert!(devices.journal().is_empty());
     }
 }

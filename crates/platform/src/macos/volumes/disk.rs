@@ -117,7 +117,7 @@ fn disk_identity(path: &Path) -> Option<DiskIdentity> {
 /// does not exist yet (such as a Copy/Move destination).
 fn nearest_volume_record(path: &Path) -> io::Result<libc::statfs> {
     if !path.is_absolute()
-        || arke_core::remote::is_remote(path)
+        || arke_core::site::off_disk(path)
         || path.as_os_str().as_encoded_bytes().contains(&0)
         || path.components().any(|part| part == Component::ParentDir)
     {
@@ -134,6 +134,19 @@ fn nearest_volume_record(path: &Path) -> io::Result<libc::statfs> {
         }
     }
     Err(io::ErrorKind::NotFound.into())
+}
+
+/// Identifies this exact mounted IOMedia instance, including filesystems without a UUID.
+pub(super) fn mounted_media_id(record: &libc::statfs) -> Option<u64> {
+    if record.f_flags & libc::MNT_LOCAL as u32 == 0 {
+        return None;
+    }
+    let source = c_char_str(&record.f_mntfromname)?;
+    let name = CString::new(bsd_disk_name(&source)?).ok()?;
+    let service = bsd_service(&name)?;
+    conforms_to(&service, c"IOMedia")
+        .then(|| entry_id(&service))
+        .flatten()
 }
 
 fn c_char_str(raw: &[c_char]) -> Option<String> {

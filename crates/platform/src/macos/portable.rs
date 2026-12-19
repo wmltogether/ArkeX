@@ -9,7 +9,10 @@ use std::time::{Duration, Instant, SystemTime};
 use arke_core::remote::Scheme;
 use arke_remote::TransferSink;
 use arke_remote::error::{RemoteError, RemoteResult};
-use arke_remote::mtp::{Device, Object, Portable, device_key, segments};
+use arke_remote::mtp::{
+    Access, Device, Object, Portable, WriteFailure, child_path, device_key, parent_and_name,
+    segments,
+};
 use futures_lite::{StreamExt as _, future};
 use futures_timer::Delay;
 use image::ImageEncoder as _;
@@ -231,6 +234,48 @@ impl Mtp {
             protocols: protocol::Protocols::default(),
             _lifetime: lifetime,
         }
+    }
+
+    /// Creates an exclusively named native folder.
+    pub fn mkdir(&self, key: &str, path: &str) -> RemoteResult<()> {
+        self.with_session(key, |device| {
+            future::block_on(mutations::mkdir(device, path))
+        })
+    }
+
+    /// Uploads through bounded staging and verifies the complete object before publication.
+    pub fn upload(
+        &self,
+        key: &str,
+        path: &str,
+        input: &mut dyn io::Read,
+        len: u64,
+        sink: &dyn TransferSink,
+    ) -> RemoteResult<()> {
+        self.with_session(key, |device| {
+            future::block_on(mutations::upload_with_proxy(
+                device,
+                path,
+                input,
+                len,
+                sink,
+                device.proxy.as_deref(),
+            ))
+        })
+    }
+
+    /// Deletes a native tree with cancellation between objects.
+    pub fn delete(&self, key: &str, path: &str, sink: &dyn TransferSink) -> RemoteResult<()> {
+        self.with_session(key, |device| {
+            future::block_on(mutations::delete(device, path, sink))
+        })
+    }
+
+    /// Renames or moves to an exclusively named full path.
+    pub fn rename(&self, key: &str, from: &str, to: &str) -> RemoteResult<()> {
+        self.with_session(key, |device| {
+            future::block_on(mutations::rename(device, from, to))
+        })
     }
 
     fn discover(&self) -> RemoteResult<Vec<(MtpDeviceInfo, Scheme)>> {
@@ -459,42 +504,84 @@ impl Portable for Mtp {
         })
     }
 
-    fn mkdir(&self, key: &str, path: &str) -> RemoteResult<()> {
+    fn attachment_identity(&self, key: &str) -> RemoteResult<Option<String>> {
+        let mut matching = self
+            .discover()?
+            .into_iter()
+            .filter(|(info, scheme)| describe(info, *scheme).key == key);
+        let (info, scheme) = matching.next().ok_or(RemoteError::DeviceGone)?;
+        if matching.next().is_some() {
+            return Err(invalid_data());
+        }
+        Ok(attachment_at(info.location_id)?
+            .map(|attachment| format!("{scheme:?}:{:?}:{attachment:?}", Fingerprint::from(&info))))
+    }
+
+    fn access(&self, key: &str, path: &str) -> RemoteResult<Access> {
+        if segments(path).is_empty() {
+            return Ok(Access::default());
+        }
         self.with_session(key, |device| {
-            future::block_on(mutations::mkdir(device, path))
+            future::block_on(async {
+                let storage_name = segments(path)[0];
+                let (_, storage) = storages(device)
+                    .await?
+                    .into_iter()
+                    .find(|(name, _)| name == storage_name)
+                    .ok_or(RemoteError::NotFound)?;
+                let capabilities = device.capabilities();
+                let writable = storage.info().is_writable;
+                Ok(Access {
+                    // Native uploads publish a verified staging object by renaming it.
+                    create: writable
+                        && capabilities.can_upload
+                        && capabilities.can_create_folder
+                        && capabilities.can_rename,
+                    delete: writable && capabilities.can_delete,
+                    rename: writable && capabilities.can_rename,
+                    moves: writable && capabilities.can_move,
+                    free: Some(storage.info().free_space),
+                })
+            })
         })
     }
 
-    fn upload(
+    fn create_folder(&self, key: &str, path: &str) -> RemoteResult<()> {
+        self.mkdir(key, path)
+    }
+
+    fn write(
         &self,
         key: &str,
         path: &str,
         input: &mut dyn io::Read,
         len: u64,
         sink: &dyn TransferSink,
-    ) -> RemoteResult<()> {
+    ) -> Result<u64, WriteFailure> {
+        // The native uploader exclusively stages and validates the object before publication;
+        // a failed staged write never authorizes deleting a preexisting final name.
+        self.upload(key, path, input, len, sink)
+            .map(|()| len)
+            .map_err(WriteFailure::before)
+    }
+
+    fn delete(&self, key: &str, path: &str) -> RemoteResult<()> {
         self.with_session(key, |device| {
-            future::block_on(mutations::upload_with_proxy(
-                device,
-                path,
-                input,
-                len,
-                sink,
-                device.proxy.as_deref(),
-            ))
+            future::block_on(mutations::remove_one(device, path))
         })
     }
 
-    fn delete(&self, key: &str, path: &str, sink: &dyn TransferSink) -> RemoteResult<()> {
-        self.with_session(key, |device| {
-            future::block_on(mutations::delete(device, path, sink))
-        })
+    fn rename(&self, key: &str, path: &str, name: &str) -> RemoteResult<()> {
+        if !valid_name(name) {
+            return Err(RemoteError::Denied);
+        }
+        let (folder, _) = parent_and_name(path).ok_or(RemoteError::ReadOnly)?;
+        self.rename(key, path, &child_path(&folder, name))
     }
 
-    fn rename(&self, key: &str, from: &str, to: &str) -> RemoteResult<()> {
-        self.with_session(key, |device| {
-            future::block_on(mutations::rename(device, from, to))
-        })
+    fn move_into(&self, key: &str, path: &str, folder: &str) -> RemoteResult<()> {
+        let (_, name) = parent_and_name(path).ok_or(RemoteError::ReadOnly)?;
+        self.rename(key, path, &child_path(folder, name))
     }
 }
 

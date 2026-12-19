@@ -32,7 +32,7 @@ fn verified(
     probe: impl FnOnce(&NSURL) -> bool,
 ) -> Option<(CloudAction, Retained<NSURL>)> {
     if !path.is_absolute()
-        || arke_core::remote::is_remote(path)
+        || arke_core::site::off_disk(path)
         || path.components().any(|part| part == Component::ParentDir)
     {
         return None;

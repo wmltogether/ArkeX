@@ -110,6 +110,10 @@ impl Shell for MacShell {
     fn supports_native_disk_tools(&self) -> bool {
         true
     }
+    fn native_disk_tools_for(&self, root: &Path) -> bool {
+        arke_platform::macos::disk_tools::volume(root)
+            .is_ok_and(|volume| volume.is_some_and(|volume| !volume.actions.is_empty()))
+    }
     fn native_disk_volume(
         &self,
         root: &Path,
@@ -305,6 +309,14 @@ impl Shell for MacShell {
             },
             |path| self.open(path, sort),
         )
+    }
+
+    fn opens_as_folder(&self, path: &Path) -> bool {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "archive association lookup must run off the UI thread"
+        );
+        arke_platform::macos::opens_archive_as_folder(path)
     }
 
     fn opens_with_arke(&self, path: &Path) -> bool {
@@ -1362,8 +1374,8 @@ mod tests {
         // Explicit language settings stay honored independently of macOS preferred languages.
         // SAFETY: nextest isolates each test in its own process.
         unsafe { std::env::remove_var("ARKE_LANG") };
-        assert_eq!(crate::settings::Language::Th.locale(), "th");
-        assert_eq!(crate::settings::Language::En.locale(), "en");
+        assert_eq!(crate::settings::Language::of("th").unwrap().locale(), "th");
+        assert_eq!(crate::settings::Language::of("en").unwrap().locale(), "en");
         assert_eq!(
             crate::settings::Language::System.locale(),
             crate::platform::sys::ui_locale()

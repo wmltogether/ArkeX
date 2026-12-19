@@ -4,17 +4,19 @@
 //! libarchive never touches the destination. Only the RAR formats are enabled, with no external
 //! compression programs.
 
+use super::contents::{Each, Found, FoundKind};
 use super::{
-    ArchiveError, ArchiveItem, ArchiveKind, ArchiveListing, ExtractOptions, ExtractProgress,
-    ExtractSummary, LibarchiveError, Places, Verified, cancelled, dates, display_name, rar_sums,
-    rar_volumes, write_new_file,
+    ArchiveError, ArchiveKind, ArchiveListing, ExtractOptions, ExtractProgress, ExtractSummary,
+    LibarchiveError, Place, Places, Verified, Watch, cancelled, dates, rar_sums, rar_volumes,
+    shortlist,
 };
 use std::ffi::{CStr, c_int};
 use std::fs;
 use std::io::{self, Read};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 mod bindings;
 use bindings as ffi;
 
@@ -289,6 +291,16 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Decodes the rest of the current entry for nothing, where going on would do so anyway
+    /// ([`reads_through`]): libarchive does it in one call, which neither stops nor says how far it
+    /// is. What is wrong with the data is left for the next call to say.
+    fn pass_over(&mut self, watch: Watch<'_>) {
+        let mut buf = vec![0u8; BLOCK_SIZE];
+        while !watch.cancel.load(Ordering::Relaxed) && self.read(&mut buf).is_ok_and(|n| n > 0) {
+            (watch.tick)(self.position.load(Ordering::Relaxed));
+        }
+    }
+
     fn update_position(&self) {
         if self.fatal {
             return;
@@ -317,6 +329,13 @@ impl Read for Reader<'_> {
     }
 }
 
+/// Size of every RAR volume, for progress.
+pub(super) fn size(path: &Path) -> Option<u64> {
+    rar_volumes(path).iter().try_fold(0u64, |total, path| {
+        Some(total.saturating_add(fs::metadata(path).ok()?.len()))
+    })
+}
+
 /// Lists entries, stopping at item `max` (a solid RAR has to decode to skip, so the rest is not
 /// read just for totals).
 pub(super) fn list(
@@ -324,73 +343,131 @@ pub(super) fn list(
     max: usize,
     decode_legacy: &dyn Fn(&[u8]) -> String,
 ) -> Result<ArchiveListing, ArchiveError> {
-    let mut reader = Reader::open(&rar_volumes(path), decode_legacy)?;
-    let mut listing = ArchiveListing {
-        complete: true,
-        ..ArchiveListing::default()
+    let watch = Watch {
+        cancel: &AtomicBool::new(false),
+        tick: &|_| {},
     };
-    while let Some(header) = reader.next()? {
-        if header.kind == EntryType::Other {
-            continue;
-        }
-        if listing.is_full(max) {
-            listing.complete = false;
-            break;
-        }
-        let is_dir = header.kind == EntryType::Dir;
-        let item = ArchiveItem {
-            path: display_name(&header.name, decode_legacy),
-            size: if is_dir { 0 } else { header.size },
-            is_dir,
-            compressed_size: None,
-            modified: None,
-            entry_index: None,
+    shortlist(max, false, decode_legacy, |each| {
+        let items: Each<'_> = &mut |found: Found<'_>| {
+            if found.kind == FoundKind::Link {
+                ControlFlow::Continue(())
+            } else {
+                each(found)
+            }
         };
-        listing.push(item, max);
-    }
-    Ok(listing)
+        scan(path, watch, decode_legacy, items)
+    })
 }
 
-/// Extracts with the shared rules; progress is compressed bytes read out of all volumes.
+/// Goes through the entries.
+pub(super) fn scan(
+    path: &Path,
+    watch: Watch<'_>,
+    decode_legacy: &dyn Fn(&[u8]) -> String,
+    each: Each<'_>,
+) -> Result<(), ArchiveError> {
+    let volumes = rar_volumes(path);
+    let mut reader = Reader::open(&volumes, decode_legacy)?;
+    let reads_through = reads_through(&volumes);
+    let mut index = 0;
+    while let Some(header) = reader.next()? {
+        (watch.tick)(reader.position.load(Ordering::Relaxed));
+        let found = Found {
+            index,
+            name: &header.name,
+            kind: match header.kind {
+                EntryType::File => FoundKind::File,
+                EntryType::Dir => FoundKind::Folder,
+                EntryType::Other => FoundKind::Link,
+            },
+            size: if header.kind == EntryType::Dir {
+                0
+            } else {
+                header.size
+            },
+            packed: None,
+            modified: header.modified,
+            encrypted: header.encrypted,
+            crc32: None,
+            method: None,
+        };
+        if each(found).is_break() {
+            break;
+        }
+        if reads_through && !header.encrypted {
+            reader.pass_over(watch);
+        }
+        // Going on would decode what is left of the entry.
+        if watch.cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        index += 1;
+    }
+    Ok(())
+}
+
+/// Whether getting to the next entry means decoding this one, whatever is made of it.
+fn reads_through(volumes: &[PathBuf]) -> bool {
+    volumes
+        .first()
+        .is_some_and(|first| rar_sums::is_solid(first))
+}
+
+/// Takes entries out with the shared rules; progress is compressed bytes read out of all volumes.
 pub(super) fn extract(
     archive: &Path,
-    dest: &Path,
+    places: &Places<'_>,
     opts: &ExtractOptions<'_>,
 ) -> Result<ExtractSummary, ArchiveError> {
     let volumes = rar_volumes(archive);
-    let total = volumes
-        .iter()
-        .filter_map(|p| fs::metadata(p).ok())
-        .map(|m| m.len())
-        .sum();
+    let total = size(archive).unwrap_or(0);
     let mut reader = Reader::open(&volumes, opts.decode_legacy)?;
     let sums = rar_sums::read(&volumes);
     let known = sums.as_ref().map(|sums| |size, crc| sums.has(size, crc));
-    let places = Places::new(dest);
+    let dest = places.dest;
+    let reads_through = reads_through(&volumes);
     let mut summary = ExtractSummary::default();
     let mut progress = ExtractProgress {
         total,
         ..ExtractProgress::default()
     };
     (opts.progress)(progress);
-    while let Some(header) = reader.next()? {
-        progress.done = reader.position.load(Ordering::Relaxed).min(total);
-        (opts.progress)(progress);
+    for index in 0..places.end() {
+        // Asked first: going on may decode what is left of an entry.
         if cancelled(opts) {
             summary.cancelled = true;
             return Ok(summary);
         }
-        let Some(rel) = places.relative(&header.name, opts.decode_legacy) else {
-            summary.skipped_unsafe += 1;
-            continue;
+        let Some(header) = reader.next()? else {
+            break;
         };
-        let target = dest.join(&rel);
+        progress.done = reader.position.load(Ordering::Relaxed).min(total);
+        (opts.progress)(progress);
+        let rel = match places.place(index, &header.name, opts.decode_legacy) {
+            Place::At(rel) => rel,
+            Place::Skip => {
+                if reads_through && !header.encrypted {
+                    let tick = |done: u64| {
+                        (opts.progress)(ExtractProgress {
+                            done: done.min(total),
+                            ..progress
+                        });
+                    };
+                    reader.pass_over(Watch {
+                        cancel: opts.cancel,
+                        tick: &tick,
+                    });
+                }
+                continue;
+            }
+            Place::Unsafe => {
+                summary.skipped_unsafe += 1;
+                continue;
+            }
+        };
         match header.kind {
             EntryType::Dir => {
-                fs::create_dir_all(&target).map_err(|source| ArchiveError::Create {
-                    path: target.clone(),
-                    source,
-                })?;
+                dest.make_folder(&rel)?;
                 places.date_folder(rel, header.modified);
                 summary.dirs += 1;
             }
@@ -407,11 +484,9 @@ pub(super) fn extract(
                 match &known {
                     Some(known) => {
                         let file = Verified::new(&mut reader, known);
-                        write_new_file(&target, file, None, modified, &mut on_bytes, opts)
+                        dest.write(&rel, file, None, modified, &mut on_bytes, opts)
                     }
-                    None => {
-                        write_new_file(&target, &mut reader, None, modified, &mut on_bytes, opts)
-                    }
+                    None => dest.write(&rel, &mut reader, None, modified, &mut on_bytes, opts),
                 }?
                 .count(&mut summary);
                 progress.files = summary.files;

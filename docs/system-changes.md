@@ -97,10 +97,11 @@ The installer, portable mode, registry integration and service described below a
 ## Files and shortcuts
 
 - Settings live in `%APPDATA%\ArkeX`; the search index, the log and downloaded updates in
-  `%LOCALAPPDATA%\ArkeX`.
+  `%LOCALAPPDATA%\ArkeX`, alongside learned context menu labels and icons, without file names.
+  Menu learning is disabled while "Remember folders you visit" is off.
 - "Start when I sign in to Windows" is a shortcut in your Startup folder, and "Show ArkeX in the Start
   menu" one in your Start menu folder.
-- Passwords for SFTP and WebDAV locations go to Windows Credential Manager, and only when you tick
+- Passwords for SFTP, WebDAV and FTP locations go to Windows Credential Manager, and only when you tick
   "Remember".
 
 ## The installer
@@ -123,8 +124,10 @@ The optional "Open folders in ArkeX" setting makes ArkeX the folder handler for 
 
 **For your account**, under `HKEY_CURRENT_USER\Software\Classes`: the `open` and `explore` verbs of
 `Folder`, so every folder the shell opens ("Show in folder" of browsers and editors included) starts
-ArkeX instead of File Explorer. Whatever ArkeX can't show, such as Control Panel, is handed straight to
-File Explorer. Only with "Win+E and the File Explorer icon open ArkeX too", the Win+E handler as well.
+ArkeX instead of File Explorer, including its `opennewwindow` verb. Windows' own value for
+Quick access, Home and This PC keeps Win+E unchanged unless separately enabled.
+Whatever ArkeX can't show, such as Control Panel, is handed straight to File Explorer.
+Only with "Win+E and the File Explorer icon open ArkeX too", the Win+E handler as well.
 
 **For programs running as administrator**, such as Task Manager's "Open file location": they don't
 read per-user registrations, so turning the setting on also asks once for administrator approval to
@@ -150,6 +153,12 @@ it again. The same Windows change sends the taskbar's File Explorer icon straigh
 which ArkeX does not work around: Settings › Integration says so under the setting, and the way to
 have the icon open ArkeX is to unpin File Explorer from the taskbar and pin ArkeX instead.
 
+## Folders you have no permission to open
+
+On Windows, "Get access permanently…" asks for administrator approval before adding the current
+account to the folder's permissions. This change survives removal of ArkeX and can be reversed
+in the folder's Properties › Security. Protected system identities remain excluded.
+
 **On Linux**, the setting makes ArkeX the app that opens folders (`inode/directory`) in your
 `mimeapps.list` under `~/.config` (the desktop's own, such as `kde-mimeapps.list`, where it has
 one), and lets ArkeX answer for the desktop's file manager on the session bus
@@ -174,9 +183,8 @@ WindowsApps, the Windows folder, and other folders that are both hidden and syst
 
 ## Network access
 
-ArkeX goes online only to check GitHub for a new version (about once an hour, can be turned off in
-Settings › About and updates), to download one, and to reach the network shares, SFTP and WebDAV
-locations you open yourself.
+ArkeX goes online to check GitHub for updates (optional), download them, and reach network
+shares, SFTP, WebDAV and FTP locations you explicitly open.
 
 If GitHub is slow or blocked where you are, Settings › About and updates › Download route sends update
 checks and downloads through a mirror (an `https://` address put in front of GitHub's) or an HTTP
@@ -189,8 +197,8 @@ only downloads signed with its own key, so a mirror or proxy can't slip in a cha
 
 Settings › About and updates › **Remove ArkeX from this PC**. It turns off "Open folders in ArkeX" and
 puts the previous folder handler back, removes the search service if you installed it (Windows asks
-for administrator approval for that part), the shortcuts, saved SFTP and WebDAV passwords, the jump
-list, `%LOCALAPPDATA%\ArkeX`, `%APPDATA%\ArkeX` (unless you tick "Keep my settings") and finally the exe
+for administrator approval for that part), the shortcuts, saved SFTP, WebDAV and FTP passwords,
+the jump list, `%LOCALAPPDATA%\ArkeX`, `%APPDATA%\ArkeX` (unless you tick "Keep my settings") and finally the exe
 itself, then shows what it removed.
 
 From a terminal or a script: `arkex --uninstall`, with `--keep-settings`, `--quiet` (no dialogs, only

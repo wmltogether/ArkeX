@@ -1,6 +1,4 @@
 _version: 2
-# Bundled extensions and their settings.
-
 settings.page_extensions:
   en: Extensions
   zh-TW: 擴充功能
@@ -14,6 +12,10 @@ settings.page_extensions:
   ko: 확장
   th: ส่วนขยาย
 
+  vi: "Tiện ích mở rộng"
+  it: "Estensioni"
+  pl: "Rozszerzenia"
+  uk: "Розширення"
 extensions.bundled:
   en: Bundled extensions
   zh-TW: 內建擴充功能
@@ -27,6 +29,10 @@ extensions.bundled:
   ko: 번들 확장
   th: ส่วนขยายที่มาพร้อมกับแอป
 
+  vi: "Tiện ích mở rộng tích hợp"
+  it: "Estensioni incluse"
+  pl: "Dołączone rozszerzenia"
+  uk: "Вбудовані розширення"
 extensions.image_empty:
   en: No image selected
   zh-TW: 未選取圖片
@@ -40,6 +46,10 @@ extensions.image_empty:
   ko: 선택한 이미지 없음
   th: ไม่ได้เลือกรูปภาพ
 
+  vi: "Chưa chọn hình ảnh"
+  it: "Nessuna immagine selezionata"
+  pl: "Nie wybrano obrazu"
+  uk: "Зображення не вибрано"
 extensions.image_unavailable:
   en: This image cannot be displayed
   zh-TW: 無法顯示此圖片
@@ -53,6 +63,10 @@ extensions.image_unavailable:
   ko: 이 이미지를 표시할 수 없습니다
   th: ไม่สามารถแสดงรูปภาพนี้ได้
 
+  vi: "Không thể hiển thị hình ảnh này"
+  it: "Impossibile visualizzare questa immagine"
+  pl: "Nie można wyświetlić tego obrazu"
+  uk: "Неможливо показати це зображення"
 extensions.failed:
   en: The extension stopped unexpectedly
   zh-TW: 擴充功能意外停止
@@ -66,6 +80,10 @@ extensions.failed:
   ko: 확장이 예기치 않게 중지되었습니다
   th: ส่วนขยายหยุดลงอย่างไม่คาดคิด
 
+  vi: "Tiện ích mở rộng đã dừng đột ngột"
+  it: "L’estensione si è interrotta inaspettatamente"
+  pl: "Rozszerzenie niespodziewanie przestało działać"
+  uk: "Розширення несподівано припинило роботу"
 extensions.status_ready:
   en: Ready
   zh-TW: 就緒
@@ -79,6 +97,10 @@ extensions.status_ready:
   ko: 준비됨
   th: พร้อม
 
+  vi: "Sẵn sàng"
+  it: "Pronto"
+  pl: "Gotowe"
+  uk: "Готово"
 extensions.status_running:
   en: Running
   zh-TW: 執行中
@@ -92,6 +114,10 @@ extensions.status_running:
   ko: 실행 중
   th: กำลังทำงาน
 
+  vi: "Đang chạy"
+  it: "In esecuzione"
+  pl: "Uruchomione"
+  uk: "Працює"
 extensions.status_unavailable:
   en: Unavailable
   zh-TW: 無法使用
@@ -104,3 +130,7 @@ extensions.status_unavailable:
   fr: Indisponible
   ko: 사용할 수 없음
   th: ไม่พร้อมใช้งาน
+  vi: "Không khả dụng"
+  it: "Non disponibile"
+  pl: "Niedostępne"
+  uk: "Недоступно"

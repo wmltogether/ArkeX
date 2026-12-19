@@ -90,3 +90,13 @@ fn descriptor_path(file: &std::fs::File) -> std::io::Result<std::path::PathBuf> 
     }
     Ok(path.to_owned())
 }
+
+/// Darwin reports the mounted filesystem's filename comparison policy without probing children.
+pub(super) fn folds_case(folder: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+    let Ok(path) = std::ffi::CString::new(folder.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: The path is NUL-terminated and remains alive for this read-only capability query.
+    unsafe { libc::pathconf(path.as_ptr(), libc::_PC_CASE_SENSITIVE) == 0 }
+}

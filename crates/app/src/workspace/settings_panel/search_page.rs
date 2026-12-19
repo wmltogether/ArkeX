@@ -13,8 +13,8 @@ use rust_i18n::t;
 
 use super::exclude_box::exclude;
 use super::rows::{
-    card, card_min_h, choice, needs, row, row_desc, row_icon, row_text, set, sub_row_with, switch,
-    text_button,
+    card, card_min_h, choice, needs, row, row_control, row_desc, row_icon, row_text, set,
+    sub_row_with, switch, text_button, two_controls,
 };
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
@@ -557,15 +557,13 @@ fn search_history_card(s: &Settings, cx: &mut App) -> AnyElement {
         Icon::Sort,
         t!("settings.search_history"),
         Some(t!("settings.search_history_desc")),
-        div()
-            .flex()
-            .items_center()
-            .gap(theme::s_12())
-            .child(clear)
-            .child(switch("search-history", s.search_history, |st| {
+        two_controls(
+            clear,
+            theme::s_12(),
+            switch("search-history", s.search_history, |st| {
                 st.search_history = !st.search_history;
-            }))
-            .into_any_element(),
+            }),
+        ),
     )
 }
 
@@ -901,7 +899,7 @@ fn network_row(
             row_text(title, state.map(|text| row_desc(Cow::Owned(text))))
                 .when(dimmed, |d| d.text_color(theme::text_muted())),
         )
-        .child(div().flex_none().child(button))
+        .child(row_control(button))
         .when(a11y, |d| d.child(crate::a11y::end_label_scope()))
         .into_any_element()
 }

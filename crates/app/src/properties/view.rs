@@ -12,7 +12,7 @@ use super::cards::button;
 use super::window::window_title;
 use super::{
     CONTEXT, EST_ACTIONS, EST_FOOTER, EST_GAP, EST_LINE, EST_NAME, EST_TITLE, HERO_H, NextControl,
-    PosixPermState, PrevControl, Properties, is_drive_root, sc,
+    PosixPermState, PrevControl, Properties, Row, is_drive_root, sc,
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -135,6 +135,7 @@ impl Properties {
             .when(picture, |d| d.shadow(theme::elev_1()))
             .child(inner);
         let editable = !self.is_drive()
+            && !self.is_archived()
             && single.is_some_and(|r| r.path.parent().is_some() && !is_drive_root(&r.path));
         let title: AnyElement = if editable {
             div()
@@ -233,7 +234,9 @@ impl Properties {
         self.loaded.as_ref()?;
         let single = self.single();
         let mut row = div().flex().flex_wrap().gap(theme::s_8());
-        if let Some(item) = single {
+        // A file in an archive is opened from the list, which unpacks it first.
+        let packed = |item: &&Row| !item.entry.is_dir_like() && self.is_archived();
+        if let Some(item) = single.filter(|item| !packed(item)) {
             row = row.child(action(
                 "props-act-open",
                 Icon::Open,
@@ -395,7 +398,8 @@ impl Properties {
     }
 
     fn footer(&self, cx: &mut Context<Self>) -> AnyElement {
-        let native = self.services.shell.properties_capabilities().native_dialog;
+        let native =
+            self.services.shell.properties_capabilities().native_dialog && !self.is_archived();
         let tools = self.has_tools_tab() && self.tools_tab == super::tools::Pane::DiskTools;
         div()
             .flex_none()
@@ -489,8 +493,10 @@ impl Render for Properties {
             estimate += hero_h + EST_GAP;
             let general = self.general_card(cx);
             let time = self.time_card();
-            // A drive has no attributes to set here.
-            let security = (!self.is_drive()).then(|| self.security_card(cx)).flatten();
+            // A drive has no attributes to set here, nor has anything in an archive.
+            let security = (!self.is_drive() && !self.is_archived())
+                .then(|| self.security_card(cx))
+                .flatten();
             let space = self.space_card();
             let cards = if matches!(self.posix_perms, PosixPermState::None) {
                 let (security_left, space_left) = if columns {

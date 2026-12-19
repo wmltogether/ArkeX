@@ -1,10 +1,10 @@
 Arke: input for a window that was just closed is dropped with a debug line, not logged as an error (#1283).
 
 diff --git a/src/window.rs b/src/window.rs
-index f95e008014daa36a7e5e35c1617823ade1eb1ed8..a74298ecc209cfc95a62edb5a4683e5df2d98881 100644
+index 2e58b5a33eaf39063219b95006fff51ae5364c56..9ece7252d16ecad498a755f52afc731508f6ac59 100644
 --- a/src/window.rs
 +++ b/src/window.rs
-@@ -2294,13 +2294,25 @@ impl Window {
+@@ -2304,13 +2304,25 @@ impl Window {
          platform_window.on_input({
              let mut cx = cx.to_async();
              Box::new(move |event| {

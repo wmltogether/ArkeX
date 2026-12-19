@@ -33,11 +33,14 @@ harness = false
 required-features = ["macos-diagnostics-test-support"]
 
 [features]
+# Screenshot fixtures remain disabled in release builds.
+demo-devices = ["arke-remote/test-support"]
 macos-diagnostics-test-support = []
 macos-video-test-support = ["gpui_macos/test-support"]
 
 [dependencies]
 arke-core.workspace = true
+arke-lang.workspace = true
 arke-notes.workspace = true
 arke-extension-api.workspace = true
 arkex-plugin-archiver-metadata.workspace = true
@@ -156,6 +159,7 @@ features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ]
+
 
 [build-dependencies]
 embed-resource = "3"

@@ -21,14 +21,16 @@ pub(super) enum Pane {
 impl Properties {
     pub(super) fn has_tools_tab(&self) -> bool {
         self.services.shell.supports_native_disk_tools()
-            && self
-                .loaded
-                .as_ref()
-                .is_some_and(|loaded| loaded.drive.is_some())
+            && self.loaded.as_ref().is_some_and(|loaded| {
+                loaded
+                    .drive
+                    .as_ref()
+                    .is_some_and(|drive| drive.native_tools)
+            })
             && self
                 .targets
                 .first()
-                .is_some_and(|(path, _)| !arke_core::remote::is_remote(path))
+                .is_some_and(|(path, _)| !arke_core::site::off_disk(path))
     }
 
     fn select_tools_tab(&mut self, tools: bool, window: &mut Window, cx: &mut Context<Self>) {

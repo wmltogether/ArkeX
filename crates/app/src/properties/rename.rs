@@ -243,6 +243,8 @@ impl Properties {
         match button {
             ConfirmButton::Ok => self.rename_yes(window, cx),
             ConfirmButton::Cancel => self.rename_no(cx),
+            // It has only those two.
+            ConfirmButton::Between => {}
         }
     }
 

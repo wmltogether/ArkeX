@@ -5,14 +5,27 @@
 //! MTP/WPD adapters resolve object identifiers; the independent macOS AFC adapter uses scoped
 //! photo paths. Each adapter owns session handling, access errors and automatic-preview policy.
 //!
-//! Mutation methods default to read-only. Adapters with write support can implement uploads,
-//! folder creation, rename and permanent deletion; iPhone AFC photos retain the defaults.
+//! Writing (#737) goes as far as the device says it may, never further: each storage says whether
+//! it is read-only, and the device which commands it has ([`Access`]). What it can't do isn't
+//! offered, and is refused before anything is written. Nothing here depends on the device being a
+//! phone: an e-book reader, a camera or a player says the same things the same way.
+//!
+//! A copy between a device's folders goes by way of the PC, though MTP has a command for it: the
+//! phone makes the copy, but Windows' driver doesn't add it to a folder it has listed, so it
+//! stayed out of sight until the phone was plugged in again (seen on a Pixel 8 Pro). A move, a new
+//! file and a new folder do show up.
+//!
+//! MTP does one thing at a time and is slow; a phone with its screen locked refuses access
+//! ([`RemoteError::Locked`]), and an Android phone shares its files only in "File transfer" mode.
+//! An iPhone shows its photos (DCIM) only, read-only.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::time::SystemTime;
 
 use arke_core::remote::{RemoteUrl, Scheme};
 use arke_core::{Entry, EntryKind};
+use parking_lot::Mutex;
 
 use crate::error::{RemoteError, RemoteResult};
 use crate::hub::TransferSink;
@@ -71,7 +84,124 @@ impl Object {
     }
 }
 
+/// What a storage lets be done, by its own word (WPD's storage access capability).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorageAccess {
+    /// Anything can be changed.
+    ReadWrite,
+    /// Nothing can be changed (a locked memory card).
+    ReadOnly,
+    /// Items can be deleted, nothing written (an iPhone's photos, many cameras).
+    ReadOnlyDeletable,
+}
+
+impl StorageAccess {
+    /// From the value the device gives (0, 1, 2). Missing or unknown access stays read-only.
+    pub const fn from_code(code: Option<u32>) -> Self {
+        match code {
+            Some(0) => Self::ReadWrite,
+            Some(2) => Self::ReadOnlyDeletable,
+            _ => Self::ReadOnly,
+        }
+    }
+}
+
+/// The commands a device has, of those that change what is on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one per command, as the device lists them"
+)]
+pub struct Commands {
+    /// Creates a file with its content.
+    pub create_files: bool,
+    /// Creates an object without content (a folder).
+    pub create_folders: bool,
+    /// Deletes objects.
+    pub delete: bool,
+    /// Sets an object's properties: its file name, for a rename.
+    pub set_properties: bool,
+    /// Moves objects between its folders itself.
+    pub moves: bool,
+}
+
+/// What can be done in one storage of a device, from what it says ([`Access::of`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one per kind of change, each offered or not on its own"
+)]
+pub struct Access {
+    /// Files and folders can go in: copy, move in, new folder.
+    pub create: bool,
+    /// Items can be deleted (for good: a device has no Recycle Bin).
+    pub delete: bool,
+    /// Items can be renamed.
+    pub rename: bool,
+    /// The device moves items between its folders itself; otherwise they go by way of the PC.
+    pub moves: bool,
+    /// Free bytes in the storage, when the device says.
+    pub free: Option<u64>,
+}
+
+impl Access {
+    /// Everything (a fake device's start).
+    pub const ALL: Self = Self {
+        create: true,
+        delete: true,
+        rename: true,
+        moves: true,
+        free: None,
+    };
+
+    /// What the storage's access and the device's commands allow together.
+    pub const fn of(storage: StorageAccess, commands: Commands, free: Option<u64>) -> Self {
+        let writes = matches!(storage, StorageAccess::ReadWrite);
+        let deletes = !matches!(storage, StorageAccess::ReadOnly);
+        Self {
+            create: writes && commands.create_files && commands.create_folders,
+            delete: deletes && commands.delete,
+            rename: writes && commands.set_properties,
+            moves: writes && commands.moves,
+            free,
+        }
+    }
+
+    /// Whether anything at all in the storage can be changed.
+    pub const fn changes_anything(self) -> bool {
+        self.create || self.delete || self.rename
+    }
+}
+
+/// Why a write failed ([`Portable::write`]), and whether the device may hold part of the file by
+/// then: MTP announces a file before its bytes, so a write cut off after that leaves something.
+#[derive(Debug)]
+pub struct WriteFailure {
+    /// What went wrong.
+    pub error: RemoteError,
+    /// The file was begun on the device: part of it may be there.
+    pub begun: bool,
+}
+
+impl WriteFailure {
+    /// Refused before anything was on the device.
+    pub const fn before(error: RemoteError) -> Self {
+        Self {
+            error,
+            begun: false,
+        }
+    }
+
+    /// Failed once the file was begun.
+    pub const fn after(error: RemoteError) -> Self {
+        Self { error, begun: true }
+    }
+}
+
 /// What Arke needs from the devices: the WPD backend, or a fake one in tests.
+///
+/// The changes come with defaults that refuse ([`RemoteError::ReadOnly`]), for devices reached in
+/// ways that can only read.
 pub trait Portable: Send + Sync {
     /// The protocol owned by a device identity. No device I/O; mismatched URLs are rejected.
     fn scheme(&self, device: &str) -> Scheme {
@@ -118,34 +248,58 @@ pub trait Portable: Send + Sync {
         Ok(bytes)
     }
 
-    /// Creates a directory, refusing an existing name. Unported mutation backends stay read-only.
-    fn mkdir(&self, device: &str, path: &str) -> RemoteResult<()> {
+    /// The current attachment identity, collected on a background thread. Unknown identities
+    /// are never cached: a stable URL key alone does not prove that an attachment is unchanged.
+    fn attachment_identity(&self, device: &str) -> RemoteResult<Option<String>> {
+        let _ = device;
+        Ok(None)
+    }
+
+    /// What can be done in the storage `path` is in; nothing at the device's top, which holds
+    /// only its storages. Asks the device each time (free space changes).
+    fn access(&self, device: &str, path: &str) -> RemoteResult<Access> {
+        let _ = (device, path);
+        Ok(Access::default())
+    }
+
+    /// Creates the folder `path`; [`RemoteError::Exists`] when its name is taken.
+    fn create_folder(&self, device: &str, path: &str) -> RemoteResult<()> {
         let _ = (device, path);
         Err(RemoteError::ReadOnly)
     }
 
-    /// Uploads exactly `len` bytes, refusing an existing name.
-    fn upload(
+    /// Writes the `len` bytes of `reader` as the new file `path`, reporting to `sink`; returns
+    /// the size the device has for it afterwards. [`RemoteError::Exists`] when the name is taken,
+    /// before anything is written. A failure after the file was begun may leave part of it on
+    /// the device ([`WriteFailure::begun`]): the caller removes it.
+    fn write(
         &self,
         device: &str,
         path: &str,
-        input: &mut dyn Read,
+        reader: &mut dyn Read,
         len: u64,
         sink: &dyn TransferSink,
-    ) -> RemoteResult<()> {
-        let _ = (device, path, input, len, sink);
+    ) -> Result<u64, WriteFailure> {
+        let _ = (device, path, reader, len, sink);
+        Err(WriteFailure::before(RemoteError::ReadOnly))
+    }
+
+    /// Deletes the file `path`, or the folder when nothing is left in it.
+    fn delete(&self, device: &str, path: &str) -> RemoteResult<()> {
+        let _ = (device, path);
         Err(RemoteError::ReadOnly)
     }
 
-    /// Deletes a file or directory tree permanently; the application confirms with the user.
-    fn delete(&self, device: &str, path: &str, sink: &dyn TransferSink) -> RemoteResult<()> {
-        let _ = (device, path, sink);
+    /// Gives `path` the name `name` in its folder.
+    fn rename(&self, device: &str, path: &str, name: &str) -> RemoteResult<()> {
+        let _ = (device, path, name);
         Err(RemoteError::ReadOnly)
     }
 
-    /// Moves an object within one device, without replacing a destination.
-    fn rename(&self, device: &str, from: &str, to: &str) -> RemoteResult<()> {
-        let _ = (device, from, to);
+    /// Moves `path` into the folder `folder`, under its name, on the device itself;
+    /// [`RemoteError::Unsupported`] when the device can't.
+    fn move_into(&self, device: &str, path: &str, folder: &str) -> RemoteResult<()> {
+        let _ = (device, path, folder);
         Err(RemoteError::ReadOnly)
     }
 }
@@ -222,6 +376,114 @@ pub fn segments(path: &str) -> Vec<&str> {
     path.split('/').filter(|s| !s.is_empty()).collect()
 }
 
+/// `/a/b` -> `("/a", "b")`, `/a` -> `("/", "a")`; `None` for the device's top.
+pub fn parent_and_name(path: &str) -> Option<(String, &str)> {
+    let names = segments(path);
+    let (name, parent) = names.split_last()?;
+    Some((format!("/{}", parent.join("/")), *name))
+}
+
+/// `name` in the folder `folder` (`/`-separated paths).
+pub fn child_path(folder: &str, name: &str) -> String {
+    if segments(folder).is_empty() {
+        format!("/{name}")
+    } else {
+        format!("{}/{name}", folder.trim_end_matches('/'))
+    }
+}
+
+/// The storage `path` is in (`/Internal shared storage`); `None` at the device's top.
+pub fn storage_of(path: &str) -> Option<&str> {
+    segments(path).first().copied()
+}
+
+/// What each device's storages let be done, as they said when last asked (#737): for what has
+/// to know at once without asking a device, a drop or a menu. A device's top takes nothing.
+#[derive(Default)]
+pub struct AccessBook {
+    state: Mutex<AccessState>,
+}
+
+#[derive(Default)]
+struct AccessState {
+    revision: u64,
+    known: HashMap<String, AttachedAccess>,
+}
+
+struct AttachedAccess {
+    identity: String,
+    storages: HashMap<String, Access>,
+}
+
+impl AccessBook {
+    /// What the current attachment said; an absent answer never grants permission.
+    pub fn get(&self, device: &str, path: &str) -> Option<Access> {
+        let Some(storage) = storage_of(path) else {
+            return Some(Access::default());
+        };
+        self.state
+            .lock()
+            .known
+            .get(device)?
+            .storages
+            .get(storage)
+            .copied()
+    }
+
+    /// Captures the invalidation revision before a background capability request.
+    pub fn revision(&self) -> u64 {
+        self.state.lock().revision
+    }
+
+    /// Publishes an attachment's answer only while no topology invalidation intervened.
+    pub fn set(
+        &self,
+        device: &str,
+        attachment: &str,
+        storage: &str,
+        access: Access,
+        revision: u64,
+    ) {
+        let mut state = self.state.lock();
+        if state.revision != revision {
+            return;
+        }
+        if state
+            .known
+            .get(device)
+            .is_none_or(|known| known.identity != attachment)
+        {
+            // Claiming a different attachment also rejects older requests that passed their
+            // final identity check just before this publication.
+            state.revision = state.revision.wrapping_add(1);
+            state.known.insert(
+                device.to_owned(),
+                AttachedAccess {
+                    identity: attachment.to_owned(),
+                    storages: HashMap::new(),
+                },
+            );
+        }
+        if let Some(known) = state.known.get_mut(device) {
+            known.storages.insert(storage.to_owned(), access);
+        }
+    }
+
+    /// Forgets a device, rejecting capability requests already in flight.
+    pub fn forget(&self, device: &str) {
+        let mut state = self.state.lock();
+        state.revision = state.revision.wrapping_add(1);
+        state.known.remove(device);
+    }
+
+    /// Invalidates every attachment on a topology notification, before discovery starts.
+    pub fn invalidate(&self) {
+        let mut state = self.state.lock();
+        state.revision = state.revision.wrapping_add(1);
+        state.known.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,5 +551,117 @@ mod tests {
             segments("/Internal shared storage/DCIM"),
             ["Internal shared storage", "DCIM"]
         );
+        assert_eq!(
+            parent_and_name("/Internal shared storage/DCIM"),
+            Some(("/Internal shared storage".to_owned(), "DCIM"))
+        );
+        assert_eq!(parent_and_name("/Card"), Some(("/".to_owned(), "Card")));
+        assert_eq!(parent_and_name("/"), None);
+        assert_eq!(child_path("/", "Card"), "/Card");
+        assert_eq!(child_path("/Card/DCIM", "a.jpg"), "/Card/DCIM/a.jpg");
+        assert_eq!(storage_of("/Card/DCIM"), Some("Card"));
+        assert_eq!(storage_of("/"), None);
+    }
+
+    /// What a device allows comes from its storage and its commands together: a phone, an
+    /// iPhone's photos, a locked memory card, and a reader without moves on the device.
+    #[test]
+    fn what_a_device_allows_follows_what_it_says() {
+        let every = Commands {
+            create_files: true,
+            create_folders: true,
+            delete: true,
+            set_properties: true,
+            moves: true,
+        };
+        let phone = Access::of(StorageAccess::from_code(Some(0)), every, Some(5));
+        assert_eq!(
+            phone,
+            Access {
+                free: Some(5),
+                ..Access::ALL
+            }
+        );
+        let photos = Access::of(StorageAccess::from_code(Some(2)), every, None);
+        assert_eq!(
+            photos,
+            Access {
+                delete: true,
+                ..Access::default()
+            }
+        );
+        assert!(photos.changes_anything());
+        let card = Access::of(StorageAccess::from_code(Some(1)), every, None);
+        assert!(!card.changes_anything());
+        let reader = Commands {
+            moves: false,
+            ..every
+        };
+        let unknown = Access::of(StorageAccess::from_code(None), reader, None);
+        assert!(!unknown.changes_anything());
+        assert!(!Access::of(StorageAccess::from_code(Some(99)), every, None).changes_anything());
+        let reader = Access::of(StorageAccess::from_code(Some(0)), reader, None);
+        assert!(reader.create && reader.rename && reader.delete);
+        assert!(!reader.moves);
+        let no_folders = Commands {
+            create_folders: false,
+            ..every
+        };
+        assert!(!Access::of(StorageAccess::ReadWrite, no_folders, None).create);
+    }
+
+    #[test]
+    fn the_book_knows_storages_once_told_and_forgets_devices() {
+        let book = AccessBook::default();
+        assert_eq!(book.get("phone", "/Card/DCIM"), None);
+        assert_eq!(book.get("phone", "/"), Some(Access::default()));
+        book.set(
+            "phone",
+            "attachment-1",
+            "Card",
+            Access::ALL,
+            book.revision(),
+        );
+        assert_eq!(book.get("phone", "/Card/DCIM"), Some(Access::ALL));
+        assert_eq!(book.get("phone", "/Internal"), None);
+        assert_eq!(book.get("other", "/Card"), None);
+        let before = book.revision();
+        book.forget("phone");
+        book.set("phone", "attachment-1", "Card", Access::ALL, before);
+        assert_eq!(book.get("phone", "/Card"), None);
+        book.set(
+            "phone",
+            "attachment-2",
+            "Card",
+            Access::ALL,
+            book.revision(),
+        );
+        book.set(
+            "phone",
+            "attachment-3",
+            "Internal",
+            Access::default(),
+            book.revision(),
+        );
+        assert_eq!(book.get("phone", "/Card"), None);
+        let old_attachment = book.revision();
+        book.set(
+            "phone",
+            "attachment-4",
+            "Card",
+            Access::default(),
+            old_attachment,
+        );
+        book.set(
+            "phone",
+            "attachment-3",
+            "Internal",
+            Access::ALL,
+            old_attachment,
+        );
+        assert_eq!(book.get("phone", "/Internal"), None);
+        assert_eq!(book.get("phone", "/Card"), Some(Access::default()));
+        book.invalidate();
+        assert_eq!(book.get("phone", "/Card"), None);
     }
 }

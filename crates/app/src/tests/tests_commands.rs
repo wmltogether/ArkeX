@@ -138,9 +138,7 @@ fn the_list_agrees_with_the_keys_bound_by_default(cx: &mut TestAppContext) {
 fn every_command_is_named_in_every_language() {
     for command in COMMANDS {
         let key = format!("cmd.{}", command.id);
-        for locale in [
-            "en", "zh-TW", "zh-CN", "ja", "de", "es", "pt-BR", "ru", "fr", "ko", "th",
-        ] {
+        for locale in arke_lang::codes() {
             let name = t!(&key, locale = locale).into_owned();
             assert_ne!(name, key, "{key} has no {locale} name");
         }
@@ -1609,7 +1607,8 @@ fn magnifier_shortcut(cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|window, _| window.refresh());
     cx.run_until_parked();
     screen::connect(cx);
-    let placeholder = t!("filter.placeholder").into_owned();
+    let placeholder =
+        cx.update(|_, cx| crate::commands::with_key(t!("filter.placeholder"), "focus_filter", cx));
     screen::Screen::read(cx)
         .with_role("Button")
         .find(|n| n.label() == placeholder)

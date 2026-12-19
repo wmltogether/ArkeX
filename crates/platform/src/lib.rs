@@ -78,6 +78,8 @@ pub enum DriveEvent {
     /// Mount topology changed; filesystem-derived totals and caches must be invalidated,
     /// including paths reached through aliases whose spelling does not name the changed mount.
     Rescan,
+    /// A drive is being dismounted; refresh its cached place.
+    Dismounted,
     /// A phone or other portable device came or went: the phone list is read again (#292).
     Phones,
     /// A folder was renamed (File Explorer, another program): tabs showing it or something

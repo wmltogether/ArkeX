@@ -49,12 +49,14 @@ struct VolumeIdentity {
 enum VolumeKey {
     Uuid(String),
     NetworkSource(Vec<u8>),
+    Media(u64),
 }
 
 impl VolumeKey {
     fn permits_detach(&self, local: bool) -> bool {
         match self {
             Self::Uuid(uuid) => !uuid.is_empty(),
+            Self::Media(id) => local && *id != 0,
             Self::NetworkSource(source) => !local && !source.is_empty(),
         }
     }
@@ -251,14 +253,20 @@ fn read_desktop_record(path: &Path) -> Result<VolumeRecord, PlatformError> {
         let values = url
             .resourceValuesForKeys_error(&keys.array())
             .map_err(|error| native_io_error(&error))?;
+        let uuid = string_value(&values, keys.uuid).filter(|uuid| !uuid.is_empty());
+        // ISO/UDF can lack a UUID. A registry ID belongs to one IOMedia lifetime, unlike diskN.
+        let media_id = uuid
+            .is_none()
+            .then(|| super::disk::mounted_media_id(&stat))
+            .flatten();
         let media = super::disk::drive_media(&stat);
         let confirmed = super::read_volume_record(&root)?;
         if !genuine_root(&root, &super::record_info(&confirmed)?.mount_point)
             || fsid(&stat) != fsid(&confirmed)
+            || (media_id.is_some() && media_id != super::disk::mounted_media_id(&confirmed))
         {
             return Err(io::Error::from(io::ErrorKind::NotFound).into());
         }
-        let uuid = string_value(&values, keys.uuid).filter(|uuid| !uuid.is_empty());
         let label = string_value(&values, keys.label).unwrap_or_else(|| {
             root.file_name()
                 .unwrap_or(root.as_os_str())
@@ -284,6 +292,7 @@ fn read_desktop_record(path: &Path) -> Result<VolumeRecord, PlatformError> {
             },
             identity: uuid
                 .map(VolumeKey::Uuid)
+                .or_else(|| media_id.map(VolumeKey::Media))
                 .or_else(|| {
                     let source: Vec<u8> = confirmed
                         .f_mntfromname

@@ -340,13 +340,10 @@ impl Properties {
 
     /// Shows `path` in Arke: its folder in the window used last, with the item selected.
     pub(crate) fn reveal(path: &Path, cx: &mut Context<Self>) {
-        let (folder, select) = match (path.parent(), path.file_name()) {
-            (Some(parent), Some(name)) => (
-                parent.to_path_buf(),
-                vec![Arc::<str>::from(name.to_string_lossy().as_ref())],
-            ),
-            _ => (path.to_path_buf(), Vec::new()),
-        };
+        let (folder, select) = arke_core::path::folder_and_name(path).map_or_else(
+            || (path.to_path_buf(), Vec::new()),
+            |(folder, name)| (folder, vec![Arc::from(name)]),
+        );
         cx.defer(move |cx| show_in_arke(folder, select, false, cx));
     }
 

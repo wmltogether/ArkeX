@@ -174,12 +174,17 @@ impl DragVolumeResolver {
             return;
         };
 
-        if let Some(url) = arke_core::remote::RemoteUrl::from_path(dest_path) {
+        let classified = virtual_volume(dest_path);
+        if classified != PathVolume::Disk {
+            let volume = match classified {
+                PathVolume::Virtual(volume) => Some(volume),
+                PathVolume::Unknown | PathVolume::Disk => None,
+            };
             self.shared.state.lock().pending_dest = None;
             self.active_dest = Some(DestState {
                 path: dest_path.to_path_buf(),
                 seq: self.dest_seq,
-                state: DestVolumeState::Resolved(Some(url.origin())),
+                state: DestVolumeState::Resolved(volume),
             });
             return;
         }
@@ -279,8 +284,10 @@ impl DragVolumeResolver {
     }
 
     pub(super) fn dest_volume(&self, path: &Path) -> Option<String> {
-        if let Some(url) = arke_core::remote::RemoteUrl::from_path(path) {
-            return Some(url.origin());
+        match virtual_volume(path) {
+            PathVolume::Virtual(volume) => return Some(volume),
+            PathVolume::Unknown => return None,
+            PathVolume::Disk => {}
         }
         let dest = self.active_dest.as_ref()?;
         if dest.path != path {
@@ -356,38 +363,62 @@ impl Drop for DragVolumeResolver {
     }
 }
 
-/// Fast-path classification that needs no filesystem I/O: empty lists, relative paths,
-/// mixed remote/local lists, and all-remote lists.
+/// A server or archive's logical volume is encoded in its locator, without native I/O.
+/// Invalid virtual locators must never reach the native filesystem.
+#[derive(Debug, PartialEq, Eq)]
+enum PathVolume {
+    Disk,
+    Virtual(String),
+    Unknown,
+}
+
+fn virtual_volume(path: &Path) -> PathVolume {
+    match arke_core::site::site_of(path) {
+        arke_core::site::Site::Server(url) => PathVolume::Virtual(url.origin()),
+        arke_core::site::Site::Archive(place) => {
+            PathVolume::Virtual(arke_core::path::key(&place.archive()))
+        }
+        arke_core::site::Site::Unknown => PathVolume::Unknown,
+        arke_core::site::Site::Disk => PathVolume::Disk,
+    }
+}
+
+/// Fast-path classification of empty, relative, virtual and mixed selections without I/O.
 fn classify_sources_without_io(paths: &[PathBuf]) -> Option<SourceVolumeState> {
     if paths.is_empty() {
         return Some(SourceVolumeState::MixedOrUnknown);
     }
-    let mut remote_origin: Option<String> = None;
+    let mut virtual_origin: Option<String> = None;
     let mut saw_local = false;
     for path in paths {
-        if let Some(url) = arke_core::remote::RemoteUrl::from_path(path) {
+        let classified = virtual_volume(path);
+        if classified == PathVolume::Unknown {
+            return Some(SourceVolumeState::MixedOrUnknown);
+        }
+        if let PathVolume::Virtual(origin) = classified {
             if saw_local {
                 return Some(SourceVolumeState::MixedOrUnknown);
             }
-            let origin = url.origin();
-            match &remote_origin {
-                None => remote_origin = Some(origin),
+            match &virtual_origin {
+                None => virtual_origin = Some(origin),
                 Some(expected) if expected == &origin => {}
                 Some(_) => return Some(SourceVolumeState::MixedOrUnknown),
             }
         } else {
-            if remote_origin.is_some() || !path.is_absolute() {
+            if virtual_origin.is_some() || !path.is_absolute() {
                 return Some(SourceVolumeState::MixedOrUnknown);
             }
             saw_local = true;
         }
     }
-    remote_origin.map(SourceVolumeState::Same)
+    virtual_origin.map(SourceVolumeState::Same)
 }
 
 fn resolve_path(shell: &dyn Shell, path: &Path, lookup: VolumeLookup) -> Option<String> {
-    if let Some(url) = arke_core::remote::RemoteUrl::from_path(path) {
-        return Some(url.origin());
+    match virtual_volume(path) {
+        PathVolume::Virtual(volume) => return Some(volume),
+        PathVolume::Unknown => return None,
+        PathVolume::Disk => {}
     }
     if !path.is_absolute() {
         return None;
@@ -507,5 +538,36 @@ fn run_source_chunk(
         {
             state.pending_source = Some(job);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn archive_volumes_are_derived_without_native_probes() {
+        let fixture = tempfile::tempdir().unwrap();
+        let archive = fixture.path().join("pack.zip");
+        let place = arke_core::archive_path::ArchivePath::new(&archive, "a.txt").unwrap();
+        let first = place.to_path();
+        let other = arke_core::archive_path::ArchivePath::new(&archive, "folder/b.txt")
+            .unwrap()
+            .to_path();
+        let volume = arke_core::path::key(&archive);
+        assert_eq!(
+            classify_sources_without_io(&[first.clone(), other]),
+            Some(SourceVolumeState::Same(volume.clone()))
+        );
+        let shell = crate::tests::FakeShell::default();
+        assert_eq!(
+            resolve_path(&shell, &first, VolumeLookup::Source),
+            Some(volume)
+        );
+        assert_eq!(
+            classify_sources_without_io(&[first, archive]),
+            Some(SourceVolumeState::MixedOrUnknown)
+        );
+        assert_eq!(virtual_volume(Path::new("archive://")), PathVolume::Unknown);
     }
 }

@@ -48,6 +48,7 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 [target.'cfg(windows)'.dependencies.windows]
 workspace = true
 features = [
+    "Wdk_Storage_FileSystem",
     "Win32_Globalization",
     "Win32_Security",
     "Win32_Storage_FileSystem",

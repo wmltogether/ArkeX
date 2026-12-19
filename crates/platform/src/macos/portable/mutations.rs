@@ -259,6 +259,29 @@ async fn rename_case(
     Ok(())
 }
 
+pub(super) async fn remove_one(device: &MtpDevice, path: &str) -> RemoteResult<()> {
+    let Resolved::Object(storage, info) = resolve(device, path).await? else {
+        return Err(RemoteError::ReadOnly);
+    };
+    if !storage.info().is_writable {
+        return Err(RemoteError::ReadOnly);
+    }
+    if info.is_folder() && !children(&storage, Some(info.handle)).await?.is_empty() {
+        return Err(io::Error::from(io::ErrorKind::DirectoryNotEmpty).into());
+    }
+    let current = storage
+        .get_object_info(info.handle)
+        .await
+        .map_err(remote_error)?;
+    if current.filename != info.filename
+        || current.parent != info.parent
+        || current.storage_id != info.storage_id
+    {
+        return Err(RemoteError::NotFound);
+    }
+    storage.delete(info.handle).await.map_err(remote_error)
+}
+
 pub(super) async fn delete(
     device: &MtpDevice,
     path: &str,
