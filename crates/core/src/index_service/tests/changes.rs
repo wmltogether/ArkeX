@@ -107,7 +107,7 @@ fn watched_changes_are_found_after_a_restart() {
         add("new-report.md");
         wait("new file appears", || found(&svc, "new-report").len() == 1);
         wait("periodic checkpoint", || svc.checkpoint_is_current());
-        assert!(dir.join("index.checkpoint").exists());
+        assert!(dir.join("index.delta").exists());
         // Just before quitting: the periodic one would wait, the one at quit doesn't.
         add("late-note.txt");
         wait("late file appears", || found(&svc, "late-note").len() == 1);
@@ -139,7 +139,8 @@ fn removals_of_what_the_index_never_had_are_dropped() {
     );
     let svc = IndexService::start(Arc::clone(&fs) as Arc<dyn Fs>, opts(None), || {});
     wait("index built", || ready(&svc));
-    let removed = || svc.shared.overlay.lock().removed_count();
+    // Items of the delta taken out again (made and deleted since the build).
+    let removed = || svc.shared.delta.read().as_ref().map_or(0, |d| d.dead_len());
     let emit = |paths: Vec<PathBuf>| fs.emit(Path::new(r"C:\"), &WatchEvent::Changed(paths));
 
     // A folder made after the build, with a file in it, then removed: its record stays, so the
@@ -380,13 +381,7 @@ fn opt_in_watch_discovers_newly_visible_subtrees_and_respects_skips() {
     let file = |name: &str| Entry::new(name, EntryKind::File, 1, None, 0);
 
     fake.insert_dir(&existing_sub, vec![file("keep-deep.txt")]);
-    fake.insert_dir(
-        &existing,
-        vec![
-            file("keep.txt"),
-            Entry::new("deep", EntryKind::Dir, 0, None, 0),
-        ],
-    );
+    fake.insert_dir(&existing, vec![file("keep.txt")]);
 
     let fs: Arc<dyn Fs> = Arc::new(PartialReadFs::new(Arc::clone(&fake), true));
     let o = IndexOptions {
@@ -690,17 +685,9 @@ fn opt_in_watch_partial_read_dir_preserves_existing_entries() {
         found(&svc, "payload-oracle").is_empty()
     });
 
-    // 2. Tombstone -> visible triggers `record_tree`: an incomplete `read_dir` on `tomb_dir`
+    // 2. Coarse `record_tree` on an existing directory: an incomplete `read_dir` on `tomb_dir`
     //    records readable siblings without pruning `tomb-oracle.txt`.
-    fake.remove_dir(&tomb_dir);
-    fake.emit(&root, &WatchEvent::Changed(vec![tomb_dir.clone()]));
-    wait("tombstoned dir suppressed", || {
-        found(&svc, "tomb-oracle").is_empty()
-    });
-    fake.insert_dir(
-        &tomb_dir,
-        vec![file("tomb-oracle.txt"), file("tomb-sibling.txt")],
-    );
+    fake.add_file(&tomb_dir, "tomb-sibling.txt", 1);
     partial.inject_partial_error(&tomb_dir, "tomb-oracle.txt");
     fake.emit(&root, &WatchEvent::Changed(vec![tomb_dir.clone()]));
     wait("record_tree discovers readable sibling", || {
@@ -1052,7 +1039,10 @@ fn opt_in_watch_coalesced_outer_replacement_ignores_pending_shallow_retry() {
     svc.shared
         .pending
         .lock()
-        .push((sub.clone(), PendingKind::ShallowRetry));
+        .push(crate::index_service::changes::Queued::Path(
+            sub.clone(),
+            PendingKind::ShallowRetry,
+        ));
     fake.emit(&root, &WatchEvent::Changed(vec![outer]));
     wait(
         "coalesced outer replacement converged despite pending shallow retry on sub",
@@ -1418,4 +1408,80 @@ fn a_partial_watch_is_shown_and_not_rebuilt_for() {
     wait("watched again by the walk", || {
         !svc.status().partial && svc.last_rebuild() == Some(Rebuild::Requested)
     });
+}
+
+/// #2009, #2007: a change inside a folder the build doesn't go into is dropped before it is
+/// stat'ed, by the same rules the build went by: a hidden system folder, and with "skip build
+/// folders" a `bin` beside a `.csproj`. Nothing of them is recorded or counted, and a batch of
+/// nothing but such changes starts no thread (#2006).
+#[test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn changes_inside_folders_the_build_skips_are_dropped() {
+    let fs = FakeFs::new();
+    let hidden_system = 0x2 | 0x4;
+    let proj = Path::new(r"C:\proj");
+    fs.insert_dir(
+        r"C:\",
+        vec![
+            Entry::new("$Extend", EntryKind::Dir, 0, None, hidden_system),
+            Entry::new("proj", EntryKind::Dir, 0, None, 0),
+        ],
+    );
+    fs.insert_dir(
+        r"C:\$Extend",
+        vec![Entry::new(
+            "$Deleted",
+            EntryKind::Dir,
+            0,
+            None,
+            hidden_system,
+        )],
+    );
+    fs.insert_dir(
+        proj,
+        vec![
+            Entry::new("app.csproj", EntryKind::File, 1, None, 0),
+            Entry::new("bin", EntryKind::Dir, 0, None, 0),
+        ],
+    );
+    fs.insert_dir(
+        proj.join("bin"),
+        vec![Entry::new("app.dll", EntryKind::File, 1, None, 0)],
+    );
+    let o = IndexOptions {
+        skip_build_dirs: true,
+        ..opts(None)
+    };
+    let svc = IndexService::start(Arc::clone(&fs) as Arc<dyn Fs>, o, || {});
+    wait("index built", || ready(&svc));
+    assert!(found(&svc, "app.dll").is_empty(), "the build skipped bin");
+
+    // Inside a build folder: dropped as it comes, so nothing is queued and no thread starts.
+    fs.emit(
+        Path::new(r"C:\"),
+        &WatchEvent::Changed(vec![proj.join(r"bin\new.dll")]),
+    );
+    assert!(!svc.shared.draining.load(Ordering::Acquire));
+    assert!(svc.shared.pending.lock().is_empty());
+
+    // Inside a hidden system folder: dropped before the stat. Then a change that is recorded,
+    // to know the batch went through.
+    fs.emit(
+        Path::new(r"C:\"),
+        &WatchEvent::Changed(vec![PathBuf::from(r"C:\$Extend\$Deleted\00000001")]),
+    );
+    fs.add_file(proj, "readme.txt", 1);
+    fs.emit(
+        Path::new(r"C:\"),
+        &WatchEvent::Changed(vec![proj.join("readme.txt")]),
+    );
+    wait("the recorded change found", || {
+        found(&svc, "readme").len() == 1
+    });
+    assert_eq!(
+        svc.shared.delta.read().as_ref().map(|d| d.len()),
+        Some(1),
+        "only the readme"
+    );
+    assert_eq!(svc.hot_folders(0, 10), [(proj.to_path_buf(), 1)]);
 }

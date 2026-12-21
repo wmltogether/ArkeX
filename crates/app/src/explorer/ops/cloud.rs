@@ -41,9 +41,7 @@ fn request_batch(
     request: impl Fn(&Path, &CloudAction) -> Result<(), ShellError>,
     mut failed: impl FnMut(ItemFailure),
 ) -> OpOutcome {
-    progress
-        .work_total
-        .store(paths.len() as u64, Ordering::Relaxed);
+    progress.set_work_total(paths.len() as u64, false);
     for (path, action) in paths {
         progress.wait_if_paused();
         if progress.cancel.load(Ordering::Relaxed) {
@@ -71,7 +69,7 @@ fn request_batch(
                 return OpOutcome::Cancelled;
             }
         }
-        progress.work_done.fetch_add(1, Ordering::Relaxed);
+        progress.add_work_done(1);
     }
     OpOutcome::Done
 }

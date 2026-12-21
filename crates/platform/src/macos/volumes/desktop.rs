@@ -102,6 +102,12 @@ impl DesktopCache {
         self.records.get(root).is_some_and(VolumeRecord::eligible)
     }
 
+    fn is_optical(&self, root: &Path) -> bool {
+        self.records.get(root).is_some_and(|record| {
+            record.eligible() && record.volume.media == crate::types::DriveMedia::Optical
+        })
+    }
+
     fn forget(&mut self, previous: &VolumeRecord) {
         let root = &previous.volume.root;
         if self
@@ -149,6 +155,11 @@ pub fn desktop_volume(path: &Path) -> Result<DesktopVolume, PlatformError> {
 /// Reads only the last successful desktop snapshot; never probes a path or device.
 pub fn is_ejectable(root: &Path) -> bool {
     DESKTOP_CACHE.read().is_ejectable(root)
+}
+
+/// Reads only the last successful desktop snapshot; true for eligible verified optical volumes.
+pub fn is_optical(root: &Path) -> bool {
+    DESKTOP_CACHE.read().is_optical(root)
 }
 
 /// Disconnects only a verified network mount, preserving ordinary local volumes and folders.

@@ -28,6 +28,7 @@
 pub(crate) mod application;
 #[cfg(windows)]
 pub(crate) mod context_menu;
+pub(crate) mod external_search;
 pub(crate) mod hotkey;
 pub(crate) mod http;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -39,20 +40,21 @@ pub(crate) mod tray;
 // The neutral parts, from the arke-platform crate.
 pub(crate) use arke_platform::{disc, error, menu_handler, paths, shell_new, types};
 
-/// Decodes an image format that only the platform image stack understands into straight RGBA.
+/// Decodes in-memory image bytes through the platform image stack into straight RGBA without
+/// writing temporary files to disk.
 #[cfg(target_os = "macos")]
-pub(crate) fn load_native_image_rgba(
-    path: &std::path::Path,
+pub(crate) fn load_native_image_rgba_bytes(
+    bytes: &[u8],
     side: u32,
     cancelled: &dyn Fn() -> bool,
 ) -> std::io::Result<(u32, u32, Vec<u8>)> {
-    arke_platform::macos::images::load_rgba(path, side, cancelled)
+    arke_platform::macos::images::load_rgba_bytes(bytes, side, cancelled)
 }
 
-/// No platform-native decoder is exposed here on this target.
+/// No in-memory platform-native decoder is exposed here on this target.
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn load_native_image_rgba(
-    _path: &std::path::Path,
+pub(crate) fn load_native_image_rgba_bytes(
+    _bytes: &[u8],
     _side: u32,
     _cancelled: &dyn Fn() -> bool,
 ) -> std::io::Result<(u32, u32, Vec<u8>)> {
@@ -76,8 +78,6 @@ pub(crate) use macos::dock::verify_dock_overlay_for_test;
 pub(crate) use macos::drag::file_drag_payload;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::drag::promised_drag_payload;
-#[cfg(target_os = "macos")]
-pub(crate) use macos::external_search;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::finder_service::init as init_finder_service;
 #[cfg(target_os = "macos")]

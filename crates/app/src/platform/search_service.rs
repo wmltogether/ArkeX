@@ -38,6 +38,21 @@ impl Version {
             Self::Copied(_) => false,
         }
     }
+
+    pub(crate) fn check_copied<R>(
+        &self,
+        check: impl FnOnce(Option<&str>) -> Option<R>,
+    ) -> Option<R> {
+        match self {
+            #[cfg(any(target_os = "macos", test))]
+            Self::Bundled => {
+                let _ = check;
+                None
+            }
+            #[cfg(any(not(target_os = "macos"), test))]
+            Self::Copied(version) => check(version.as_deref()),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,9 +95,27 @@ pub(crate) struct Registration {
 }
 
 impl Registration {
-    #[cfg(target_os = "macos")]
     pub(crate) const fn generation(&self) -> u64 {
         self.generation
+    }
+
+    #[cfg_attr(
+        not(any(target_os = "macos", test)),
+        expect(
+            clippy::unused_self,
+            reason = "inspects bundled registration state on macOS"
+        )
+    )]
+    pub(crate) fn update_action(&self) -> Action {
+        #[cfg(any(target_os = "macos", test))]
+        if self
+            .info
+            .as_ref()
+            .is_some_and(|info| info.version.is_bundled())
+        {
+            return Action::Restart;
+        }
+        Action::SetEnabled(true)
     }
 
     #[cfg(target_os = "macos")]
@@ -95,22 +128,70 @@ impl Registration {
                 .is_some_and(|info| info.state == State::Enabled && info.version.is_bundled())
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(clippy::unused_self, reason = "resets macOS journal readiness state")
+    )]
     pub(crate) fn reset_journal(&mut self) {
-        self.journal_ready = None;
-    }
-
-    #[cfg(target_os = "macos")]
-    pub(crate) fn observe_journal(&mut self, enabled: bool, ready: Option<bool>) -> bool {
-        if !self.journal_enabled(enabled) {
-            self.reset_journal();
-            return false;
+        #[cfg(target_os = "macos")]
+        {
+            self.journal_ready = None;
         }
-        ready.is_some_and(|ready| self.journal_ready.replace(ready) == Some(false) && ready)
+    }
+
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(
+            clippy::unused_self,
+            reason = "tracks macOS journal readiness transitions"
+        )
+    )]
+    pub(crate) fn observe_journal(&mut self, enabled: bool, ready: Option<bool>) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            if !self.journal_enabled(enabled) {
+                self.reset_journal();
+                return false;
+            }
+            ready.is_some_and(|ready| self.journal_ready.replace(ready) == Some(false) && ready)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (enabled, ready);
+            false
+        }
+    }
+
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(
+            clippy::unused_self,
+            reason = "tracks macOS journal readiness on refresh"
+        )
+    )]
+    pub(crate) fn observe_refresh_journal(
+        &mut self,
+        enabled: bool,
+        ready: Option<bool>,
+        status: arke_core::index_service::IndexStatus,
+    ) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = status;
+            self.observe_journal(enabled, ready)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = enabled;
+            ready == Some(true)
+                && !status.live
+                && status.count.is_some()
+                && status.scanning.is_none()
+        }
     }
 
     #[cfg(target_os = "macos")]
-    pub(crate) fn monitor_journal(&mut self) {
+    fn monitor_journal(&mut self) {
         // A superseded startup probe cannot prove that source selection received a ready journal.
         self.journal_ready.get_or_insert(false);
     }
@@ -198,6 +279,89 @@ impl Registration {
             return None;
         }
         Some(explicit_change || before != self.info)
+    }
+}
+
+/// Owns the background journal-readiness monitor when the platform uses a bundled search daemon.
+#[derive(Default)]
+pub(crate) struct JournalMonitor {
+    #[cfg(target_os = "macos")]
+    task: Option<gpui::Task<()>>,
+}
+
+impl JournalMonitor {
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(clippy::unused_self, reason = "cancels macOS journal readiness task")
+    )]
+    pub(crate) fn stop(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            self.task = None;
+        }
+    }
+
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(
+            clippy::unused_self,
+            reason = "synchronizes macOS journal readiness monitor"
+        )
+    )]
+    pub(crate) fn sync<T: 'static>(
+        &mut self,
+        registration: &mut Registration,
+        enabled: bool,
+        local_roots: bool,
+        cx: &mut gpui::Context<T>,
+        state: fn(&mut T) -> (&mut Registration, bool),
+        on_ready: fn(&mut T, &mut gpui::Context<T>),
+    ) {
+        #[cfg(target_os = "macos")]
+        {
+            self.stop();
+            if !local_roots || !registration.journal_enabled(enabled) {
+                registration.reset_journal();
+                return;
+            }
+            self.watch_events(registration, watch_journal_ready(), cx, state, on_ready);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (registration, enabled, local_roots, cx, state, on_ready);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn watch_events<T: 'static>(
+        &mut self,
+        registration: &mut Registration,
+        events: flume::Receiver<bool>,
+        cx: &mut gpui::Context<T>,
+        state: fn(&mut T) -> (&mut Registration, bool),
+        on_ready: fn(&mut T, &mut gpui::Context<T>),
+    ) {
+        let generation = registration.generation();
+        registration.monitor_journal();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            while let Ok(ready) = events.recv_async().await {
+                let keep = this.update(cx, |owner, cx| {
+                    let (registration, enabled) = state(owner);
+                    if generation != registration.generation()
+                        || !registration.journal_enabled(enabled)
+                    {
+                        return false;
+                    }
+                    if registration.observe_journal(enabled, Some(ready)) {
+                        on_ready(owner, cx);
+                    }
+                    true
+                });
+                if !keep.unwrap_or(false) {
+                    break;
+                }
+            }
+        }));
     }
 }
 

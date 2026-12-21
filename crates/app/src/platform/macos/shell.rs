@@ -398,6 +398,10 @@ impl Shell for MacShell {
         arke_platform::macos::volumes::is_ejectable(root)
     }
 
+    fn is_optical(&self, root: &Path) -> bool {
+        arke_platform::macos::volumes::is_optical(root)
+    }
+
     fn net_disconnect(&self, root: &Path) -> Result<(), ShellError> {
         arke_platform::macos::volumes::disconnect_network_drive(root).map_err(ShellError::Eject)
     }
@@ -1452,9 +1456,9 @@ mod tests {
         assert!(failed.is_empty());
         assert_eq!(
             batches,
-            vec![(player.clone(), vec![a1.clone(), a2.clone()])]
+            vec![(player.clone(), vec![a1.clone(), a2.clone(), other_dir])]
         );
-        assert_eq!(singles, vec![note, other_dir, app]);
+        assert_eq!(singles, vec![note, app]);
 
         // When a batched call fails, each item retries individually so per-file errors surface.
         let mut retried = Vec::new();
@@ -1858,6 +1862,36 @@ mod tests {
         assert!(!listed.contains(&bad));
         assert!(!listed.contains(&dropped));
         assert!(!listed.contains(&folder));
+    }
+
+    #[test]
+    fn mac_shell_open_many_batches_cross_folder_files_for_same_handler() {
+        let fixture = tempfile::tempdir().unwrap();
+        let a = fixture.path().join("first/one.jpg");
+        let b = fixture.path().join("second/two.jpg");
+        std::fs::create_dir_all(a.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(b.parent().unwrap()).unwrap();
+        std::fs::write(&a, b"1").unwrap();
+        std::fs::write(&b, b"2").unwrap();
+
+        let viewer = PathBuf::from("/Applications/Preview.app");
+        let mut batched: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+        let mut singles: Vec<PathBuf> = Vec::new();
+        let failed = open_many_with(
+            &[a.clone(), b.clone()],
+            |_| Some(viewer.clone()),
+            |app, chunk| {
+                batched.push((app.to_path_buf(), chunk.to_vec()));
+                Ok(())
+            },
+            |path| {
+                singles.push(path.to_path_buf());
+                Ok(())
+            },
+        );
+        assert!(failed.is_empty());
+        assert!(singles.is_empty());
+        assert_eq!(batched, vec![(viewer, vec![a, b])]);
     }
 
     #[gpui::test]

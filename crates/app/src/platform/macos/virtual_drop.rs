@@ -26,6 +26,14 @@ impl VirtualDrop {
         (count > 0).then(|| (String::new(), count))
     }
 
+    #[expect(
+        clippy::unused_self,
+        reason = "matches Windows VirtualDrop::feedback method signature"
+    )]
+    pub(crate) fn feedback(&mut self) -> Option<crate::platform::unported::Feedback> {
+        None
+    }
+
     pub(crate) fn extract(self, stage: &Path, progress: &OpProgress) -> Extraction {
         let mut extracted = Extraction {
             top: Vec::new(),

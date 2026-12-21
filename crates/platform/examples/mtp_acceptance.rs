@@ -121,7 +121,10 @@ mod acceptance {
             &device.key,
             &format!("{base}/nested/child.txt"),
             &mut &b"owned fixture"[..],
-            13,
+            arke_remote::mtp::NewFile {
+                len: 13,
+                modified: None,
+            },
             &NoProgress,
         )?;
         adapter.delete(&device.key, &base, &NoProgress)?;
@@ -162,7 +165,16 @@ mod acceptance {
         let expected = std::fs::read(local.join("large.bin"))?;
         let source = format!("{base}/large.bin");
         assert!(matches!(
-            adapter.upload(key, &source, &mut &b"replacement"[..], 11, &NoProgress),
+            adapter.upload(
+                key,
+                &source,
+                &mut &b"replacement"[..],
+                arke_remote::mtp::NewFile {
+                    len: 11,
+                    modified: None,
+                },
+                &NoProgress,
+            ),
             Err(RemoteError::Exists)
         ));
         let sink = CancelAfter {
@@ -185,7 +197,10 @@ mod acceptance {
                 key,
                 &target,
                 &mut &expected[..],
-                expected.len() as u64,
+                arke_remote::mtp::NewFile {
+                    len: expected.len() as u64,
+                    modified: None,
+                },
                 &sink
             ),
             Err(RemoteError::Cancelled)
@@ -220,7 +235,10 @@ mod acceptance {
             key,
             &path,
             &mut &expected[..],
-            expected.len() as u64,
+            arke_remote::mtp::NewFile {
+                len: expected.len() as u64,
+                modified: None,
+            },
             &NoProgress,
         )?;
         let mut actual = Vec::new();

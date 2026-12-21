@@ -185,8 +185,9 @@ it can't be used; the others take `wash` under the pointer and `wash_strong` whi
 - **Lints** (workspace `Cargo.toml`, `clippy.toml`): every `unsafe` block does one operation and
   has a `// SAFETY:` comment; modules are `foo.rs` beside `foo/` (no `mod.rs`); std's locks are
   disallowed in favor of `parking_lot`.
-- **Source checks** (`crates/app/src/tests/source_checks.rs`): shared app code names neither the
-  `windows` crate nor `platform::windows`; no `#[path]`; no other copy of `wide()`; nothing starts
+- **Source checks** (`crates/app/src/tests/source_checks.rs`): shared app, UI and extension
+  code (including nested crates under `crates/extensions/*`) names neither Windows nor Apple SDK
+  crates nor `platform::{windows,macos}`; no `#[path]`; no other copy of `wide()`; nothing starts
   PowerShell but "Open in Terminal"; what asks whether a path is on a server is listed with its
   reason, and `RemoteShell` asks where each path is; UI text comes from the locales; colors and
   sizes come from the theme; controls come from the components (a function named like a control draws one, or

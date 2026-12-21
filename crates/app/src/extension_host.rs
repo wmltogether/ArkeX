@@ -4,6 +4,9 @@
 //! window runtime, loads one extension library, and renders the generic window primitives and
 //! native services the extension asks for. The normal application never loads an extension.
 
+mod prepared;
+
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,13 +24,19 @@ use arke_ui::text_input::{InputEvent, TextInput};
 use arke_ui::theme::{self, UiFont as _};
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Entity, ExternalDragPayload, ExternalPaths,
-    FocusHandle, Focusable as _, Image, ImageFormat as GpuiImageFormat, IntoElement, ObjectFit,
-    QuitMode, RenderImage, Subscription, TitlebarOptions, Window, WindowBounds, WindowControlArea,
-    WindowOptions, actions, div, img, prelude::*, px, relative, size, uniform_list,
+    FocusHandle, Focusable as _, IntoElement, ObjectFit, QuitMode, Subscription, TitlebarOptions,
+    Window, WindowBounds, WindowControlArea, WindowOptions, actions, div, img, prelude::*, px,
+    relative, size, uniform_list,
 };
 use gpui_platform::application;
 use parking_lot::Mutex;
 use rust_i18n::t;
+
+use self::prepared::{
+    DragEntry, PreparedImage, PreparedNode, PreparedWindow, drag_entries_for_row,
+    table as prepared_table, table_mut as prepared_table_mut,
+    table_selection as prepared_table_selection,
+};
 
 use crate::assets::{Assets, Icon};
 use crate::chrome::ChromeExt as _;
@@ -135,6 +144,10 @@ impl HostSession {
         }
     }
 
+    fn begin_closing(&self) {
+        self.lifecycle.lock().closing = true;
+    }
+
     fn request_close_if_idle(&self) -> bool {
         let mut lifecycle = self.lifecycle.lock();
         if lifecycle.active != 0 {
@@ -145,8 +158,18 @@ impl HostSession {
     }
 
     fn close(&self) {
+        {
+            let mut lifecycle = self.lifecycle.lock();
+            // Fence subsequent callbacks before attempting to acquire the session mutex so
+            // teardown never admits new calls while an active call is still unwinding.
+            lifecycle.closing = true;
+            if lifecycle.closed {
+                return;
+            }
+        }
         let Some(mut session) = self.session.try_lock() else {
-            // A callback is still running; process teardown is bounded by GPUI's quit timeout.
+            // A callback is still running; `closing` is set and teardown stays bounded by
+            // GPUI's quit timeout without blocking or deadlocking on the held mutex.
             return;
         };
         {
@@ -154,7 +177,6 @@ impl HostSession {
             if lifecycle.closed {
                 return;
             }
-            lifecycle.closing = true;
             lifecycle.closed = true;
         }
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -216,6 +238,20 @@ fn extension_failed() -> String {
 fn active_hosts() -> &'static Mutex<Vec<HostSession>> {
     static ACTIVE_HOSTS: OnceLock<Mutex<Vec<HostSession>>> = OnceLock::new();
     ACTIVE_HOSTS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn begin_closing_active_hosts() {
+    for host in active_hosts().lock().iter() {
+        host.begin_closing();
+    }
+}
+
+fn take_and_fence_active_hosts() -> Vec<HostSession> {
+    let hosts = take_active_hosts();
+    for host in &hosts {
+        host.begin_closing();
+    }
+    hosts
 }
 
 fn take_active_hosts() -> Vec<HostSession> {
@@ -365,6 +401,7 @@ fn extension_local_time(time: std::time::SystemTime) -> Option<[u16; 6]> {
     crate::platform::SystemShell.local_parts(time)
 }
 
+#[cfg(test)]
 fn table_mut<'a>(
     node: &'a mut ViewNode,
     control: &str,
@@ -387,6 +424,7 @@ fn table_mut<'a>(
     }
 }
 
+#[cfg(test)]
 fn table_selection(
     rows: &[TableRow],
     selected: &[u64],
@@ -395,31 +433,13 @@ fn table_selection(
     additive: bool,
     range: bool,
 ) -> Vec<u64> {
-    let clicked = rows.iter().position(|row| row.id == item);
-    let anchor = anchor.and_then(|anchor| rows.iter().position(|row| row.id == anchor));
-    let interval = if range {
-        clicked.zip(anchor).map(|(a, b)| a.min(b)..=a.max(b))
-    } else {
-        None
-    };
-    rows.iter()
-        .enumerate()
-        .filter_map(|(index, row)| {
-            let keep = if let Some(interval) = &interval {
-                interval.contains(&index) || (additive && selected.contains(&row.id))
-            } else if additive {
-                selected.contains(&row.id) ^ (row.id == item)
-            } else {
-                row.id == item
-            };
-            keep.then_some(row.id)
-        })
-        .collect()
+    let selected: HashSet<u64> = selected.iter().copied().collect();
+    prepared_table_selection(rows, &selected, item, anchor, additive, range)
 }
 
 struct OpenResult {
     host: HostSession,
-    view: WindowView,
+    prepared: PreparedWindow,
 }
 
 enum PendingUi {
@@ -428,17 +448,19 @@ enum PendingUi {
 }
 
 #[derive(Clone)]
-struct DragEntry {
-    id: u64,
-    name: gpui::SharedString,
-    is_directory: bool,
-}
-
-#[derive(Clone)]
 struct ItemDrag {
     target: PathBuf,
     session: HostSession,
-    entries: Vec<DragEntry>,
+    row_id: u64,
+    rows: Arc<[TableRow]>,
+    selected: Option<u64>,
+    selection: Arc<HashSet<u64>>,
+}
+
+impl ItemDrag {
+    fn entries(&self) -> Vec<DragEntry> {
+        drag_entries_for_row(&self.rows, self.selected, &self.selection, self.row_id)
+    }
 }
 
 #[derive(Clone)]
@@ -503,12 +525,15 @@ fn host_main(library: PathBuf, contribution: String, target: PathBuf) -> std::pr
         crate::platform::sys::sync_ui_settings(cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
+                begin_closing_active_hosts();
                 cx.quit();
             }
         })
         .detach();
         cx.on_app_quit(move |cx| {
-            let hosts = take_active_hosts();
+            // Fence callbacks synchronously on the UI thread before spawning background
+            // teardown so direct Cmd+Q cannot admit late callbacks before close() runs.
+            let hosts = take_and_fence_active_hosts();
             cx.background_executor().spawn(async move {
                 for host in hosts {
                     host.close();
@@ -573,6 +598,7 @@ struct ExtensionWindow {
     title: String,
     shown_title: String,
     view: Option<WindowView>,
+    content: Option<PreparedNode>,
     host: Option<HostSession>,
     error: Option<String>,
     local_notice: Option<String>,
@@ -623,6 +649,9 @@ struct HostPrompt {
 impl Drop for ExtensionWindow {
     fn drop(&mut self) {
         self.lifetime.store(true, Ordering::Release);
+        if let Some(host) = &self.host {
+            host.begin_closing();
+        }
     }
 }
 
@@ -686,6 +715,7 @@ impl ExtensionWindow {
             shown_title: title.clone(),
             title,
             view: None,
+            content: None,
             host: None,
             error: None,
             local_notice: None,
@@ -800,10 +830,10 @@ impl ExtensionWindow {
                 this.busy = false;
                 match result {
                     Ok(opened) => {
-                        log::info!("extension opened {}", opened.view.title);
-                        this.title.clone_from(&opened.view.title);
+                        log::info!("extension opened {}", opened.prepared.view.title);
+                        this.title.clone_from(&opened.prepared.view.title);
                         this.host = Some(opened.host);
-                        this.apply_view(opened.view, cx);
+                        this.apply_prepared(opened.prepared, cx);
                         this.error = None;
                     }
                     Err(error) => {
@@ -825,11 +855,20 @@ impl ExtensionWindow {
         this_update_search(self, input, current, cx);
     }
 
+    #[cfg(test)]
     fn apply_view(&mut self, view: WindowView, cx: &mut Context<Self>) {
+        self.apply_prepared(PreparedWindow::from_view(view), cx);
+    }
+
+    fn apply_prepared(&mut self, prepared: PreparedWindow, cx: &mut Context<Self>) {
+        let PreparedWindow { view, content } = prepared;
         self.sync_prompt(view.prompt.clone(), cx);
         let request = view.request.clone();
         self.title.clone_from(&view.title);
         self.view = Some(view);
+        if let Some(old) = self.content.replace(content) {
+            old.drain_render_images(|image| crate::media::drop_image_later(image, cx));
+        }
         self.sync_search(cx);
         if self
             .view
@@ -1021,10 +1060,7 @@ impl ExtensionWindow {
                 let result = cx
                     .background_spawn(async move {
                         let view = worker.poll()?;
-                        Ok::<_, String>(view.map(|mut view| {
-                            prepare_view(&mut view);
-                            view
-                        }))
+                        Ok::<_, String>(view.map(prepare_window))
                     })
                     .await;
                 let keep = this
@@ -1036,9 +1072,9 @@ impl ExtensionWindow {
                             return this.progress_active();
                         }
                         match result {
-                            Ok(Some(view)) => {
-                                let active = view.progress.is_some();
-                                this.apply_view(view, cx);
+                            Ok(Some(prepared)) => {
+                                let active = prepared.view.progress.is_some();
+                                this.apply_prepared(prepared, cx);
                                 cx.notify();
                                 active
                             }
@@ -1389,12 +1425,7 @@ impl ExtensionWindow {
         let sequence = self.command_generation;
         self.busy = true;
         self.local_notice = None;
-        let task = cx.background_spawn(async move {
-            session.command(command).map(|mut view| {
-                prepare_view(&mut view);
-                view
-            })
-        });
+        let task = cx.background_spawn(async move { session.command(command).map(prepare_window) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -1403,7 +1434,7 @@ impl ExtensionWindow {
                 }
                 this.busy = false;
                 match result {
-                    Ok(view) => this.apply_view(view, cx),
+                    Ok(prepared) => this.apply_prepared(prepared, cx),
                     Err(error) => this.fail(error, cx),
                 }
                 this.dispatch_pending(cx);
@@ -1445,22 +1476,27 @@ impl ExtensionWindow {
         range: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(view) = self.view.as_mut() else {
+        let Some(content) = self.content.as_mut() else {
             return;
         };
-        let Some((rows, primary, selection)) = table_mut(&mut view.content, control) else {
+        let Some(table) = prepared_table_mut(content, control) else {
             return;
         };
-        let anchor = self.selection_anchors.get(control).copied().or(*primary);
-        let items = table_selection(rows, selection, item, anchor, additive, range);
+        let anchor = self
+            .selection_anchors
+            .get(control)
+            .copied()
+            .or(table.selected);
+        let items =
+            prepared_table_selection(&table.rows, &table.selection, item, anchor, additive, range);
         if !range {
             self.selection_anchors.insert(control.to_owned(), item);
         }
-        *primary = items
+        table.selected = items
             .contains(&item)
             .then_some(item)
             .or_else(|| items.last().copied());
-        selection.clone_from(&items);
+        table.selection = Arc::new(items.iter().copied().collect());
         self.active_table = Some(control.to_owned());
         self.dispatch(
             UiCommand::SelectMany {
@@ -1499,10 +1535,9 @@ impl ExtensionWindow {
         if event.keystroke.key == "enter"
             && !event.keystroke.modifiers.modified()
             && let Some(control) = self.active_table.clone()
-            && let Some(view) = self.view.as_mut()
-            && let Some((_, Some(item), _)) = table_mut(&mut view.content, &control)
+            && let Some(content) = self.content.as_ref()
+            && let Some(item) = prepared_table(content, &control).and_then(|table| table.selected)
         {
-            let item = *item;
             self.dispatch(UiCommand::Activate { control, item }, cx);
             cx.stop_propagation();
         }
@@ -1609,10 +1644,7 @@ impl ExtensionWindow {
         let task = cx.background_spawn(async move {
             let result = session.import(&inputs, container);
             let view = session.refresh();
-            view.map(|mut view| {
-                prepare_view(&mut view);
-                (view, result)
-            })
+            view.map(|view| (prepare_window(view), result))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -1621,9 +1653,9 @@ impl ExtensionWindow {
                     return;
                 }
                 match result {
-                    Ok((view, result)) => {
+                    Ok((prepared, result)) => {
                         this.busy = false;
-                        this.apply_view(view, cx);
+                        this.apply_prepared(prepared, cx);
                         if let Err(error) = result {
                             this.local_notice = Some(error);
                         }
@@ -1713,11 +1745,8 @@ impl ExtensionWindow {
     fn table_row(
         row: &TableRow,
         selected: bool,
-        drag_entries: Vec<DragEntry>,
+        drag: Option<ItemDrag>,
         control: &str,
-        draggable: bool,
-        target: &Path,
-        session: Option<&HostSession>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = row.id;
@@ -1819,33 +1848,27 @@ impl ExtensionWindow {
                     );
                 }),
             );
-        let Some(session) = session.filter(|_| draggable) else {
+        let Some(drag) = drag else {
             return element.into_any_element();
-        };
-        let drag = ItemDrag {
-            target: target.to_path_buf(),
-            session: session.clone(),
-            entries: drag_entries,
         };
         let drag_label = label;
         let element = element.on_drag(drag, move |dragged, _, _, cx| {
-            log::info!(
-                "extension drag started entry {} ({})",
-                dragged.entries[0].id,
-                dragged.entries[0].name
-            );
+            if let Some(first) = dragged.entries().first() {
+                log::info!("extension drag started entry {} ({})", first.id, first.name);
+            }
             let label = drag_label.clone();
             cx.new(|_| DragPreview { label })
         });
         #[cfg(target_os = "macos")]
         let element = element.external_drag_payload(|dragged: &ItemDrag, _, _| {
+            let entries = dragged.entries();
             log::info!(
                 "extension drag leaving window, preparing {} promise(s) from {}",
-                dragged.entries.len(),
+                entries.len(),
                 dragged.target.display()
             );
             let mut promises = Vec::new();
-            for entry in &dragged.entries {
+            for entry in entries {
                 let session = dragged.session.clone();
                 let id = entry.id;
                 let name = entry.name.clone();
@@ -1878,33 +1901,53 @@ impl ExtensionWindow {
         clippy::too_many_lines,
         reason = "one exhaustive renderer for every generic UI primitive keeps the host runtime compact"
     )]
-    fn render_node(&mut self, node: &ViewNode, scale: f32, cx: &mut Context<Self>) -> AnyElement {
+    fn render_node(
+        node: &PreparedNode,
+        target: &Path,
+        host: Option<&HostSession>,
+        drag_sources: &[String],
+        progress_blocking: bool,
+        scale: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         match node {
-            ViewNode::Row { children } => div()
+            PreparedNode::Row { children } => div()
                 .flex()
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
                 .gap(theme::s_8())
-                .children(
-                    children
-                        .iter()
-                        .map(|child| self.render_node(child, scale, cx)),
-                )
+                .children(children.iter().map(|child| {
+                    Self::render_node(
+                        child,
+                        target,
+                        host,
+                        drag_sources,
+                        progress_blocking,
+                        scale,
+                        cx,
+                    )
+                }))
                 .into_any_element(),
-            ViewNode::Column { children } => div()
+            PreparedNode::Column { children } => div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
-                .children(
-                    children
-                        .iter()
-                        .map(|child| self.render_node(child, scale, cx)),
-                )
+                .children(children.iter().map(|child| {
+                    Self::render_node(
+                        child,
+                        target,
+                        host,
+                        drag_sources,
+                        progress_blocking,
+                        scale,
+                        cx,
+                    )
+                }))
                 .into_any_element(),
-            ViewNode::Split {
+            PreparedNode::Split {
                 axis,
                 fraction,
                 first,
@@ -1922,7 +1965,15 @@ impl ExtensionWindow {
                             .h_full()
                             .min_w_0()
                             .flex()
-                            .child(self.render_node(first, scale, cx)),
+                            .child(Self::render_node(
+                                first,
+                                target,
+                                host,
+                                drag_sources,
+                                progress_blocking,
+                                scale,
+                                cx,
+                            )),
                     )
                     .child(
                         div()
@@ -1932,7 +1983,15 @@ impl ExtensionWindow {
                             .flex()
                             .border_l_1()
                             .border_color(theme::line())
-                            .child(self.render_node(second, scale, cx)),
+                            .child(Self::render_node(
+                                second,
+                                target,
+                                host,
+                                drag_sources,
+                                progress_blocking,
+                                scale,
+                                cx,
+                            )),
                     )
                     .into_any_element(),
                 SplitAxis::Vertical => div()
@@ -1946,7 +2005,15 @@ impl ExtensionWindow {
                             .h(relative(fraction.clamp(0.05, 0.95)))
                             .min_h_0()
                             .flex()
-                            .child(self.render_node(first, scale, cx)),
+                            .child(Self::render_node(
+                                first,
+                                target,
+                                host,
+                                drag_sources,
+                                progress_blocking,
+                                scale,
+                                cx,
+                            )),
                     )
                     .child(
                         div()
@@ -1955,11 +2022,19 @@ impl ExtensionWindow {
                             .flex()
                             .border_t_1()
                             .border_color(theme::line())
-                            .child(self.render_node(second, scale, cx)),
+                            .child(Self::render_node(
+                                second,
+                                target,
+                                host,
+                                drag_sources,
+                                progress_blocking,
+                                scale,
+                                cx,
+                            )),
                     )
                     .into_any_element(),
             },
-            ViewNode::Tree { id, nodes } => {
+            PreparedNode::Tree { id, nodes } => {
                 let control = id.clone();
                 let mut tree = div()
                     .id(format!("extension-tree-{id}"))
@@ -1969,7 +2044,7 @@ impl ExtensionWindow {
                     .min_h_0()
                     .overflow_y_scroll()
                     .p(theme::s_4());
-                for node in nodes {
+                for node in nodes.iter() {
                     let item = node.id;
                     let control_click = control.clone();
                     let control_right_click = control.clone();
@@ -2043,93 +2118,63 @@ impl ExtensionWindow {
                 }
                 tree.into_any_element()
             }
-            ViewNode::Table {
-                id,
-                columns,
-                rows,
-                selected,
-                selection,
-            } => {
-                let control = id.clone();
-                let selected = *selected;
-                let selection = selection.clone();
-                let rows = Arc::new(rows.clone());
-                let draggable = self.view.as_ref().is_some_and(|view| {
-                    view.progress.is_none() && view.drag_sources.iter().any(|source| source == id)
-                });
-                let target = self.target.clone();
-                let session = self.host.clone();
-                let header = div()
-                    .h(theme::h_row_compact())
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .border_b_1()
-                    .border_color(theme::line())
-                    .bg(theme::paper())
-                    .text_size(theme::fs_12())
-                    .text_color(theme::text_subtle())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .pl(theme::s_8())
-                            .child(columns.first().cloned().unwrap_or_default()),
-                    )
-                    .children(columns.iter().skip(1).enumerate().map(|(index, label)| {
-                        div()
-                            .w(column_width(index))
-                            .pl(if index >= 2 { theme::s_8() } else { px(0.) })
-                            .pr(if index < 2 { theme::s_8() } else { px(0.) })
-                            .when(index < 2, gpui::Styled::text_right)
-                            .child(label.clone())
-                    }));
-                let range_rows = Arc::clone(&rows);
+            PreparedNode::Table(table) => {
+                let control = table.id.clone();
+                let selected = table.selected;
+                let selection = Arc::clone(&table.selection);
+                let rows = Arc::clone(&table.rows);
+                let draggable =
+                    !progress_blocking && drag_sources.iter().any(|source| source == &table.id);
+                let drag_target = target.to_path_buf();
+                let drag_session = host.cloned().filter(|_| draggable);
+                let header =
+                    div()
+                        .h(theme::h_row_compact())
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .border_b_1()
+                        .border_color(theme::line())
+                        .bg(theme::paper())
+                        .text_size(theme::fs_12())
+                        .text_color(theme::text_subtle())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .pl(theme::s_8())
+                                .child(table.columns.first().cloned().unwrap_or_default()),
+                        )
+                        .children(table.columns.iter().skip(1).enumerate().map(
+                            |(index, label)| {
+                                div()
+                                    .w(column_width(index))
+                                    .pl(if index >= 2 { theme::s_8() } else { px(0.) })
+                                    .pr(if index < 2 { theme::s_8() } else { px(0.) })
+                                    .when(index < 2, gpui::Styled::text_right)
+                                    .child(label.clone())
+                            },
+                        ));
+                let row_count = rows.len();
                 let range_control = control.clone();
-                let range_target = target;
-                let range_session = session;
                 let list = uniform_list(
                     format!("extension-table-{control}"),
-                    rows.len(),
+                    row_count,
                     cx.processor(move |_this, range: std::ops::Range<usize>, _window, cx| {
                         range
                             .map(|index| {
-                                let row = &range_rows[index];
+                                let row = &rows[index];
                                 let selected_row =
                                     selection.contains(&row.id) || Some(row.id) == selected;
-                                let drag_entries = range_rows
-                                    .iter()
-                                    .filter(|candidate| {
-                                        if selected_row {
-                                            selection.contains(&candidate.id)
-                                                || Some(candidate.id) == selected
-                                        } else {
-                                            candidate.id == row.id
-                                        }
-                                    })
-                                    .map(|candidate| DragEntry {
-                                        id: candidate.id,
-                                        name: candidate
-                                            .cells
-                                            .first()
-                                            .cloned()
-                                            .map_or_default(gpui::SharedString::from),
-                                        is_directory: matches!(
-                                            candidate.icon,
-                                            SemanticIcon::Folder
-                                        ),
-                                    })
-                                    .collect();
-                                Self::table_row(
-                                    row,
-                                    selected_row,
-                                    drag_entries,
-                                    &range_control,
-                                    draggable,
-                                    &range_target,
-                                    range_session.as_ref(),
-                                    cx,
-                                )
+                                let drag = drag_session.as_ref().map(|session| ItemDrag {
+                                    target: drag_target.clone(),
+                                    session: session.clone(),
+                                    row_id: row.id,
+                                    rows: Arc::clone(&rows),
+                                    selected,
+                                    selection: Arc::clone(&selection),
+                                });
+                                Self::table_row(row, selected_row, drag, &range_control, cx)
                             })
                             .collect::<Vec<_>>()
                     }),
@@ -2146,8 +2191,8 @@ impl ExtensionWindow {
                     .child(div().flex_1().min_h_0().child(list))
                     .into_any_element()
             }
-            ViewNode::Image { state } => Self::image_node(state.clone(), scale).into_any_element(),
-            ViewNode::Text { text, role } => {
+            PreparedNode::Image(state) => Self::image_node(state, scale).into_any_element(),
+            PreparedNode::Text { text, role } => {
                 let content = match role {
                     TextRole::Title => theme::type_window_title(div()).child(text.clone()),
                     TextRole::Body => div().child(text.clone()),
@@ -2156,8 +2201,8 @@ impl ExtensionWindow {
                 };
                 div().flex_none().child(content).into_any_element()
             }
-            ViewNode::Spacer => div().flex_1().into_any_element(),
-            ViewNode::Divider => div()
+            PreparedNode::Spacer => div().flex_1().into_any_element(),
+            PreparedNode::Divider => div()
                 .flex_none()
                 .w_full()
                 .h(theme::scaled_px(1.))
@@ -2166,9 +2211,9 @@ impl ExtensionWindow {
         }
     }
 
-    fn image_node(state: ImagePreview, scale: f32) -> AnyElement {
+    fn image_node(state: &PreparedImage, scale: f32) -> AnyElement {
         match state {
-            ImagePreview::Empty => div()
+            PreparedImage::Empty => div()
                 .size_full()
                 .flex()
                 .items_center()
@@ -2176,42 +2221,23 @@ impl ExtensionWindow {
                 .text_color(theme::text_subtle())
                 .child(t!("extensions.image_empty").into_owned())
                 .into_any_element(),
-            ImagePreview::Ready { bytes, format } => {
-                let format = match format {
-                    ExtensionImage::Png => GpuiImageFormat::Png,
-                    ExtensionImage::Jpeg => GpuiImageFormat::Jpeg,
-                    ExtensionImage::Bmp => GpuiImageFormat::Bmp,
-                };
-                let image = Arc::new(Image::from_bytes(format, bytes));
-                div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(theme::s_8())
-                    .child(img(image).size_full().object_fit(ObjectFit::Contain))
-                    .into_any_element()
-            }
-            ImagePreview::Rgba {
+            PreparedImage::Encoded(image) => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(theme::s_8())
+                .child(
+                    img(Arc::clone(image))
+                        .size_full()
+                        .object_fit(ObjectFit::Contain),
+                )
+                .into_any_element(),
+            PreparedImage::Render {
+                image,
                 width,
                 height,
-                pixels,
             } => {
-                let Some(mut buffer) = image::RgbaImage::from_raw(width, height, pixels) else {
-                    return div()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(theme::text_muted())
-                        .child(t!("extensions.image_unavailable").into_owned())
-                        .into_any_element();
-                };
-                let raw: &mut [u8] = buffer.as_mut();
-                for pixel in raw.as_chunks_mut::<4>().0 {
-                    pixel.swap(0, 2);
-                }
-                let render = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
                 let logical_scale = scale.max(1.);
                 div()
                     .size_full()
@@ -2220,16 +2246,16 @@ impl ExtensionWindow {
                     .justify_center()
                     .p(theme::s_8())
                     .child(
-                        img(render)
+                        img(Arc::clone(image))
                             .max_w_full()
                             .max_h_full()
-                            .max_w(px(width as f32 / logical_scale))
-                            .max_h(px(height as f32 / logical_scale))
+                            .max_w(px(*width as f32 / logical_scale))
+                            .max_h(px(*height as f32 / logical_scale))
                             .object_fit(ObjectFit::Contain),
                     )
                     .into_any_element()
             }
-            ImagePreview::Native { .. } => div()
+            PreparedImage::Unavailable => div()
                 .size_full()
                 .flex()
                 .items_center()
@@ -2237,7 +2263,7 @@ impl ExtensionWindow {
                 .text_color(theme::text_muted())
                 .child(t!("extensions.image_unavailable").into_owned())
                 .into_any_element(),
-            ImagePreview::Error(error) => div()
+            PreparedImage::Error(error) => div()
                 .size_full()
                 .flex()
                 .items_center()
@@ -2245,7 +2271,7 @@ impl ExtensionWindow {
                 .p(theme::s_16())
                 .text_center()
                 .text_color(theme::text_muted())
-                .child(error)
+                .child(error.clone())
                 .into_any_element(),
         }
     }
@@ -2288,6 +2314,11 @@ fn format_host_date(seconds: i64) -> String {
     } else {
         shell.format_time_short(time)
     }
+}
+
+fn prepare_window(mut view: WindowView) -> PreparedWindow {
+    prepare_view(&mut view);
+    PreparedWindow::from_view(view)
 }
 
 fn prepare_view(view: &mut WindowView) {
@@ -2341,28 +2372,8 @@ fn prepare_node(node: &mut ViewNode) {
 }
 
 #[cfg(target_os = "macos")]
-fn decode_native_image(bytes: &[u8], hint: &str) -> ImagePreview {
-    let hint: String = hint
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
-        .take(8)
-        .collect();
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "arkex-native-image-{}-{}.{}",
-        std::process::id(),
-        unique,
-        if hint.is_empty() { "img" } else { &hint }
-    ));
-    if let Err(error) = std::fs::write(&path, bytes) {
-        return ImagePreview::Error(error.to_string());
-    }
-    let decoded = crate::platform::load_native_image_rgba(&path, 4096, &|| false);
-    let _ = std::fs::remove_file(&path);
-    match decoded {
+fn decode_native_image(bytes: &[u8], _hint: &str) -> ImagePreview {
+    match crate::platform::load_native_image_rgba_bytes(bytes, 4096, &|| false) {
         Ok((width, height, pixels)) => ImagePreview::Rgba {
             width,
             height,
@@ -2411,9 +2422,9 @@ fn open_host(
         },
     )?;
     let host = HostSession::new(loaded, session);
-    let mut view = host.view()?;
-    prepare_view(&mut view);
-    Ok(OpenResult { host, view })
+    let view = host.view()?;
+    let prepared = prepare_window(view);
+    Ok(OpenResult { host, prepared })
 }
 
 fn open_extension(
@@ -2647,11 +2658,14 @@ impl Render for ExtensionWindow {
             .clone()
             .or_else(|| self.view.as_ref().and_then(|view| view.notice.clone()));
         let drop_target = self.view.as_ref().and_then(|view| view.drop_target.clone());
-        let content = self.view.as_ref().map(|view| view.content.clone());
+        let drag_sources = self
+            .view
+            .as_ref()
+            .map_or(&[][..], |view| view.drag_sources.as_slice());
         let scale = window.scale_factor();
         let error = self.error.clone();
         let title = self.title.clone();
-        let loading = content.is_none() && error.is_none();
+        let loading = self.content.is_none() && error.is_none();
         let busy = self.busy;
         let search_visible = self.search_visible;
         let focused = self.search.focus_handle(cx).is_focused(window);
@@ -2780,7 +2794,6 @@ impl Render for ExtensionWindow {
                 .child(error)
                 .into_any_element()
         } else {
-            let node = content.unwrap_or(ViewNode::Spacer);
             let mut content = div().flex().flex_1().min_w_0().min_h_0();
             if drop_target.is_some() {
                 content = content.can_drop(|_, _, _| true).on_drop(cx.listener(
@@ -2789,9 +2802,21 @@ impl Render for ExtensionWindow {
                     },
                 ));
             }
-            content
-                .child(self.render_node(&node, scale, cx))
-                .into_any_element()
+            let rendered = self.content.as_ref().map_or_else(
+                || div().flex_1().into_any_element(),
+                |node| {
+                    Self::render_node(
+                        node,
+                        &self.target,
+                        self.host.as_ref(),
+                        drag_sources,
+                        progress_blocking,
+                        scale,
+                        cx,
+                    )
+                },
+            );
+            content.child(rendered).into_any_element()
         };
         root = root.child(div().flex().flex_1().min_h_0().child(body));
 
@@ -4021,5 +4046,343 @@ mod tests {
             None,
             "an unreadable snapshot leaves host lifecycle unchanged"
         );
+    }
+
+    #[test]
+    fn lazy_drag_entries_preserve_multi_selection_and_row_display_order() {
+        let row = |id: u64, name: &str, icon: SemanticIcon| TableRow {
+            id,
+            cells: vec![Arc::from(name)],
+            cell_dates: Vec::new(),
+            icon,
+        };
+        let rows = vec![
+            row(10, "alpha.txt", SemanticIcon::File),
+            row(20, "folder", SemanticIcon::Folder),
+            row(30, "omega.png", SemanticIcon::Image),
+        ];
+        // Primary selected item plus out-of-order multi-selection set must export in row order.
+        let selection: HashSet<u64> = [30, 10].into_iter().collect();
+        let multi = drag_entries_for_row(&rows, Some(20), &selection, 30);
+        assert_eq!(
+            multi,
+            vec![
+                DragEntry {
+                    id: 10,
+                    name: "alpha.txt".into(),
+                    is_directory: false,
+                },
+                DragEntry {
+                    id: 20,
+                    name: "folder".into(),
+                    is_directory: true,
+                },
+                DragEntry {
+                    id: 30,
+                    name: "omega.png".into(),
+                    is_directory: false,
+                },
+            ]
+        );
+
+        // Dragging an unselected row exports only that row.
+        let single_selection: HashSet<u64> = [10].into_iter().collect();
+        let single = drag_entries_for_row(&rows, Some(10), &single_selection, 20);
+        assert_eq!(
+            single,
+            vec![DragEntry {
+                id: 20,
+                name: "folder".into(),
+                is_directory: true,
+            }]
+        );
+    }
+
+    #[gpui::test]
+    fn prepared_view_reuses_arc_rows_and_render_image_across_repeated_renders(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (entity, visual) = cx.add_window_view(|_, cx| {
+            ExtensionWindow::unopened(
+                PathBuf::from("fixture.dylib"),
+                "fixture:view".into(),
+                PathBuf::from("/fixture/pack.zip"),
+                "en".into(),
+                "Fixture".into(),
+                cx,
+            )
+        });
+        let mut view = view_fixture();
+        view.content = ViewNode::Split {
+            axis: SplitAxis::Horizontal,
+            fraction: 0.6,
+            first: Box::new(ViewNode::Table {
+                id: "entries".into(),
+                columns: vec!["Name".into()],
+                rows: vec![
+                    TableRow {
+                        id: 1,
+                        cells: vec![Arc::from("first.png")],
+                        cell_dates: Vec::new(),
+                        icon: SemanticIcon::Image,
+                    },
+                    TableRow {
+                        id: 2,
+                        cells: vec![Arc::from("second.png")],
+                        cell_dates: Vec::new(),
+                        icon: SemanticIcon::Image,
+                    },
+                ],
+                selected: Some(1),
+                selection: vec![1],
+            }),
+            second: Box::new(ViewNode::Image {
+                state: ImagePreview::Rgba {
+                    width: 2,
+                    height: 2,
+                    pixels: vec![
+                        255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
+                    ],
+                },
+            }),
+        };
+        visual.update(|_, cx| {
+            entity.update(cx, |window, cx| {
+                window.apply_view(view, cx);
+                cx.notify();
+            });
+        });
+        let pointers = |cx: &gpui::VisualTestContext| {
+            entity.read_with(cx, |window, _| {
+                let Some(PreparedNode::Split { first, second, .. }) = window.content.as_ref()
+                else {
+                    panic!("expected prepared split");
+                };
+                let PreparedNode::Table(table) = first.as_ref() else {
+                    panic!("expected prepared table");
+                };
+                let PreparedNode::Image(PreparedImage::Render { image, .. }) = second.as_ref()
+                else {
+                    panic!("expected prepared render image");
+                };
+                (
+                    Arc::as_ptr(&table.rows),
+                    Arc::as_ptr(image),
+                    table.selected,
+                    Arc::clone(&table.selection),
+                )
+            })
+        };
+        let (rows_before, image_before, _, _) = pointers(visual);
+        // Trigger multiple renders without changing the view.
+        for _ in 0..3 {
+            visual.update(|_, cx| {
+                entity.update(cx, |_, cx| cx.notify());
+            });
+            visual.run_until_parked();
+        }
+        let (rows_after_render, image_after_render, _, _) = pointers(visual);
+        assert_eq!(rows_before, rows_after_render);
+        assert_eq!(image_before, image_after_render);
+
+        // Optimistic multi-selection updates membership without cloning the row table.
+        visual.update(|_, cx| {
+            entity.update(cx, |window, cx| {
+                window.select_table("entries", 2, true, false, cx);
+            });
+        });
+        let (rows_after_select, image_after_select, primary, selection) = pointers(visual);
+        assert_eq!(rows_before, rows_after_select);
+        assert_eq!(image_before, image_after_select);
+        assert_eq!(primary, Some(2));
+        assert!(selection.contains(&1) && selection.contains(&2));
+    }
+
+    #[test]
+    fn closing_a_busy_host_fences_subsequent_calls_without_blocking() {
+        let (entered_tx, entered_rx) = flume::bounded(1);
+        let (release_tx, release_rx) = flume::bounded(1);
+        let host = HostSession::without_library(Box::new(BlockingSession {
+            entered: entered_tx,
+            release: release_rx,
+        }));
+        let worker = host.clone();
+        let active_call = std::thread::spawn(move || {
+            worker.command(UiCommand::Cancel).map(|_| ()).unwrap();
+        });
+        entered_rx.recv().unwrap();
+
+        // Closing while a callback holds `session` must return immediately without blocking
+        // and still fence all subsequent calls.
+        let started = std::time::Instant::now();
+        host.close();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "close must remain nonblocking under contention"
+        );
+        assert_eq!(
+            host.view().unwrap_err(),
+            extension_failed(),
+            "calls arriving after close starts must be rejected even while an older call runs"
+        );
+
+        release_tx.send(()).unwrap();
+        active_call.join().unwrap();
+        assert_eq!(host.view().unwrap_err(), extension_failed());
+    }
+
+    #[test]
+    fn last_window_close_fences_active_host_before_quit_runs() {
+        let closed = Arc::new(AtomicBool::new(false));
+        let host = HostSession::without_library(Box::new(ClosableSession(Arc::clone(&closed))));
+        active_hosts().lock().push(host.clone());
+        begin_closing_active_hosts();
+        assert_eq!(
+            host.view().unwrap_err(),
+            extension_failed(),
+            "closing the last host window fences callbacks before on_app_quit executes"
+        );
+        let drained = take_active_hosts();
+        for host in drained {
+            host.close();
+        }
+        assert!(closed.load(Ordering::SeqCst));
+    }
+
+    #[gpui::test]
+    fn replacing_or_clearing_prepared_image_evicts_previous_atlas_entry(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (entity, visual) = cx.add_window_view(|_, cx| {
+            ExtensionWindow::unopened(
+                PathBuf::from("fixture.dylib"),
+                "fixture:view".into(),
+                PathBuf::from("/fixture/pack.zip"),
+                "en".into(),
+                "Fixture".into(),
+                cx,
+            )
+        });
+        let image_view = |pixel: [u8; 4]| {
+            let mut view = view_fixture();
+            view.content = ViewNode::Image {
+                state: ImagePreview::Rgba {
+                    width: 4,
+                    height: 4,
+                    pixels: pixel.repeat(16),
+                },
+            };
+            view
+        };
+        let current_image = |visual: &gpui::VisualTestContext| {
+            entity.read_with(visual, |window, _| match window.content.as_ref() {
+                Some(PreparedNode::Image(PreparedImage::Render { image, .. })) => Arc::clone(image),
+                _ => panic!("expected prepared render image"),
+            })
+        };
+
+        visual.update(|window, cx| {
+            entity.update(cx, |state, cx| {
+                state.apply_view(image_view([255, 0, 0, 255]), cx);
+                cx.notify();
+            });
+            window.refresh();
+        });
+        visual.run_until_parked();
+        let first = current_image(visual);
+        assert!(
+            visual.update(|window, _| window.has_image_atlas_entry(&first)),
+            "first preview image should be uploaded into the window's sprite atlas"
+        );
+
+        visual.update(|window, cx| {
+            entity.update(cx, |state, cx| {
+                state.apply_view(image_view([0, 0, 255, 255]), cx);
+                cx.notify();
+            });
+            window.refresh();
+        });
+        visual.run_until_parked();
+        let second = current_image(visual);
+        assert!(
+            !visual.update(|window, _| window.has_image_atlas_entry(&first)),
+            "replacing the view must evict the previous RenderImage from the sprite atlas"
+        );
+        assert!(
+            visual.update(|window, _| window.has_image_atlas_entry(&second)),
+            "replacement preview image should be present in the sprite atlas"
+        );
+
+        let mut empty = view_fixture();
+        empty.content = ViewNode::Image {
+            state: ImagePreview::Empty,
+        };
+        visual.update(|window, cx| {
+            entity.update(cx, |state, cx| {
+                state.apply_view(empty, cx);
+                cx.notify();
+            });
+            window.refresh();
+        });
+        visual.run_until_parked();
+        assert!(
+            !visual.update(|window, _| window.has_image_atlas_entry(&second)),
+            "clearing the preview to Empty must evict the replaced RenderImage from the atlas"
+        );
+    }
+
+    #[test]
+    fn direct_app_quit_fences_active_hosts_before_background_close_runs() {
+        let closed = Arc::new(AtomicBool::new(false));
+        let idle = HostSession::without_library(Box::new(ClosableSession(Arc::clone(&closed))));
+
+        let (entered_tx, entered_rx) = flume::bounded(1);
+        let (release_tx, release_rx) = flume::bounded(1);
+        let busy = HostSession::without_library(Box::new(BlockingSession {
+            entered: entered_tx,
+            release: release_rx,
+        }));
+        let worker = busy.clone();
+        let active_call = std::thread::spawn(move || {
+            worker.command(UiCommand::Cancel).map(|_| ()).unwrap();
+        });
+        entered_rx.recv().unwrap();
+
+        {
+            let mut hosts = active_hosts().lock();
+            hosts.push(idle.clone());
+            hosts.push(busy.clone());
+        }
+
+        // Mirrors the synchronous UI-thread half of `on_app_quit` before the background
+        // executor schedules `host.close()`.
+        let drained = take_and_fence_active_hosts();
+        assert!(
+            !closed.load(Ordering::SeqCst),
+            "background session.close() has not run yet"
+        );
+        assert_eq!(
+            idle.view().unwrap_err(),
+            extension_failed(),
+            "idle host must be fenced immediately on direct app quit"
+        );
+        assert_eq!(
+            busy.view().unwrap_err(),
+            extension_failed(),
+            "busy host must be fenced immediately on direct app quit"
+        );
+
+        let started = std::time::Instant::now();
+        for host in drained {
+            host.close();
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "background close loop stays nonblocking when a callback is still active"
+        );
+        assert!(closed.load(Ordering::SeqCst));
+
+        release_tx.send(()).unwrap();
+        active_call.join().unwrap();
     }
 }

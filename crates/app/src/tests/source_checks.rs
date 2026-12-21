@@ -226,6 +226,8 @@ fn code_stays_in_its_layer() {
         let shared_app = name.starts_with("app/")
             && !name.starts_with("app/platform")
             && !WINDOWS_ONLY.contains(&name.as_str());
+        let shared_ui = name.starts_with("ui/") && !name.starts_with("ui/platform");
+        let extension_crate = name.starts_with("extension-api/") || name.starts_with("extensions/");
         let lines: Vec<&str> = source.lines().collect();
         let mut utf16_before = false;
         for (no, line) in lines.iter().enumerate() {
@@ -233,8 +235,11 @@ fn code_stays_in_its_layer() {
             let mut problem = |why: &str| {
                 problems.push(format!("{name}:{} {why}: {}", no + 1, line.trim()));
             };
-            if shared_app && names_windows_crate(code) {
+            if (shared_app || shared_ui || extension_crate) && names_windows_crate(code) {
                 problem("the windows crate outside platform/: call arke-platform");
+            }
+            if (shared_app || shared_ui || extension_crate) && names_apple_crate(code) {
+                problem("Apple SDK crate outside platform/: route through platform/");
             }
             if shared_app
                 && ["platform::windows::", "platform::macos::"]
@@ -661,25 +666,100 @@ fn no_code_is_written_for_one_third_party() {
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
 }
 
-/// Every crate's and tool's Rust source (`crates/*/src`, `tools/*/src`), named `crate/path`.
+/// Every crate's and tool's Rust source (`crates/*/src`, `crates/*/*/src`, `tools/*/src`),
+/// named `crate/path` (or `group/crate/path` for nested crates such as `extensions/archiver`).
 fn workspace_sources() -> Vec<(String, PathBuf)> {
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut sources = Vec::new();
     for group in ["crates", "tools"] {
-        for entry in std::fs::read_dir(workspace.join(group)).unwrap() {
-            let dir = entry.unwrap().path();
-            let src = dir.join("src");
-            if src.is_dir() {
-                let krate = dir.file_name().unwrap().to_string_lossy().into_owned();
-                sources.extend(
-                    rust_sources(&src)
-                        .into_iter()
-                        .map(|(name, path)| (format!("{krate}/{name}"), path)),
-                );
-            }
-        }
+        collect_crate_sources(&workspace.join(group), None, &mut sources);
     }
     sources
+}
+
+fn collect_crate_sources(dir: &Path, prefix: Option<&str>, sources: &mut Vec<(String, PathBuf)>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_string_lossy();
+        let label = match prefix {
+            Some(prefix) => format!("{prefix}/{name}"),
+            None => name.into_owned(),
+        };
+        let src = path.join("src");
+        if src.is_dir() {
+            sources.extend(
+                rust_sources(&src)
+                    .into_iter()
+                    .map(|(file, file_path)| (format!("{label}/{file}"), file_path)),
+            );
+        } else if prefix.is_none() && !path.join("Cargo.toml").is_file() {
+            collect_crate_sources(&path, Some(&label), sources);
+        }
+    }
+}
+
+/// Whether `code` names an Apple SDK crate (`objc2::...`, `objc2_app_kit::...`, `block2::...`,
+/// `core_foundation::...`), not a module path or another identifier ending in the same suffix.
+fn names_apple_crate(code: &str) -> bool {
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    let is_crate_start = |at: usize| {
+        let before = &code[..at];
+        match before.strip_suffix("::") {
+            Some(path) => !path.ends_with(ident),
+            None => !before.ends_with(|c: char| ident(c) || c == ':'),
+        }
+    };
+    let exact = ["objc2::", "block2::", "core_foundation::"]
+        .iter()
+        .any(|needle| code.match_indices(needle).any(|(at, _)| is_crate_start(at)));
+    let objc2_prefixed = code.match_indices("objc2_").any(|(at, _)| {
+        if !is_crate_start(at) {
+            return false;
+        }
+        let rest = &code[at + "objc2_".len()..];
+        let ident_len = rest
+            .bytes()
+            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            .count();
+        ident_len > 0
+            && (rest[ident_len..].starts_with("::")
+                || rest[ident_len..].starts_with(';')
+                || rest[ident_len..].starts_with(" as "))
+    });
+    exact || objc2_prefixed
+}
+
+#[test]
+fn workspace_sources_include_nested_extensions_and_detect_apple_crates() {
+    let sources = workspace_sources();
+    assert!(
+        sources
+            .iter()
+            .any(|(name, _)| name == "extensions/archiver/lib.rs"),
+        "nested extension crate sources should be discovered"
+    );
+    assert!(
+        sources
+            .iter()
+            .any(|(name, _)| name == "extensions/archiver-metadata/lib.rs"),
+        "nested extension metadata sources should be discovered"
+    );
+    assert!(names_apple_crate(
+        "use objc2_app_kit::NSRunningApplication;"
+    ));
+    assert!(names_apple_crate(
+        "let marker = ::objc2::MainThreadMarker::new();"
+    ));
+    assert!(names_apple_crate(
+        "let block = block2::RcBlock::new(|| {});"
+    ));
+    assert!(names_apple_crate("use core_foundation::base::TCFType;"));
+    assert!(!names_apple_crate("my_objc2_app_kit::Foo"));
+    assert!(!names_apple_crate("platform::objc2_app_kit::Foo"));
+    assert!(!names_apple_crate("let objc2_name = 1;"));
 }
 
 /// Whether `code` names the `windows` or `windows_core` crate (`windows::Win32::...`,
@@ -1312,6 +1392,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "display preference: set only through its setter, which bumps prefs::Revision",
     ),
     (
+        "prefs.rs PREVIEW_ROOM",
+        "display preference: set only through its setter, which bumps prefs::Revision",
+    ),
+    (
         "prefs.rs PREVIEW_W",
         "display preference: set only through its setter, which bumps prefs::Revision",
     ),
@@ -1412,6 +1496,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "shell helper process: the spare's handle; never drawn",
     ),
     (
+        "host_pipe.rs SINK",
+        "a helper process: where its log lines go to Arke; never drawn",
+    ),
+    (
         "shell_host.rs NEXT_GENERATION",
         "shell helper process: id counter; never drawn",
     ),
@@ -1434,6 +1522,22 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "shell_host.rs STATE",
         "shell helper process: who serves menus; never drawn",
+    ),
+    (
+        "shell_host.rs TRIMMED",
+        "shell helper process: its pages were trimmed while idle, for the log; never drawn",
+    ),
+    (
+        "shell_host.rs WAS_SPARE",
+        "shell helper process: it started as a spare, for the log; never drawn",
+    ),
+    (
+        "shell_host.rs STARTED",
+        "shell helper process: when it started, for the log; never drawn",
+    ),
+    (
+        "shell_host.rs MENU",
+        "shell helper process: the menu being read, for the log; never drawn",
     ),
     (
         "shell_host/again.rs READ",
@@ -1477,6 +1581,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "thumbnail helper process handle; never drawn",
     ),
     ("update.rs FOUND", "how Arke was installed, read once"),
+    (
+        "update.rs LAST_LOOK",
+        "when the program file was last checked for a replacement; never drawn",
+    ),
     (
         "update.rs JUST_UPDATED",
         "this process is the new version; read at startup",
@@ -2463,11 +2571,20 @@ const ASKS_FOR_A_SERVER: &[(&str, usize, &str)] = &[
         1,
         "the name of a saved server",
     ),
-    ("core/remote.rs", 1, "where it is defined"),
+    (
+        "core/remote.rs",
+        2,
+        "where it is defined, and a remote address logged without its user",
+    ),
     (
         "core/site.rs",
         2,
         "site_of and off_disk themselves, which ask about archives too",
+    ),
+    (
+        "extensions/archiver-metadata/lib.rs",
+        1,
+        "matches on-disk and nested archive:// paths for pre-staging while excluding remote server URLs; host launch enforces on-disk paths",
     ),
 ];
 
@@ -2704,10 +2821,17 @@ fn window_refreshes_are_listed() {
 
 /// Locale texts that name a key a command has by default although it isn't Arke's key, each with
 /// why.
-const KEY_IN_TEXT_ALLOWED: &[(&str, &str)] = &[(
-    "report.paste_hint",
-    "Ctrl+V in a web form of another program, not Paste in Arke",
-)];
+const KEY_IN_TEXT_ALLOWED: &[(&str, &str)] = &[
+    (
+        "report.paste_hint",
+        "Ctrl+V in a web form of another program, not Paste in Arke",
+    ),
+    (
+        "menuorder.keys",
+        "Alt with the arrows on a row of the menu order's lists: the rows' own keys in their own \
+         key context (menu_editor::bind_keys), not Go up",
+    ),
+];
 
 /// The ways a default key chord (`ctrl-shift-n`) is written in a text: the modifiers as the
 /// languages call them, the arrow keys as arrows or names. Empty for a chord too plain to look for

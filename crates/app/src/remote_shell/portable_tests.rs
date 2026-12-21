@@ -67,7 +67,7 @@ impl Portable for FileDevice {
         _: &str,
         path: &str,
         input: &mut dyn std::io::Read,
-        len: u64,
+        file_info: arke_remote::mtp::NewFile,
         sink: &dyn TransferSink,
     ) -> Result<u64, WriteFailure> {
         if self.fail_upload || sink.cancelled() {
@@ -80,7 +80,7 @@ impl Portable for FileDevice {
             .map_err(|error| WriteFailure::before(error.into()))?;
         let copied =
             std::io::copy(input, &mut file).map_err(|error| WriteFailure::after(error.into()))?;
-        assert_eq!(copied, len);
+        assert_eq!(copied, file_info.len);
         Ok(copied)
     }
     fn access(&self, _: &str, _: &str) -> Result<Access, RemoteError> {

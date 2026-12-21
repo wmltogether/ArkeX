@@ -23,6 +23,8 @@ pub const PACKAGE: ExtensionPackage = ExtensionPackage {
     matchers: &[("local_archive", matches_local_archive)],
 };
 
+/// Matches eligible non-remote archive names, including nested `archive://` paths that the
+/// application pre-stages to local cache before launching an extension host.
 fn matches_local_archive(path: &Path) -> bool {
     if arke_core::remote::is_remote(path) {
         return false;

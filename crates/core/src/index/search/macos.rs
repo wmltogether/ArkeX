@@ -21,7 +21,36 @@ impl SystemMetadata {
         self.nodes.clear();
     }
 
-    pub(super) fn hidden(&mut self, index: &Index, mut id: u32) -> bool {
+    pub(super) fn hidden(
+        &mut self,
+        index: &Index,
+        mut id: u32,
+        moved: Option<&crate::index::Delta>,
+    ) -> bool {
+        if let Some(delta) = moved {
+            let mut gid = if index.base.is_some() {
+                delta.global(id)
+            } else {
+                id
+            };
+            while let Some(look) = delta.look_now(gid) {
+                let parent = delta.parent_of(gid);
+                let root = parent == crate::index::NO_PARENT;
+                if (root || crate::entry::macos::is_system_component(look.name))
+                    && *self
+                        .nodes
+                        .entry(gid)
+                        .or_insert_with(|| self.paths.contains(&delta.path_of(gid)))
+                {
+                    return true;
+                }
+                if root {
+                    break;
+                }
+                gid = parent;
+            }
+            return false;
+        }
         while let Some(node) = index.nodes.get(id as usize) {
             let root = node.parent() == crate::index::NO_PARENT;
             if (root || crate::entry::macos::is_system_component(index.name(node)))
@@ -265,6 +294,11 @@ pub(super) fn match_names(
     threads: usize,
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Option<NameMatches> {
+    // Delta item indexes stay small and grow as changes arrive; keep trigram caches on immutable
+    // main indexes only.
+    if index.base.is_some() {
+        return None;
+    }
     let literal = matching.exact_literal?;
     if literal.len() < 3
         || !literal

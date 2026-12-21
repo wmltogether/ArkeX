@@ -963,7 +963,9 @@ impl Remotes {
     }
 
     /// Uploads `len` bytes from `reader` to `url` (SMB creates exclusively; callers pick
-    /// free names first). `source` is only for messages.
+    /// free names first). `source` is the local file read, if any (an empty path when there is
+    /// none): a copy on a phone is dated with the original's last change, not the time of the
+    /// copy.
     pub fn upload_file(
         &self,
         source: &Path,
@@ -972,7 +974,6 @@ impl Remotes {
         len: u64,
         sink: &dyn TransferSink,
     ) -> RemoteResult<()> {
-        let _ = source;
         if url.scheme == Scheme::Smb {
             return self.block_on(async {
                 let conn = self.smb_conn(url).await?;
@@ -981,9 +982,13 @@ impl Remotes {
             });
         }
         if url.scheme.is_portable() {
+            let modified = (!source.as_os_str().is_empty())
+                .then(|| std::fs::metadata(source).and_then(|m| m.modified()).ok())
+                .flatten();
+            let file = crate::mtp::NewFile { len, modified };
             return self
                 .for_operation(std::slice::from_ref(url))?
-                .phone_upload(url, reader, len, sink);
+                .phone_upload(url, reader, file, sink);
         }
         if url.scheme.is_dav() {
             let mut last = 0u64;

@@ -389,7 +389,7 @@ impl ArchiverSession {
             type_label(&self.locale, &node.name)
         };
         vec![
-            node.name.clone().into(),
+            archive::one_line(&node.name).into_owned().into(),
             node.compressed_size
                 .map_or_else(|| "—".into(), Self::format_size)
                 .into(),
@@ -568,7 +568,7 @@ impl ExtensionSession for ArchiverSession {
             };
             tree_nodes.push(TreeNode {
                 id: node.id,
-                label: node.name.clone(),
+                label: archive::one_line(&node.name).into_owned(),
                 depth,
                 is_dir: true,
                 selected: node.id == self.current_folder,
@@ -590,10 +590,10 @@ impl ExtensionSession for ArchiverSession {
                 cell_dates: node.modified.map_or_else(Vec::new, |time| vec![(4, time)]),
             })
             .collect::<Vec<_>>();
-        let title = self
-            .nodes
-            .first()
-            .map_or_else(|| "Archive".into(), |node| node.name.clone());
+        let title = self.nodes.first().map_or_else(
+            || "Archive".into(),
+            |node| archive::one_line(&node.name).into_owned(),
+        );
         let search = self.search.trim().to_owned();
         let selected_node = self.selected_row.and_then(|id| self.node(id));
         let status_left = if search.is_empty() {
@@ -602,7 +602,7 @@ impl ExtensionSession for ArchiverSession {
                 |node| {
                     format!(
                         "{}  ·  {}",
-                        node.name,
+                        archive::one_line(&node.name),
                         Self::format_size(node.original_size)
                     )
                 },
@@ -1861,5 +1861,35 @@ mod tests {
                 .filter_map(Result::ok)
                 .any(|entry| entry.file_name().to_string_lossy().contains(".arkex-add-"))
         );
+    }
+
+    #[test]
+    fn control_characters_in_entry_names_render_on_one_line_and_extract_raw_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("weird\nname\there.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&archive).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("inside.txt", options).unwrap();
+        zip.write_all(b"ok").unwrap();
+        zip.finish().unwrap();
+
+        let session = open(archive);
+        let initial = session.view();
+        assert_eq!(initial.title, "weird name here.zip");
+        assert_eq!(session.node(ROOT_ID).unwrap().name, "weird\nname\there.zip");
+
+        let raw = Node {
+            id: 99,
+            path: "dir/two\nlines\there.txt".into(),
+            lower_name: "two\nlines\there.txt".into(),
+            name: "two\nlines\there.txt".into(),
+            is_dir: false,
+            compressed_size: Some(2),
+            original_size: 2,
+            modified: None,
+            cells: Vec::new(),
+        };
+        let cells = session.cells_for(&raw);
+        assert_eq!(cells[0].as_ref(), "two lines here.txt");
     }
 }

@@ -5,7 +5,9 @@ use objc2::{
     AnyThread,
     rc::{Retained, autoreleasepool},
 };
-use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType, CFURL};
+use objc2_core_foundation::{
+    CFBoolean, CFData, CFDictionary, CFNumber, CFRetained, CFString, CFType, CFURL,
+};
 use objc2_core_foundation::{CGAffineTransform, CGSize};
 use objc2_core_graphics::{CGColorSpace, CGImage, kCGColorSpaceSRGB};
 use objc2_core_image::{CIContext, CIImage, CIRenderDestination, CIRenderDestinationAlphaMode};
@@ -18,7 +20,8 @@ use objc2_core_video::{
 use objc2_foundation::{NSError, NSString, NSURL, NSURLBookmarkResolutionOptions};
 use objc2_image_io::{
     CGImageSource, kCGImagePropertyOrientation, kCGImagePropertyPixelHeight,
-    kCGImagePropertyPixelWidth,
+    kCGImagePropertyPixelWidth, kCGImageSourceCreateThumbnailFromImageAlways,
+    kCGImageSourceCreateThumbnailWithTransform, kCGImageSourceThumbnailMaxPixelSize,
 };
 use objc2_quick_look_thumbnailing::{
     QLThumbnailGenerationRequest,
@@ -217,19 +220,73 @@ pub fn load_rgba(
     cancelled: &dyn Fn() -> bool,
 ) -> io::Result<(u32, u32, Vec<u8>)> {
     let buffer = load(path, side, false, cancelled)?;
+    pixel_buffer_to_rgba(&buffer)
+}
+
+/// Decodes an in-memory encoded image (including HEIC) through ImageIO and Core Image into
+/// straight RGBA pixels without staging temporary files on disk.
+///
+/// Applies EXIF orientation, renders in sRGB with premultiplied alpha through the same pipeline
+/// as [`load_rgba`], and bounds the longest edge to `side.clamp(1, 4096)`.
+pub fn load_rgba_bytes(
+    bytes: &[u8],
+    side: u32,
+    cancelled: &dyn Fn() -> bool,
+) -> io::Result<(u32, u32, Vec<u8>)> {
+    if cancelled() {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
+    if bytes.is_empty() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let side = side.clamp(1, 4096);
+    let buffer = autoreleasepool(|_| -> io::Result<CFRetained<CVPixelBuffer>> {
+        let data = CFData::from_bytes(bytes);
+        // SAFETY: `data` is a valid retained CFData and no untyped options are passed.
+        let source =
+            unsafe { CGImageSource::with_data(&data, None) }.ok_or(io::ErrorKind::InvalidData)?;
+        if cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let max_size = CFNumber::new_i32(side.cast_signed());
+        let yes = CFBoolean::new(true);
+        // SAFETY: These immutable ImageIO option keys are available on macOS 13.
+        let (k_always, k_transform, k_max) = unsafe {
+            (
+                kCGImageSourceCreateThumbnailFromImageAlways,
+                kCGImageSourceCreateThumbnailWithTransform,
+                kCGImageSourceThumbnailMaxPixelSize,
+            )
+        };
+        let options = CFDictionary::<CFString, CFType>::from_slices(
+            &[k_always, k_transform, k_max],
+            &[yes.as_ref(), yes.as_ref(), max_size.as_ref()],
+        );
+        // SAFETY: `source` is live and `options` uses the documented ImageIO keys/value types.
+        let image = unsafe { source.thumbnail_at_index(0, Some(options.as_opaque())) }
+            .ok_or(io::ErrorKind::InvalidData)?;
+        if cancelled() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        render(&image, side)
+    })?;
+    pixel_buffer_to_rgba(&buffer)
+}
+
+fn pixel_buffer_to_rgba(buffer: &CVPixelBuffer) -> io::Result<(u32, u32, Vec<u8>)> {
     // SAFETY: the returned CVPixelBuffer is live and only read while the read lock is held.
     unsafe {
-        let status = CVPixelBufferLockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly);
+        let status = CVPixelBufferLockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly);
         if status != kCVReturnSuccess {
             return Err(io::Error::other(format!(
                 "CoreVideo read lock failed ({status})"
             )));
         }
     }
-    let width = u32::try_from(CVPixelBufferGetWidth(&buffer)).unwrap_or(0);
-    let height = u32::try_from(CVPixelBufferGetHeight(&buffer)).unwrap_or(0);
-    let stride = CVPixelBufferGetBytesPerRow(&buffer);
-    let base = CVPixelBufferGetBaseAddress(&buffer);
+    let width = u32::try_from(CVPixelBufferGetWidth(buffer)).unwrap_or(0);
+    let height = u32::try_from(CVPixelBufferGetHeight(buffer)).unwrap_or(0);
+    let stride = CVPixelBufferGetBytesPerRow(buffer);
+    let base = CVPixelBufferGetBaseAddress(buffer);
     let mut rgba = Vec::new();
     let result = if width == 0 || height == 0 || base.is_null() {
         Err(io::ErrorKind::InvalidData.into())
@@ -264,7 +321,7 @@ pub fn load_rgba(
     };
     // SAFETY: the buffer is still live and was locked for reading above.
     unsafe {
-        CVPixelBufferUnlockBaseAddress(&buffer, CVPixelBufferLockFlags::ReadOnly);
+        CVPixelBufferUnlockBaseAddress(buffer, CVPixelBufferLockFlags::ReadOnly);
     }
     result.map(|()| (width, height, rgba))
 }
@@ -449,5 +506,99 @@ mod tests {
                 "{actual:?} expected {expected:?}"
             );
         }
+    }
+
+    #[test]
+    fn in_memory_decode_bounds_size_preserves_alpha_and_applies_exif_orientation() {
+        assert_eq!(
+            load_rgba_bytes(b"", 64, &|| false).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            load_rgba_bytes(b"not-an-image", 64, &|| true)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::Interrupted
+        );
+        assert_eq!(
+            load_rgba_bytes(b"not-an-image", 64, &|| false)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+
+        let mut png = Vec::new();
+        image::RgbaImage::from_fn(320, 160, |_, y| {
+            image::Rgba(if y < 80 {
+                [200, 60, 20, 128]
+            } else {
+                [20, 70, 240, 255]
+            })
+        })
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+
+        let (w, h, rgba) = load_rgba_bytes(&png, 128, &|| false).unwrap();
+        assert_eq!((w, h), (128, 64));
+        assert_eq!(rgba.len(), (w * h * 4) as usize);
+        let top = ((h / 4) * w + w / 2) as usize * 4;
+        let bottom = ((h * 3 / 4) * w + w / 2) as usize * 4;
+        for (actual, expected) in [
+            (&rgba[top..top + 4], [200u8, 60, 20, 128]),
+            (&rgba[bottom..bottom + 4], [20u8, 70, 240, 255]),
+        ] {
+            assert!(
+                actual
+                    .iter()
+                    .copied()
+                    .zip(expected)
+                    .all(|(a, b)| a.abs_diff(b) <= 4),
+                "{actual:?} expected {expected:?}"
+            );
+        }
+
+        // Smaller images stay at their natural size when `side` is larger.
+        let mut small = Vec::new();
+        image::RgbaImage::from_pixel(16, 8, image::Rgba([10, 200, 30, 255]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut small),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let (sw, sh, _) = load_rgba_bytes(&small, 4096, &|| false).unwrap();
+        assert_eq!((sw, sh), (16, 8));
+
+        // EXIF Orientation = 6 (90° CW): a 12x6 JPEG decodes as 6x12.
+        let mut jpeg = Vec::new();
+        image::RgbImage::from_fn(12, 6, |_, y| {
+            if y < 3 {
+                image::Rgb([240, 20, 20])
+            } else {
+                image::Rgb([20, 40, 240])
+            }
+        })
+        .write_to(
+            &mut std::io::Cursor::new(&mut jpeg),
+            image::ImageFormat::Jpeg,
+        )
+        .unwrap();
+        // Inject a minimal APP1 Exif segment with Orientation = 6 right after SOI (FF D8).
+        let exif_app1: [u8; 32] = [
+            0xFF, 0xE1, 0x00, 0x1E, // APP1, length 30
+            b'E', b'x', b'i', b'f', 0x00, 0x00, // Exif header
+            b'M', b'M', 0x00, 0x2A, // Big-endian TIFF
+            0x00, 0x00, 0x00, 0x08, // IFD0 offset = 8
+            0x00, 0x01, // 1 entry
+            0x01, 0x12, // Tag: Orientation (0x0112)
+            0x00, 0x03, // Type: SHORT
+            0x00, 0x00, 0x00, 0x01, // Count: 1
+            0x00, 0x06, 0x00, 0x00, // Value: 6 (90° CW)
+        ];
+        let mut oriented = Vec::with_capacity(jpeg.len() + exif_app1.len());
+        oriented.extend_from_slice(&jpeg[..2]);
+        oriented.extend_from_slice(&exif_app1);
+        oriented.extend_from_slice(&jpeg[2..]);
+        let (ow, oh, _) = load_rgba_bytes(&oriented, 4096, &|| false).unwrap();
+        assert_eq!((ow, oh), (6, 12));
     }
 }

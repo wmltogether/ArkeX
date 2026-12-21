@@ -120,6 +120,32 @@ pub(crate) fn set_recent_files_recording(enabled: bool) {
     arke_platform::macos::recent::set_recording_enabled(enabled);
 }
 
+/// Brings an already-running auxiliary extension host process to the front.
+pub(crate) fn activate_host_process(pid: u32) {
+    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+    if let Some(application) =
+        NSRunningApplication::runningApplicationWithProcessIdentifier(pid.cast_signed())
+    {
+        application.activateWithOptions(NSApplicationActivationOptions::empty());
+    }
+}
+
+/// Default directory name inside the user's home folder for a known folder on macOS.
+pub(crate) const fn default_known_folder_name(
+    kind: crate::shell::KnownFolder,
+) -> Option<&'static str> {
+    use crate::shell::KnownFolder;
+    match kind {
+        KnownFolder::Profile => None,
+        KnownFolder::Desktop => Some("Desktop"),
+        KnownFolder::Downloads => Some("Downloads"),
+        KnownFolder::Documents => Some("Documents"),
+        KnownFolder::Pictures => Some("Pictures"),
+        KnownFolder::Music => Some("Music"),
+        KnownFolder::Videos => Some("Movies"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,6 +208,33 @@ mod tests {
         assert_eq!(arke_core::index::build_budget(0), 3 << 20);
         // SAFETY: nextest isolates each test in its own process.
         unsafe { std::env::remove_var("ARKE_INDEX_BUDGET_MB") };
+    }
+
+    #[test]
+    fn macos_default_known_folder_names_use_movies_for_videos() {
+        use crate::shell::KnownFolder;
+        assert_eq!(default_known_folder_name(KnownFolder::Profile), None);
+        assert_eq!(
+            default_known_folder_name(KnownFolder::Desktop),
+            Some("Desktop")
+        );
+        assert_eq!(
+            default_known_folder_name(KnownFolder::Downloads),
+            Some("Downloads")
+        );
+        assert_eq!(
+            default_known_folder_name(KnownFolder::Documents),
+            Some("Documents")
+        );
+        assert_eq!(
+            default_known_folder_name(KnownFolder::Pictures),
+            Some("Pictures")
+        );
+        assert_eq!(default_known_folder_name(KnownFolder::Music), Some("Music"));
+        assert_eq!(
+            default_known_folder_name(KnownFolder::Videos),
+            Some("Movies")
+        );
     }
 }
 

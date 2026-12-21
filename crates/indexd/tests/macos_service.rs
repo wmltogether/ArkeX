@@ -310,7 +310,7 @@ fn macos_hidden_flags_and_finder_metadata_keep_descendants_out_of_listings() {
 #[test]
 #[ignore = "requires a disposable home/Mount APFS image supplied by the fixture driver"]
 fn macos_home_mount_stays_visible_without_indexing_or_following_its_contents() {
-    use arke_core::index::{BuildProgress, Index, Overlay};
+    use arke_core::index::{BuildProgress, Index};
     use std::os::unix::fs::MetadataExt as _;
 
     let home = std::path::PathBuf::from(std::env::var_os("ARKEX_HOME_MOUNT_FIXTURE").unwrap());
@@ -337,16 +337,10 @@ fn macos_home_mount_stays_visible_without_indexing_or_following_its_contents() {
     );
     let mut walked = Vec::new();
     baseline
-        .items_under(
-            &home,
-            &Overlay::default(),
-            false,
-            &cancel,
-            &mut |relative, _| {
-                walked.push(relative.to_owned());
-                std::ops::ControlFlow::Continue(())
-            },
-        )
+        .items_under(&home, None, false, &cancel, &mut |relative, _| {
+            walked.push(relative.to_owned());
+            std::ops::ControlFlow::Continue(())
+        })
         .unwrap();
     assert!(walked.iter().any(|path| path == "Mount"));
     assert!(!walked.iter().any(|path| path.ends_with("inside-note.txt")));
@@ -498,8 +492,10 @@ fn macos_index_service_consumes_remote_listing_and_live_journal_updates() {
         skip_build_dirs: false,
         passive: false,
         excluded: Vec::new(),
+        defaults: arke_core::index::DefaultExclusions::default(),
         max_items: None,
         incremental: false,
+        private_bytes: || None,
     };
     let service = IndexService::start(view, options, || {});
     let wait = |name: &str| {
@@ -628,8 +624,10 @@ fn native_index(
         skip_build_dirs: true,
         passive: false,
         excluded,
+        defaults: arke_core::index::DefaultExclusions::default(),
         max_items: None,
         incremental: false,
+        private_bytes: || None,
     };
     let fs = arke_core::fs::macos::home_index_fs(Arc::new(arke_core::RealFs), home.to_path_buf());
     IndexService::start(fs, options, || {})
@@ -706,4 +704,70 @@ fn macos_same_name_nested_replacement_converges_through_the_ipc_journal() {
             .contains(&home.path().join("Outer/Sub/Deeper/new-note.txt"))
             && results(&service, "old-note.txt").is_empty()
     });
+}
+
+#[test]
+fn macos_protocol_v1_interop_for_server_and_client() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::os::unix::net::{UnixListener, UnixStream};
+
+    const V1_HELLO: [u8; 5] = [0, 1, 0, 0, 0];
+
+    // 1. A legacy v1 client gets the exact v1 Hello reply from the macOS server and can query Cursor.
+    let home = tempfile::tempdir().unwrap();
+    let (_running, _client) = Running::start(home.path());
+    let mut legacy = UnixStream::connect(home.path().join(".runtime/socket")).unwrap();
+    legacy
+        .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+        .unwrap();
+    arke_indexd::proto::write_frame(&mut legacy, &V1_HELLO).unwrap();
+    assert_eq!(
+        arke_indexd::proto::read_frame(&mut legacy).unwrap(),
+        V1_HELLO
+    );
+    let cursor_req = arke_indexd::proto::Request::Cursor {
+        root: home.path().to_path_buf(),
+    };
+    arke_indexd::proto::write_frame(&mut legacy, &cursor_req.encode()).unwrap();
+    let reply =
+        arke_indexd::proto::Reply::decode(&arke_indexd::proto::read_frame(&mut legacy).unwrap())
+            .unwrap();
+    assert!(matches!(reply, arke_indexd::proto::Reply::Cursor(Some(_))));
+
+    // 2. ServiceJournal falls back to v1 Hello when talking to a v1-only service.
+    let fixture = tempfile::tempdir().unwrap();
+    let socket = fixture.path().join("socket");
+    let listener = UnixListener::bind(&socket).unwrap();
+    std::fs::set_permissions(fixture.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let expected = arke_core::journal::Cursor {
+        journal: 77,
+        usn: 42,
+    };
+    let worker = std::thread::spawn(move || {
+        // First connection receives v2 Hello; a v1 service cannot decode it and disconnects.
+        let (mut first, _) = listener.accept().unwrap();
+        let v2 = arke_indexd::proto::read_frame(&mut first).unwrap();
+        assert_ne!(v2, V1_HELLO);
+        drop(first);
+
+        // Second connection falls back to exact v1 Hello, then asks for Cursor.
+        let (mut second, _) = listener.accept().unwrap();
+        let v1 = arke_indexd::proto::read_frame(&mut second).unwrap();
+        assert_eq!(v1, V1_HELLO);
+        arke_indexd::proto::write_frame(&mut second, &V1_HELLO).unwrap();
+        let req = arke_indexd::proto::Request::decode(
+            &arke_indexd::proto::read_frame(&mut second).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(req, arke_indexd::proto::Request::Cursor { .. }));
+        arke_indexd::proto::write_frame(
+            &mut second,
+            &arke_indexd::proto::Reply::Cursor(Some(expected)).encode(),
+        )
+        .unwrap();
+    });
+    let client = ServiceJournal::at(socket);
+    assert_eq!(client.cursor(fixture.path()), Some(expected));
+    worker.join().unwrap();
 }

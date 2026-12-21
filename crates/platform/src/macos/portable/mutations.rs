@@ -89,6 +89,21 @@ async fn remove_staging(
     }
 }
 
+fn mtp_date(modified: std::time::SystemTime) -> Option<mtp_rs::DateTime> {
+    let secs = match modified.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => i64::try_from(d.as_secs()).ok()?,
+        Err(err) => -i64::try_from(err.duration().as_secs()).ok()?,
+    };
+    let local = crate::posix::local_time(secs)?;
+    let year = u16::try_from(local.year).ok()?;
+    let month = u8::try_from(local.month).ok()?;
+    let day = u8::try_from(local.day).ok()?;
+    let hour = u8::try_from(local.hour).ok()?;
+    let minute = u8::try_from(local.minute).ok()?;
+    let second = u8::try_from(local.second.min(59)).ok()?;
+    mtp_rs::DateTime::new(year, month, day, hour, minute, second)
+}
+
 #[cfg(test)]
 pub(super) async fn upload(
     device: &MtpDevice,
@@ -97,17 +112,29 @@ pub(super) async fn upload(
     len: u64,
     sink: &dyn TransferSink,
 ) -> RemoteResult<()> {
-    upload_with_proxy(device, path, input, len, sink, None).await
+    upload_with_proxy(
+        device,
+        path,
+        input,
+        arke_remote::mtp::NewFile {
+            len,
+            modified: None,
+        },
+        sink,
+        None,
+    )
+    .await
 }
 
 pub(super) async fn upload_with_proxy(
     device: &MtpDevice,
     path: &str,
     input: &mut dyn io::Read,
-    len: u64,
+    file: arke_remote::mtp::NewFile,
     sink: &dyn TransferSink,
     proxy: Option<&super::image_capture::ImageCapture>,
 ) -> RemoteResult<()> {
+    let len = file.len;
     if sink.cancelled() {
         return Err(RemoteError::Cancelled);
     }
@@ -125,10 +152,12 @@ pub(super) async fn upload_with_proxy(
     let wire_len = if proxy.is_some() && len == 0 { 1 } else { len };
     let staging = staging_name();
     require_free(&storage, parent, &staging).await?;
+    let mut info = NewObjectInfo::file(&staging, wire_len);
+    info.modified = file.modified.and_then(mtp_date);
     let mut transfer = match storage
         .start_upload(
             parent,
-            NewObjectInfo::file(&staging, wire_len),
+            info,
             if proxy.is_some() {
                 UploadPacing::FixedWindow(super::image_capture::WINDOW)
             } else {
@@ -369,4 +398,25 @@ async fn feed_upload(
         return Err(RemoteError::Cancelled);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    use super::mtp_date;
+
+    #[test]
+    fn mtp_date_converts_system_time_to_local_mtp_datetime() {
+        let secs = 1_700_000_000_u64;
+        let expected =
+            crate::posix::local_time(i64::try_from(secs).unwrap()).expect("valid local time");
+        let converted = mtp_date(UNIX_EPOCH + Duration::from_secs(secs)).expect("valid MTP date");
+        assert_eq!(i32::from(converted.year), expected.year);
+        assert_eq!(u32::from(converted.month), expected.month);
+        assert_eq!(u32::from(converted.day), expected.day);
+        assert_eq!(u32::from(converted.hour), expected.hour);
+        assert_eq!(u32::from(converted.minute), expected.minute);
+        assert_eq!(u32::from(converted.second), expected.second.min(59));
+    }
 }

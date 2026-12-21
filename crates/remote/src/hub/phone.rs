@@ -21,8 +21,8 @@ use arke_core::remote::RemoteUrl;
 use super::{Remotes, TransferSink};
 use crate::error::{RemoteError, RemoteResult};
 use crate::mtp::{
-    Access, AccessBook, Device, Object, Portable, WriteFailure, child_path, parent_and_name,
-    storage_of,
+    Access, AccessBook, Device, NewFile, Object, Portable, WriteFailure, child_path,
+    parent_and_name, storage_of,
 };
 
 impl Remotes {
@@ -93,6 +93,25 @@ impl Remotes {
             self.phones.forget(&url.host);
         }
         result
+    }
+
+    /// Whether the device of `url` has left a request unanswered for a while: Windows is reading
+    /// everything on it again ([`crate::mtp::Portable::stalled`]). Memory only: for the UI thread.
+    pub fn phone_stalled(&self, url: &RemoteUrl) -> bool {
+        url.scheme.is_portable()
+            && self
+                .portable_for(url)
+                .is_ok_and(|adapter| adapter.stalled(&url.host))
+    }
+
+    /// The user left a folder of the device of `url` while it was stalled: what only looked at it
+    /// is withdrawn from the driver where it can be. Returns at once.
+    pub fn give_up_on_phone(&self, url: &RemoteUrl) {
+        if url.scheme.is_portable()
+            && let Ok(adapter) = self.portable_for(url)
+        {
+            adapter.give_up(&url.host);
+        }
     }
 
     /// Mutations always revalidate permissions; cached UI state is only an affordance.
@@ -167,15 +186,16 @@ impl Remotes {
         &self,
         url: &RemoteUrl,
         reader: &mut dyn Read,
-        len: u64,
+        file: NewFile,
         sink: &dyn TransferSink,
     ) -> RemoteResult<()> {
         if !self.phone_access_now(url)?.create {
             return Err(RemoteError::ReadOnly);
         }
+        let len = file.len;
         match self
             .portable_for(url)?
-            .write(&url.host, &url.path, reader, len, sink)
+            .write(&url.host, &url.path, reader, file, sink)
         {
             Ok(size) if size == len => Ok(()),
             Ok(size) => {
@@ -358,10 +378,10 @@ impl Portable for OperationDevices {
         device: &str,
         path: &str,
         input: &mut dyn Read,
-        len: u64,
+        file: NewFile,
         sink: &dyn TransferSink,
     ) -> Result<u64, WriteFailure> {
-        self.adapter(device).write(device, path, input, len, sink)
+        self.adapter(device).write(device, path, input, file, sink)
     }
     fn delete(&self, device: &str, path: &str) -> RemoteResult<()> {
         self.adapter(device).delete(device, path)
@@ -371,5 +391,11 @@ impl Portable for OperationDevices {
     }
     fn move_into(&self, device: &str, path: &str, folder: &str) -> RemoteResult<()> {
         self.adapter(device).move_into(device, path, folder)
+    }
+    fn stalled(&self, device: &str) -> bool {
+        self.adapter(device).stalled(device)
+    }
+    fn give_up(&self, device: &str) {
+        self.adapter(device).give_up(device);
     }
 }

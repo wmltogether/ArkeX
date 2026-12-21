@@ -394,3 +394,22 @@ fn macos_desktop_owned_iso_without_uuid_can_eject() {
     assert!(!super::super::mount_points().unwrap().contains(&root));
     assert!(!is_ejectable(&root));
 }
+
+#[test]
+fn macos_desktop_is_optical_matches_only_eligible_verified_optical_volumes() {
+    let mut cache = DesktopCache::default();
+    let mut optical = fixture("/Volumes/MyDisc", Some("optical-uuid"));
+    optical.volume.media = crate::types::DriveMedia::Optical;
+    let mut memory_card = fixture("/Volumes/SD", Some("sd-uuid"));
+    memory_card.volume.media = crate::types::DriveMedia::MemoryCard;
+    let mut ineligible_optical = fixture("/Volumes/InternalDisc", Some("internal-uuid"));
+    ineligible_optical.volume.media = crate::types::DriveMedia::Optical;
+    ineligible_optical.internal = Some(true);
+
+    cache.replace(vec![optical, memory_card, ineligible_optical]);
+    assert!(cache.is_optical(Path::new("/Volumes/MyDisc")));
+    assert!(!cache.is_optical(Path::new("/Volumes/MyDisc/subdir")));
+    assert!(!cache.is_optical(Path::new("/Volumes/SD")));
+    assert!(!cache.is_optical(Path::new("/Volumes/InternalDisc")));
+    assert!(!cache.is_optical(Path::new("/Volumes/disc.iso")));
+}

@@ -103,10 +103,7 @@ mod tests {
         log.available = true;
         let cursor = log.cursor();
         for _ in 0..=KEPT {
-            log.push(Change {
-                path: "/home/file".into(),
-                moved_in: true,
-            });
+            log.push(Change::at("/home/file", true));
         }
         assert!(matches!(
             log.since(cursor, std::path::Path::new("/home"), 10),
@@ -139,10 +136,7 @@ mod tests {
         let root = std::path::Path::new("/home");
         assert_eq!(log.since(start, root, 1), Since::Changes(Vec::new(), start));
         for path in ["/other/file", "/home/a", "/home/b"] {
-            log.push(Change {
-                path: path.into(),
-                moved_in: false,
-            });
+            log.push(Change::at(path, false));
         }
         let Since::Changes(changes, next) = log.since(start, root, 1) else {
             panic!("valid cursor")
@@ -187,18 +181,12 @@ mod tests {
     fn unavailable_and_exhausted_logs_do_not_accept_changes() {
         let mut log = Log::new();
         let initial = log.cursor();
-        log.push(Change {
-            path: "/home/file".into(),
-            moved_in: false,
-        });
+        log.push(Change::at("/home/file", false));
         assert_eq!(log.cursor(), initial);
         log.available = true;
         log.next = i64::MAX;
         let last = log.cursor();
-        log.push(Change {
-            path: "/home/file".into(),
-            moved_in: false,
-        });
+        log.push(Change::at("/home/file", false));
         assert!(!log.available);
         assert!(log.records.is_empty());
         assert_ne!(log.cursor().journal, last.journal);

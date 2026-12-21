@@ -55,7 +55,16 @@ fn iphone_mutations_are_refused_without_opening_a_device() {
     ));
     assert!(matches!(
         adapter
-            .write("absent", "/DCIM/a.jpg", &mut io::empty(), 0, &NoProgress)
+            .write(
+                "absent",
+                "/DCIM/a.jpg",
+                &mut io::empty(),
+                arke_remote::mtp::NewFile {
+                    len: 0,
+                    modified: None,
+                },
+                &NoProgress,
+            )
             .map_err(|failure| failure.error),
         Err(RemoteError::ReadOnly)
     ));
@@ -359,7 +368,16 @@ fn portable_facade_routes_iphone_mutations_to_read_only_afc() {
     ));
     assert!(matches!(
         devices
-            .write(&host, "/DCIM/a.jpg", &mut io::empty(), 0, &NoProgress)
+            .write(
+                &host,
+                "/DCIM/a.jpg",
+                &mut io::empty(),
+                arke_remote::mtp::NewFile {
+                    len: 0,
+                    modified: None,
+                },
+                &NoProgress,
+            )
             .map_err(|failure| failure.error),
         Err(RemoteError::ReadOnly)
     ));

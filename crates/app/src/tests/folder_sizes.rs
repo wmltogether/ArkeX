@@ -26,7 +26,7 @@ impl Drop for UnreadableDirectory {
 #[cfg(target_os = "macos")]
 pub(super) struct HomeIndexFixture {
     home: tempfile::TempDir,
-    service: Arc<arke_core::index_service::IndexService>,
+    service: Arc<arke_core::index_service::IndexSet>,
     stopped: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<std::io::Result<()>>>,
 }
@@ -34,7 +34,7 @@ pub(super) struct HomeIndexFixture {
 #[cfg(target_os = "macos")]
 impl HomeIndexFixture {
     pub(super) fn new() -> Self {
-        use arke_core::index_service::{IndexOptions, IndexService};
+        use arke_core::index_service::{IndexOptions, IndexSet};
         use arke_indexd::macos::{Config, client::ServiceJournal, server::Server};
 
         let home = tempfile::tempdir_in("/private/tmp").unwrap();
@@ -105,14 +105,16 @@ impl HomeIndexFixture {
             skip_build_dirs: false,
             passive: false,
             excluded: Vec::new(),
+            defaults: arke_core::index::DefaultExclusions::default(),
             max_items: None,
             incremental: false,
+            private_bytes: || None,
         };
         let fs = arke_core::fs::macos::home_index_fs(
             Arc::new(arke_core::RealFs),
             home.path().to_path_buf(),
         );
-        let service = Arc::new(IndexService::start(fs, options, || {}));
+        let service = Arc::new(IndexSet::start(fs, options, || {}));
         let until = Instant::now() + Duration::from_secs(5);
         while !service.status().live || service.status().scanning.is_some() {
             assert!(

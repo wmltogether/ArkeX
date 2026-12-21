@@ -506,10 +506,10 @@ impl Portable for GatedMetadata {
         device: &str,
         path: &str,
         input: &mut dyn std::io::Read,
-        len: u64,
+        file: arke_remote::mtp::NewFile,
         sink: &dyn arke_remote::TransferSink,
     ) -> Result<u64, arke_remote::mtp::WriteFailure> {
-        self.backend.write(device, path, input, len, sink)
+        self.backend.write(device, path, input, file, sink)
     }
 }
 

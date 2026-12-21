@@ -252,7 +252,7 @@ impl Mtp {
         key: &str,
         path: &str,
         input: &mut dyn io::Read,
-        len: u64,
+        file: arke_remote::mtp::NewFile,
         sink: &dyn TransferSink,
     ) -> RemoteResult<()> {
         self.with_session(key, |device| {
@@ -260,7 +260,7 @@ impl Mtp {
                 device,
                 path,
                 input,
-                len,
+                file,
                 sink,
                 device.proxy.as_deref(),
             ))
@@ -597,12 +597,13 @@ impl Portable for Mtp {
         key: &str,
         path: &str,
         input: &mut dyn io::Read,
-        len: u64,
+        file: arke_remote::mtp::NewFile,
         sink: &dyn TransferSink,
     ) -> Result<u64, WriteFailure> {
+        let len = file.len;
         // The native uploader exclusively stages and validates the object before publication;
         // a failed staged write never authorizes deleting a preexisting final name.
-        self.upload(key, path, input, len, sink)
+        self.upload(key, path, input, file, sink)
             .map(|()| len)
             .map_err(WriteFailure::before)
     }

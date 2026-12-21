@@ -51,5 +51,7 @@ features = [
 [lints]
 workspace = true
 
-[target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dev-dependencies]
+[dev-dependencies]
+# FakeFs: the whole index over a fake service of an older version (server.rs tests)
+arke-core = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

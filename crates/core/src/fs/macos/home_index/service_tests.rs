@@ -203,14 +203,10 @@ fn home_view_skips_dot_names_hidden_flags_finder_info_and_symlink_contents() {
 fn home_index_reconciles_unhide_dot_rename_hide_and_visible_move() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let home = root.join("home");
-    let outside = root.join("outside");
-    let bsd_hidden = home.join("BsdHidden");
-    let finder_hidden = home.join("FinderHidden");
-    let dot_hidden = home.join(".dot-hidden");
-    let dot_revealed = home.join("DotRevealed");
-    let movable = home.join("Movable");
-    let moved = home.join("Moved");
+    let (home, outside) = (root.join("home"), root.join("outside"));
+    let (bsd_hidden, finder_hidden) = (home.join("BsdHidden"), home.join("FinderHidden"));
+    let (dot_hidden, dot_revealed) = (home.join(".dot-hidden"), home.join("DotRevealed"));
+    let (movable, moved) = (home.join("Movable"), home.join("Moved"));
     let excluded_dir = dot_revealed.join("Excluded");
 
     for file in [
@@ -245,6 +241,8 @@ fn home_index_reconciles_unhide_dot_rename_hide_and_visible_move() {
         excluded: vec![excluded_dir],
         max_items: None,
         incremental: false,
+        defaults: crate::index::DefaultExclusions::default(),
+        private_bytes: || None,
     };
     let service = IndexService::start(fs, opts, || {});
     wait_for("initial home index ready", || {
@@ -348,6 +346,8 @@ fn home_index_reconciles_noindex_markers_and_suffix_renames() {
             excluded: Vec::new(),
             max_items: None,
             incremental: false,
+            defaults: crate::index::DefaultExclusions::default(),
+            private_bytes: || None,
         },
         || {},
     );
@@ -438,6 +438,8 @@ fn home_index_skips_unreadable_subdir_while_reconciling_readable_siblings() {
         excluded: Vec::new(),
         max_items: None,
         incremental: false,
+        defaults: crate::index::DefaultExclusions::default(),
+        private_bytes: || None,
     };
     let service = IndexService::start(fs, opts, || {});
     wait_for("initial home index ready", || {
@@ -523,6 +525,8 @@ fn home_index_reconciles_coalesced_same_name_nested_replacement() {
         excluded: vec![excluded.clone()],
         max_items: None,
         incremental: false,
+        defaults: crate::index::DefaultExclusions::default(),
+        private_bytes: || None,
     };
     let service = IndexService::start(Arc::clone(&fs), opts, || {});
     wait_for("initial home index ready", || {
@@ -590,6 +594,8 @@ fn macos_home_index_reconciles_native_same_name_nested_replacement() {
         excluded: Vec::new(),
         max_items: None,
         incremental: false,
+        defaults: crate::index::DefaultExclusions::default(),
+        private_bytes: || None,
     };
     let service = IndexService::start(Arc::clone(&fs), opts, || {});
     wait_for("initial native home index ready", || {
@@ -653,6 +659,8 @@ fn home_index_keeps_native_package_names_and_omits_hidden_items_even_in_hidden_q
             excluded: Vec::new(),
             max_items: None,
             incremental: false,
+            defaults: crate::index::DefaultExclusions::default(),
+            private_bytes: || None,
         },
         || {},
     );

@@ -21,7 +21,7 @@ mod size_fs;
 
 pub use desktop::{
     DesktopVolume, desktop_volume, desktop_volumes, disconnect_network_drive, eject_drive,
-    is_ejectable,
+    is_ejectable, is_optical,
 };
 pub use disk::{drive_key, drive_seeks};
 pub use size_fs::folder_size_fs;

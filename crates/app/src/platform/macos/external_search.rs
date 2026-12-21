@@ -17,6 +17,8 @@ use crate::settings::{Settings, SettingsStore};
 
 mod scope;
 
+pub(crate) const OWNS_ADDITIONAL_SCOPES: bool = true;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum State {
     Building(IndexStatus),
@@ -87,6 +89,28 @@ impl External {
             .iter()
             .filter(|s| matches!(s.state, State::Ready(_)))
             .filter_map(|slot| slot.service.as_ref())
+    }
+
+    pub(crate) const fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub(crate) fn sync_from_settings(
+        &mut self,
+        want: bool,
+        fs: &Arc<dyn Fs>,
+        cx: &mut Context<GlobalSearch>,
+    ) {
+        let (roots, skip) = {
+            let settings = &SettingsStore::global(cx).read(cx).settings;
+            let roots = if want {
+                settings.search_external_roots.clone()
+            } else {
+                Vec::new()
+            };
+            (roots, settings.search_skip_build_dirs)
+        };
+        self.sync(roots, skip, fs, cx);
     }
 
     pub(crate) fn rebuild(&mut self, cx: &mut Context<GlobalSearch>) {
@@ -351,7 +375,7 @@ fn start_service(
         Arc::new(crate::platform::sys::background_work_ok),
         skip,
         root.excluded.clone(),
-        true,
+        crate::global_search::default_exclusions(true, &[]),
     );
     // Each selected scope walks independently. A single reader also guarantees the
     // collector disconnects if that reader exits before returning its listing.
@@ -526,6 +550,14 @@ pub(crate) fn add(path: PathBuf, exclude_from: Option<PathBuf>, cx: &mut App) {
         })
         .detach();
     });
+}
+
+pub(crate) fn apply_menu(path: PathBuf, included: bool, cx: &mut App) {
+    if included {
+        add(path, None, cx);
+    } else {
+        remove(&path, cx);
+    }
 }
 
 #[cfg(test)]

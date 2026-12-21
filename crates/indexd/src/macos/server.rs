@@ -17,7 +17,7 @@ use parking_lot::{Condvar, Mutex};
 
 use super::journal::{Log, Since};
 use super::{Config, uid, verify_peer};
-use crate::proto::{self, Reply, Request, VERSION};
+use crate::proto::{self, Reply, Request};
 
 const BATCH: usize = 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(15);
@@ -77,10 +77,7 @@ impl Service {
                     match event {
                         WatchEvent::Changed(paths) => {
                             for path in paths {
-                                log.push(Change {
-                                    path,
-                                    moved_in: false,
-                                });
+                                log.push(Change::at(path, false));
                             }
                         }
                         WatchEvent::Rescan | WatchEvent::Partial => log.invalidate(),
@@ -256,11 +253,9 @@ fn serve(service: &Arc<Service>, mut stream: UnixStream) -> io::Result<()> {
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
     let request = receive(&mut stream)?;
-    let Request::Hello { version } = request else {
-        return Err(io::ErrorKind::InvalidData.into());
-    };
-    send(&mut stream, &Reply::Hello { version: VERSION })?;
-    if version != VERSION {
+    let (reply, agreed) = proto::answer(&request, 0);
+    send(&mut stream, &reply)?;
+    if agreed.is_none() {
         return Ok(());
     }
     while !service.stopped.load(Ordering::Acquire) {

@@ -1,21 +1,97 @@
 //! Recording changes: the folder watches, and stat'ing changed paths (from a watch or the
-//! journal) into the overlay.
+//! journal) into the delta.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::{
-    MOVED_IN_MAX, NEEDLESS_REMOVALS_EVERY, OVERLAY_MAX, PendingKind, RELIST_COST_FACTOR,
+    CHANGES_PER_LOCK, MOVED_IN_MAX, NEEDLESS_REMOVALS_EVERY, PendingKind, RELIST_COST_FACTOR,
     RELIST_KEPT, RELIST_WAIT_MAX, RESCAN_MIN_GAP, Rebuild, RelistMode, SETTLE, Shared, spawn,
 };
-use crate::entry::Entry;
+use crate::entry::{Entry, EntryKind};
 use crate::fs::WatchEvent;
-use crate::index::{Index, RootFailure, Seen, descends_into, index_name_key, is_indexable};
+use crate::index::{
+    Delta, Index, PrunedFolders, Recorded, RootFailure, Seen, descends_into, index_name_key,
+    is_indexable,
+};
 use crate::journal::Cursor;
+
+/// What a stat saw at a path, `None` for nothing there: a change to record.
+type Change = (PathBuf, Option<Seen>);
+
+/// How long opening a drive's watch may take before the start goes on without it
+/// ([`Shared::watch_root`]).
+#[cfg(not(test))]
+const WATCH_OPEN_WAIT: Duration = Duration::from_secs(10);
+#[cfg(test)]
+const WATCH_OPEN_WAIT: Duration = Duration::from_millis(500);
+
+/// A change waiting to be stat'ed ([`Shared::enqueue`]).
+#[derive(Debug)]
+pub(super) enum Queued {
+    /// A path that may have changed, with its queued intent.
+    Path(PathBuf, PendingKind),
+    /// A folder renamed or moved from the first path to the second, as the journal paired them.
+    Renamed(PathBuf, PathBuf),
+}
+
+/// A rename to record: from, to (both as they were then), and where the folder is now (`to`
+/// after the renames that came after it), where it is stat'ed.
+type Rename = (PathBuf, PathBuf, PathBuf);
+
+/// Splits a queue taken whole into the paths to stat and the renames, in the order they came.
+/// The stat comes after every rename is recorded, so a path changed before a folder above it
+/// was moved, and a folder's place after a rename, are made where they are now.
+fn split_renames(queued: Vec<Queued>) -> (Vec<(PathBuf, PendingKind)>, Vec<Rename>) {
+    let mut paths = Vec::with_capacity(queued.len());
+    if !queued.iter().any(|q| matches!(q, Queued::Renamed(..))) {
+        paths.extend(queued.into_iter().filter_map(|q| match q {
+            Queued::Path(path, kind) => Some((path, kind)),
+            Queued::Renamed(..) => None,
+        }));
+        return (paths, Vec::new());
+    }
+    // From the last back: the renames after each change are known when it comes.
+    let mut renames: Vec<Rename> = Vec::new();
+    let now = |path: PathBuf, later: &[Rename]| {
+        // Those after it in the order they came (`later` is newest first).
+        later
+            .iter()
+            .rev()
+            .fold(path, |path, (from, to, _)| match below(&path, from) {
+                Some(rest) if rest.as_os_str().is_empty() => to.clone(),
+                Some(rest) => to.join(rest),
+                None => path,
+            })
+    };
+    for change in queued.into_iter().rev() {
+        match change {
+            Queued::Path(path, kind) => paths.push((now(path, &renames), kind)),
+            Queued::Renamed(from, to) => {
+                let at = now(to.clone(), &renames);
+                renames.push((from, to, at));
+            }
+        }
+    }
+    renames.reverse();
+    (paths, renames)
+}
+
+/// What is left of `path` below `base` (any ASCII letter case), if it is at or below it.
+fn below(path: &Path, base: &Path) -> Option<PathBuf> {
+    let mut parts = path.components();
+    for part in base.components() {
+        let other = parts.next()?;
+        if !part.as_os_str().eq_ignore_ascii_case(other.as_os_str()) {
+            return None;
+        }
+    }
+    Some(parts.collect())
+}
 
 impl Shared {
     /// Watches the roots that don't use the journal.
@@ -38,21 +114,22 @@ impl Shared {
             if self.root_failure(i) == Some(RootFailure::Denied) {
                 continue;
             }
-            let weak = Weak::clone(weak);
-            let watched = self.fs.watch_tree(
-                root,
-                Box::new(move |event| {
-                    if let Some(shared) = weak.upgrade() {
-                        shared.on_event(event);
-                    }
-                }),
-            );
+            let watched = self.watch_root(weak, root);
             match watched {
                 Ok(w) => {
                     let mut watchers = self.watchers.lock();
                     if !self.stopped.load(Ordering::Acquire) {
                         watchers.push(w);
                     }
+                }
+                // Not asked again (the same drive would keep it waiting): watched once it
+                // answers, current again at the next walk.
+                Err(err) if err.kind() == io::ErrorKind::TimedOut => {
+                    all = false;
+                    log::warn!(
+                        "global search: not watching {} yet, {err}; going on without it",
+                        root.display()
+                    );
                 }
                 // The watcher's own error doesn't say so (it calls such a drive not found).
                 Err(_) if self.probe_root(i) == Some(RootFailure::Denied) => {
@@ -68,6 +145,53 @@ impl Shared {
             self.watch_epoch.fetch_add(1, Ordering::AcqRel);
         }
         self.watch_alive.store(all, Ordering::Release);
+    }
+
+    /// Watches `root` ([`Fs::watch_tree`]), giving up after [`WATCH_OPEN_WAIT`]: opening the
+    /// watch waits on the drive, and one that doesn't answer (a network, cloud or virtual drive)
+    /// kept the start waiting with the index held, shown as updating for good. A watch that opens
+    /// after that is kept, from then on.
+    ///
+    /// [`Fs::watch_tree`]: crate::fs::Fs::watch_tree
+    fn watch_root(&self, weak: &Weak<Self>, root: &Path) -> io::Result<Box<dyn Send>> {
+        let (tx, rx) = flume::bounded::<io::Result<Box<dyn Send>>>(1);
+        let fs = Arc::clone(&self.fs);
+        let path = root.to_path_buf();
+        let events = Weak::clone(weak);
+        let late = Weak::clone(weak);
+        std::thread::Builder::new()
+            .name("index-watch-open".into())
+            .spawn(move || {
+                let watched = fs.watch_tree(
+                    &path,
+                    Box::new(move |event| {
+                        if let Some(shared) = events.upgrade() {
+                            shared.on_event(event);
+                        }
+                    }),
+                );
+                // Opened after it was given up on: kept.
+                if let Err(flume::SendError(Ok(watcher))) = tx.send(watched)
+                    && let Some(shared) = late.upgrade()
+                    && !shared.stopped.load(Ordering::Relaxed)
+                {
+                    log::info!(
+                        "global search: watching {} now, it answered late",
+                        path.display()
+                    );
+                    shared.watchers.lock().push(watcher);
+                }
+            })?;
+        log::debug!("global search: opening the watch of {}", root.display());
+        rx.recv_timeout(WATCH_OPEN_WAIT).unwrap_or_else(|_| {
+            Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "the drive didn't answer in {} s",
+                    WATCH_OPEN_WAIT.as_secs_f32()
+                ),
+            ))
+        })
     }
 
     /// Whether the index is known to hold what's on disk now: every journaled root is caught
@@ -125,30 +249,33 @@ impl Shared {
         }
     }
 
-    fn is_cargo_project(&self, dir: &Path) -> bool {
-        let known = self.cargo_targets.lock().get(dir).copied();
-        known.unwrap_or_else(|| {
-            let found = self.fs.stat(&dir.join("Cargo.toml")).is_ok();
-            self.cargo_targets.lock().insert(dir.to_path_buf(), found);
-            found
-        })
-    }
-
-    /// With skip-build-dirs: the `node_modules`, Rust project's `target` and the like the path is
-    /// inside (the outermost; the last segment itself is still recorded, so a path that is one
-    /// isn't inside it). `target` only counts next to a `Cargo.toml`; results are cached.
-    fn build_dir_of(&self, path: &Path) -> Option<PathBuf> {
-        if !self.opts.skip_build_dirs {
-            return None;
-        }
+    /// The folder the rules leave out that `path` is inside (the outermost; the last segment
+    /// itself is still recorded, so a path that is one isn't inside it): a build folder, an
+    /// exclusion, a default exclusion. Each folder on the way goes through the build's own
+    /// [`BuildRules::skips_folder`], so `target` only counts next to a `Cargo.toml`, `bin` and
+    /// `obj` next to a `.csproj` and the like (#2007); what a project folder holds is listed once
+    /// and cached. Folders the index doesn't go into for what they are (hidden system folders,
+    /// links, cloud placeholders) are left out later, by [`Self::drop_left_out`], which needs the
+    /// index.
+    ///
+    /// [`BuildRules::skips_folder`]: crate::index::BuildRules::skips_folder
+    fn skipped_folder_of(&self, path: &Path) -> Option<PathBuf> {
+        let rules = self.rules();
         let parts: Vec<_> = path.components().collect();
         let mut prefix = PathBuf::new();
         for part in parts.iter().take(parts.len().saturating_sub(1)) {
             let name = part.as_os_str().to_string_lossy().to_lowercase();
-            let build = crate::index::is_named_build_dir(&name)
-                || (name == "target" && self.is_cargo_project(&prefix));
             prefix.push(part);
-            if build {
+            let skipped = rules.skips_folder(
+                &name,
+                || prefix.clone(),
+                |marks| {
+                    prefix
+                        .parent()
+                        .is_some_and(|dir| self.has_project_file(dir, &name, marks))
+                },
+            );
+            if skipped {
                 return Some(prefix);
             }
         }
@@ -175,47 +302,64 @@ impl Shared {
         after.insert(dir.to_path_buf(), now + wait.min(RELIST_WAIT_MAX));
     }
 
-    /// Whether `dir`'s contents are skipped by exclusion or build-folder rules (the folder itself
-    /// stays findable).
+    /// Whether `dir`'s contents are skipped by exclusion, default-exclusion or build-folder rules
+    /// (the folder itself stays findable).
     fn skips_contents_of(&self, dir: &Path) -> bool {
-        if self.rules().excludes(dir) {
-            return true;
-        }
-        if !self.opts.skip_build_dirs {
-            return false;
-        }
+        let rules = self.rules();
         let Some(name) = dir.file_name() else {
-            return false;
+            return rules.excludes(dir);
         };
         let name = name.to_string_lossy().to_lowercase();
-        crate::index::is_named_build_dir(&name)
-            || (name == "target"
-                && dir
-                    .parent()
-                    .is_some_and(|parent| self.is_cargo_project(parent)))
+        rules.skips_folder(
+            &name,
+            || dir.to_path_buf(),
+            |marks| {
+                dir.parent()
+                    .is_some_and(|parent| self.has_project_file(parent, &name, marks))
+            },
+        )
     }
 
-    /// Whether `path` is already known as an active, visible directory in the overlay or base
-    /// index. Must be called before recording the new `Seen` entry so a tombstoned directory
-    /// transitioning back to visible is recognized as needing subtree discovery.
-    fn is_known_visible_dir(&self, path: &Path, base_index: Option<&Index>) -> bool {
-        {
-            let overlay = self.overlay.lock();
-            if overlay.is_removed(path) {
-                return false;
-            }
-            if let Some(seen) = overlay.added_seen(path) {
-                return seen.is_dir && !seen.hidden;
-            }
+    /// Whether `path` is already known as an active, visible directory in the delta or base index.
+    /// Must be called before recording the new `Seen` entry so a removed directory transitioning
+    /// back to visible is recognized as needing subtree discovery.
+    fn is_known_visible_dir(&self, path: &Path, delta: Option<&Delta>, base: &Index) -> bool {
+        base.has_entered_dir(path, delta, &self.stopped)
+    }
+
+    /// Whether folder `dir` holds a project file `marks` accepts, which makes its subfolder `name`
+    /// build output. Cached per subfolder: a build changes the same ones thousands of times.
+    fn has_project_file(&self, dir: &Path, name: &str, marks: fn(&str) -> bool) -> bool {
+        let key = dir.join(name);
+        if let Some(&known) = self.project_dirs.lock().get(&key) {
+            return known;
         }
-        base_index.is_some_and(|index| index.has_entered_dir(path, &self.stopped))
+        let found = self.fs.read_dir(dir).is_ok_and(|iter| {
+            iter.filter_map(Result::ok)
+                .any(|entry| entry.kind != EntryKind::Dir && marks(&entry.sort_key))
+        });
+        self.project_dirs.lock().insert(key, found);
+        found
     }
 
-    /// The folder the index skips that `path` is inside (a build folder, an exclusion), whose
-    /// changes aren't recorded.
-    fn skipped_folder_of(&self, path: &Path) -> Option<PathBuf> {
-        self.build_dir_of(path)
-            .or_else(|| self.rules().excluded_folder_of(path).map(Path::to_path_buf))
+    /// The folders the current index doesn't go into (#2009): the same folders a build leaves
+    /// out, so a change inside one is dropped before it is stat'ed, counted or recorded, instead
+    /// of staying a record no merge can place. Made once per index, on the thread that stats
+    /// changes (a pass over its nodes); a folder changed since the build counts as its copy in
+    /// the delta says (it stays one the index doesn't go into).
+    fn pruned_folders(&self) -> Option<Arc<PrunedFolders>> {
+        let delta = self.delta.read().clone()?;
+        let index = delta.main();
+        let mut pruned = self.pruned.lock();
+        if let Some((of, set)) = &*pruned
+            && Weak::ptr_eq(of, &Arc::downgrade(index))
+        {
+            return Some(Arc::clone(set));
+        }
+        let set = Arc::new(index.pruned_folders_with(Some(&*delta)));
+        *pruned = Some((Arc::downgrade(index), Arc::clone(&set)));
+        drop(pruned);
+        Some(set)
     }
 
     /// Takes possibly changed paths and stats them in the background. A change inside a folder
@@ -235,40 +379,70 @@ impl Shared {
         }));
     }
 
-    fn record_change(&self, path: PathBuf, seen: Option<Seen>) -> bool {
-        let mut overlay = self.overlay.lock();
-        // The same overlay lock orders this check against note_root's removal of denied changes.
-        if self.is_denied(&path) {
-            return false;
-        }
-        overlay.record(path, seen);
-        true
+    fn enqueue_with_kind(self: &Arc<Self>, paths: impl Iterator<Item = (PathBuf, PendingKind)>) {
+        self.enqueue_all(paths.map(|(path, kind)| Queued::Path(path, kind)));
     }
 
-    fn enqueue_with_kind(self: &Arc<Self>, paths: impl Iterator<Item = (PathBuf, PendingKind)>) {
+    /// [`Self::enqueue`] for a batch from the journal: a folder renamed or moved with its old
+    /// path ([`Change::renamed_from`]) waits as one, to be moved by its id instead of listed.
+    ///
+    /// [`Change::renamed_from`]: crate::journal::Change::renamed_from
+    pub(super) fn enqueue_journal(self: &Arc<Self>, changes: Vec<crate::journal::Change>) {
+        self.enqueue_all(changes.into_iter().map(|change| match change.renamed_from {
+            Some(from) => Queued::Renamed(from, change.path),
+            None => Queued::Path(
+                change.path,
+                if change.moved_in {
+                    PendingKind::MovedIn
+                } else {
+                    PendingKind::Normal
+                },
+            ),
+        }));
+    }
+
+    /// Queues `changes` (see [`Self::enqueue`]). A rename into a folder the rules leave out is
+    /// only its old place going; one out of such a folder is the folder moved in, to list.
+    fn enqueue_all(self: &Arc<Self>, changes: impl Iterator<Item = Queued>) {
         let roots = &self.opts.roots;
         let mut skipped: Vec<PathBuf> = Vec::new();
-        let too_many = {
+        let limit = self.burst_limit();
+        // Whether a path is recorded; the folder left out it is in noted otherwise.
+        let mut kept = |p: &Path| {
+            if !is_indexable(roots, p) || self.is_denied(p) {
+                return false;
+            }
+            let Some(folder) = self.skipped_folder_of(p) else {
+                return true;
+            };
+            // A build marks the same folder thousands of times in a row.
+            if skipped.last() != Some(&folder) {
+                skipped.push(folder);
+            }
+            false
+        };
+        let (too_many, queued) = {
             let mut pending = self.pending.lock();
-            pending.extend(paths.filter(|(p, _)| {
-                if !is_indexable(roots, p) || self.is_denied(p) {
-                    return false;
-                }
-                let Some(folder) = self.skipped_folder_of(p) else {
-                    return true;
+            let before = pending.len();
+            for change in changes {
+                let change = match change {
+                    Queued::Path(path, kind) => kept(&path).then_some(Queued::Path(path, kind)),
+                    Queued::Renamed(from, to) => match (kept(&from), kept(&to)) {
+                        (true, true) => Some(Queued::Renamed(from, to)),
+                        (false, true) => Some(Queued::Path(to, PendingKind::MovedIn)),
+                        (true, false) => Some(Queued::Path(from, PendingKind::Normal)),
+                        (false, false) => None,
+                    },
                 };
-                // A build marks the same folder thousands of times in a row.
-                if skipped.last() != Some(&folder) {
-                    skipped.push(folder);
-                }
-                false
-            }));
-            // Too many at once (e.g. replaying a long absence): a rebuild is faster.
-            let too_many = (pending.len() > OVERLAY_MAX).then_some(pending.len());
+                pending.extend(change);
+            }
+            // Too many at once (e.g. replaying a long absence): a rebuild is faster. As many as
+            // would make a merge due twice over, so a larger index takes more.
+            let too_many = (pending.len() > limit).then_some(pending.len());
             if too_many.is_some() {
                 pending.clear();
             }
-            too_many
+            (too_many, pending.len() > before)
         };
         if !skipped.is_empty() {
             let mut changes = self.skipped.lock();
@@ -280,7 +454,8 @@ impl Shared {
             self.request_build(Rebuild::TooManyChanges(count));
             return;
         }
-        if !self.draining.swap(true, Ordering::AcqRel) {
+        // Nothing new to stat (all of it in skipped folders): no thread to start (#2006).
+        if queued && !self.draining.swap(true, Ordering::AcqRel) {
             let weak = Arc::downgrade(self);
             spawn("index-update", &self.opts.thread_init, move || {
                 if let Some(shared) = weak.upgrade() {
@@ -294,11 +469,12 @@ impl Shared {
     fn opt_in_subtree_action(
         self: &Arc<Self>,
         path: &Path,
+        delta: Option<&Delta>,
         base_index: &Index,
         allow_coarse_walk: bool,
         coalesced_budget_exhausted: bool,
     ) -> SubtreeAction {
-        if !self.is_known_visible_dir(path, Some(base_index)) {
+        if !self.is_known_visible_dir(path, delta, base_index) {
             return SubtreeAction::Walk {
                 respect_skips: true,
                 shared_budget: false,
@@ -325,17 +501,17 @@ impl Shared {
         }
     }
 
-    /// Stats accumulated paths one by one into the overlay.
+    /// Stats accumulated paths one by one, then records what was seen into the delta.
     #[expect(
         clippy::too_many_lines,
-        reason = "batched change draining, subtree walk budgeting, and overlay reconciliation"
+        reason = "batched change draining, subtree walk budgeting, and delta reconciliation"
     )]
     fn drain(self: &Arc<Self>) {
         loop {
             std::thread::sleep(SETTLE);
             let positions = self.positions_before_taking();
-            let mut paths = std::mem::take(&mut *self.pending.lock());
-            if paths.is_empty() {
+            let queued = std::mem::take(&mut *self.pending.lock());
+            if queued.is_empty() {
                 self.applied_up_to(positions);
                 self.draining.store(false, Ordering::Release);
                 // New paths arrived just before letting go: run another round.
@@ -344,6 +520,12 @@ impl Shared {
                 }
                 continue;
             }
+            // Folders renamed or moved: moved by their id before anything else is recorded (what
+            // changed inside them is stat'ed where they are now); those that can't be go on as
+            // their two paths.
+            let (mut paths, renames) = split_renames(queued);
+            let renames = self.renames_left_out(renames, &mut paths);
+            paths.extend(self.record_renames(renames));
             paths.sort_unstable();
             // One record per path, keeping the highest-precedence intent.
             paths.dedup_by(|later, earlier| {
@@ -353,6 +535,7 @@ impl Shared {
                 }
                 same
             });
+            self.drop_left_out(&mut paths);
             // Folders that changed: the old contents of a folder replaced at the same path aren't
             // reported (their records name a parent that's gone), so these are compared with the
             // index once the batch is in.
@@ -362,11 +545,20 @@ impl Shared {
             self.count_changes(&paths);
             // Names in folders already walked in this batch.
             let mut listed: HashMap<PathBuf, HashSet<String>> = HashMap::new();
-            let base_index = self
+            let base_delta = self
                 .fs
                 .watch_discovers_subtrees()
-                .then(|| self.index.read().clone())
+                .then(|| self.delta.read().clone())
                 .flatten();
+            let base_index = base_delta
+                .as_ref()
+                .map(|d| Arc::clone(d.main()))
+                .or_else(|| {
+                    self.fs
+                        .watch_discovers_subtrees()
+                        .then(|| self.index.read().clone())
+                        .flatten()
+                });
             let discover_subtrees = base_index.is_some();
             // Precomputed opt-in ancestor bits so `paths` is consumed without cloning on the
             // default/Windows route.
@@ -377,6 +569,9 @@ impl Shared {
             };
             let mut coalesced_walk_budget = MOVED_IN_MAX;
             let mut coalesced_budget_exhausted = false;
+            // What the stats saw, in order, recorded together once the batch is stat'ed (the
+            // delta's lock isn't held while the disk is asked).
+            let mut changes: Vec<Change> = Vec::with_capacity(paths.len());
             for (idx, (path, kind)) in paths.into_iter().enumerate() {
                 if self.stopped.load(Ordering::Relaxed) {
                     return;
@@ -387,22 +582,40 @@ impl Shared {
                 let entry = match self.fs.stat(&path) {
                     Ok(entry) => entry,
                     Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                        self.record_change(path, None);
+                        changes.push((path, None));
                         continue;
                     }
                     // Access denied etc.: unknown, don't record.
                     Err(_) => continue,
                 };
-                // Found under another spelling (the case changed, or a short 8.3 name): nothing is
-                // left under this one, and the item is recorded under the name it has (#310).
+                // Found under another spelling: the item is recorded under the name it has
+                // (#310). Another letter case is the same item, renamed in place; another name
+                // (a short 8.3 one) leaves nothing under this one.
                 let path = match self.fs.listed_name(&path) {
                     Some(listed_name) => {
-                        self.record_change(path.clone(), None);
+                        let other = path.file_name().is_none_or(|old| {
+                            old.to_string_lossy().to_lowercase() != listed_name.to_lowercase()
+                        });
+                        if other {
+                            changes.push((path.clone(), None));
+                        }
                         path.with_file_name(listed_name)
                     }
                     None => path,
                 };
                 let descends = descends_into(&entry);
+                if discover_subtrees
+                    && descends
+                    && self.is_root(&path)
+                    && base_delta
+                        .as_deref()
+                        .is_some_and(|delta| delta.find(&path).is_none_or(|id| !delta.is_there(id)))
+                {
+                    // A root previously removed from the delta (for example by a root `.noindex`
+                    // marker) cannot be re-parented inside the delta; rebuild cleanly to restore it.
+                    self.request_build(Rebuild::Requested);
+                    continue;
+                }
                 let skip_contents = discover_subtrees && self.skips_contents_of(&path);
                 let action = if kind == PendingKind::MovedIn && descends {
                     SubtreeAction::Walk {
@@ -424,6 +637,7 @@ impl Shared {
                     };
                     self.opt_in_subtree_action(
                         &path,
+                        base_delta.as_deref(),
                         base,
                         allow_coarse_walk,
                         coalesced_budget_exhausted,
@@ -437,27 +651,40 @@ impl Shared {
                         action,
                         SubtreeAction::Defer | SubtreeAction::SkipRebuildPending
                     );
+                changes.push((path.clone(), Some(Seen::of(&entry))));
                 if let SubtreeAction::Walk {
                     respect_skips,
                     shared_budget,
                     record_wait,
                 } = action
                 {
-                    if !self.record_change(path.clone(), Some(Seen::of(&entry))) {
-                        continue;
-                    }
                     if push_dir {
                         dirs.push(path.clone());
                     }
                     let started = record_wait.then(Instant::now);
-                    let mut per_dir_budget = MOVED_IN_MAX;
+                    let mut per_dir_budget = if respect_skips {
+                        MOVED_IN_MAX
+                    } else {
+                        self.burst_limit()
+                    };
+                    let budget_limit = if shared_budget {
+                        MOVED_IN_MAX
+                    } else {
+                        per_dir_budget
+                    };
                     let budget = if shared_budget {
                         &mut coalesced_walk_budget
                     } else {
                         &mut per_dir_budget
                     };
-                    let complete =
-                        self.record_tree(&path, respect_skips, budget, &mut dirs, &mut listed);
+                    let complete = self.record_tree(
+                        &path,
+                        respect_skips,
+                        budget,
+                        &mut dirs,
+                        &mut listed,
+                        &mut changes,
+                    );
                     if let Some(started) = started {
                         self.record_relist_wait(&path, started.elapsed());
                     }
@@ -467,28 +694,170 @@ impl Shared {
                             coalesced_budget_exhausted = true;
                         }
                         if !already_requested {
-                            self.request_build(Rebuild::LargeMoveIn(MOVED_IN_MAX));
+                            self.request_build(Rebuild::LargeMoveIn(budget_limit));
                         }
                     }
                 } else if push_dir {
-                    if !self.record_change(path.clone(), Some(Seen::of(&entry))) {
-                        continue;
-                    }
                     dirs.push(path);
-                } else {
-                    self.record_change(path, Some(Seen::of(&entry)));
                 }
             }
             if self.stopped.load(Ordering::Relaxed) {
                 return;
             }
+            self.record_changes(&changes);
+            drop(changes);
             self.forget_what_is_gone(&dirs, &listed, discover_subtrees, base_index.as_ref());
             self.applied_up_to(positions);
             self.drop_needless_removals();
-            let recorded = self.overlay.lock().len();
-            if recorded > OVERLAY_MAX {
-                self.request_build(Rebuild::OverlayFull(recorded));
+            self.merge_if_due();
+        }
+    }
+
+    /// Drops from a batch (sorted) the paths inside folders the current index doesn't go into
+    /// ([`Self::pruned_folders`]); those folders are only marked changed, like build folders, so
+    /// their sizes are counted again.
+    fn drop_left_out(&self, paths: &mut Vec<(PathBuf, PendingKind)>) {
+        let Some(pruned) = self.pruned_folders().filter(|p| !p.is_empty()) else {
+            return;
+        };
+        let mut skipped: Vec<PathBuf> = Vec::new();
+        paths.retain(|(path, _)| {
+            let Some(folder) = pruned.folder_of(path) else {
+                return true;
+            };
+            if skipped.last() != Some(&folder) {
+                skipped.push(folder);
             }
+            false
+        });
+        if !skipped.is_empty() {
+            let mut changes = self.skipped.lock();
+            for folder in &skipped {
+                changes.mark(folder);
+            }
+        }
+    }
+
+    /// [`Self::drop_left_out`] for renames: one into a folder the current index doesn't go into
+    /// is only its old place going, one out of such a folder the folder moved in (to list); both
+    /// go into `paths` then.
+    fn renames_left_out(
+        &self,
+        renames: Vec<Rename>,
+        paths: &mut Vec<(PathBuf, PendingKind)>,
+    ) -> Vec<Rename> {
+        if renames.is_empty() {
+            return renames;
+        }
+        let Some(pruned) = self.pruned_folders().filter(|p| !p.is_empty()) else {
+            return renames;
+        };
+        let mut kept = Vec::with_capacity(renames.len());
+        for (from, to, now) in renames {
+            match (
+                pruned.folder_of(&from).is_none(),
+                pruned.folder_of(&now).is_none(),
+            ) {
+                (true, true) => kept.push((from, to, now)),
+                (false, true) => paths.push((now, PendingKind::MovedIn)),
+                (true, false) => paths.push((from, PendingKind::Normal)),
+                (false, false) => {}
+            }
+        }
+        kept
+    }
+
+    /// Records the folders renamed or moved ([`Delta::record_move`]), in the order they came,
+    /// under one hold of the delta's lock, each stat'ed where it is now beforehand: by its id,
+    /// with everything below it, nothing listed. The ones that can't be (not in the index where
+    /// they were, gone since, a folder the rules leave out by its own name, while a merge or a
+    /// rebuild makes the next index) come back as their two paths: the old one to take out, the
+    /// new one to list.
+    ///
+    /// [`Delta::record_move`]: crate::index::Delta::record_move
+    fn record_renames(&self, renames: Vec<Rename>) -> Vec<(PathBuf, PendingKind)> {
+        let mut by_path = Vec::new();
+        if renames.is_empty() {
+            return by_path;
+        }
+        let rules = self.rules();
+        // A folder the rules leave out by its own name keeps nothing of what it holds: recorded
+        // by path, as one made there.
+        let left_out = |path: &Path| {
+            let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+                return false;
+            };
+            let name = name.to_string_lossy().to_lowercase();
+            rules.skips_folder(
+                &name,
+                || path.to_path_buf(),
+                |marks| self.has_project_file(dir, &name, marks),
+            )
+        };
+        let seen: Vec<Option<Seen>> = renames
+            .iter()
+            .map(|(_, _, now)| {
+                let entry = self.fs.stat(now).ok()?;
+                (descends_into(&entry) && !left_out(now)).then(|| Seen::of(&entry))
+            })
+            .collect();
+        // In this order everywhere: the delta's lock, the changes kept by path, the log's.
+        let mut current = self.delta.write();
+        let replay = self.replay.lock();
+        // Kept by path while the next index is made (its ids are others), and before any.
+        let mut delta = current
+            .as_mut()
+            .filter(|_| replay.is_none())
+            .map(Arc::make_mut);
+        let mut unsaved = self.unsaved.lock();
+        let mut moved: Vec<u32> = Vec::new();
+        for ((from, to, now), seen) in renames.into_iter().zip(seen) {
+            if self.is_denied(&from) || self.is_denied(&now) {
+                continue;
+            }
+            let recorded = match (delta.as_deref_mut(), seen.as_ref()) {
+                (Some(delta), Some(seen)) => delta.record_move(&from, &to, seen),
+                _ => Recorded::Nothing,
+            };
+            if let Recorded::Moved { id, .. } = recorded {
+                moved.push(id);
+                unsaved.note(&recorded, seen.as_ref());
+                continue;
+            }
+            by_path.push((from, PendingKind::Normal));
+            by_path.push((
+                now,
+                if seen.is_some() {
+                    PendingKind::MovedIn
+                } else {
+                    PendingKind::Normal
+                },
+            ));
+        }
+        drop(unsaved);
+        drop(replay);
+        drop(current);
+        self.forget_pruned_if_moved(&moved);
+        by_path
+    }
+
+    /// The folders the index doesn't go into ([`Self::pruned_folders`]) are kept by path: one
+    /// inside a folder just moved is somewhere else now, and the old path would drop changes
+    /// made there by whatever comes to stand there. Made again then, at the next batch (a pass
+    /// over the index); not for a move that holds none, which is nearly every one.
+    fn forget_pruned_if_moved(&self, moved: &[u32]) {
+        if moved.is_empty() {
+            return;
+        }
+        let Some(delta) = self.delta.read().clone() else {
+            return;
+        };
+        let mut pruned = self.pruned.lock();
+        let stale = pruned
+            .as_ref()
+            .is_some_and(|(_, set)| moved.iter().any(|&id| set.any_within(id, &delta)));
+        if stale {
+            *pruned = None;
         }
     }
 
@@ -501,8 +870,87 @@ impl Shared {
         (follow, self.latest.lock().clone())
     }
 
+    /// Records what the stats saw into the delta, in order, a part at a time under its lock
+    /// ([`CHANGES_PER_LOCK`]: a search waits for one part at most), noting each change for the
+    /// log and, while a merge or a rebuild makes the next index, keeping it by path for that
+    /// one ([`Shared::replay`]). A change whose folder is in neither the index nor the delta
+    /// (its own change never came, or was lost) gets the folders missing on the way stat'ed,
+    /// outside the lock, and recorded before it.
+    fn record_changes(&self, changes: &[Change]) {
+        let mut waiting: Vec<Change> = Vec::new();
+        for part in changes.chunks(CHANGES_PER_LOCK) {
+            waiting.extend(self.record_part(part, false));
+        }
+        if waiting.is_empty() {
+            return;
+        }
+        // The folders on their way, from the top: those the delta has are passed over.
+        let mut folders: Vec<&Path> = waiting
+            .iter()
+            .flat_map(|(path, _)| path.ancestors().skip(1))
+            .collect();
+        folders.sort_unstable();
+        folders.dedup();
+        let mut filled: Vec<Change> = folders
+            .into_iter()
+            .filter(|dir| is_indexable(&self.opts.roots, dir))
+            .filter_map(|dir| {
+                let entry = self.fs.stat(dir).ok()?;
+                descends_into(&entry).then(|| (dir.to_path_buf(), Some(Seen::of(&entry))))
+            })
+            .collect();
+        filled.sort_by(|a, b| a.0.cmp(&b.0));
+        let lost = self.record_part(&filled, true).len() + self.record_part(&waiting, false).len();
+        if lost > 0 {
+            log::debug!("global search: {lost} changes whose folder is gone, not recorded");
+        }
+    }
+
+    /// Records `part` into the delta under one hold of its lock (see [`Self::record_changes`]);
+    /// returns the changes whose folder it doesn't have. `fill`: these are folders on the way
+    /// to such changes, recorded only where missing.
+    fn record_part(&self, part: &[Change], fill: bool) -> Vec<Change> {
+        let mut no_folder = Vec::new();
+        // In this order everywhere: the delta's lock, the changes kept by path, the log's.
+        let mut current = self.delta.write();
+        let mut replay = self.replay.lock();
+        let Some(delta) = current.as_mut().map(Arc::make_mut) else {
+            // No index yet (a first build): only kept for the one it makes.
+            if let Some(replay) = replay.as_mut() {
+                replay.extend(
+                    part.iter()
+                        .filter(|(path, _)| !self.is_denied(path))
+                        .cloned(),
+                );
+            }
+            return no_folder;
+        };
+        let mut unsaved = self.unsaved.lock();
+        for (path, seen) in part {
+            if self.is_denied(path) {
+                continue;
+            }
+            if fill && delta.find(path).is_some() {
+                continue;
+            }
+            let recorded = delta.record(path, seen.as_ref());
+            if recorded == Recorded::NoFolder {
+                no_folder.push((path.clone(), *seen));
+                continue;
+            }
+            unsaved.note(&recorded, seen.as_ref());
+            if let Some(replay) = replay.as_mut() {
+                replay.push((path.clone(), *seen));
+            }
+        }
+        drop(unsaved);
+        drop(replay);
+        drop(current);
+        no_folder
+    }
+
     /// The changes up to `positions` (from [`Self::positions_before_taking`]) are all in the
-    /// overlay now, so checkpoints may save them; not if following started over since.
+    /// delta now, so checkpoints may save them; not if following started over since.
     fn applied_up_to(&self, (follow, positions): (u64, Vec<Option<Cursor>>)) {
         let mut applied = self.applied.lock();
         if applied.0 == follow {
@@ -510,82 +958,48 @@ impl Shared {
         }
     }
 
-    /// Each temporary file made and deleted since the index was built leaves a removal record that
-    /// changes nothing, and they pile up until the next merge (tens of thousands, over 10 MB). Once
-    /// [`NEEDLESS_REMOVALS_EVERY`] more are in, drops those whose path the index doesn't have, in
-    /// one pass over the index. Not while a walk or a merge is making a new index: that one may
-    /// still have them.
+    /// Each temporary file made and deleted since the index was built leaves an item taken out
+    /// again in the delta, and they pile up until the next merge. Once [`NEEDLESS_REMOVALS_EVERY`]
+    /// more are in (or a quarter of what the delta holds, so a large delta isn't made again
+    /// every few seconds), the delta is made again without them ([`Delta::compacted`], one pass
+    /// over it): its ids change, so its log is written anew. Not while a walk or a merge makes a
+    /// new index: that one gets a delta of its own.
+    ///
+    /// [`Delta::compacted`]: crate::index::Delta::compacted
     fn drop_needless_removals(&self) {
-        let count = self.overlay.lock().removed_count();
+        let (dead, live) = self
+            .delta
+            .read()
+            .as_ref()
+            .map_or((0, 0), |d| (d.dead_len(), d.live_len()));
         let looked_at = self.removals_looked_at.load(Ordering::Relaxed);
-        if count < looked_at {
-            // A merge or build took records away since.
-            self.removals_looked_at.store(count, Ordering::Relaxed);
+        if dead < looked_at {
+            // A merge or build made the delta anew since.
+            self.removals_looked_at.store(dead, Ordering::Relaxed);
             return;
         }
-        if count < looked_at + NEEDLESS_REMOVALS_EVERY {
+        if dead < looked_at + NEEDLESS_REMOVALS_EVERY.max(live / 4) {
             return;
         }
-        let state = || {
-            (
-                self.building.load(Ordering::Acquire) || self.merging.load(Ordering::Acquire),
-                self.rebuilds.load(Ordering::Acquire),
-                self.merges.load(Ordering::Acquire),
-            )
-        };
-        let before = state();
-        if before.0 {
+        if self.building.load(Ordering::Acquire) || self.merging.load(Ordering::Acquire) {
             return;
         }
-        let Some(index) = self.index.read().clone() else {
+        let mut current = self.delta.write();
+        let Some(delta) = current.as_mut() else {
             return;
         };
-        let candidates = self.overlay.lock().removed_hiding_nothing_added();
-        let mut parents: Vec<PathBuf> = candidates
-            .iter()
-            .filter_map(|p| p.parent().map(Path::to_path_buf))
-            .collect();
-        parents.sort_unstable();
-        parents.dedup();
-        let indexed: HashMap<PathBuf, HashSet<String>> = index
-            .children_of(&parents, &self.stopped)
-            .into_iter()
-            .map(|(dir, names)| {
-                (
-                    dir,
-                    names
-                        .into_iter()
-                        .map(|(n, _)| index_name_key(&n).into_owned())
-                        .collect(),
-                )
-            })
-            .collect();
-        if self.stopped.load(Ordering::Relaxed) {
-            return;
-        }
-        let needless: Vec<PathBuf> = candidates
-            .into_iter()
-            .filter(|path| {
-                let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
-                    return false;
-                };
-                !indexed.get(dir).is_some_and(|names| {
-                    names.contains(index_name_key(&name.to_string_lossy()).as_ref())
-                })
-            })
-            .collect();
-        let mut overlay = self.overlay.lock();
-        // A new index came, or is being made, meanwhile: it was looked at for the old one.
-        if state() == before {
-            overlay.forget_removed(&needless);
-        }
-        self.removals_looked_at
-            .store(overlay.removed_count(), Ordering::Relaxed);
+        let compact = delta.compacted();
+        // In the delta's lock: no change is noted for the old ids after this.
+        self.unsaved.lock().start_over();
+        *delta = Arc::new(compact);
+        drop(current);
+        self.removals_looked_at.store(0, Ordering::Relaxed);
+        log::debug!("global search: {dead} items taken out again dropped from the changes");
     }
 
-    /// Moved-in (or newly visible) folder: record its contents in the overlay too (the index has
-    /// the old paths), add the folders inside to `dirs` and complete listings to `listed`.
-    /// Returns `false` if the remaining `budget` is exhausted (left to a rebuild).
+    /// Moved-in (or newly visible) folder: its contents go into `changes` too (the index has the
+    /// old paths), the folders inside into `dirs` and complete listings into `listed`. Returns
+    /// `false` if the remaining `budget` is exhausted (left to a rebuild).
     fn record_tree(
         &self,
         dir: &Path,
@@ -593,8 +1007,10 @@ impl Shared {
         budget: &mut usize,
         dirs: &mut Vec<PathBuf>,
         listed: &mut HashMap<PathBuf, HashSet<String>>,
+        changes: &mut Vec<Change>,
     ) -> bool {
         let mut stack = vec![dir.to_path_buf()];
+        let rules = self.rules();
         while let Some(dir) = stack.pop() {
             if respect_skips && self.skips_contents_of(&dir) {
                 continue;
@@ -606,13 +1022,17 @@ impl Shared {
                 }
                 continue;
             };
-            let mut names = HashSet::new();
+            // The whole listing first: a build folder is known by the names beside it.
+            let mut entries = Vec::new();
             let mut complete = true;
             for item in iter {
-                let Ok(entry) = item else {
-                    complete = false;
-                    continue;
-                };
+                match item {
+                    Ok(entry) => entries.push(entry),
+                    Err(_) => complete = false,
+                }
+            }
+            let mut names = HashSet::with_capacity(entries.len());
+            for entry in &entries {
                 names.insert(index_name_key(&entry.name).into_owned());
                 if self.stopped.load(Ordering::Relaxed) {
                     if respect_skips {
@@ -628,13 +1048,25 @@ impl Shared {
                 }
                 *budget -= 1;
                 let path = dir.join(&*entry.name);
-                if !self.record_change(path.clone(), Some(Seen::of(&entry))) {
+                if self.is_denied(&path) {
                     continue;
                 }
-                if descends_into(&entry) && (!respect_skips || !self.skips_contents_of(&path)) {
+                // Gone into as a build would ([`BuildRules::skips_folder`]).
+                if descends_into(entry)
+                    && !rules.skips_folder(
+                        &entry.sort_key,
+                        || path.clone(),
+                        |marks| {
+                            entries
+                                .iter()
+                                .any(|e| e.kind != EntryKind::Dir && marks(&e.sort_key))
+                        },
+                    )
+                {
                     stack.push(path.clone());
-                    dirs.push(path);
+                    dirs.push(path.clone());
                 }
+                changes.push((path, Some(Seen::of(entry))));
             }
             if complete {
                 listed.insert(dir, names);
@@ -726,10 +1158,10 @@ impl Shared {
         }
     }
 
-    /// For folders that changed: whatever the index or the overlay still has inside one of them
-    /// that's no longer there is recorded as removed. A folder deleted and made again (or replaced
-    /// by one moved in) is reported only as the folder itself, so this is where its old contents
-    /// go. Folders that can't be listed completely are not pruned.
+    /// For folders that changed: whatever the index or the delta still has inside one of them
+    /// that's no longer there is taken out. A folder deleted and made again (or replaced by one
+    /// moved in) is reported only as the folder itself, so this is where its old contents go.
+    /// Folders that can't be listed completely are not pruned.
     ///
     /// When `discover_subtrees` is enabled, newly visible direct children observed in the same
     /// listing (e.g. a same-name replacement within one settle batch) are also recorded, and
@@ -748,9 +1180,10 @@ impl Shared {
         if dirs.is_empty() {
             return;
         }
-        let Some(index) = self.index.read().clone() else {
+        let Some(delta) = self.delta.read().clone() else {
             return;
         };
+        let index = Arc::clone(delta.main());
         // If a rebuild or merge replaced the index while `listed` was collected, ignore the
         // pre-swap listings so they cannot prune entries from the newer index.
         let empty_listed = HashMap::new();
@@ -779,24 +1212,20 @@ impl Shared {
         if dirs.is_empty() {
             return;
         }
-        let indexed = index.children_of(&dirs, &self.stopped);
-        let mut known: HashMap<&Path, Vec<String>> = HashMap::new();
-        for (dir, children) in &indexed {
-            known
-                .entry(dir.as_path())
-                .or_default()
-                .extend(children.iter().map(|(name, _)| name.clone()));
-        }
-        // One lock and one pass over the overlay for all folders, not one per folder.
-        let added = self.overlay.lock().added_names_in(&dirs);
-        for (dir, names) in added {
-            known.entry(dir).or_default().extend(names);
-        }
-        if discover_subtrees {
-            for dir in &dirs {
-                known.entry(dir.as_path()).or_default();
-            }
-        }
+        // What the index and the delta have in each, as they are now: through the children
+        // table and the delta's own (#2006), not a pass over the index.
+        let epoch = delta.version().0;
+        let known: Vec<(&Path, Vec<(String, u32)>)> = dirs
+            .iter()
+            .filter_map(|dir| match delta.names_in(dir) {
+                Some(names) => Some((dir.as_path(), names)),
+                None if discover_subtrees => Some((dir.as_path(), Vec::new())),
+                None => None,
+            })
+            .collect();
+        drop(delta);
+        let mut gone: Vec<u32> = Vec::new();
+        let mut discovered_changes: Vec<Change> = Vec::new();
         let mut discovered_dirs: Vec<PathBuf> = Vec::new();
         let mut discovered_listed: HashMap<PathBuf, HashSet<String>> = HashMap::new();
         for (dir, names) in known {
@@ -829,36 +1258,33 @@ impl Shared {
                     (here, entries, complete)
                 };
             if can_prune {
-                let mut overlay = self.overlay.lock();
-                for name in &names {
-                    if !here.contains(index_name_key(name).as_ref()) {
-                        let child = dir.join(name);
-                        if !self.is_denied(&child) {
-                            overlay.record(child, None);
-                        }
-                    }
-                }
+                gone.extend(
+                    names
+                        .iter()
+                        .filter(|(name, _)| !here.contains(index_name_key(name).as_ref()))
+                        .map(|&(_, id)| id),
+                );
             }
             let Some(entries) = fresh_entries else {
                 continue;
             };
             let known_keys: HashSet<String> = names
                 .iter()
-                .map(|name| index_name_key(name).into_owned())
+                .map(|(name, _)| index_name_key(name).into_owned())
                 .collect();
             for entry in entries {
                 if self.stopped.load(Ordering::Relaxed) {
                     return;
                 }
                 let child = dir.join(&*entry.name);
-                let is_unseen = !known_keys.contains(index_name_key(&entry.name).as_ref())
-                    || self.overlay.lock().is_removed(&child);
+                if self.is_denied(&child) {
+                    continue;
+                }
+                let is_unseen = !known_keys.contains(index_name_key(&entry.name).as_ref());
                 if !is_unseen {
                     continue;
                 }
-                if !self.record_change(child.clone(), Some(Seen::of(&entry))) {
-                    continue;
-                }
+                discovered_changes.push((child.clone(), Some(Seen::of(&entry))));
                 if descends_into(&entry) && !self.skips_contents_of(&child) {
                     discovered_dirs.push(child.clone());
                     let mut budget = MOVED_IN_MAX;
@@ -868,11 +1294,46 @@ impl Shared {
                         &mut budget,
                         &mut discovered_dirs,
                         &mut discovered_listed,
+                        &mut discovered_changes,
                     ) {
                         self.request_build(Rebuild::LargeMoveIn(MOVED_IN_MAX));
                     }
                 }
             }
+        }
+        if !gone.is_empty() {
+            // Taken out with what was below them, noted for the log and kept by path for an index
+            // being made; not if the delta was made again meanwhile (its ids are others).
+            let mut current = self.delta.write();
+            if let Some(delta) = current
+                .as_mut()
+                .filter(|d| d.version().0 == epoch)
+                .map(Arc::make_mut)
+            {
+                let mut replay = self.replay.lock();
+                let mut unsaved = self.unsaved.lock();
+                for id in gone {
+                    // Taken out meanwhile (with a folder above it).
+                    if !delta.is_there(id) {
+                        continue;
+                    }
+                    let path = delta.path_of(id);
+                    if self.is_denied(&path) {
+                        continue;
+                    }
+                    if let Some(replay) = replay.as_mut() {
+                        replay.push((path, None));
+                    }
+                    delta.remove(id);
+                    unsaved.removed(id);
+                }
+                drop(unsaved);
+                drop(replay);
+            }
+            drop(current);
+        }
+        if !discovered_changes.is_empty() {
+            self.record_changes(&discovered_changes);
         }
         if !discovered_dirs.is_empty() {
             self.forget_what_is_gone(&discovered_dirs, &discovered_listed, false, Some(&index));

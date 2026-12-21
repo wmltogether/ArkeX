@@ -117,12 +117,12 @@ fn measure() -> Result<Report, BenchError> {
     let options = crate::global_search::local_index_options(
         roots.clone(),
         drives,
-        Some(dir.path().join("index.bin")),
+        (!cfg!(target_os = "macos")).then(|| dir.path().join("index.bin")),
         journal.clone().map(|j| j as Arc<dyn Journal>),
         Arc::new(|| true),
         defaults.search_skip_build_dirs,
         defaults.search_excluded,
-        true,
+        crate::global_search::default_exclusions(true, &defaults.search_defaults_added_back),
     );
 
     let started = Instant::now();

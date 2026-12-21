@@ -1,4 +1,5 @@
 use super::*;
+use crate::platform::search_service::Version;
 use arke_core::fake::FakeFs;
 use gpui::TestAppContext;
 use std::path::Path;
@@ -64,7 +65,7 @@ impl Fixture {
         }
     }
 
-    fn service(&self, cx: &TestAppContext) -> Arc<IndexService> {
+    fn service(&self, cx: &TestAppContext) -> Arc<IndexSet> {
         self.global
             .read_with(cx, |global, _| global.service.clone().unwrap())
     }

@@ -448,7 +448,10 @@ pub(crate) fn take_launches_for_test(cx: &mut App) -> Vec<PathBuf> {
     std::mem::take(&mut cx.global_mut::<TestLaunches>().0)
 }
 
-/// Starts one extension contribution's host for `path`.
+/// Starts one extension contribution's host for an on-disk `path`.
+///
+/// Virtual paths (such as nested `archive://` entries) must be materialized to local cache
+/// before launching a host process.
 #[expect(
     clippy::significant_drop_tightening,
     reason = "the process table remains locked across spawn so concurrent launches cannot create duplicate hosts"
@@ -459,7 +462,7 @@ pub(crate) fn launch_contribution(
     contribution: &Contribution,
     cx: &mut App,
 ) -> bool {
-    if !is_enabled(cx, extension) {
+    if arke_core::site::off_disk(path) || !is_enabled(cx, extension) {
         return false;
     }
     #[cfg(test)]
@@ -489,7 +492,7 @@ pub(crate) fn launch_contribution(
         if let Some(child) = hosts.get_mut(&key)
             && let Ok(None) = child.try_wait()
         {
-            activate_host_process(child.id());
+            crate::platform::sys::activate_host_process(child.id());
             started = true;
         }
         if started {
@@ -526,19 +529,6 @@ fn host_processes() -> &'static HostTable {
     HOSTS.get_or_init(|| parking_lot::Mutex::new(HashMap::new()))
 }
 
-#[cfg(target_os = "macos")]
-fn activate_host_process(pid: u32) {
-    use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
-    if let Some(application) =
-        NSRunningApplication::runningApplicationWithProcessIdentifier(pid.cast_signed())
-    {
-        application.activateWithOptions(NSApplicationActivationOptions::empty());
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-fn activate_host_process(_pid: u32) {}
-
 /// Whether an ordinary open can be claimed before a virtual file is staged.
 pub(crate) fn claims_default_open(cx: &App, path: &Path) -> bool {
     #[cfg(test)]
@@ -548,8 +538,11 @@ pub(crate) fn claims_default_open(cx: &App, path: &Path) -> bool {
     default_open_contribution(cx, path).is_some()
 }
 
-/// Ordinary file opening, shared by the browser, Home and extension hosts. Explicit folder
-/// navigation and an explicitly chosen external application bypass this decision.
+/// Ordinary file opening for an on-disk `path`, shared by the browser, Home and extension
+/// hosts. Explicit folder navigation and an explicitly chosen external application bypass this
+/// decision. Virtual paths (such as nested `archive://` entries) are claimed via
+/// [`claims_default_open`] and materialized before launching an extension host.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DefaultOpenRoute {
     Extension,
     ArchiveFolder(PathBuf),
@@ -557,7 +550,7 @@ pub(crate) enum DefaultOpenRoute {
 }
 
 pub(crate) fn default_open_route(path: &Path, cx: &App) -> DefaultOpenRoute {
-    if claims_default_open(cx, path) {
+    if !arke_core::site::off_disk(path) && claims_default_open(cx, path) {
         DefaultOpenRoute::Extension
     } else if let Some(folder) = crate::explorer::enter::as_folder(path) {
         DefaultOpenRoute::ArchiveFolder(folder)
@@ -857,5 +850,34 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[gpui::test]
+    fn nested_archive_claims_pre_staging_but_host_launch_requires_an_on_disk_path(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(|cx| {
+            crate::settings::SettingsStore::init(None, cx);
+            record_launches_for_test(cx);
+            let local = PathBuf::from("/fixture/outer.zip");
+            let nested = arke_core::archive_path::ArchivePath::new(&local, "inner.zip")
+                .unwrap()
+                .to_path();
+            let remote = PathBuf::from("sftp://host/outer.zip");
+
+            // Logical claim covers both on-disk archives and nested `archive://` entries so
+            // callers can pre-stage nested archives before launching the host.
+            assert!(claims_default_open(cx, &local));
+            assert!(claims_default_open(cx, &nested));
+            assert!(!claims_default_open(cx, &remote));
+
+            // Direct routing and host launching require a materialized on-disk path.
+            assert_eq!(default_open_route(&local, cx), DefaultOpenRoute::Extension);
+            assert_ne!(default_open_route(&nested, cx), DefaultOpenRoute::Extension);
+            assert!(!open_default(&nested, cx));
+            assert!(!open_default(&remote, cx));
+            assert!(open_default(&local, cx));
+            assert_eq!(take_launches_for_test(cx), vec![local]);
+        });
     }
 }

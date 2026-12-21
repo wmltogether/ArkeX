@@ -11,9 +11,12 @@
 //! - With the optional background service (`arke-indexd`) installed, NTFS drives update live from
 //!   the USN journal and changes made while closed are caught up on next start. Install/remove goes
 //!   through UAC.
-//! - Network locations (SMB, mapped drives) aren't indexed by default, since walking a NAS keeps
-//!   its disks and the network busy. Each one is opted in from the sidebar context menu
-//!   (`Settings::search_network`) and gets its own index and cache file, so a slow or offline share
+//! - Network locations (SMB shares, mapped drives) are indexed too while "add network drives and
+//!   recently opened shares automatically" is on (`Settings::search_network_auto`, the default),
+//!   except WebDAV ones (SharePoint libraries and the like): walking those whole gets the
+//!   connection dropped (#1592), so they only join when added by hand. Each location can be opted
+//!   in or out from the sidebar context menu (`Settings::search_network`,
+//!   `Settings::search_network_excluded`) and gets its own index and cache file, so a slow or offline share
 //!   never holds up local drives. Unreachable shares use the last cache (no rebuild, results stay)
 //!   and are probed again when Arke regains focus. Full rewalks happen at most daily; otherwise the
 //!   watcher keeps them current. A share reached both through a mapped drive and as
@@ -27,11 +30,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use arke_core::Fs;
 use arke_core::index::{IndexHit, ItemSink, RootDrive};
 use arke_core::index_query::{self as iq, NameMatch};
-use arke_core::index_service::{IndexOptions, IndexService, IndexStatus};
+use arke_core::index_service::{IndexOptions, IndexService, IndexSet, IndexStatus};
 use arke_core::journal::Journal;
 use gpui::{App, AppContext, Context, Entity, Global, Subscription, Task};
 
-use crate::platform::search_service::{self, Action, Info, Registration, State, Version};
+use crate::platform::search_service::{self, Action, Info, JournalMonitor, Registration, State};
 use crate::settings::SettingsStore;
 use crate::shell::{PlaceKind, Shell};
 
@@ -89,7 +92,7 @@ const NET_THREADS: usize = 8;
 /// enter the full traversal shortcut, even when their index is ready.
 #[derive(Default)]
 struct Published {
-    local: Weak<IndexService>,
+    local: Weak<IndexSet>,
     covers_tree: bool,
     network: Vec<Weak<IndexService>>,
     additional: Vec<Weak<IndexService>>,
@@ -109,10 +112,11 @@ pub(crate) fn indexed_tree(
     found: &mut ItemSink<'_>,
 ) -> Option<arke_core::index::IndexedTree> {
     let published = PUBLISHED.read();
-    let mut services: Vec<_> = published.network.iter().filter_map(Weak::upgrade).collect();
-    if published.covers_tree {
-        services.extend(published.local.upgrade());
-    }
+    let services: Vec<_> = published.network.iter().filter_map(Weak::upgrade).collect();
+    let local = published
+        .covers_tree
+        .then(|| published.local.upgrade())
+        .flatten();
     drop(published);
     let mut handed = false;
     for service in services {
@@ -125,7 +129,8 @@ pub(crate) fn indexed_tree(
             return tree;
         }
     }
-    None
+    let local = local?;
+    local.items_under(dir, show_hidden, cancel, found)
 }
 
 /// Index of one network location.
@@ -142,14 +147,12 @@ pub(crate) struct NetIndex {
 }
 
 struct StartedIndex {
-    service: Arc<IndexService>,
+    service: Arc<IndexSet>,
     registration: Option<std::io::Result<Info>>,
-    #[cfg(target_os = "macos")]
     journal_ready: Option<bool>,
 }
 
 pub(crate) struct GlobalSearch {
-    #[cfg(target_os = "macos")]
     pub(crate) external: crate::platform::external_search::External,
     /// Network locations added by the user (same order as settings)
     pub(crate) net: Vec<NetIndex>,
@@ -158,17 +161,18 @@ pub(crate) struct GlobalSearch {
     /// Local drives and folders excluded from the index (from settings)
     skipped_drives: Vec<PathBuf>,
     excluded: Vec<PathBuf>,
+    /// The default exclusions added back (from settings).
+    added_back: Vec<String>,
     fs: Arc<dyn Fs>,
     shell: Arc<dyn Shell>,
     roots: Roots,
     cache: Option<PathBuf>,
     enabled: bool,
-    service: Option<Arc<IndexService>>,
+    service: Option<Arc<IndexSet>>,
     pub(crate) status: IndexStatus,
     pub(crate) service_registration: Registration,
     service_task: Option<Task<()>>,
-    #[cfg(target_os = "macos")]
-    journal_ready_task: Option<Task<()>>,
+    journal_monitor: JournalMonitor,
     _settings: Subscription,
     /// Saves what the index services recorded when Arke quits ([`Self::save_before_quit`]).
     _quit: Subscription,
@@ -195,7 +199,6 @@ impl GlobalSearch {
         let entity = cx.new(|cx| {
             let sub = cx.observe(&settings, |this: &mut Self, _, cx| this.sync(cx));
             let mut this = Self {
-                #[cfg(target_os = "macos")]
                 external: crate::platform::external_search::External::default(),
                 net: Vec::new(),
                 skip_build_dirs: SettingsStore::global(cx)
@@ -212,6 +215,11 @@ impl GlobalSearch {
                     .settings
                     .search_excluded
                     .clone(),
+                added_back: SettingsStore::global(cx)
+                    .read(cx)
+                    .settings
+                    .search_defaults_added_back
+                    .clone(),
                 fs,
                 shell,
                 roots,
@@ -221,8 +229,7 @@ impl GlobalSearch {
                 status: IndexStatus::default(),
                 service_registration: Registration::default(),
                 service_task: None,
-                #[cfg(target_os = "macos")]
-                journal_ready_task: None,
+                journal_monitor: JournalMonitor::default(),
                 _settings: sub,
                 _quit: cx.on_app_quit(Self::save_before_quit),
                 worker: None,
@@ -242,19 +249,23 @@ impl GlobalSearch {
     /// (whose journal would replay it). Written on a background thread; nothing to write, no
     /// write.
     fn save_before_quit(&mut self, cx: &mut Context<Self>) -> impl Future<Output = ()> + use<> {
+        let local = self.service.clone();
         let services: Vec<Arc<IndexService>> = self
-            .service
+            .net
             .iter()
-            .chain(self.net.iter().filter_map(|n| n.service.as_ref()))
+            .filter_map(|n| n.service.as_ref())
             .cloned()
             .collect();
         let background = cx.background_executor().clone();
         async move {
-            if services.is_empty() {
+            if local.is_none() && services.is_empty() {
                 return;
             }
             background
                 .spawn(async move {
+                    if let Some(local) = local {
+                        local.save_changes();
+                    }
                     for service in services {
                         service.save_changes();
                     }
@@ -296,32 +307,29 @@ impl GlobalSearch {
                     Vec::new()
                 };
                 // Where a mapped drive points comes from Windows' own record, no network access.
-                one_walk_per_share(settings.searched_network(&drives), |root| {
-                    use arke_core::net::NetProbe as _;
-                    real.then(|| crate::platform::sys::SystemNetProbe.unc(root))
-                        .flatten()
+                one_walk_per_share(settings.searched_network(&drives, network_target), |root| {
+                    real.then(|| network_target(root)).flatten()
                 })
             } else {
                 Vec::new()
             };
-        #[cfg(target_os = "macos")]
-        self.external.sync(
-            if want {
-                settings.search_external_roots.clone()
-            } else {
-                Vec::new()
-            },
-            skip,
-            &self.fs,
-            cx,
-        );
+        let added_back = settings.search_defaults_added_back.clone();
+        self.external.sync_from_settings(want, &self.fs, cx);
         let same_drives = skip == self.skip_build_dirs && scope.0 == self.skipped_drives;
+        if added_back != self.added_back {
+            // Default exclusions added back or taken again: the index there is is brought in
+            // line, no rebuild (a service started over below starts with them).
+            if same_drives && let Some(service) = &self.service {
+                service.set_defaults_added_back(&added_back);
+            }
+            self.added_back = added_back;
+        }
         if same_drives
             && scope.1 != self.excluded
             && let Some(service) = &self.service
         {
-            // Only the folders left out: the index keeps answering while it is built without
-            // them, and Settings keeps its list of the busiest folders.
+            // Only the folders left out: what is inside them is taken out of the index there is
+            // (or listed again), no rebuild, and Settings keeps its list of the busiest folders.
             self.excluded = scope.1;
             service.set_excluded(self.excluded.clone());
         } else if !same_drives || scope.1 != self.excluded {
@@ -342,9 +350,8 @@ impl GlobalSearch {
             return;
         }
         self.enabled = want;
-        #[cfg(target_os = "macos")]
         if !want {
-            self.journal_ready_task = None;
+            self.journal_monitor.stop();
             self.service_registration.reset_journal();
         }
         // Off: dropping the service stops the walk and the watcher.
@@ -359,8 +366,7 @@ impl GlobalSearch {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
-        #[cfg(target_os = "macos")]
-        drop(self.journal_ready_task.take());
+        self.journal_monitor.stop();
         let fs = Arc::clone(&self.fs);
         let shell = Arc::clone(&self.shell);
         let roots = self.roots.clone();
@@ -369,18 +375,18 @@ impl GlobalSearch {
             (real && search_service::supported() && self.service_registration.error().is_none())
                 .then(|| self.service_registration.begin_probe())
                 .flatten();
-        #[cfg(target_os = "macos")]
         let readiness_generation = self.service_registration.generation();
-        let skip_build_dirs = self.skip_build_dirs;
-        let skipped_drives = self.skipped_drives.clone();
-        let excluded = self.excluded.clone();
-        let cache = self.cache.clone();
+        let (skip_build_dirs, skipped_drives) = (self.skip_build_dirs, self.skipped_drives.clone());
+        let (excluded, added_back) = (self.excluded.clone(), self.added_back.clone());
+        let cache = self
+            .cache
+            .clone()
+            .filter(|_| !(real && cfg!(target_os = "macos")));
         let (changed_tx, changed_rx) = flume::unbounded::<()>();
         let (service_tx, service_rx) = flume::bounded::<StartedIndex>(1);
         crate::explorer::spawn_thread("index-roots", move || {
             // The background service only applies to real drives, not the fake ones in tests.
             let registration = (real && search_service::supported()).then(search_service::query);
-            #[cfg(target_os = "macos")]
             let journal_ready = registration
                 .as_ref()
                 .and_then(|result| result.as_ref().ok())
@@ -407,21 +413,21 @@ impl GlobalSearch {
                 can_build(real),
                 skip_build_dirs,
                 excluded,
-                real,
+                default_exclusions(real, &added_back),
             );
             let fs = if real {
                 local_index_fs(fs, &options.roots)
             } else {
                 fs
             };
-            let service = IndexService::start(fs, options, move || {
+            // A service per drive, each with a file of its own, searched as one.
+            let service = IndexSet::start(fs, options, move || {
                 let _ = changed_tx.send(());
             });
             // Receiver already gone (turned off again): the service drops here and stops.
             let _ = service_tx.send(StartedIndex {
                 service: Arc::new(service),
                 registration,
-                #[cfg(target_os = "macos")]
                 journal_ready,
             });
         });
@@ -437,21 +443,7 @@ impl GlobalSearch {
                 return;
             };
             let stored = this.update(cx, |this, cx| {
-                this.service = Some(started.service);
-                if let (Some(probe), Some(registration)) = (probe, started.registration) {
-                    this.service_registration.complete(probe, registration);
-                }
-                this.refresh_status(cx);
-                #[cfg(target_os = "macos")]
-                if real && readiness_generation == this.service_registration.generation() {
-                    if this
-                        .service_registration
-                        .observe_journal(this.enabled, started.journal_ready)
-                    {
-                        this.restart_local_index(cx);
-                    }
-                    this.sync_journal_monitor(cx);
-                }
+                this.finish_start(started, probe, real, readiness_generation, cx);
             });
             // The service notifies on status changes, and periodically while building.
             while stored.is_ok() && changed_rx.recv_async().await.is_ok() {
@@ -461,6 +453,30 @@ impl GlobalSearch {
                 }
             }
         }));
+    }
+
+    fn finish_start(
+        &mut self,
+        started: StartedIndex,
+        probe: Option<u64>,
+        real: bool,
+        readiness_generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.service = Some(started.service);
+        if let (Some(probe), Some(registration)) = (probe, started.registration) {
+            self.service_registration.complete(probe, registration);
+        }
+        self.refresh_status(cx);
+        if real && readiness_generation == self.service_registration.generation() {
+            if self
+                .service_registration
+                .observe_journal(self.enabled, started.journal_ready)
+            {
+                self.restart_local_index(cx);
+            }
+            self.sync_journal_monitor(cx);
+        }
     }
 
     /// Sync network locations with settings: stop removed ones (dropping the service stops
@@ -501,30 +517,16 @@ impl GlobalSearch {
             .iter()
             .filter_map(|n| n.service.as_ref().map(Arc::downgrade))
             .collect();
-        #[cfg(target_os = "macos")]
-        {
-            published.additional = self.external.services().map(Arc::downgrade).collect();
-            published.revision = self.scope_revision();
-        }
+        published.additional = self.external.services().map(Arc::downgrade).collect();
+        published.revision = self.scope_revision();
     }
 
-    pub(crate) fn scope_revision(&self) -> u64 {
-        #[cfg(target_os = "macos")]
-        {
-            self.external.revision
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            0
-        }
+    pub(crate) const fn scope_revision(&self) -> u64 {
+        self.external.revision()
     }
 
     pub(crate) fn building_first_index(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        if self.external.building() {
-            return true;
-        }
-        self.status.count.is_none()
+        self.external.building() || self.status.count.is_none()
     }
 
     /// Start indexing a network location. If not opened yet this session (NAS may be asleep), read
@@ -582,9 +584,12 @@ impl GlobalSearch {
                 skip_build_dirs,
                 passive: !online,
                 excluded: Vec::new(),
+                // The default exclusions are this PC's system folders, not a share's.
+                defaults: arke_core::index::DefaultExclusions::default(),
                 max_items: Some(NET_MAX_ITEMS),
                 // After the first walk, folders whose contents can't have changed aren't listed again.
                 incremental: true,
+                private_bytes,
             };
             let service = IndexService::start(fs, options, move || {
                 let _ = changed_tx.send(());
@@ -688,16 +693,9 @@ impl GlobalSearch {
 
     /// Searchable coverage and any persistent warning, independent of build progress.
     pub(crate) fn coverage_status(&self) -> (IndexStatus, bool) {
-        #[cfg(target_os = "macos")]
-        {
-            let mut status = self.status;
-            let partial = self.external.coverage(&mut status);
-            (status, partial)
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            (self.status, false)
-        }
+        let mut status = self.status;
+        let partial = self.external.coverage(&mut status);
+        (status, partial)
     }
 
     /// Item count of local plus network indexes, once the local index is built.
@@ -722,13 +720,13 @@ impl GlobalSearch {
         }
     }
 
-    /// The local search index, including platform-filtered views used by search settings.
-    pub(crate) fn local_service(cx: &App) -> Option<Arc<IndexService>> {
+    /// The local drives' index service, for folder sizes and search settings.
+    pub(crate) fn local_service(cx: &App) -> Option<Arc<IndexSet>> {
         Self::global(cx).and_then(|g| g.read(cx).service.clone())
     }
 
     /// The published local index only when it covers the same entries as a full traversal.
-    pub(crate) fn complete_local_service() -> Option<Arc<IndexService>> {
+    pub(crate) fn complete_local_service() -> Option<Arc<IndexSet>> {
         let published = PUBLISHED.read();
         published
             .covers_tree
@@ -747,11 +745,10 @@ impl GlobalSearch {
         cx: &App,
     ) -> Option<Task<Found>> {
         let service = self.service.clone()?;
-        let net: Vec<Arc<IndexService>> =
-            self.net.iter().filter_map(|n| n.service.clone()).collect();
-        #[cfg(target_os = "macos")]
-        let net: Vec<_> = net
-            .into_iter()
+        let net: Vec<Arc<IndexService>> = self
+            .net
+            .iter()
+            .filter_map(|n| n.service.clone())
             .chain(self.external.services().cloned())
             .collect();
         let history = crate::search_history::SearchHistory::snapshot_for_search(cx);
@@ -792,15 +789,11 @@ impl GlobalSearch {
 
     pub(crate) fn service_outdated(&self) -> Option<String> {
         let info = self.service_registration.info()?;
-        if !info.registered() || info.version.is_bundled() {
+        if !info.registered() {
             return None;
         }
-        match &info.version {
-            #[cfg(any(not(target_os = "macos"), test))]
-            Version::Copied(version) => service_outdated(version.clone()),
-            #[cfg(any(target_os = "macos", test))]
-            Version::Bundled => None,
-        }
+        info.version
+            .check_copied(|version| service_outdated(version.map(str::to_owned)))
     }
 
     fn restart_local_index(&mut self, cx: &mut Context<Self>) {
@@ -814,47 +807,34 @@ impl GlobalSearch {
         self.start(cx);
     }
 
-    #[cfg(target_os = "macos")]
-    fn sync_journal_monitor(&mut self, cx: &mut Context<Self>) {
-        self.journal_ready_task = None;
-        if !matches!(self.roots, Roots::Local)
-            || !self.service_registration.journal_enabled(self.enabled)
-        {
-            self.service_registration.reset_journal();
-            return;
-        }
-        self.watch_journal_ready_events(search_service::watch_journal_ready(), cx);
+    const fn journal_state(&mut self) -> (&mut Registration, bool) {
+        (&mut self.service_registration, self.enabled)
     }
 
-    #[cfg(target_os = "macos")]
+    fn sync_journal_monitor(&mut self, cx: &mut Context<Self>) {
+        self.journal_monitor.sync(
+            &mut self.service_registration,
+            self.enabled,
+            matches!(self.roots, Roots::Local),
+            cx,
+            Self::journal_state,
+            Self::restart_local_index,
+        );
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
     fn watch_journal_ready_events(
         &mut self,
         events: flume::Receiver<bool>,
         cx: &mut Context<Self>,
     ) {
-        let generation = self.service_registration.generation();
-        self.service_registration.monitor_journal();
-        self.journal_ready_task = Some(cx.spawn(async move |this, cx| {
-            while let Ok(ready) = events.recv_async().await {
-                let keep = this.update(cx, |this, cx| {
-                    if generation != this.service_registration.generation()
-                        || !this.service_registration.journal_enabled(this.enabled)
-                    {
-                        return false;
-                    }
-                    if this
-                        .service_registration
-                        .observe_journal(this.enabled, Some(ready))
-                    {
-                        this.restart_local_index(cx);
-                    }
-                    true
-                });
-                if !keep.unwrap_or(false) {
-                    break;
-                }
-            }
-        }));
+        self.journal_monitor.watch_events(
+            &mut self.service_registration,
+            events,
+            cx,
+            Self::journal_state,
+            Self::restart_local_index,
+        );
     }
 
     /// Refreshes registration after activation; ServiceManagement and filesystem queries run off UI.
@@ -865,8 +845,7 @@ impl GlobalSearch {
         let Some(generation) = self.service_registration.begin_probe() else {
             return;
         };
-        #[cfg(target_os = "macos")]
-        drop(self.journal_ready_task.take());
+        self.journal_monitor.stop();
         let (tx, rx) = flume::bounded(1);
         crate::explorer::spawn_thread("index-service-status", move || {
             let result = search_service::query();
@@ -884,19 +863,14 @@ impl GlobalSearch {
                     return;
                 }
                 let changed = before.as_ref() != this.service_registration.info();
-                #[cfg(not(target_os = "macos"))]
-                let journal_started = ready == Some(true)
-                    && !this.status.live
-                    && this.status.count.is_some()
-                    && this.status.scanning.is_none();
-                #[cfg(target_os = "macos")]
-                let journal_started = this
-                    .service_registration
-                    .observe_journal(this.enabled, ready);
+                let journal_started = this.service_registration.observe_refresh_journal(
+                    this.enabled,
+                    ready,
+                    this.status,
+                );
                 if changed || journal_started {
                     this.restart_local_index(cx);
                 }
-                #[cfg(target_os = "macos")]
                 this.sync_journal_monitor(cx);
                 cx.notify();
             });
@@ -908,18 +882,7 @@ impl GlobalSearch {
     }
 
     pub(crate) fn update_service(&mut self, cx: &mut Context<Self>) {
-        let action = Action::SetEnabled(true);
-        #[cfg(any(target_os = "macos", test))]
-        let action = if self
-            .service_registration
-            .info()
-            .is_some_and(|info| info.version.is_bundled())
-        {
-            Action::Restart
-        } else {
-            action
-        };
-        self.run_service_action(action, cx);
+        self.run_service_action(self.service_registration.update_action(), cx);
     }
 
     pub(crate) fn open_service_settings(&mut self, cx: &mut Context<Self>) {
@@ -933,8 +896,7 @@ impl GlobalSearch {
         let Some(generation) = self.service_registration.begin_setup() else {
             return;
         };
-        #[cfg(target_os = "macos")]
-        drop(self.journal_ready_task.take());
+        self.journal_monitor.stop();
         cx.notify();
         let (tx, rx) = flume::bounded(1);
         crate::explorer::spawn_thread("index-service-setup", move || {
@@ -973,17 +935,13 @@ impl GlobalSearch {
         if restart {
             self.restart_local_index(cx);
         }
-        #[cfg(target_os = "macos")]
         self.sync_journal_monitor(cx);
         cx.notify();
     }
 
     /// Rewalk everything ("Rebuild").
     pub(crate) fn rebuild(&mut self, cx: &mut Context<Self>) {
-        #[cfg(target_os = "macos")]
         self.external.rebuild(cx);
-        #[cfg(not(target_os = "macos"))]
-        let _ = cx;
         if let Some(service) = &self.service {
             service.rebuild();
         }
@@ -1012,12 +970,10 @@ pub(crate) fn service_from_config() -> bool {
 /// update must not ask for that approval each time: raise this only in a release that changes
 /// what the service does for the index (journal reading, MFT listing), never for other changes.
 /// 0.12.0: cloud placeholder folders are listed from the MFT.
-#[cfg(any(not(target_os = "macos"), test))]
 const MIN_SERVICE_VERSION: (u64, u64, u64) = (0, 12, 0);
 
 /// `major.minor.patch` of a version text (`0.12.0`, `0.12.0-rc.1`, `0.12.0-nightly.20261201`); the
 /// suffix is ignored: a pre-release of a version has what that version's changes brought.
-#[cfg(any(not(target_os = "macos"), test))]
 fn version_core(text: &str) -> Option<(u64, u64, u64)> {
     let mut parts = text.trim().split('-').next()?.split('.');
     let mut next = || parts.next()?.parse::<u64>().ok();
@@ -1026,7 +982,6 @@ fn version_core(text: &str) -> Option<(u64, u64, u64)> {
 
 /// Whether an installed service program of this version serves this Arke: the same version, or
 /// one from [`MIN_SERVICE_VERSION`] on.
-#[cfg(any(not(target_os = "macos"), test))]
 fn service_adequate(installed: &str, this_arke: &str, minimum: (u64, u64, u64)) -> bool {
     if installed == this_arke {
         return true;
@@ -1036,7 +991,6 @@ fn service_adequate(installed: &str, this_arke: &str, minimum: (u64, u64, u64)) 
 
 /// The installed service's version if it is too old for this Arke (`installed`: what its program
 /// says; `None` when that can't be read, e.g. the file is gone, which an update repairs too).
-#[cfg(any(not(target_os = "macos"), test))]
 fn service_outdated(installed: Option<String>) -> Option<String> {
     match installed {
         Some(version)
@@ -1061,7 +1015,7 @@ pub(crate) struct Found {
 /// What a query looks through: the local drives' index, the network locations', and what the
 /// user visits (for ranking).
 struct Indexes<'a> {
-    local: &'a IndexService,
+    local: &'a IndexSet,
     net: &'a [Arc<IndexService>],
     history: Option<Arc<arke_core::frecency::FrecencySnapshot>>,
 }
@@ -1202,7 +1156,31 @@ impl Drop for CancelOnDrop {
     }
 }
 
-/// Options for the local index. Shared with `--bench index` (see `bench_index.rs`) so the
+/// This process's private memory in bytes, for the index services' merge log lines.
+fn private_bytes() -> Option<u64> {
+    crate::platform::sys::memory_use().map(|(_, _, _, private)| private)
+}
+
+/// The folders the local drives index leaves out by default, bound to this user's system folders,
+/// less the ones added back in settings. None for the fake drives of tests (`real` false).
+pub(crate) fn default_exclusions(
+    real: bool,
+    added_back: &[String],
+) -> arke_core::index::DefaultExclusions {
+    if !real {
+        return arke_core::index::DefaultExclusions::default();
+    }
+    arke_core::index::DefaultExclusions::new(&known_folders(), added_back)
+}
+
+/// The folders the default exclusions are bound to: this user's system folders, and Arke's own
+/// (settings, the log, caches, the index itself), which it writes to all the time while it runs.
+/// The one place both the index and Settings › Search take them from.
+pub(crate) fn known_folders() -> arke_core::index::KnownFolders {
+    arke_core::index::KnownFolders::of_this_user(arke_platform::paths::own_dirs())
+}
+
+/// Options for the local drives index. Shared with `--bench index` (see `bench_index.rs`) so the
 /// benchmark builds exactly what the app builds.
 pub(crate) fn local_index_options(
     roots: Vec<PathBuf>,
@@ -1212,18 +1190,12 @@ pub(crate) fn local_index_options(
     can_build: Arc<dyn Fn() -> bool + Send + Sync>,
     skip_build_dirs: bool,
     excluded: Vec<PathBuf>,
-    real: bool,
+    defaults: arke_core::index::DefaultExclusions,
 ) -> IndexOptions {
     // Half the cores (max 8) so indexing doesn't saturate small machines. Drives with a seek
     // penalty get one thread each instead (`drives`, #1329).
     let threads =
         (std::thread::available_parallelism().map_or(4, std::num::NonZero::get) / 2).clamp(1, 8);
-    let cache = if real && cfg!(target_os = "macos") {
-        // Rebuild at startup until changes made while the app was closed can be reconciled.
-        None
-    } else {
-        cache
-    };
     #[cfg(target_os = "macos")]
     arke_core::index::set_available_memory_reader(crate::platform::sys::available_memory);
     IndexOptions {
@@ -1240,8 +1212,10 @@ pub(crate) fn local_index_options(
         skip_build_dirs,
         passive: false,
         excluded,
+        defaults,
         max_items: None,
         incremental: false,
+        private_bytes,
     }
 }
 
@@ -1407,9 +1381,8 @@ pub(crate) fn folder_search_state(
     path: &std::path::Path,
     cx: &App,
 ) -> Option<SearchIntent> {
-    #[cfg(target_os = "macos")]
-    if let Some(intent) = network_search_state(st, path) {
-        return Some(intent);
+    if let Some(included) = crate::platform::external_search::menu_state(st, path) {
+        return Some(SearchIntent::additional(included));
     }
     if is_network_path(path) {
         return network_search_state(st, path);
@@ -1441,8 +1414,8 @@ pub(crate) fn apply_folder_search(path: PathBuf, intent: SearchIntent, cx: &mut 
 pub(crate) fn local_search_state(
     st: &crate::settings::Settings,
     path: &std::path::Path,
-    #[cfg(target_os = "macos")] index: Option<&IndexService>,
-    #[cfg(not(target_os = "macos"))] _: Option<&IndexService>,
+    #[cfg(target_os = "macos")] index: Option<&IndexSet>,
+    #[cfg(not(target_os = "macos"))] _: Option<&IndexSet>,
 ) -> Option<bool> {
     #[cfg(target_os = "macos")]
     if !index?
@@ -1627,33 +1600,35 @@ pub(crate) fn network_search_state(
     st: &crate::settings::Settings,
     path: &std::path::Path,
 ) -> Option<SearchIntent> {
-    #[cfg(target_os = "macos")]
-    {
+    if crate::platform::external_search::OWNS_ADDITIONAL_SCOPES {
         crate::platform::external_search::menu_state(st, path).map(SearchIntent::additional)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
+    } else {
         Some(SearchIntent::additional(is_searched(st, path)))
     }
 }
 
 /// Whether a network location is in "this PC" search: added explicitly, or (in auto mode) a mapped
 /// drive or recent share that isn't excluded.
-#[cfg(any(not(target_os = "macos"), test))]
 fn is_searched(st: &crate::settings::Settings, path: &std::path::Path) -> bool {
     st.search_network.iter().any(|p| p == path)
         || (auto_covered(st, path) && !st.search_network_excluded.iter().any(|p| p == path))
 }
 
-#[cfg(any(not(target_os = "macos"), test))]
 fn auto_covered(st: &crate::settings::Settings, path: &std::path::Path) -> bool {
     // Native macOS mounts and recent places are not automatic search roots.
-    !cfg!(target_os = "macos")
-        && st.search_network_auto
-        && (st.net_places.iter().any(|p| p == path)
-            || crate::platform::sys::network_drive_roots()
-                .iter()
-                .any(|p| p == path))
+    !crate::platform::external_search::OWNS_ADDITIONAL_SCOPES
+        && st.auto_covers(
+            path,
+            &crate::platform::sys::network_drive_roots(),
+            network_target,
+        )
+}
+
+/// Where a network location points (`\\server\share\...`), from Windows' own record; no network
+/// access. What tells a mapped drive on a WebDAV server from one on a file server.
+pub(crate) fn network_target(path: &std::path::Path) -> Option<PathBuf> {
+    use arke_core::net::NetProbe as _;
+    crate::platform::sys::SystemNetProbe.unc(path)
 }
 
 /// Add to or remove from "this PC" search (sidebar and folder context menus). Auto-added locations
@@ -1663,13 +1638,14 @@ pub(crate) fn apply_network_search(path: PathBuf, intent: SearchIntent, cx: &mut
     if network_search_state(settings, &path) != Some(intent) {
         return;
     }
-    #[cfg(target_os = "macos")]
-    match intent {
-        SearchIntent::Add => crate::platform::external_search::add(path, None, cx),
-        SearchIntent::Remove => crate::platform::external_search::remove(&path, cx),
-        SearchIntent::Include | SearchIntent::Exclude => (),
+    if crate::platform::external_search::OWNS_ADDITIONAL_SCOPES {
+        match intent {
+            SearchIntent::Add => crate::platform::external_search::apply_menu(path, true, cx),
+            SearchIntent::Remove => crate::platform::external_search::apply_menu(path, false, cx),
+            SearchIntent::Include | SearchIntent::Exclude => (),
+        }
+        return;
     }
-    #[cfg(not(target_os = "macos"))]
     SettingsStore::global(cx).update(cx, |s, cx| {
         s.update(
             |st| {
@@ -1702,7 +1678,7 @@ pub(crate) mod tests {
     #[cfg(target_os = "macos")]
     pub(crate) fn publish_home_fixture(
         global: &Entity<GlobalSearch>,
-        service: Arc<IndexService>,
+        service: Arc<IndexSet>,
         cx: &mut App,
     ) {
         global.update(cx, |global, cx| {

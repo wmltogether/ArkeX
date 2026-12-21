@@ -140,14 +140,21 @@ fn candidates_follow_cache_reopen_merge_append_and_truncation() {
         assert!(reopened.heap_bytes() > before);
     }
 
-    let mut overlay = Overlay::default();
-    overlay.record("/fixture/rarefile.txt".into(), None);
-    overlay.record(
-        "/fixture/rarefile-new.txt".into(),
-        Some(Seen::of(&file("rarefile-new.txt"))),
+    index.index_children();
+    let shared = Arc::new(index);
+    let mut delta = Delta::new(Arc::clone(&shared));
+    delta.record(Path::new("/fixture/rarefile.txt"), None);
+    delta.record(
+        Path::new("/fixture/rarefile-new.txt"),
+        Some(&Seen::of(&file("rarefile-new.txt"))),
     );
-    let merged = index
-        .merged(&overlay, &BuildRules::default(), &AtomicBool::new(false))
+    let merged = shared
+        .merged(
+            Some(&delta),
+            None,
+            &BuildRules::default(),
+            &AtomicBool::new(false),
+        )
         .unwrap()
         .index;
     assert!(merged.trigrams.get().is_none());
@@ -157,7 +164,11 @@ fn candidates_follow_cache_reopen_merge_append_and_truncation() {
             .any(|hit| hit.path.ends_with("rarefile-new.txt"))
     );
     assert!(!hits.iter().any(|hit| hit.path.ends_with("rarefile.txt")));
+    drop(delta);
 
+    let mut index = candidates_fixture();
+    let _ = index.find(&query, 50, false, 3);
+    assert!(index.trigrams.get().is_some());
     let (nodes, names) = (index.len(), index.names.len());
     index.push(0, "rarefile-appended.txt", 0, 1, 0).unwrap();
     assert!(index.trigrams.get().is_none());
@@ -225,4 +236,69 @@ fn refreshed_names_build_candidates_for_the_new_snapshot() {
     let hits = same_both_ways(&refreshed, &query, false);
     assert_eq!(paths(&hits), [PathBuf::from("/fixture/freshneedle.txt")]);
     assert!(refreshed.trigrams.get().is_some());
+}
+
+#[test]
+fn delta_hides_system_roots_and_finds_new_items_without_stale_trigrams() {
+    let mut base = Index {
+        roots: vec!["/".into()],
+        ..Index::default()
+    };
+    let root = base.push(NO_PARENT, "/", FLAG_DIR, 0, 0).unwrap();
+    let vol = base.push(root, ".vol", FLAG_DIR, 0, 0).unwrap();
+    let project = base.push(root, "project", FLAG_DIR, 0, 0).unwrap();
+    let project_vol = base.push(project, ".vol", FLAG_DIR, 0, 0).unwrap();
+    base.push(vol, "delta-needle.txt", 0, 1, 0);
+    base.push(project_vol, "delta-needle.txt", 0, 1, 0);
+    base.index_children();
+
+    let shared = Arc::new(base);
+    let mut delta = Delta::new(Arc::clone(&shared));
+    delta.record(
+        Path::new("/.vol/delta-added.txt"),
+        Some(&Seen::of(&file("delta-added.txt"))),
+    );
+    delta.record(
+        Path::new("/project/.vol/delta-added.txt"),
+        Some(&Seen::of(&file("delta-added.txt"))),
+    );
+    delta.record(
+        Path::new("/project/.DS_Store"),
+        Some(&Seen::of(&file(".DS_Store"))),
+    );
+
+    let query = Query {
+        names: NameMatch::Exact,
+        ..q("delta-added")
+    };
+    for show_hidden in [false, true] {
+        let found = delta.search(&Search {
+            query: &query,
+            limit: 20,
+            show_hidden,
+            threads: 1,
+            within: None,
+            collect_matched: false,
+            cancel: None,
+        });
+        assert_eq!(
+            paths(&found.hits),
+            [PathBuf::from("/project/.vol/delta-added.txt")]
+        );
+    }
+
+    let ds_query = Query {
+        names: NameMatch::Exact,
+        ..q("DS_Store")
+    };
+    let ds_found = delta.search(&Search {
+        query: &ds_query,
+        limit: 20,
+        show_hidden: true,
+        threads: 1,
+        within: None,
+        collect_matched: false,
+        cancel: None,
+    });
+    assert!(ds_found.hits.is_empty());
 }

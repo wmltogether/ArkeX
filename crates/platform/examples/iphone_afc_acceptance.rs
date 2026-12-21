@@ -134,7 +134,10 @@ fn verify_read_only(
                     host,
                     "/DCIM/arkex-refused.jpg",
                     &mut std::io::empty(),
-                    0,
+                    arke_remote::mtp::NewFile {
+                        len: 0,
+                        modified: None,
+                    },
                     &NoProgress
                 )
                 .map_err(|failure| failure.error),

@@ -100,7 +100,17 @@ impl Shared {
             return;
         }
         if failure == Some(RootFailure::Denied) {
-            self.overlay.lock().forget_under(root);
+            let mut current = self.delta.write();
+            if let Some(delta) = current.as_mut().map(Arc::make_mut)
+                && let Some(id) = delta.find(root)
+            {
+                delta.remove(id);
+                self.unsaved.lock().removed(id);
+            }
+            drop(current);
+            if let Some(replay) = self.replay.lock().as_mut() {
+                replay.retain(|(path, _)| !crate::path::is_within(path, root));
+            }
         }
         let root = root.display();
         match failure {
@@ -321,6 +331,6 @@ impl IndexService {
 
 /// The roots the saved index was built without, NUL-separated paths (`index.bin` -> `index.left`); no
 /// file when it has them all.
-fn left_out_path(cache: &Path) -> PathBuf {
+pub(super) fn left_out_path(cache: &Path) -> PathBuf {
     cache.with_extension("left")
 }

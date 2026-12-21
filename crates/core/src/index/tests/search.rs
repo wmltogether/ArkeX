@@ -33,10 +33,10 @@ fn indexed_and_overlay_dotfiles_follow_the_visibility_switch() {
         0,
         "dot names are policy, not native flags"
     );
-    let mut overlay = Overlay::default();
-    overlay.record(
-        root.path().join(".new-secret.txt"),
-        Some(Seen::of(&Entry::new(
+    let (index, mut delta) = with_changes(index, &[]);
+    delta.record(
+        &root.path().join(".new-secret.txt"),
+        Some(&Seen::of(&Entry::new(
             ".new-secret.txt",
             EntryKind::File,
             0,
@@ -44,12 +44,8 @@ fn indexed_and_overlay_dotfiles_follow_the_visibility_switch() {
             0,
         ))),
     );
-    assert!(
-        overlay
-            .apply(Vec::new(), &q("secret"), 10, false)
-            .is_empty()
-    );
-    assert_eq!(overlay.apply(Vec::new(), &q("secret"), 10, true).len(), 1);
+    assert!(find_with(&index, &delta, "secret", 10, false).is_empty());
+    assert_eq!(find_with(&index, &delta, "secret", 10, true).len(), 2);
 }
 
 #[cfg(target_os = "macos")]
@@ -68,16 +64,12 @@ fn metadata_names_never_appear_in_index_or_overlay_results() {
         &|| {},
         false,
     );
-    let mut overlay = Overlay::default();
+    let (index, mut delta) = with_changes(index, &[]);
     for (name, query) in [(".DS_Store", "store"), (".localized", "localized")] {
-        overlay.record(root.path().join(name), Some(Seen::of(&file(name))));
+        delta.record(&root.path().join(name), Some(&Seen::of(&file(name))));
         for show_hidden in [false, true] {
             assert!(find(&index, query, 10, show_hidden).is_empty());
-            assert!(
-                overlay
-                    .apply(Vec::new(), &q(query), 10, show_hidden)
-                    .is_empty()
-            );
+            assert!(find_with(&index, &delta, query, 10, show_hidden).is_empty());
         }
     }
 }
@@ -151,23 +143,12 @@ fn cached_and_incremental_system_paths_preserve_ordinary_lookalikes() {
     );
     let mut bytes = Vec::new();
     legacy.write_to(&mut bytes).unwrap();
-    let index = Index::read_from(&mut bytes.as_slice()).unwrap();
-    let mut overlay = Overlay::default();
+    let mut index = Index::read_from(&mut bytes.as_slice()).unwrap();
+    index.index_children();
     for &name in &names {
-        overlay.record(Path::new("/").join(name), Some(Seen::of(&file(name))));
-        overlay.record(ordinary.path().join(name), Some(Seen::of(&file(name))));
-        let query = q(name);
         let expected = ordinary.path().join(name);
         assert_eq!(
             find(&index, name, 10, true)
-                .iter()
-                .map(|hit| &hit.path)
-                .collect::<Vec<_>>(),
-            [&expected]
-        );
-        assert_eq!(
-            overlay
-                .apply(Vec::new(), &query, 10, true)
                 .iter()
                 .map(|hit| &hit.path)
                 .collect::<Vec<_>>(),
@@ -185,7 +166,7 @@ fn cached_and_incremental_system_paths_preserve_ordinary_lookalikes() {
     index
         .items_under(
             Path::new("/"),
-            &Overlay::default(),
+            None,
             true,
             &AtomicBool::new(false),
             &mut |relative, entry| {
@@ -202,6 +183,21 @@ fn cached_and_incremental_system_paths_preserve_ordinary_lookalikes() {
     for name in [".nofollow", ".resolve"] {
         assert!(!visible.contains(&Path::new("/").join(name)));
         assert!(!visible.contains(&Path::new("/").join(name).join("descendant.txt")));
+    }
+
+    let index = Arc::new(index);
+    let mut delta = Delta::new(Arc::clone(&index));
+    for &name in &names {
+        delta.record(&Path::new("/").join(name), Some(&Seen::of(&file(name))));
+        delta.record(&ordinary.path().join(name), Some(&Seen::of(&file(name))));
+        let expected = ordinary.path().join(name);
+        assert_eq!(
+            find_with(&index, &delta, name, 10, true)
+                .iter()
+                .map(|hit| &hit.path)
+                .collect::<Vec<_>>(),
+            [&expected]
+        );
     }
 }
 
@@ -381,7 +377,6 @@ fn chinese_names_are_found_by_pinyin() {
         assert!(with("bg", NameMatch::Similar).is_empty());
     }
     // Added since the build.
-    let mut overlay = Overlay::default();
     let seen = Seen {
         is_dir: false,
         hidden: false,
@@ -390,12 +385,12 @@ fn chinese_names_are_found_by_pinyin() {
         size: 1,
         modified: 0,
     };
-    overlay.record(
+    let changes: Changes = vec![(
         PathBuf::from(fixture_path(r"C:\docs\新建报告.txt")),
         Some(seen),
-    );
-    let query = q("xjbg");
-    let hits = overlay.apply(index.find(&query, 10, false, 2), &query, 10, false);
+    )];
+    let (index, delta) = with_changes(index, &changes);
+    let hits = find_with(&index, &delta, "xjbg", 10, false);
     assert_eq!(paths(&hits), [fixture_path(r"C:\docs\新建报告.txt")]);
     assert_eq!(hits[0].highlights, vec![0..12]);
 }
@@ -606,7 +601,6 @@ fn the_first_pass_over_names_finds_the_same() {
     check(&index);
 
     // Live changes folded in: added, renamed in case, removed.
-    let mut overlay = Overlay::default();
     let seen = |size| Seen {
         is_dir: false,
         hidden: false,
@@ -615,20 +609,28 @@ fn the_first_pass_over_names_finds_the_same() {
         size,
         modified: 0,
     };
-    overlay.record(
-        PathBuf::from(fixture_path(r"C:\proj1\new-report.md")),
-        Some(seen(5)),
-    );
-    overlay.record(
-        PathBuf::from(fixture_path(r"C:\proj2\Index.js")),
-        Some(seen(6)),
-    );
-    overlay.record(
-        PathBuf::from(fixture_path(r"C:\proj4\report-4-7.txt")),
-        None,
-    );
+    let changes: Changes = vec![
+        (
+            PathBuf::from(fixture_path(r"C:\proj1\new-report.md")),
+            Some(seen(5)),
+        ),
+        (
+            PathBuf::from(fixture_path(r"C:\proj2\Index.js")),
+            Some(seen(6)),
+        ),
+        (
+            PathBuf::from(fixture_path(r"C:\proj4\report-4-7.txt")),
+            None,
+        ),
+    ];
+    let (index, delta) = with_changes(index, &changes);
     let merged = index
-        .merged(&overlay, &BuildRules::default(), &AtomicBool::new(false))
+        .merged(
+            Some(&delta),
+            None,
+            &BuildRules::default(),
+            &AtomicBool::new(false),
+        )
         .unwrap()
         .index;
     check(&merged);
@@ -846,7 +848,6 @@ fn exact_and_similar_searches_split_the_fuzzy_matches() {
     assert_eq!(with("ext:exe", NameMatch::Exact).len(), 2);
 
     // Files added since the build split the same way.
-    let mut overlay = Overlay::default();
     let seen = Some(Seen {
         is_dir: false,
         hidden: false,
@@ -855,17 +856,29 @@ fn exact_and_similar_searches_split_the_fuzzy_matches() {
         size: 1,
         modified: 0,
     });
-    overlay.record(
-        PathBuf::from(fixture_path(r"C:\new\validrive-old.exe")),
-        seen,
-    );
-    overlay.record(PathBuf::from(fixture_path(r"C:\new\vxalidrive.zip")), seen);
+    let changes: Changes = vec![
+        (
+            PathBuf::from(fixture_path(r"C:\new\validrive-old.exe")),
+            seen,
+        ),
+        (PathBuf::from(fixture_path(r"C:\new\vxalidrive.zip")), seen),
+    ];
+    let (_, delta) = with_changes(index, &changes);
     let added = |names: NameMatch| {
         let query = Query {
             names,
             ..q("validrive")
         };
-        paths(&overlay.apply(Vec::new(), &query, 10, false))
+        let found = delta.search(&Search {
+            query: &query,
+            limit: 10,
+            show_hidden: false,
+            threads: 2,
+            within: None,
+            collect_matched: false,
+            cancel: None,
+        });
+        paths(&found.hits)
     };
     assert_eq!(
         added(NameMatch::Exact),

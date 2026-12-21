@@ -708,7 +708,7 @@ impl Job {
             entries.len(),
             enumerate.as_secs_f64() * 1e3,
             sort.as_secs_f64() * 1e3,
-            path.display()
+            crate::remote::Logged(&path)
         );
         let entries = Arc::new(entries);
         if network {
@@ -777,7 +777,7 @@ impl Job {
                 }
             }
             Err(err) => {
-                log::warn!("cannot watch {}: {err}", dir.display());
+                log::warn!("cannot watch {}: {err}", crate::remote::Logged(dir));
                 let _ = hub.send(watch_hub::Msg::Stop(id));
             }
         }

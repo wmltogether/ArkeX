@@ -11,7 +11,7 @@ use std::time::Duration;
 use arke_core::journal::{Cursor, Journal, JournalCallback, JournalEvent, ListSink};
 
 use super::{Config, uid, verify_peer};
-use crate::proto::{self, Reply, Request, VERSION};
+use crate::proto::{self, Reply, Request};
 use crate::proto::{receive_reply as receive, send_request as send};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -54,12 +54,35 @@ impl ServiceJournal {
     }
 
     fn session(&self) -> io::Result<UnixStream> {
-        self.session_with(|_| Ok(()))
+        self.session_with(None, |_| Ok(()))
     }
 
     fn session_with(
         &self,
-        connected: impl FnOnce(&UnixStream) -> io::Result<()>,
+        cancelled: Option<&AtomicBool>,
+        mut connected: impl FnMut(&UnixStream) -> io::Result<()>,
+    ) -> io::Result<UnixStream> {
+        match self.hello_on(false, &mut connected) {
+            Ok(stream) => Ok(stream),
+            Err(err)
+                if cancelled.is_none_or(|flag| !flag.load(Ordering::Acquire))
+                    && !matches!(
+                        err.kind(),
+                        io::ErrorKind::PermissionDenied
+                            | io::ErrorKind::Interrupted
+                            | io::ErrorKind::NotFound
+                    ) =>
+            {
+                self.hello_on(true, &mut connected)
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    fn hello_on(
+        &self,
+        legacy: bool,
+        connected: &mut impl FnMut(&UnixStream) -> io::Result<()>,
     ) -> io::Result<UnixStream> {
         let socket = self.socket.as_ref().ok_or(io::ErrorKind::NotFound)?;
         let directory =
@@ -79,10 +102,12 @@ impl ServiceJournal {
         verify_peer(&stream)?;
         stream.set_read_timeout(Some(TIMEOUT))?;
         stream.set_write_timeout(Some(TIMEOUT))?;
-        send(&mut stream, &Request::Hello { version: VERSION })?;
-        match receive(&mut stream)? {
-            Reply::Hello { version: VERSION } => Ok(stream),
-            _ => Err(io::ErrorKind::InvalidData.into()),
+        let hello = proto::hello(legacy, proto::CAPS);
+        send(&mut stream, &hello)?;
+        let reply = receive(&mut stream)?;
+        match proto::agreed(&hello, &reply) {
+            Some(_) => Ok(stream),
+            None => Err(io::ErrorKind::InvalidData.into()),
         }
     }
 }
@@ -109,7 +134,7 @@ impl Journal for ServiceJournal {
         let worker = std::thread::Builder::new()
             .name("indexd-list".into())
             .spawn(move || {
-                let session = client.session_with(|stream| {
+                let session = client.session_with(Some(&signal), |stream| {
                     let mut socket = observed.lock();
                     if signal.load(Ordering::Acquire) {
                         return Err(io::ErrorKind::Interrupted.into());

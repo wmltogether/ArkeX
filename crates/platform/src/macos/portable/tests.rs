@@ -1114,7 +1114,10 @@ fn connected_usb_device_upload_images_and_delete_owned_tree() {
             &device.key,
             &path,
             &mut &b"native upload fixture"[..],
-            21,
+            arke_remote::mtp::NewFile {
+                len: 21,
+                modified: None,
+            },
             &Progress::default(),
         )
         .unwrap();
@@ -1128,7 +1131,10 @@ fn connected_usb_device_upload_images_and_delete_owned_tree() {
             &device.key,
             &path,
             &mut &b"replace"[..],
-            7,
+            arke_remote::mtp::NewFile {
+                len: 7,
+                modified: None,
+            },
             &Progress::default()
         ),
         Err(RemoteError::Exists)
@@ -1139,7 +1145,10 @@ fn connected_usb_device_upload_images_and_delete_owned_tree() {
             &device.key,
             &empty,
             &mut io::empty(),
-            0,
+            arke_remote::mtp::NewFile {
+                len: 0,
+                modified: None,
+            },
             &Progress::default(),
         )
         .unwrap();
@@ -1184,7 +1193,10 @@ fn verify_connected_image(adapter: &Mtp, key: &str, base: &str) {
             key,
             &image_path,
             &mut &png[..],
-            png.len() as u64,
+            arke_remote::mtp::NewFile {
+                len: png.len() as u64,
+                modified: None,
+            },
             &Progress::default(),
         )
         .unwrap();

@@ -36,3 +36,18 @@ pub fn stack_windows(front_to_back: &[AnyWindowHandle], cx: &mut App) {
         pair[1].orderWindow_relativeTo(NSWindowOrderingMode::Below, pair[0].windowNumber());
     }
 }
+
+/// Whether each GPUI window is on the active macOS Space (`NSWindow::isOnActiveSpace`).
+/// Windows whose AppKit handle is unavailable count as on the active Space.
+pub fn windows_on_current_space(handles: &[AnyWindowHandle], cx: &mut App) -> Vec<bool> {
+    handles
+        .iter()
+        .map(|handle| {
+            handle
+                .update(cx, |_, window, _| {
+                    native_window(window).is_none_or(|ns| ns.isOnActiveSpace())
+                })
+                .unwrap_or(true)
+        })
+        .collect()
+}

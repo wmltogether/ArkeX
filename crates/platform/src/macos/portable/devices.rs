@@ -105,10 +105,10 @@ impl Portable for Devices {
         key: &str,
         path: &str,
         input: &mut dyn Read,
-        len: u64,
+        file: arke_remote::mtp::NewFile,
         sink: &dyn TransferSink,
     ) -> Result<u64, WriteFailure> {
-        self.adapter(key).write(key, path, input, len, sink)
+        self.adapter(key).write(key, path, input, file, sink)
     }
     fn delete(&self, key: &str, path: &str) -> RemoteResult<()> {
         self.adapter(key).delete(key, path)
