@@ -1,20 +1,9 @@
 //! AppKit window ordering for restored application sessions.
 
-use gpui::{AnyWindowHandle, App, Window};
-use objc2::{MainThreadMarker, rc::Retained};
-use objc2_app_kit::{NSView, NSWindow, NSWindowOrderingMode};
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use gpui::{AnyWindowHandle, App};
+use objc2_app_kit::NSWindowOrderingMode;
 
-fn native_window(window: &Window) -> Option<Retained<NSWindow>> {
-    MainThreadMarker::new()?;
-    let handle = HasWindowHandle::window_handle(window).ok()?;
-    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
-        return None;
-    };
-    // SAFETY: GPUI owns this live view for the borrowed handle, accessed on AppKit's main thread.
-    let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
-    view.window()
-}
+use super::native_window;
 
 /// Stacks surviving GPUI windows front to back without changing the key window or activating
 /// the application. AppKit retains their existing content views, materials and window levels.
@@ -48,6 +37,21 @@ pub fn windows_on_current_space(handles: &[AnyWindowHandle], cx: &mut App) -> Ve
                     native_window(window).is_none_or(|ns| ns.isOnActiveSpace())
                 })
                 .unwrap_or(true)
+        })
+        .collect()
+}
+
+/// GPUI window IDs whose underlying AppKit window is currently miniaturized (`NSWindow::isMiniaturized`).
+pub fn minimized_windows(handles: &[AnyWindowHandle], cx: &mut App) -> Vec<gpui::WindowId> {
+    handles
+        .iter()
+        .filter_map(|handle| {
+            let miniaturized = handle
+                .update(cx, |_, window, _| {
+                    native_window(window).is_some_and(|ns| ns.isMiniaturized())
+                })
+                .ok()?;
+            miniaturized.then_some(handle.window_id())
         })
         .collect()
 }

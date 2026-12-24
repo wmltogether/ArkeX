@@ -4,12 +4,14 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+use arke_core::EntryKind;
+use arke_core::fs::{Fs, RealFs};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2_foundation::{
-    NSError, NSFileNoSuchFileError, NSFileReadNoPermissionError, NSFileReadNoSuchFileError,
-    NSFileWriteFileExistsError, NSFileWriteNoPermissionError, NSFileWriteOutOfSpaceError,
-    NSFileWriteVolumeReadOnlyError, NSURL, NSURLBookmarkCreationOptions,
-    NSURLBookmarkResolutionOptions,
+    NSArray, NSData, NSError, NSFileNoSuchFileError, NSFileReadNoPermissionError,
+    NSFileReadNoSuchFileError, NSFileWriteFileExistsError, NSFileWriteNoPermissionError,
+    NSFileWriteOutOfSpaceError, NSFileWriteVolumeReadOnlyError, NSNumber, NSURL,
+    NSURLBookmarkCreationOptions, NSURLBookmarkResolutionOptions, NSURLIsAliasFileKey,
 };
 
 use super::copy::rename_exclusive;
@@ -88,11 +90,41 @@ fn create_alias(
 /// Resolves a Finder alias without displaying UI, mounting a volume or starting security-scope
 /// access. Ordinary files and unavailable targets return an error.
 pub fn alias_target(path: &Path) -> io::Result<PathBuf> {
+    alias_target_with(path, &RealFs, |url| {
+        NSURL::bookmarkDataWithContentsOfURL_error(url).map_err(|error| native_error(&error))
+    })
+}
+
+fn alias_target_with(
+    path: &Path,
+    fs: &dyn Fs,
+    read: impl FnOnce(&NSURL) -> io::Result<Retained<NSData>>,
+) -> io::Result<PathBuf> {
     check_absolute(path)?;
+    // Opening a dataless file can hydrate it. Recheck the current entry even when the listing
+    // showed a local file. Foundation's alias key also matches symlinks.
+    let entry = fs.stat(path)?;
+    if entry.kind != EntryKind::File
+        || entry.is_cloud_placeholder()
+        || entry.mode & u32::from(libc::S_IFMT) != u32::from(libc::S_IFREG)
+    {
+        return Err(ErrorKind::InvalidData.into());
+    }
     autoreleasepool(|_| {
         let url = file_url(path)?;
-        let bookmark = NSURL::bookmarkDataWithContentsOfURL_error(&url)
+        // SAFETY: Foundation exports this immutable resource key on all supported versions.
+        let key = unsafe { NSURLIsAliasFileKey };
+        let values = url
+            .resourceValuesForKeys_error(&NSArray::from_slice(&[key]))
             .map_err(|error| native_error(&error))?;
+        if !values
+            .objectForKey(key)
+            .and_then(|value| value.downcast::<NSNumber>().ok())
+            .is_some_and(|value| value.boolValue())
+        {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let bookmark = read(&url)?;
         // SAFETY: The bookmark is retained for the call; a null stale pointer requests no output.
         let target = unsafe {
             NSURL::URLByResolvingBookmarkData_options_relativeToURL_bookmarkDataIsStale_error(

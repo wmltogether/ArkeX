@@ -19,6 +19,9 @@
 //!
 //! # Keys, on a folder
 //!
+//! On macOS, Option copies, Command moves, Option+Command requests a Finder alias, and
+//! Control opens the menu. The rules below describe the corresponding transfer intents.
+//!
 //! - No key: a move on the same volume, a copy to another volume, to or from a server, a phone or
 //!   an archive ([`Payload::volume`], [`Dest::volume`]: a server's or a phone's volume is its
 //!   origin and an archive's the archive, so a move within one stays a move).
@@ -89,6 +92,8 @@
 //!
 //! # The Recycle Bin
 //!
+//! - On macOS, permanent deletion requires an explicit menu choice. Command forces a move
+//!   into Trash and Control or the right button asks, with recycling first.
 //! - Files let go on the Recycle Bin (its sidebar row, its rail icon) are recycled; with Shift
 //!   held they are deleted permanently, after the usual confirm. As in File Explorer.
 //! - Alt and the right button ask, as on every other place; File Explorer too shows a menu on a
@@ -443,18 +448,40 @@ pub(crate) struct Dest<'a> {
 
 /// The keys held: for a drag from another program, those the drag reports.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent modifier intents; permanent deletion is separate from forcing a move"
+)]
 pub(crate) struct Keys {
     pub(crate) ctrl: bool,
     pub(crate) shift: bool,
     pub(crate) alt: bool,
+    /// Permanent deletion is a separate intent from forcing a move into a folder.
+    permanent_delete: bool,
 }
 
 impl From<gpui::Modifiers> for Keys {
     fn from(modifiers: gpui::Modifiers) -> Self {
-        Self {
-            ctrl: modifiers.control,
-            shift: modifiers.shift,
-            alt: modifiers.alt,
+        #[cfg(target_os = "macos")]
+        {
+            // macOS Finder drag modifiers: Option copies, Command moves,
+            // Option+Command requests a Finder alias when `offers_for` allows links, and Control
+            // asks with the menu.
+            Self {
+                ctrl: modifiers.alt,
+                shift: modifiers.platform,
+                alt: modifiers.control,
+                permanent_delete: false,
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self {
+                ctrl: modifiers.control,
+                shift: modifiers.shift,
+                alt: modifiers.alt,
+                permanent_delete: modifiers.shift,
+            }
         }
     }
 }
@@ -700,8 +727,7 @@ pub(crate) struct DropDecision {
 }
 
 impl DropDecision {
-    /// The keys hint's locale key, where the keys matter: the Recycle Bin's keys (Shift deletes
-    /// permanently, Alt chooses) or a folder's (Ctrl, Shift, Alt).
+    /// The keys hint's locale key for the Recycle Bin or a folder.
     pub(crate) const fn keys_hint(&self) -> Option<&'static str> {
         if !self.keys_matter {
             return None;
@@ -712,7 +738,13 @@ impl DropDecision {
             | Op::Ask {
                 offers: Offers::Deletes,
                 ..
-            } => "dnd.keys_delete",
+            } => {
+                if cfg!(target_os = "macos") {
+                    "dnd.keys_choose"
+                } else {
+                    "dnd.keys_delete"
+                }
+            }
             Op::Nothing
             | Op::Transfer(_)
             | Op::Ask {
@@ -730,9 +762,30 @@ impl DropDecision {
             | Op::HandOut { .. } => "dnd.keys",
         })
     }
-}
 
-/// What letting go of the drag described by `input` would do, and how to show it.
+    /// Formats [`Self::keys_hint`] with the active platform's drag modifier labels.
+    pub(crate) fn format_keys_hint(&self) -> Option<String> {
+        let key = self.keys_hint()?;
+        let (copy, move_key, choose) = if cfg!(target_os = "macos") {
+            ("⌥", "⌘", "⌃")
+        } else {
+            ("Ctrl", "Shift", "Alt")
+        };
+        Some(match key {
+            "dnd.keys_choose" => rust_i18n::t!("dnd.keys_choose", choose = choose).into_owned(),
+            "dnd.keys_delete" => {
+                rust_i18n::t!("dnd.keys_delete", delete = "Shift", choose = choose).into_owned()
+            }
+            _ => rust_i18n::t!(
+                "dnd.keys",
+                copy = copy,
+                move_key = move_key,
+                choose = choose
+            )
+            .into_owned(),
+        })
+    }
+}
 pub(crate) fn decide(input: &DropInput<'_>) -> DropDecision {
     match input.source {
         Source::Favorite => favorite(input.target),
@@ -1028,7 +1081,7 @@ fn recycle(input: &DropInput<'_>) -> DropDecision {
     if !on_disk || !input.allowed.moves {
         return refused(Some(Label::NoTarget), None);
     }
-    let plain = if input.keys.shift {
+    let plain = if input.keys.permanent_delete {
         Choice::DeletePermanently
     } else {
         Choice::Recycle
@@ -1041,7 +1094,7 @@ fn recycle(input: &DropInput<'_>) -> DropDecision {
             },
             Label::Choose,
         )
-    } else if input.keys.shift {
+    } else if input.keys.permanent_delete {
         (Op::DeletePermanently, Label::DeletePermanently)
     } else {
         (Op::Recycle, Label::Recycle)
@@ -1052,7 +1105,6 @@ fn recycle(input: &DropInput<'_>) -> DropDecision {
         ole_effect: Some(DropEffect::Move),
         highlight: Highlight::Into,
         label: Some(label),
-        // Shift deletes permanently, Alt asks.
         keys_matter: true,
         spring: None,
     }
@@ -1265,6 +1317,11 @@ mod tests {
 
         fn shift(mut self) -> Self {
             self.keys.shift = true;
+            self
+        }
+
+        fn permanent_delete(mut self) -> Self {
+            self.keys.permanent_delete = true;
             self
         }
 
@@ -1883,7 +1940,7 @@ mod tests {
             ),
             (
                 "the Recycle Bin with Shift deletes permanently",
-                drag(Files, Target::RecycleBin).shift(),
+                drag(Files, Target::RecycleBin).permanent_delete(),
                 takes(Op::DeletePermanently, INTO, DELETE),
             ),
             (
@@ -1898,7 +1955,7 @@ mod tests {
             ),
             (
                 "the Recycle Bin asks with Alt and Shift, the permanent delete first",
-                drag(Files, Target::RecycleBin).alt().shift(),
+                drag(Files, Target::RecycleBin).alt().permanent_delete(),
                 takes(ask_bin(Choice::DeletePermanently), INTO, CHOOSE),
             ),
             (
@@ -2676,6 +2733,37 @@ mod tests {
         assert_eq!(effect(drag(Source::External, Target::Nothing)), None);
     }
 
+    /// #1474: the keys win over the drives, as in File Explorer: Shift moves and Ctrl copies on
+    /// the same drive and across, and Ctrl+Shift makes shortcuts, for Arke's own files, the
+    /// shelf's and another program's alike. The cursor shows the same.
+    #[test]
+    fn the_keys_win_over_the_drives() {
+        for source in [Source::Files, Source::Shelf, Source::External] {
+            for (volume, drive) in [("c:", "the same drive"), ("d:", "another drive")] {
+                let plain = drag(source, ROW).to(DestKind::Local, volume);
+                let answer = |input: DropInput<'static>| {
+                    let decision = decide(&input);
+                    (decision.op, decision.ole_effect)
+                };
+                assert_eq!(
+                    answer(plain.shift()),
+                    (MOVE, Some(DropEffect::Move)),
+                    "{source:?}, Shift, {drive}"
+                );
+                assert_eq!(
+                    answer(plain.ctrl()),
+                    (COPY, Some(DropEffect::Copy)),
+                    "{source:?}, Ctrl, {drive}"
+                );
+                assert_eq!(
+                    answer(plain.ctrl().shift()),
+                    (LINK, Some(DropEffect::Link)),
+                    "{source:?}, Ctrl+Shift, {drive}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_keys_hint_shows_where_keys_change_the_drop() {
         let matter = |input: DropInput<'static>| decide(&input).keys_matter;
@@ -2701,19 +2789,24 @@ mod tests {
     #[test]
     fn the_keys_hint_names_the_keys_of_the_place() {
         let hint = |input: DropInput<'static>| decide(&input).keys_hint();
+        let trash_hint = if cfg!(target_os = "macos") {
+            "dnd.keys_choose"
+        } else {
+            "dnd.keys_delete"
+        };
         assert_eq!(hint(drag(Source::Files, ROW)), Some("dnd.keys"));
         assert_eq!(hint(drag(Source::Files, ROW).alt()), Some("dnd.keys"));
         assert_eq!(
             hint(drag(Source::Files, Target::RecycleBin)),
-            Some("dnd.keys_delete")
+            Some(trash_hint)
         );
         assert_eq!(
-            hint(drag(Source::Files, Target::RecycleBin).shift()),
-            Some("dnd.keys_delete")
+            hint(drag(Source::Files, Target::RecycleBin).permanent_delete()),
+            Some(trash_hint)
         );
         assert_eq!(
             hint(drag(Source::Files, Target::RecycleBin).alt()),
-            Some("dnd.keys_delete")
+            Some(trash_hint)
         );
         assert_eq!(hint(drag(Source::Virtual, ROW)), None);
         assert_eq!(hint(drag(Source::Files, Target::Shelf)), None);
@@ -2722,19 +2815,182 @@ mod tests {
 
     #[test]
     fn keys_come_from_the_modifiers() {
-        let keys = Keys::from(gpui::Modifiers {
-            control: true,
-            alt: true,
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(
+                Keys::from(gpui::Modifiers {
+                    alt: true,
+                    ..gpui::Modifiers::default()
+                }),
+                Keys {
+                    ctrl: true,
+                    shift: false,
+                    alt: false,
+                    permanent_delete: false,
+                },
+                "macOS Option forces Copy"
+            );
+            assert_eq!(
+                Keys::from(gpui::Modifiers {
+                    platform: true,
+                    ..gpui::Modifiers::default()
+                }),
+                Keys {
+                    ctrl: false,
+                    shift: true,
+                    alt: false,
+                    permanent_delete: false,
+                },
+                "macOS Command forces Move"
+            );
+            assert_eq!(
+                Keys::from(gpui::Modifiers {
+                    alt: true,
+                    platform: true,
+                    ..gpui::Modifiers::default()
+                }),
+                Keys {
+                    ctrl: true,
+                    shift: true,
+                    alt: false,
+                    permanent_delete: false,
+                },
+                "macOS Option+Command requests Alias/Link where supported"
+            );
+            assert_eq!(
+                Keys::from(gpui::Modifiers {
+                    control: true,
+                    ..gpui::Modifiers::default()
+                }),
+                Keys {
+                    ctrl: false,
+                    shift: false,
+                    alt: true,
+                    permanent_delete: false,
+                },
+                "macOS Control opens the drop-action menu"
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let keys = Keys::from(gpui::Modifiers {
+                control: true,
+                alt: true,
+                ..gpui::Modifiers::default()
+            });
+            assert_eq!(
+                keys,
+                Keys {
+                    ctrl: true,
+                    shift: false,
+                    alt: true,
+                    permanent_delete: false,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn physical_move_and_delete_modifiers_keep_trash_and_folders_distinct() {
+        let decide_with = |target, modifiers| {
+            let mut input = drag(Source::Files, target).to(DestKind::Local, "other");
+            input.keys = Keys::from(modifiers);
+            decide(&input)
+        };
+        let move_key = gpui::Modifiers {
+            platform: cfg!(target_os = "macos"),
+            shift: !cfg!(target_os = "macos"),
+            ..Default::default()
+        };
+        assert_eq!(decide_with(ROW, move_key).op, Op::Transfer(Transfer::Move));
+        let trash = decide_with(Target::RecycleBin, move_key);
+        if cfg!(target_os = "macos") {
+            assert_eq!(trash.op, Op::Recycle);
+            assert_eq!(trash.format_keys_hint().as_deref(), Some("⌃ choose"));
+            for modifiers in [
+                gpui::Modifiers {
+                    shift: true,
+                    ..Default::default()
+                },
+                gpui::Modifiers {
+                    alt: true,
+                    ..move_key
+                },
+            ] {
+                assert_eq!(decide_with(Target::RecycleBin, modifiers).op, Op::Recycle);
+            }
+            assert_eq!(
+                decide_with(
+                    ROW,
+                    gpui::Modifiers {
+                        alt: true,
+                        ..Default::default()
+                    }
+                )
+                .op,
+                Op::Transfer(Transfer::Copy)
+            );
+            assert_eq!(
+                decide_with(
+                    ROW,
+                    gpui::Modifiers {
+                        alt: true,
+                        ..move_key
+                    }
+                )
+                .op,
+                Op::Transfer(Transfer::Link)
+            );
+            assert_eq!(
+                decide_with(
+                    Target::RecycleBin,
+                    gpui::Modifiers {
+                        control: true,
+                        ..move_key
+                    }
+                )
+                .op,
+                Op::Ask {
+                    default: Choice::Recycle,
+                    offers: Offers::Deletes
+                }
+            );
+        } else {
+            assert_eq!(trash.op, Op::DeletePermanently);
+            assert_eq!(
+                trash.format_keys_hint().as_deref(),
+                Some("Shift delete permanently · Alt choose")
+            );
+        }
+    }
+
+    #[test]
+    fn macos_modifiers_respect_shortcut_and_copy_only_capabilities() {
+        let mut s = drag(Source::Files, ROW);
+        // Option+Command on a disk folder that supports shortcuts offers Link.
+        s.keys = Keys::from(gpui::Modifiers {
+            alt: cfg!(target_os = "macos"),
+            platform: cfg!(target_os = "macos"),
+            control: !cfg!(target_os = "macos"),
+            shift: !cfg!(target_os = "macos"),
             ..gpui::Modifiers::default()
         });
-        assert_eq!(
-            keys,
-            Keys {
-                ctrl: true,
-                shift: false,
-                alt: true,
-            }
-        );
+        assert_eq!(decide(&s).op, Op::Transfer(Transfer::Link));
+
+        // When the destination does not support shortcuts, the chord must not advertise Link.
+        let mut no_links_dest = s;
+        no_links_dest.dest.as_mut().unwrap().supports_shortcuts = false;
+        assert_ne!(decide(&no_links_dest).op, Op::Transfer(Transfer::Link));
+
+        // Copy-only external drags (such as macOS file promises) must never move or link.
+        let mut copy_only = drag(Source::External, ROW);
+        copy_only.allowed = Allowed::COPY;
+        copy_only.keys = Keys::from(gpui::Modifiers {
+            platform: cfg!(target_os = "macos"),
+            shift: !cfg!(target_os = "macos"),
+            ..gpui::Modifiers::default()
+        });
+        assert_eq!(decide(&copy_only).op, Op::Transfer(Transfer::Copy));
     }
 
     #[test]
@@ -2762,10 +3018,49 @@ mod tests {
                 assert!(!text.is_empty() && !text.contains(key), "{locale}: {key}");
                 assert_eq!(text.contains("@@"), label.takes_dest(), "{locale}: {key}");
             }
-            for key in ["dnd.keys", "dnd.keys_delete"] {
-                let text = rust_i18n::t!(key, locale = locale).into_owned();
-                assert!(!text.is_empty() && !text.contains(key), "{locale}: {key}");
-            }
+            let keys = rust_i18n::t!(
+                "dnd.keys",
+                locale = locale,
+                copy = "@1",
+                move_key = "@2",
+                choose = "@3"
+            )
+            .into_owned();
+            assert!(
+                keys.contains("@1") && keys.contains("@2") && keys.contains("@3"),
+                "{locale}: dnd.keys: {keys}"
+            );
+            let del = rust_i18n::t!(
+                "dnd.keys_delete",
+                locale = locale,
+                delete = "@1",
+                choose = "@2"
+            )
+            .into_owned();
+            assert!(
+                del.contains("@1") && del.contains("@2"),
+                "{locale}: dnd.keys_delete: {del}"
+            );
+            let choose = rust_i18n::t!("dnd.keys_choose", locale = locale, choose = "@1");
+            assert!(
+                choose.contains("@1") && !choose.contains("%{"),
+                "{locale}: {choose}"
+            );
+        }
+        let hint = decide(&drag(Source::Files, ROW))
+            .format_keys_hint()
+            .expect("folder drop shows keys hint");
+        if cfg!(target_os = "macos") {
+            assert!(
+                hint.contains('⌥') && hint.contains('⌘') && hint.contains('⌃'),
+                "{hint}"
+            );
+            assert!(!hint.contains("Ctrl") && !hint.contains("Shift"), "{hint}");
+        } else {
+            assert!(
+                hint.contains("Ctrl") && hint.contains("Shift") && hint.contains("Alt"),
+                "{hint}"
+            );
         }
     }
 }

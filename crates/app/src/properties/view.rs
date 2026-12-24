@@ -24,7 +24,7 @@ use crate::theme::{self, UiFont as _};
 /// From this width on the cards sit in two columns, below it in one.
 const TWO_COLUMNS_FROM: f32 = 680.;
 /// Picture or icon of the item at the top.
-const HERO: gpui::Pixels = px(96.);
+const HERO: gpui::Pixels = px(HERO_H);
 
 impl Focusable for Properties {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -102,14 +102,17 @@ impl Properties {
                 .into_any_element(),
             (Some(image), _) => img(image)
                 .debug_selector(|| "props-icon".to_owned())
-                .size(px(56.))
+                .size(px(if cfg!(target_os = "macos") { 48. } else { 56. }))
                 .into_any_element(),
             (None, Some(_)) if drive => svg()
                 .path(Icon::Drive.path())
                 .size(px(56.))
                 .text_color(theme::text_muted())
                 .into_any_element(),
-            (None, Some(row)) => entry_icon(&row.entry, px(60.)),
+            (None, Some(row)) => entry_icon(
+                &row.entry,
+                px(if cfg!(target_os = "macos") { 48. } else { 60. }),
+            ),
             (None, None) => kind_icon(
                 if !self.rows().is_empty() && self.rows().iter().all(|r| r.entry.is_dir_like()) {
                     FileKind::Folder
@@ -247,7 +250,11 @@ impl Properties {
                 row = row.child(action(
                     "props-act-tab",
                     Icon::TabOpen,
-                    t!("menu.open_in_new_tab"),
+                    if item.entry.is_package() {
+                        t!("menu.show_package_contents")
+                    } else {
+                        t!("menu.open_in_new_tab")
+                    },
                     cx.listener(|this, _: &ClickEvent, _, cx| this.open_in_new_tab(cx)),
                 ));
             } else if !item.entry.is_dir_like()
@@ -275,7 +282,7 @@ impl Properties {
             cx.listener(|this, _: &ClickEvent, _, cx| this.copy_path(cx)),
         ));
         if let Some(item) = single {
-            if item.entry.is_dir_like() && !self.is_drive() {
+            if item.entry.is_dir_like() && !item.entry.is_package() && !self.is_drive() {
                 let pinned = self.is_favorite(cx);
                 row = row.child(action(
                     "props-act-fav",
@@ -287,7 +294,7 @@ impl Properties {
                     },
                     cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_favorite(cx)),
                 ));
-            } else if !item.entry.is_dir_like() {
+            } else if !item.entry.is_dir_like() || item.entry.is_package() {
                 let path = item.path.clone();
                 row = row.child(action(
                     "props-act-show",
@@ -360,6 +367,10 @@ impl Properties {
     }
 
     fn permission_actions(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        #[cfg(target_os = "macos")]
+        if self.pane != super::tabs::Pane::Permissions {
+            return None;
+        }
         let PosixPermState::Editable {
             saved,
             draft,
@@ -400,7 +411,7 @@ impl Properties {
     fn footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let native =
             self.services.shell.properties_capabilities().native_dialog && !self.is_archived();
-        let tools = self.has_tools_tab() && self.tools_tab == super::tools::Pane::DiskTools;
+        let tools = self.has_tools_tab() && self.pane == super::tabs::Pane::DiskTools;
         div()
             .flex_none()
             .px(theme::s_16())
@@ -479,29 +490,68 @@ impl Render for Properties {
             window.set_window_title(&title);
             self.shown_title = title;
         }
-        let columns = f32::from(window.bounds().size.width) >= sc(TWO_COLUMNS_FROM);
+        let panes = self.panes();
+        if !panes.contains(&self.pane) {
+            self.pane = super::tabs::Pane::General;
+        }
+        let general_page = !cfg!(target_os = "macos") || self.pane == super::tabs::Pane::General;
+        let columns = !cfg!(target_os = "macos")
+            && general_page
+            && f32::from(window.bounds().size.width) >= sc(TWO_COLUMNS_FROM);
         self.columns.set(if columns { 2 } else { 1 });
         let mut estimate = EST_TITLE + EST_FOOTER + 8. + 32.;
-        if self.has_tools_tab() {
+        if panes.len() > 1 {
             estimate += 44.;
         }
-        let body = if self.has_tools_tab() && self.tools_tab == super::tools::Pane::DiskTools {
+        let body = if self.has_tools_tab() && self.pane == super::tabs::Pane::DiskTools {
             estimate += 300.;
             self.disk_overview(cx)
         } else if self.loaded.is_some() {
             let (hero, hero_h) = self.hero(cx);
             estimate += hero_h + EST_GAP;
-            let general = self.general_card(cx);
-            let time = self.time_card();
+            let general = general_page.then(|| self.general_card(cx));
+            #[cfg(target_os = "macos")]
+            let time: Option<(AnyElement, f32)> = None;
+            #[cfg(not(target_os = "macos"))]
+            let time = general_page.then(|| self.time_card()).flatten();
             // A drive has no attributes to set here, nor has anything in an archive.
-            let security = (!self.is_drive() && !self.is_archived())
-                .then(|| self.security_card(cx))
-                .flatten();
-            let space = self.space_card();
+            let security_page = {
+                #[cfg(target_os = "macos")]
+                {
+                    self.pane == super::tabs::Pane::Permissions
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    !self.is_drive() && !self.is_archived()
+                }
+            };
+            let security = {
+                #[cfg(target_os = "macos")]
+                {
+                    security_page.then(|| self.permissions_card(cx))
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    security_page.then(|| self.security_card(cx)).flatten()
+                }
+            };
+            let space = {
+                #[cfg(target_os = "macos")]
+                {
+                    (self.pane == super::tabs::Pane::Space).then(|| {
+                        self.space_card()
+                            .unwrap_or_else(|| self.space_summary_card())
+                    })
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    self.space_card()
+                }
+            };
             let cards = if matches!(self.posix_perms, PosixPermState::None) {
                 let (security_left, space_left) = if columns {
                     balanced_sides(
-                        general.1,
+                        general.as_ref().map_or(0., |g| g.1),
                         time.as_ref().map_or(0., |t| t.1),
                         security.as_ref().map(|s| s.1),
                         space.as_ref().map(|s| s.1),
@@ -514,7 +564,7 @@ impl Render for Properties {
                 // Keep the permission editor in place as the folder totals change.
                 [(security, false), (space, columns)]
             };
-            let mut left: Vec<(AnyElement, f32)> = vec![general];
+            let mut left: Vec<(AnyElement, f32)> = general.into_iter().collect();
             let mut right: Vec<(AnyElement, f32)> = Vec::new();
             right.extend(time);
             for (card, to_left) in cards {
@@ -564,15 +614,23 @@ impl Render for Properties {
                         )
                     })
             } else {
-                estimate += left_h + right_h + if right_h > 0. { EST_GAP } else { 0. };
+                estimate += left_h
+                    + right_h
+                    + if left_h > 0. && right_h > 0. {
+                        EST_GAP
+                    } else {
+                        0.
+                    };
                 div()
                     .flex()
                     .flex_col()
                     .gap(theme::s_12())
-                    .child(
-                        left.id("props-col-left")
-                            .debug_selector(|| "props-col-left".to_owned()),
-                    )
+                    .when(left_h > 0., |d| {
+                        d.child(
+                            left.id("props-col-left")
+                                .debug_selector(|| "props-col-left".to_owned()),
+                        )
+                    })
                     .when(right_h > 0., |d| d.child(right))
             };
             div()
@@ -592,7 +650,7 @@ impl Render for Properties {
         };
         // Worked out in sizes at 100%.
         self.estimate.set(sc(estimate));
-        if self.tools_tab == super::tools::Pane::General {
+        if self.pane == super::tabs::Pane::General {
             self.fit_window(window, cx);
         }
         div()
@@ -632,7 +690,7 @@ impl Render for Properties {
             .text_size(theme::fs_13())
             .text_color(theme::text())
             .child(self.title_bar(window))
-            .children(self.tools_tabs(cx))
+            .children(self.pane_tabs(cx))
             .child(
                 div()
                     .flex_1()
@@ -643,7 +701,15 @@ impl Render for Properties {
                     .overflow_hidden()
                     .child(
                         div()
-                            .id("props-scroll")
+                            .id(match self.pane {
+                                super::tabs::Pane::General => "props-scroll",
+                                #[cfg(target_os = "macos")]
+                                super::tabs::Pane::Permissions => "props-scroll-permissions",
+                                #[cfg(target_os = "macos")]
+                                super::tabs::Pane::Space => "props-scroll-space",
+                                super::tabs::Pane::DiskTools => "props-scroll-tools",
+                            })
+                            .a11y(gpui::Role::TabPanel, self.pane.label())
                             .size_full()
                             .overflow_y_scroll()
                             .p(theme::s_16())

@@ -337,8 +337,8 @@ fn macos_home_mount_stays_visible_without_indexing_or_following_its_contents() {
     );
     let mut walked = Vec::new();
     baseline
-        .items_under(&home, None, false, &cancel, &mut |relative, _| {
-            walked.push(relative.to_owned());
+        .items_under(&home, None, false, &cancel, &mut |item| {
+            walked.push(item.rel.to_owned());
             std::ops::ControlFlow::Continue(())
         })
         .unwrap();
@@ -496,6 +496,7 @@ fn macos_index_service_consumes_remote_listing_and_live_journal_updates() {
         max_items: None,
         incremental: false,
         private_bytes: || None,
+        searches: Arc::default(),
     };
     let service = IndexService::start(view, options, || {});
     let wait = |name: &str| {
@@ -628,6 +629,7 @@ fn native_index(
         max_items: None,
         incremental: false,
         private_bytes: || None,
+        searches: Arc::default(),
     };
     let fs = arke_core::fs::macos::home_index_fs(Arc::new(arke_core::RealFs), home.to_path_buf());
     IndexService::start(fs, options, || {})

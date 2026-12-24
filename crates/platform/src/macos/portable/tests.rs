@@ -1201,7 +1201,7 @@ fn verify_connected_image(adapter: &Mtp, key: &str, base: &str) {
         )
         .unwrap();
     let thumbnail = adapter.thumbnail(key, &image_path).unwrap().unwrap();
-    assert!(image::load_from_memory(&thumbnail).is_ok());
+    assert!(arke_core::thumbs::load_any_image(&thumbnail).is_ok());
     let mut original = Vec::new();
     adapter
         .read(
@@ -1256,7 +1256,7 @@ fn large_jpeg_thumbnail_uses_embedded_preview_without_reading_original() {
     ))
     .unwrap()
     .expect("embedded thumbnail above the original-file size limit");
-    let image = image::load_from_memory(&bytes).unwrap();
+    let image = arke_core::thumbs::load_any_image(&bytes).unwrap();
     assert_eq!((image.width(), image.height()), (32, 24));
 }
 

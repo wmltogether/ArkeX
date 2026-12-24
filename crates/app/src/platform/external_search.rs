@@ -13,7 +13,7 @@ mod unported {
     use std::sync::Arc;
 
     use arke_core::Fs;
-    use arke_core::index_service::{IndexService, IndexStatus};
+    use arke_core::index_service::{IndexService, IndexStatus, OpenSearches};
     use gpui::{App, Context};
 
     use crate::global_search::GlobalSearch;
@@ -49,6 +49,7 @@ mod unported {
             &mut self,
             _want: bool,
             _fs: &Arc<dyn Fs>,
+            _searches: &Arc<OpenSearches>,
             _cx: &mut Context<GlobalSearch>,
         ) {
         }

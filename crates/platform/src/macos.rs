@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+pub mod bundles;
 pub mod clipboard;
 pub mod cloud;
 pub mod disk_tools;
@@ -14,6 +15,7 @@ pub mod index_service;
 mod iphone;
 mod launch;
 pub mod media;
+pub(crate) mod memory;
 pub mod network_mount;
 pub mod open_files;
 pub mod permissions;

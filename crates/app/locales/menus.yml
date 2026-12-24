@@ -681,6 +681,22 @@ menu.paste:
   it: Incolla
   pl: Wklej
   uk: Вставити
+menu.paste_into:
+  en: Paste into folder
+  zh-TW: 貼到資料夾
+  zh-CN: 粘贴到文件夹
+  de: In Ordner einfügen
+  es: Pegar en la carpeta
+  pt-BR: Colar na pasta
+  ja: フォルダーに貼り付け
+  ru: "Вставить в папку"
+  fr: "Coller dans le dossier"
+  ko: "폴더에 붙여넣기"
+  th: "วางลงในโฟลเดอร์"
+  vi: Dán vào thư mục
+  it: Incolla nella cartella
+  pl: Wklej do folderu
+  uk: Вставити в папку
 menu.view_details:
   en: Details
   zh-TW: 詳細資料
@@ -938,21 +954,21 @@ menu.open_in_new_tab:
   pl: Otwórz w nowej karcie
   uk: Відкрити в новій вкладці
 menu.ctrl_click:
-  en: Ctrl+click
-  zh-TW: Ctrl+按一下
-  zh-CN: Ctrl+单击
-  de: Strg+Klick
-  es: Ctrl+clic
-  pt-BR: Ctrl+clique
-  ja: Ctrl+クリック
-  ru: "Ctrl+щелчок"
-  fr: "Ctrl+clic"
-  ko: "Ctrl+클릭"
-  th: "Ctrl+คลิก"
-  vi: Ctrl+bấm
-  it: Ctrl+clic
-  pl: Ctrl+kliknięcie
-  uk: Ctrl+клацання
+  en: "%{mod_key}+click"
+  zh-TW: "%{mod_key}+按一下"
+  zh-CN: "%{mod_key}+单击"
+  de: "%{mod_key}+Klick"
+  es: "%{mod_key}+clic"
+  pt-BR: "%{mod_key}+clique"
+  ja: "%{mod_key}+クリック"
+  ru: "%{mod_key}+щелчок"
+  fr: "%{mod_key}+clic"
+  ko: "%{mod_key}+클릭"
+  th: "%{mod_key}+คลิก"
+  vi: "%{mod_key}+bấm"
+  it: "%{mod_key}+clic"
+  pl: "%{mod_key}+kliknięcie"
+  uk: "%{mod_key}+клацання"
 menu.extract_to:
   en: "Extract to “%{name}\\”"
   zh-TW: 解壓縮到「%{name}\」
@@ -2029,37 +2045,53 @@ dnd.shortcut_failed:
   pl: "Nie można utworzyć skrótu: %{error}"
   uk: "Не вдалося створити ярлик: %{error}"
 dnd.keys:
-  en: "Ctrl copy · Shift move · Alt choose"
-  zh-TW: "Ctrl 複製 · Shift 移動 · Alt 選擇"
-  zh-CN: "Ctrl 复制 · Shift 移动 · Alt 选择"
-  de: Strg kopieren · Umschalt verschieben · Alt wählen
-  es: Ctrl copiar · Mayús mover · Alt elegir
-  pt-BR: Ctrl copiar · Shift mover · Alt escolher
-  ja: Ctrl でコピー · Shift で移動 · Alt で選択
-  ru: "Ctrl — копировать · Shift — переместить · Alt — выбрать"
-  fr: "Ctrl copier · Shift déplacer · Alt choisir"
-  ko: "Ctrl: 복사 · Shift: 이동 · Alt: 선택"
-  th: "Ctrl คัดลอก · Shift ย้าย · Alt เลือก"
-  vi: Ctrl sao chép · Shift di chuyển · Alt chọn
-  it: Ctrl copia · Maiusc sposta · Alt sceglie
-  pl: "Ctrl: kopiuj · Shift: przenieś · Alt: wybierz"
-  uk: Ctrl — копіювати · Shift — перемістити · Alt — вибрати
+  en: "%{copy} copy · %{move_key} move · %{choose} choose"
+  zh-TW: "%{copy} 複製 · %{move_key} 移動 · %{choose} 選擇"
+  zh-CN: "%{copy} 复制 · %{move_key} 移动 · %{choose} 选择"
+  de: "%{copy} kopieren · %{move_key} verschieben · %{choose} wählen"
+  es: "%{copy} copiar · %{move_key} mover · %{choose} elegir"
+  pt-BR: "%{copy} copiar · %{move_key} mover · %{choose} escolher"
+  ja: "%{copy} でコピー · %{move_key} で移動 · %{choose} で選択"
+  ru: "%{copy} — копировать · %{move_key} — переместить · %{choose} — выбрать"
+  fr: "%{copy} copier · %{move_key} déplacer · %{choose} choisir"
+  ko: "%{copy}: 복사 · %{move_key}: 이동 · %{choose}: 선택"
+  th: "%{copy} คัดลอก · %{move_key} ย้าย · %{choose} เลือก"
+  vi: "%{copy} sao chép · %{move_key} di chuyển · %{choose} chọn"
+  it: "%{copy} copia · %{move_key} sposta · %{choose} sceglie"
+  pl: "%{copy}: kopiuj · %{move_key}: przenieś · %{choose}: wybierz"
+  uk: "%{copy} — копіювати · %{move_key} — перемістити · %{choose} — вибрати"
+dnd.keys_choose:
+  en: "%{choose} choose"
+  zh-TW: "%{choose} 選擇"
+  zh-CN: "%{choose} 选择"
+  de: "%{choose} wählen"
+  es: "%{choose} elegir"
+  pt-BR: "%{choose} escolher"
+  ja: "%{choose} で選択"
+  ru: "%{choose} — выбрать"
+  fr: "%{choose} choisir"
+  ko: "%{choose}: 선택"
+  th: "%{choose} เลือก"
+  vi: "%{choose} chọn"
+  it: "%{choose} sceglie"
+  pl: "%{choose}: wybierz"
+  uk: "%{choose} — вибрати"
 dnd.keys_delete:
-  en: "Shift delete permanently · Alt choose"
-  zh-TW: "Shift 永久刪除 · Alt 選擇"
-  zh-CN: "Shift 永久删除 · Alt 选择"
-  de: Umschalt endgültig löschen · Alt wählen
-  es: Mayús eliminar permanentemente · Alt elegir
-  pt-BR: Shift excluir permanentemente · Alt escolher
-  ja: Shift で完全に削除 · Alt で選択
-  ru: "Shift — удалить окончательно · Alt — выбрать"
-  fr: "Shift supprimer définitivement · Alt choisir"
-  ko: "Shift: 영구 삭제 · Alt: 선택"
-  th: "Shift ลบถาวร · Alt เลือก"
-  vi: Shift xóa vĩnh viễn · Alt chọn
-  it: Maiusc elimina permanentemente · Alt sceglie
-  pl: "Shift: usuń na stałe · Alt: wybierz"
-  uk: Shift — видалити безповоротно · Alt — вибрати
+  en: "%{delete} delete permanently · %{choose} choose"
+  zh-TW: "%{delete} 永久刪除 · %{choose} 選擇"
+  zh-CN: "%{delete} 永久删除 · %{choose} 选择"
+  de: "%{delete} endgültig löschen · %{choose} wählen"
+  es: "%{delete} eliminar permanentemente · %{choose} elegir"
+  pt-BR: "%{delete} excluir permanentemente · %{choose} escolher"
+  ja: "%{delete} で完全に削除 · %{choose} で選択"
+  ru: "%{delete} — удалить окончательно · %{choose} — выбрать"
+  fr: "%{delete} supprimer définitivement · %{choose} choisir"
+  ko: "%{delete}: 영구 삭제 · %{choose}: 선택"
+  th: "%{delete} ลบถาวร · %{choose} เลือก"
+  vi: "%{delete} xóa vĩnh viễn · %{choose} chọn"
+  it: "%{delete} elimina permanentemente · %{choose} sceglie"
+  pl: "%{delete}: usuń na stałe · %{choose}: wybierz"
+  uk: "%{delete} — видалити безповоротно · %{choose} — вибрати"
 dnd.will_ask:
   en: "Release to choose an action"
   zh-TW: "放開後選擇要做什麼"

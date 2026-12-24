@@ -45,7 +45,7 @@ pub use keycap::Keycap;
 pub use link::Link;
 pub use menu_row::MenuRow;
 pub use meter::Meter;
-pub use segmented::{Segmented, segment, segment_radius};
+pub use segmented::{Segmented, glass_segment, segment, segment_radius};
 pub use switch::Switch;
 pub use toggle::Toggle;
 

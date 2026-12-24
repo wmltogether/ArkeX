@@ -127,7 +127,10 @@ on_off_row!(
     single_click,
     Icon::ArrowRight,
     t!("settings.single_click"),
-    Some(t!("settings.single_click_desc")),
+    Some(t!(
+        "settings.single_click_desc",
+        mod_key = crate::commands::secondary_modifier_label()
+    )),
     "single-click",
     single_click
 );
@@ -148,7 +151,10 @@ on_off_row!(
     selection_boxes,
     Icon::Check,
     t!("settings.checkboxes"),
-    Some(t!("settings.checkboxes_desc")),
+    Some(t!(
+        "settings.checkboxes_desc",
+        mod_key = crate::commands::secondary_modifier_label()
+    )),
     "show-checkboxes",
     show_checkboxes
 );

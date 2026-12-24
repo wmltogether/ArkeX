@@ -26,7 +26,7 @@ struct CardRow {
     height: f32,
 }
 
-const ROW_H: f32 = 42.;
+const ROW_H: f32 = if cfg!(target_os = "macos") { 36. } else { 42. };
 
 /// The row layout of every card: label on the left, the value (and what goes with it) after it.
 fn field(label: String, value: AnyElement, height: f32) -> CardRow {
@@ -109,7 +109,7 @@ fn card(icon: Icon, title: String, rows: Vec<CardRow>) -> (AnyElement, f32) {
     let element = div()
         .flex()
         .flex_col()
-        .flex_grow_1()
+        .when(!cfg!(target_os = "macos"), gpui::Styled::flex_grow_1)
         .child(
             div()
                 .pt(theme::s_4())
@@ -137,7 +137,7 @@ fn card(icon: Icon, title: String, rows: Vec<CardRow>) -> (AnyElement, f32) {
             div()
                 .flex()
                 .flex_col()
-                .flex_grow_1()
+                .when(!cfg!(target_os = "macos"), gpui::Styled::flex_grow_1)
                 .rounded(theme::r_8())
                 .bg(theme::card())
                 .border_1()
@@ -148,7 +148,7 @@ fn card(icon: Icon, title: String, rows: Vec<CardRow>) -> (AnyElement, f32) {
                         .flex()
                         .flex_col()
                         .justify_center()
-                        .flex_grow_1()
+                        .when(!cfg!(target_os = "macos"), gpui::Styled::flex_grow_1)
                         .when(ix > 0, |d| d.border_t_1().border_color(theme::line()))
                         .child(row.element)
                 })),
@@ -308,9 +308,39 @@ impl Properties {
         }
     }
 
-    pub(super) fn general_card(&self, cx: &mut Context<Self>) -> (AnyElement, f32) {
+    fn bundle_rows(&self) -> Vec<CardRow> {
         let mut rows = Vec::new();
-        for info in self.info_rows().into_iter().filter(|r| !r.time) {
+        if let Some(row) = self.single().filter(|row| row.entry.is_package()) {
+            let bundle = self
+                .loaded
+                .as_ref()
+                .and_then(|loaded| loaded.bundle.as_ref());
+            rows.push(field(
+                t!("col.type").into_owned(),
+                text_value(
+                    "props-bundle-kind",
+                    crate::bundle_info::kind(&row.entry, bundle),
+                ),
+                ROW_H,
+            ));
+            if let Some(bundle) = bundle {
+                rows.extend(
+                    crate::bundle_info::rows(bundle)
+                        .into_iter()
+                        .map(|(id, label, value)| field(label, text_value(id, value), ROW_H)),
+                );
+            }
+        }
+        rows
+    }
+
+    pub(super) fn general_card(&self, cx: &mut Context<Self>) -> (AnyElement, f32) {
+        let mut rows = self.bundle_rows();
+        for info in self
+            .info_rows()
+            .into_iter()
+            .filter(|r| cfg!(target_os = "macos") || !r.time)
+        {
             let id = info.id;
             let stoppable = info.stoppable;
             let value: AnyElement = match info.link {
@@ -386,7 +416,7 @@ impl Properties {
             ));
         }
         let caps = self.services.shell.properties_capabilities();
-        if caps.posix_permissions {
+        if cfg!(target_os = "macos") || caps.posix_permissions {
             rows.extend(self.checksum_row(cx));
         }
         card(Icon::Info, t!("props.general").into_owned(), rows)
@@ -501,22 +531,26 @@ impl Properties {
                         .text_color(theme::text())
                         .child(app),
                 )
-                .when(capabilities.change_default_app, |row| {
-                    row.child(
-                        Button::new("props-change-app", t!("props.change").into_owned())
-                            .disabled(self.app_request.is_some())
-                            .in_row()
-                            .key_stop()
-                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.change_default_app(window, cx);
-                            })),
-                    )
-                })
+                .when(
+                    capabilities.change_default_app && self.services.shell.sets_default_app(),
+                    |row| {
+                        row.child(
+                            Button::new("props-change-app", t!("props.change").into_owned())
+                                .disabled(self.app_request.is_some())
+                                .in_row()
+                                .key_stop()
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.change_default_app(window, cx);
+                                })),
+                        )
+                    },
+                )
                 .into_any_element(),
             ROW_H + 4.,
         ))
     }
 
+    #[cfg(not(target_os = "macos"))]
     pub(super) fn time_card(&self) -> Option<(AnyElement, f32)> {
         let rows: Vec<CardRow> = self
             .info_rows()
@@ -715,7 +749,7 @@ impl Properties {
         if let Some(e) = self.unblock_error.as_ref() {
             rows.push(problem_text("props-unblock-error", e));
         }
-        if !caps.posix_permissions {
+        if !cfg!(target_os = "macos") && !caps.posix_permissions {
             rows.extend(self.checksum_row(cx));
         }
         if rows.is_empty() {
@@ -727,6 +761,23 @@ impl Properties {
             t!("props.attributes")
         };
         Some(card(Icon::Settings, title.into_owned(), rows))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn permissions_card(&self, cx: &mut Context<Self>) -> (AnyElement, f32) {
+        self.security_card(cx).unwrap_or_else(|| {
+            card(
+                Icon::Settings,
+                t!("props.permissions").into_owned(),
+                vec![wide(
+                    div()
+                        .text_color(theme::text_muted())
+                        .child(t!("props.perm_unsupported_target").into_owned())
+                        .into_any_element(),
+                    ROW_H,
+                )],
+            )
+        })
     }
 
     fn posix_permission_rows(&self, cx: &mut Context<Self>) -> Vec<CardRow> {
@@ -998,6 +1049,29 @@ impl Properties {
             });
         }
         Some(card(Icon::Sort, t!("props.space").into_owned(), rows))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn space_summary_card(&self) -> (AnyElement, f32) {
+        let mut rows: Vec<_> = self
+            .info_rows()
+            .into_iter()
+            .filter(|row| matches!(row.id, "props-size" | "props-ondisk" | "props-contains"))
+            .map(|row| field(row.label, text_value(row.id, row.value), ROW_H))
+            .collect();
+        if let Some(drive) = self
+            .loaded
+            .as_ref()
+            .and_then(|loaded| loaded.drive.as_ref())
+        {
+            rows.extend(Self::drive_rows(drive));
+        }
+        let title = if self.any_folder() {
+            t!("props.space")
+        } else {
+            t!("props.space_tab")
+        };
+        card(Icon::Sort, title.into_owned(), rows)
     }
 
     /// The space card while nothing is counted yet (a drive's file table answers all at once):

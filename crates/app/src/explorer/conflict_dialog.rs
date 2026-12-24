@@ -5,8 +5,9 @@
 //!
 //! Like the confirmation dialog (`confirm.rs`) it covers the whole window and owns the keyboard
 //! while open: Enter goes on with the choices shown, Esc cancels (nothing runs), Up and Down move
-//! between items, Left and Right (or 1, 2, 3) change the item's choice, and Ctrl+1, 2, 3 set every
-//! item's. A click outside does nothing: the choices made so far stay. The list draws only the
+//! between items, Left and Right (or 1, 2, 3) change the item's choice, and Command+1, 2, 3
+//! (Ctrl elsewhere) set every item's. A click outside does nothing: the choices made so far stay.
+//! The list draws only the
 //! rows in view, so thousands of conflicts stay smooth.
 //!
 //! Every button is a Tab stop, each row's choices too, and Enter and Space press the one with the
@@ -64,6 +65,17 @@ actions!(
 
 const CONTEXT: &str = "ConflictDialog";
 
+const fn all_key(choice: Choice) -> &'static str {
+    match (cfg!(target_os = "macos"), choice) {
+        (true, Choice::KeepBoth) => "cmd-1",
+        (true, Choice::Replace) => "cmd-2",
+        (true, Choice::Skip) => "cmd-3",
+        (false, Choice::KeepBoth) => "ctrl-1",
+        (false, Choice::Replace) => "ctrl-2",
+        (false, Choice::Skip) => "ctrl-3",
+    }
+}
+
 /// Rows shown at most before the list scrolls.
 const ROWS_SHOWN: usize = 7;
 
@@ -81,9 +93,9 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("1", ConflictKeepBoth, at),
         KeyBinding::new("2", ConflictReplace, at),
         KeyBinding::new("3", ConflictSkip, at),
-        KeyBinding::new("ctrl-1", ConflictKeepBothAll, at),
-        KeyBinding::new("ctrl-2", ConflictReplaceAll, at),
-        KeyBinding::new("ctrl-3", ConflictSkipAll, at),
+        KeyBinding::new(all_key(Choice::KeepBoth), ConflictKeepBothAll, at),
+        KeyBinding::new(all_key(Choice::Replace), ConflictReplaceAll, at),
+        KeyBinding::new(all_key(Choice::Skip), ConflictSkipAll, at),
     ]);
 }
 
@@ -573,12 +585,20 @@ impl Explorer {
         .size_full();
         let list_h = row_h() * count.min(ROWS_SHOWN) as f32;
         let all = |id: &'static str, choice: Choice, label: String| {
+            let shortcut = crate::commands::display(all_key(choice), cx);
+            let label = if cfg!(target_os = "macos") {
+                t!("key.with", label = label, shortcut = shortcut).into_owned()
+            } else {
+                label
+            };
             Button::new(id, label)
                 .key_stop()
                 .track_focus(&open.key(Press::All(choice), cx))
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.choose_all(choice, window, cx);
                 }))
+                .into_div()
+                .aria_keyshortcuts(shortcut)
         };
         let dialog = crate::components::Dialog::new("conflict-dialog", open.title.clone())
             .message(open.body.clone())

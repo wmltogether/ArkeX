@@ -29,8 +29,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use arke_core::Fs;
 use arke_core::index::{IndexHit, ItemSink, RootDrive};
-use arke_core::index_query::{self as iq, NameMatch};
-use arke_core::index_service::{IndexOptions, IndexService, IndexSet, IndexStatus};
+use arke_core::index_query::{self as iq, BestBy, NameMatch, Wanted};
+use arke_core::index_service::{IndexOptions, IndexService, IndexSet, IndexStatus, OpenSearches};
 use arke_core::journal::Journal;
 use gpui::{App, AppContext, Context, Entity, Global, Subscription, Task};
 
@@ -120,9 +120,9 @@ pub(crate) fn indexed_tree(
     drop(published);
     let mut handed = false;
     for service in services {
-        let tree = service.items_under(dir, show_hidden, cancel, &mut |rel, entry| {
+        let tree = service.items_under(dir, show_hidden, cancel, &mut |item| {
             handed = true;
-            found(rel, entry)
+            found(item)
         });
         // Once one handed over items, it was the one covering `dir`, even if it stopped.
         if tree.is_some() || handed {
@@ -169,6 +169,9 @@ pub(crate) struct GlobalSearch {
     cache: Option<PathBuf>,
     enabled: bool,
     service: Option<Arc<IndexSet>>,
+    /// The "this PC" searches on screen: every index started here tells them of the changes that
+    /// concern them (#2343). Outlives the indexes, so one that is started over finds them.
+    searches: Arc<OpenSearches>,
     pub(crate) status: IndexStatus,
     pub(crate) service_registration: Registration,
     service_task: Option<Task<()>>,
@@ -226,6 +229,7 @@ impl GlobalSearch {
                 cache,
                 enabled: false,
                 service: None,
+                searches: Arc::default(),
                 status: IndexStatus::default(),
                 service_registration: Registration::default(),
                 service_task: None,
@@ -282,14 +286,20 @@ impl GlobalSearch {
         self.enabled
     }
 
+    /// The "this PC" searches on screen, for one to join.
+    pub(crate) const fn searches(&self) -> &Arc<OpenSearches> {
+        &self.searches
+    }
+
     /// Turn on global search (writes the setting; `sync` then starts it).
     pub(crate) fn enable(cx: &mut App) {
         SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.global_search = true, cx));
     }
 
     pub(crate) fn sync(&mut self, cx: &mut Context<Self>) {
-        let settings = &SettingsStore::global(cx).read(cx).settings;
-
+        let store = SettingsStore::global(cx).read(cx);
+        let settings = &store.settings;
+        let shares = store.state.get().net_places.clone();
         let want = settings.global_search;
         let skip = settings.search_skip_build_dirs;
         // The history's use is read from other threads too (the integration API's `search`).
@@ -307,14 +317,16 @@ impl GlobalSearch {
                     Vec::new()
                 };
                 // Where a mapped drive points comes from Windows' own record, no network access.
-                one_walk_per_share(settings.searched_network(&drives, network_target), |root| {
-                    real.then(|| network_target(root)).flatten()
-                })
+                one_walk_per_share(
+                    settings.searched_network(&drives, &shares, network_target),
+                    |root| real.then(|| network_target(root)).flatten(),
+                )
             } else {
                 Vec::new()
             };
         let added_back = settings.search_defaults_added_back.clone();
-        self.external.sync_from_settings(want, &self.fs, cx);
+        self.external
+            .sync_from_settings(want, &self.fs, &self.searches, cx);
         let same_drives = skip == self.skip_build_dirs && scope.0 == self.skipped_drives;
         if added_back != self.added_back {
             // Default exclusions added back or taken again: the index there is is brought in
@@ -361,6 +373,9 @@ impl GlobalSearch {
         self.publish_services();
         if want {
             self.start(cx);
+        } else {
+            // Nothing to list any more.
+            self.searches.all_changed();
         }
         cx.notify();
     }
@@ -382,6 +397,7 @@ impl GlobalSearch {
             .cache
             .clone()
             .filter(|_| !(real && cfg!(target_os = "macos")));
+        let searches = Arc::clone(&self.searches);
         let (changed_tx, changed_rx) = flume::unbounded::<()>();
         let (service_tx, service_rx) = flume::bounded::<StartedIndex>(1);
         crate::explorer::spawn_thread("index-roots", move || {
@@ -403,18 +419,22 @@ impl GlobalSearch {
             let roots = without_skipped(roots, &skipped_drives);
             log::info!("global search index roots: {roots:?}");
             let drives = local_root_drives(&roots, real, shell.as_ref());
-            let options = local_index_options(
-                roots,
-                drives,
-                cache,
-                installed.then(|| {
-                    Arc::new(crate::platform::sys::SearchServiceJournal::new()) as Arc<dyn Journal>
-                }),
-                can_build(real),
-                skip_build_dirs,
-                excluded,
-                default_exclusions(real, &added_back),
-            );
+            let options = IndexOptions {
+                searches,
+                ..local_index_options(
+                    roots,
+                    drives,
+                    cache,
+                    installed.then(|| {
+                        Arc::new(crate::platform::sys::SearchServiceJournal::new())
+                            as Arc<dyn Journal>
+                    }),
+                    can_build(real),
+                    skip_build_dirs,
+                    excluded,
+                    default_exclusions(real, &added_back),
+                )
+            };
             let fs = if real {
                 local_index_fs(fs, &options.roots)
             } else {
@@ -463,6 +483,7 @@ impl GlobalSearch {
         readiness_generation: u64,
         cx: &mut Context<Self>,
     ) {
+        self.joined(started.service.status());
         self.service = Some(started.service);
         if let (Some(probe), Some(registration)) = (probe, started.registration) {
             self.service_registration.complete(probe, registration);
@@ -479,12 +500,25 @@ impl GlobalSearch {
         }
     }
 
+    /// An index is about to be searched along with the others (or alone). If it is loaded already
+    /// (`status` has a count), it said so before searches could reach it, and the ones on screen
+    /// are asked again; otherwise it says so once it is. They run after this update.
+    pub(crate) fn joined(&self, status: IndexStatus) {
+        if status.count.is_some() {
+            self.searches.all_changed();
+        }
+    }
+
     /// Sync network locations with settings: stop removed ones (dropping the service stops
     /// watching), start new ones.
     fn sync_net(&mut self, want: &[PathBuf], cx: &mut Context<Self>) {
         let before = self.net.len();
         self.net.retain(|n| want.contains(&n.root));
         let mut changed = before != self.net.len();
+        if changed {
+            // What was found there goes.
+            self.searches.all_changed();
+        }
         for root in want {
             if !self.net.iter().any(|n| n.root == *root) {
                 self.net.push(NetIndex {
@@ -542,6 +576,7 @@ impl GlobalSearch {
             .as_ref()
             .and_then(|c| c.parent())
             .map(std::path::Path::to_path_buf);
+        let searches = Arc::clone(&self.searches);
         let (changed_tx, changed_rx) = flume::unbounded::<()>();
         let (service_tx, service_rx) = flume::bounded::<(Arc<IndexService>, bool)>(1);
         let key = root.clone();
@@ -590,6 +625,7 @@ impl GlobalSearch {
                 // After the first walk, folders whose contents can't have changed aren't listed again.
                 incremental: true,
                 private_bytes,
+                searches,
             };
             let service = IndexService::start(fs, options, move || {
                 let _ = changed_tx.send(());
@@ -603,6 +639,7 @@ impl GlobalSearch {
             };
             let key2 = key.clone();
             let stored = this.update(cx, move |this, cx| {
+                this.joined(service.status());
                 if let Some(net) = this.net.iter_mut().find(|n| n.root == key2) {
                     net.service = Some(service);
                     net.offline = offline;
@@ -699,11 +736,11 @@ impl GlobalSearch {
     }
 
     /// Item count of local plus network indexes, once the local index is built.
+    #[cfg(test)]
     pub(crate) fn total_count(&self) -> Option<usize> {
         let net: usize = self.net.iter().filter_map(|n| n.status.count).sum();
         self.coverage_status().0.count.map(|n| n + net)
     }
-
     fn refresh_status(&mut self, cx: &mut Context<Self>) {
         self.publish_services();
         for net in &mut self.net {
@@ -736,12 +773,14 @@ impl GlobalSearch {
 
     /// Query in the background; `None` when there's no index yet. Names that match as typed
     /// come first (#396); similar ones (fuzzy) are looked for when `similar` asks, or when nothing
-    /// matches as typed, and only if the query can have any ([`iq::has_similar`]).
+    /// matches as typed, and only if the query can have any ([`iq::has_similar`]). `best`: which
+    /// `limit` of them, when more match.
     pub(crate) fn search(
         &self,
         query: String,
         limit: usize,
         similar: bool,
+        best: BestBy,
         cx: &App,
     ) -> Option<Task<Found>> {
         let service = self.service.clone()?;
@@ -768,6 +807,7 @@ impl GlobalSearch {
                 &query,
                 limit,
                 similar,
+                best,
                 flag.as_ref(),
             ) {
                 let _ = tx.send(found);
@@ -1028,6 +1068,7 @@ fn query_indexes(
     query: &str,
     limit: usize,
     similar: bool,
+    best: BestBy,
     cancel: &AtomicBool,
 ) -> Option<Found> {
     let Indexes {
@@ -1038,22 +1079,27 @@ fn query_indexes(
     let signals = rank_signals(history.clone());
     let clock = crate::platform::sys::clock();
     // Top hits from each index, merged and ordered by match quality, then by what the user opens
-    // and where it is (`arke_core::rank`).
+    // and where it is (`arke_core::rank`); picked by date or size, only by that.
     let pass = |names: NameMatch| -> Option<Vec<IndexHit>> {
-        let mut hits = service.search_until(query, clock, names, limit, false, cancel)?;
+        let wanted = Wanted { names, best };
+        let mut hits = service.search_until(query, clock, wanted, limit, false, cancel)?;
         for service in *net {
-            hits.extend(service.search_until(query, clock, names, limit, false, cancel)?);
+            hits.extend(service.search_until(query, clock, wanted, limit, false, cancel)?);
         }
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
         // Visited items the local index matched but didn't rank high enough to return. Not for
         // network locations: reading an item there can hang on a sleeping NAS.
-        let extra = history.as_ref().map_or_else(Vec::new, |history| {
-            service.frecent_hits(query, clock, names, false, history, FRECENT_MAX)
-        });
+        let extra = history
+            .as_ref()
+            .filter(|_| best == BestBy::Match)
+            .map_or_else(Vec::new, |history| {
+                service.frecent_hits(query, clock, names, false, history, FRECENT_MAX)
+            });
         let parsed = iq::Query {
             names,
+            best,
             ..iq::Query::parse(query, clock)
         };
         Some(arke_core::rank::merge(
@@ -1138,7 +1184,7 @@ pub(crate) fn search_published(
         net: &net,
         history: crate::search_history::published_for_search(),
     };
-    query_indexes(&indexes, query, limit, false, cancel)
+    query_indexes(&indexes, query, limit, false, BestBy::Match, cancel)
         .filter(|_| still_published(revision))
         .map(|found| PublishedHits {
             hits: found.exact,
@@ -1156,8 +1202,10 @@ impl Drop for CancelOnDrop {
     }
 }
 
-/// This process's private memory in bytes, for the index services' merge log lines.
+/// This process's private memory in bytes, for the index services' merge log lines. The merge
+/// looks at its memory here, so the resource counts are checked here too (`resource_growth.rs`).
 fn private_bytes() -> Option<u64> {
+    let _ = crate::resource_growth::check();
     crate::platform::sys::memory_use().map(|(_, _, _, private)| private)
 }
 
@@ -1216,6 +1264,7 @@ pub(crate) fn local_index_options(
         max_items: None,
         incremental: false,
         private_bytes,
+        searches: Arc::default(),
     }
 }
 
@@ -1378,6 +1427,7 @@ impl SearchIntent {
 
 pub(crate) fn folder_search_state(
     st: &crate::settings::Settings,
+    shares: &[PathBuf],
     path: &std::path::Path,
     cx: &App,
 ) -> Option<SearchIntent> {
@@ -1385,7 +1435,7 @@ pub(crate) fn folder_search_state(
         return Some(SearchIntent::additional(included));
     }
     if is_network_path(path) {
-        return network_search_state(st, path);
+        return network_search_state(st, shares, path);
     }
     let index = GlobalSearch::local_service(cx);
     local_search_state(st, path, index.as_deref()).map(|included| {
@@ -1398,8 +1448,9 @@ pub(crate) fn folder_search_state(
 }
 
 pub(crate) fn apply_folder_search(path: PathBuf, intent: SearchIntent, cx: &mut App) {
-    let settings = &SettingsStore::global(cx).read(cx).settings;
-    if folder_search_state(settings, &path, cx) != Some(intent) {
+    let store = SettingsStore::global(cx).read(cx);
+    let shares = store.state.get().net_places.clone();
+    if folder_search_state(&store.settings, &shares, &path, cx) != Some(intent) {
         return;
     }
     match intent {
@@ -1463,7 +1514,7 @@ pub(crate) fn toggle_local_exclusion(path: PathBuf, cx: &mut App) {
     });
 }
 
-/// The home directory on macOS, or fixed Windows drives with each volume listed once.
+/// The home directory on macOS, or fixed Windows/Linux drives with each volume listed once.
 /// Call from a background thread.
 pub(crate) fn local_index_roots(shell: &dyn Shell) -> Vec<PathBuf> {
     let places = shell.load_places();
@@ -1485,8 +1536,26 @@ pub(crate) fn local_index_roots(shell: &dyn Shell) -> Vec<PathBuf> {
         .into_iter()
         .filter(|p| matches!(p.kind, PlaceKind::Drive { remote: false, .. }))
         .map(|p| p.path)
-        .filter(|p| shell.is_fixed_disk(p))
+        .filter(|p| {
+            let fixed = shell.is_fixed_disk(p);
+            if !fixed {
+                log::info!(
+                    "global search: {} is no fixed disk, not indexed",
+                    p.display()
+                );
+            }
+            fixed
+        })
         .collect();
+    // Fixed disks mounted where the sidebar lists none (`/home` on a partition of its own) are
+    // part of this computer too.
+    #[cfg(target_os = "linux")]
+    let roots = {
+        let mut roots = roots;
+        let more = crate::platform::sys::unlisted_fixed_roots(&roots);
+        roots.extend(more);
+        roots
+    };
     distinct_volumes(roots, |root| {
         drive_of(root)
             .and_then(crate::platform::sys::dos_device)
@@ -1598,28 +1667,38 @@ pub(crate) use crate::platform::sys::is_network_path;
 /// The action available for an explicitly selectable folder or network location.
 pub(crate) fn network_search_state(
     st: &crate::settings::Settings,
+    shares: &[PathBuf],
     path: &std::path::Path,
 ) -> Option<SearchIntent> {
     if crate::platform::external_search::OWNS_ADDITIONAL_SCOPES {
         crate::platform::external_search::menu_state(st, path).map(SearchIntent::additional)
     } else {
-        Some(SearchIntent::additional(is_searched(st, path)))
+        Some(SearchIntent::additional(is_searched(st, shares, path)))
     }
 }
 
 /// Whether a network location is in "this PC" search: added explicitly, or (in auto mode) a mapped
-/// drive or recent share that isn't excluded.
-fn is_searched(st: &crate::settings::Settings, path: &std::path::Path) -> bool {
+/// drive or recent share (`shares`, the session's network list) that isn't excluded.
+pub(crate) fn is_searched(
+    st: &crate::settings::Settings,
+    shares: &[PathBuf],
+    path: &std::path::Path,
+) -> bool {
     st.search_network.iter().any(|p| p == path)
-        || (auto_covered(st, path) && !st.search_network_excluded.iter().any(|p| p == path))
+        || (auto_covered(st, shares, path) && !st.search_network_excluded.iter().any(|p| p == path))
 }
 
-fn auto_covered(st: &crate::settings::Settings, path: &std::path::Path) -> bool {
+fn auto_covered(
+    st: &crate::settings::Settings,
+    shares: &[PathBuf],
+    path: &std::path::Path,
+) -> bool {
     // Native macOS mounts and recent places are not automatic search roots.
     !crate::platform::external_search::OWNS_ADDITIONAL_SCOPES
         && st.auto_covers(
             path,
             &crate::platform::sys::network_drive_roots(),
+            shares,
             network_target,
         )
 }
@@ -1634,8 +1713,9 @@ pub(crate) fn network_target(path: &std::path::Path) -> Option<PathBuf> {
 /// Add to or remove from "this PC" search (sidebar and folder context menus). Auto-added locations
 /// use the exclusion list; adding also turns on global search.
 pub(crate) fn apply_network_search(path: PathBuf, intent: SearchIntent, cx: &mut App) {
-    let settings = &SettingsStore::global(cx).read(cx).settings;
-    if network_search_state(settings, &path) != Some(intent) {
+    let store = SettingsStore::global(cx).read(cx);
+    let shares = store.state.get().net_places.clone();
+    if network_search_state(&store.settings, &shares, &path) != Some(intent) {
         return;
     }
     if crate::platform::external_search::OWNS_ADDITIONAL_SCOPES {
@@ -1647,9 +1727,10 @@ pub(crate) fn apply_network_search(path: PathBuf, intent: SearchIntent, cx: &mut
         return;
     }
     SettingsStore::global(cx).update(cx, |s, cx| {
+        let shares = s.state.get().net_places.clone();
         s.update(
             |st| {
-                let auto = auto_covered(st, &path);
+                let auto = auto_covered(st, &shares, &path);
                 if intent == SearchIntent::Remove {
                     st.search_network.retain(|p| *p != path);
                     if auto && !st.search_network_excluded.contains(&path) {
@@ -1693,16 +1774,17 @@ pub(crate) mod tests {
     #[test]
     fn recent_shares_follow_the_platform_auto_search_policy() {
         let share = PathBuf::from("/Volumes/Shared");
-        let mut settings = crate::settings::Settings {
-            net_places: vec![share.clone()],
-            ..crate::settings::Settings::default()
-        };
+        let shares = vec![share.clone()];
+        let mut settings = crate::settings::Settings::default();
         assert!(settings.search_network_auto);
-        assert_eq!(is_searched(&settings, &share), !cfg!(target_os = "macos"));
+        assert_eq!(
+            is_searched(&settings, &shares, &share),
+            !cfg!(target_os = "macos")
+        );
         settings.search_network_excluded.push(share.clone());
-        assert!(!is_searched(&settings, &share));
+        assert!(!is_searched(&settings, &shares, &share));
         settings.search_network.push(share.clone());
-        assert!(is_searched(&settings, &share));
+        assert!(is_searched(&settings, &shares, &share));
     }
 
     /// The service is outdated when its program reports another version, or none at all.

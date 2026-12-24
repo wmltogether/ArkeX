@@ -2348,7 +2348,7 @@ fn prepare_node(node: &mut ViewNode) {
                     ExtensionImage::Jpeg => image::ImageFormat::Jpeg,
                     ExtensionImage::Bmp => image::ImageFormat::Bmp,
                 };
-                *state = match image::load_from_memory_with_format(bytes, format) {
+                *state = match arke_core::thumbs::load_image(bytes, format) {
                     Ok(decoded) => {
                         let rgba = decoded.into_rgba8();
                         let (width, height) = rgba.dimensions();

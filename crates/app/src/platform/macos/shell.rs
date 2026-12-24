@@ -103,6 +103,9 @@ impl MacShell {
 }
 
 impl Shell for MacShell {
+    fn bundle_info(&self, path: &Path) -> Option<crate::shell::BundleInfo> {
+        arke_platform::macos::bundles::info(path)
+    }
     fn cloud_menu_capability(&self) -> crate::shell::CloudMenuCapability {
         crate::shell::CloudMenuCapability::Download
     }
@@ -331,6 +334,14 @@ impl Shell for MacShell {
         arke_platform::macos::set_default_application(path, application).map_err(ShellError::from)
     }
 
+    fn sets_default_app(&self) -> bool {
+        true
+    }
+
+    fn connects_smb(&self) -> bool {
+        true
+    }
+
     fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {
         arke_platform::macos::open_terminal(dir).map_err(ShellError::from)
     }
@@ -486,20 +497,27 @@ impl Shell for MacShell {
 
     fn format_time(&self, time: SystemTime) -> String {
         use arke_platform::macos::regional::{DateLength, date_time};
-        super::super::posix::format_time_with(time, |wall| date_time(wall, DateLength::Short))
+        let locale = rust_i18n::locale();
+        super::super::posix::format_time_with(time, |wall| {
+            date_time(wall, DateLength::Short, Some(&locale))
+        })
     }
 
     fn format_time_long(&self, time: SystemTime) -> String {
         use arke_platform::macos::regional::{DateLength, date_time};
-        super::super::posix::format_time_with(time, |wall| date_time(wall, DateLength::Long))
+        let locale = rust_i18n::locale();
+        super::super::posix::format_time_with(time, |wall| {
+            date_time(wall, DateLength::Long, Some(&locale))
+        })
     }
 
     fn format_time_short(&self, time: SystemTime) -> String {
         use arke_platform::macos::regional::{DateLength, date, month_day, time_of_day};
+        let locale = rust_i18n::locale();
         super::super::posix::format_time_short_with(time, |wall, part| match part {
-            crate::shell::RegionalPart::Time => time_of_day(wall),
-            crate::shell::RegionalPart::Date => date(wall, DateLength::Short),
-            crate::shell::RegionalPart::MonthDay => month_day(wall),
+            crate::shell::RegionalPart::Time => time_of_day(wall, Some(&locale)),
+            crate::shell::RegionalPart::Date => date(wall, DateLength::Short, Some(&locale)),
+            crate::shell::RegionalPart::MonthDay => month_day(wall, Some(&locale)),
         })
     }
 

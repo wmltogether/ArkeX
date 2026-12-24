@@ -4,9 +4,9 @@
 
 use gpui::{AnyWindowHandle, App, Window};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
+    ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -100,6 +100,22 @@ pub(crate) fn monitors() -> Vec<Monitor> {
     let _ =
         unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM((&raw mut list) as isize)) };
     list
+}
+
+/// Where the client area of window `hwnd` starts on the screen (physical pixels), as the system
+/// has it now; `None` for a window that is gone. One call without a message to the window: cheap
+/// enough for every pointer move over a menu.
+#[cfg_attr(
+    any(test, feature = "test-support"),
+    expect(dead_code, reason = "tests place windows where GPUI says")
+)]
+pub(crate) fn client_origin(window: &Window) -> Option<(i32, i32)> {
+    let hwnd = hwnd_of(window)?;
+    let mut at = POINT::default();
+    // SAFETY: `at` is a valid in/out pointer; a stale handle only makes the call fail.
+    unsafe { ClientToScreen(HWND(hwnd as _), &raw mut at) }
+        .as_bool()
+        .then_some((at.x, at.y))
 }
 
 /// Whose window is in front, as seen from Arke's window `hwnd`.

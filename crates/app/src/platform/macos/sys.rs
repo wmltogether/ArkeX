@@ -19,6 +19,7 @@ pub(crate) use arke_platform::macos::regional::{
 pub(crate) use arke_platform::macos::secrets::Keychain as SystemSecrets;
 pub(crate) use arke_platform::macos::system::{
     available_memory, background_work_ok, lower_io_priority, memory_use, os_version,
+    resource_counts,
 };
 pub(crate) use arke_platform::macos::system_report::display as report_display;
 pub(crate) use arke_platform::macos::ui_activity::Registration as UiActivityGuard;
@@ -41,7 +42,16 @@ pub(crate) fn ui_activity() -> Option<crate::ui_stall::UiSample> {
         now_ms: sample.now_ms,
         since_ms: sample.since_ms,
         busy: sample.busy.then_some(UiWork::Event("main run loop")),
+        cpu_ms: sample.cpu_ms,
     })
+}
+
+pub(crate) fn note_ui_thread() {
+    arke_platform::macos::ui_activity::note_main_thread();
+}
+
+pub(crate) fn wait_ui_busy(timeout: Option<std::time::Duration>) {
+    arke_platform::macos::ui_activity::wait_for_busy(timeout);
 }
 
 /// One descriptor scan per pruning pass, deferred until the first stale candidate.
@@ -76,14 +86,21 @@ pub(crate) fn search_service_installed() -> bool {
     )
 }
 
-/// Whether the mounted filesystem holding `root` has a seek/round-trip penalty (rotational disk
-/// or network mount). Background thread.
-pub(crate) fn drive_seeks(root: &std::path::Path) -> bool {
+/// Whether the mounted filesystem holding `root` has a seek/round-trip penalty: `Some(true)` for
+/// rotational disks and network mounts, `Some(false)` for confirmed solid-state or virtual mounts,
+/// and `None` when unknown. Background thread.
+pub(crate) fn drive_seek_penalty(root: &std::path::Path) -> Option<bool> {
     debug_assert!(
         !arke_core::fs::is_ui_thread(),
-        "drive_seeks must not run on the UI thread"
+        "drive_seek_penalty must not run on the UI thread"
     );
-    arke_platform::macos::volumes::drive_seeks(root)
+    arke_platform::macos::volumes::drive_seek_penalty(root)
+}
+
+/// Whether the mounted filesystem holding `root` has a known seek/round-trip penalty (rotational
+/// disk or network mount). Background thread.
+pub(crate) fn drive_seeks(root: &std::path::Path) -> bool {
+    drive_seek_penalty(root) == Some(true)
 }
 
 pub(crate) fn fixed_drive_roots() -> Vec<std::path::PathBuf> {

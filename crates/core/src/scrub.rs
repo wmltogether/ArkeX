@@ -25,6 +25,21 @@ pub struct Identity {
     pub computer: Option<String>,
 }
 
+impl Identity {
+    /// The signed-in user's details, from the environment.
+    #[must_use]
+    pub fn from_env() -> Self {
+        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+        Self {
+            profile: var("USERPROFILE").or_else(|| var("HOME")),
+            user: var("USERNAME")
+                .or_else(|| var("USER"))
+                .or_else(|| var("LOGNAME")),
+            computer: var("COMPUTERNAME").or_else(|| var("HOSTNAME")),
+        }
+    }
+}
+
 /// What the profile folder becomes.
 pub const PROFILE: &str = "%USERPROFILE%";
 /// What an account name becomes.
@@ -86,6 +101,7 @@ const KNOWN: &[&str] = &[
     "index.bin",
     "known_hosts",
     "search_history.json",
+    "session.json",
     "settings.json",
     "shelf.json",
     "workspaces.json",
@@ -848,5 +864,22 @@ mod tests {
         };
         assert_eq!(scrub(r"a C:\x", &who, false), r"a C:\x");
         assert_eq!(scrub("", &alice(), true), "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn identity_from_env_uses_posix_variables_for_line_scrubbing() {
+        let who = Identity::from_env();
+        if let Ok(home) = std::env::var("HOME")
+            && home.len() > 2
+        {
+            assert_eq!(who.profile.as_deref(), Some(home.as_str()));
+            let line = format!("opened {home}/Documents/secret.txt");
+            let scrubbed = scrub(&line, &who, false);
+            assert!(
+                !scrubbed.contains(&home),
+                "expected HOME to be scrubbed: {scrubbed}"
+            );
+        }
     }
 }

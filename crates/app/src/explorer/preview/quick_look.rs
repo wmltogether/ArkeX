@@ -21,7 +21,7 @@ use super::pane::{
     PANE_IMAGE_RATIO, PreviewEvent, PreviewPane, archive_summary, media_placeholder, preview_icon,
 };
 use super::zoom::{
-    DOC_ZOOM_NORMAL, actual_size, fit_rect, pinch_notches, shown_rect, wheel_notches,
+    DOC_ZOOM_NORMAL, actual_size, fit_rect, pinch_notches, shown_rect, visible_part, wheel_notches,
 };
 use super::{PageTurn, PdfView, Preview, PreviewBody};
 use crate::a11y::A11yExt as _;
@@ -244,7 +244,28 @@ impl PreviewPane {
         {
             return None;
         }
-        let tip = SharedString::from(t!("preview.doc_zoom_tip").into_owned());
+        let (mod_key, zoom_in, zoom_out) = if cfg!(target_os = "macos") {
+            (
+                "⌘",
+                crate::commands::display("cmd-=", cx),
+                crate::commands::display("cmd--", cx),
+            )
+        } else {
+            (
+                "Ctrl",
+                crate::commands::display("ctrl-=", cx),
+                crate::commands::display("ctrl--", cx),
+            )
+        };
+        let tip = SharedString::from(
+            t!(
+                "preview.doc_zoom_tip",
+                mod_key = mod_key,
+                zoom_in = zoom_in,
+                zoom_out = zoom_out,
+            )
+            .into_owned(),
+        );
         Some(floating(
             div().id("ql-doc-zoom-pill").child(
                 div()
@@ -498,12 +519,17 @@ impl PreviewPane {
                         cx.listener(|this, _: &ClickEvent, _, cx| this.look_open(cx)),
                     ))
                     .when(!is_dir, |d| {
+                        let open_with_key = if cfg!(target_os = "macos") {
+                            "⇧⌘↩"
+                        } else {
+                            "Ctrl+Shift+Enter"
+                        };
                         d.child(super::super::view::buttons::ghost_button_keyed(
                             "ql-open-with",
                             crate::assets::Icon::OpenWith,
                             true,
-                            format!("{} (Ctrl+Shift+Enter)", t!("menu.choose_app")),
-                            "Ctrl+Shift+Enter",
+                            format!("{} ({open_with_key})", t!("menu.choose_app")),
+                            open_with_key,
                             cx.listener(|this, _: &ClickEvent, _, cx| {
                                 if let Some(path) = this.preview.as_ref().map(|p| p.path.clone()) {
                                     cx.emit(PreviewEvent::OpenWith(path));
@@ -534,14 +560,17 @@ impl PreviewPane {
                             .mx(theme::s_4())
                             .bg(theme::line()),
                     )
-                    .child(super::super::view::buttons::ghost_button_keyed(
-                        "quick-look-close",
-                        crate::assets::Icon::Close,
-                        true,
-                        format!("{} (Esc)", t!("toast.close")),
-                        "Esc",
-                        cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(PreviewEvent::CloseLook)),
-                    )),
+                    .child({
+                        let esc_key = if cfg!(target_os = "macos") { "⎋" } else { "Esc" };
+                        super::super::view::buttons::ghost_button_keyed(
+                            "quick-look-close",
+                            crate::assets::Icon::Close,
+                            true,
+                            format!("{} ({esc_key})", t!("toast.close")),
+                            esc_key,
+                            cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(PreviewEvent::CloseLook)),
+                        )
+                    }),
             )
     }
 
@@ -549,7 +578,7 @@ impl PreviewPane {
     /// pages, item count, encoding), then the modified date.
     pub(super) fn look_meta(&self, preview: &Preview) -> String {
         let entry = &preview.entry;
-        let mut parts = vec![type_label(entry)];
+        let mut parts = vec![crate::bundle_info::kind(entry, self.bundle_info.as_deref())];
         match &preview.body {
             PreviewBody::Folder { total, .. } => {
                 parts.push(tn!("info.items", *total).into_owned());
@@ -625,15 +654,6 @@ impl PreviewPane {
         };
         let video = self.video_keys_shown(preview);
         let audio = self.audio_shown(preview);
-        let hint = |keys: &[&'static str], label: String| {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(theme::s_4())
-                .children(keys.iter().copied().map(crate::components::Keycap::new))
-                .child(div().ml(theme::s_2()).child(label))
-        };
         let up = -std::f32::consts::FRAC_PI_2;
         div()
             .h(theme::h_ctx())
@@ -646,30 +666,7 @@ impl PreviewPane {
             .text_size(theme::fs_12())
             .text_color(theme::text_subtle_raised())
             .when(width >= look_hints_min_w(), |d| {
-                // Left and Right go to the previous and next item too, unless they turn pages or
-                // seek (below), which they do first.
-                d.child(hint(
-                    if pages || video {
-                        &["↑", "↓"][..]
-                    } else {
-                        &["←", "→", "↑", "↓"][..]
-                    },
-                    t!("preview.ql_key_move").into_owned(),
-                ))
-                .when(pages, |d| {
-                    d.child(hint(&["←", "→"], t!("preview.ql_key_pages").into_owned()))
-                })
-                // A video plays and pauses with K (Space still closes Quick Look) and seeks
-                // with the arrows; only a picture has a fullscreen.
-                .when(video, |d| {
-                    d.child(hint(&["K"], t!("preview.ql_key_play").into_owned()))
-                        .child(hint(&["←", "→"], t!("preview.ql_key_seek").into_owned()))
-                        .when(!audio, |d| {
-                            d.child(hint(&["F"], t!("preview.ql_key_fullscreen").into_owned()))
-                        })
-                })
-                    .child(hint(&["Enter"], t!("menu.open").into_owned()))
-                    .child(hint(&["Esc"], t!("toast.close").into_owned()))
+                d.child(quick_look_key_hints(pages, video, audio))
             })
             .child(div().flex_1())
             .child(
@@ -871,7 +868,15 @@ impl PreviewPane {
                         if !this.props.look_open {
                             return false;
                         }
-                        if e.modifiers.control {
+                        let zoom_mod = e.modifiers.secondary(cx)
+                            && !e.modifiers.alt
+                            && !e.modifiers.shift
+                            && if cfg!(target_os = "macos") {
+                                !e.modifiers.control
+                            } else {
+                                !e.modifiers.platform
+                            };
+                        if zoom_mod {
                             this.look_zoom_wheel(e.position, wheel_notches(delta.y, line), scale, cx);
                             return true;
                         }
@@ -1123,21 +1128,43 @@ impl PreviewPane {
         let capture = canvas(move |bounds, _, _| view.set(bounds), |_, (), _, _| {})
             .absolute()
             .size_full();
+        // A zoomed-in SVG drawn again at the size shown: the part of it that is there goes over
+        // the picture that stands in, which is left out where the part covers what is visible (its
+        // transparent parts would show the coarse one through).
+        let mut sharp = None;
         let picture = if self.previewer.zoom.on {
+            let zoom = &self.previewer.zoom;
             let content = self.zoomed_size(width, height, window.scale_factor());
-            let source = self
-                .previewer
-                .zoom
-                .full
-                .clone()
-                .unwrap_or_else(|| Arc::clone(image));
-            img(source)
-                .absolute()
-                .left(self.previewer.zoom.pan.x)
-                .top(self.previewer.zoom.pan.y)
-                .w(content.width)
-                .h(content.height)
-                .into_any_element()
+            let source = zoom.full.clone().unwrap_or_else(|| Arc::clone(image));
+            if let Some(drawn) = &zoom.svg.sharp {
+                let at = |part: f32, whole: Pixels| whole * part;
+                sharp = Some(
+                    img(Arc::clone(&drawn.image))
+                        .absolute()
+                        .left(zoom.pan.x + at(drawn.part[0], content.width))
+                        .top(zoom.pan.y + at(drawn.part[1], content.height))
+                        .w(at(drawn.part[2] - drawn.part[0], content.width))
+                        .h(at(drawn.part[3] - drawn.part[1], content.height))
+                        .into_any_element(),
+                );
+            }
+            let visible = visible_part(zoom.pan, content, zoom.view.get().size);
+            if zoom
+                .svg
+                .sharp
+                .as_ref()
+                .is_some_and(|drawn| drawn.covers(visible))
+            {
+                div().into_any_element()
+            } else {
+                img(source)
+                    .absolute()
+                    .left(zoom.pan.x)
+                    .top(zoom.pan.y)
+                    .w(content.width)
+                    .h(content.height)
+                    .into_any_element()
+            }
         } else {
             // Compute the fit rect ourselves; GPUI's img sizes by the image ratio and crops
             // portrait photos.
@@ -1161,6 +1188,7 @@ impl PreviewPane {
             .when(!self.previewer.zoom.on, |d| d.cursor(gpui::CursorStyle::PointingHand))
             .child(capture)
             .child(picture)
+            .children(sharp)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, _, cx| {
@@ -1385,7 +1413,11 @@ pub(super) fn open_button(
     // Enter does the same (`look_open`'s key), which a screen reader is told with the button.
     button
         .into_div()
-        .aria_keyshortcuts("Enter")
+        .aria_keyshortcuts(if cfg!(target_os = "macos") {
+            "↩"
+        } else {
+            "Enter"
+        })
         .on_click(on_click)
 }
 
@@ -1421,6 +1453,57 @@ pub(super) fn look_empty(
         }))
         .child(div().mt(theme::s_12()).child(open))
         .into_any_element()
+}
+
+fn quick_look_key_hints(pages: bool, video: bool, audio: bool) -> gpui::Div {
+    let hint = |keys: &[&'static str], label: String| {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(theme::s_4())
+            .children(keys.iter().copied().map(crate::components::Keycap::new))
+            .child(div().ml(theme::s_2()).child(label))
+    };
+    let enter_key = if cfg!(target_os = "macos") {
+        "↩"
+    } else {
+        "Enter"
+    };
+    let esc_key = if cfg!(target_os = "macos") {
+        "⎋"
+    } else {
+        "Esc"
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(theme::s_16())
+        // Left and Right go to the previous and next item too, unless they turn pages or
+        // seek (below), which they do first.
+        .child(hint(
+            if pages || video {
+                &["↑", "↓"][..]
+            } else {
+                &["←", "→", "↑", "↓"][..]
+            },
+            t!("preview.ql_key_move").into_owned(),
+        ))
+        .when(pages, |d| {
+            d.child(hint(&["←", "→"], t!("preview.ql_key_pages").into_owned()))
+        })
+        // A video plays and pauses with K (Space still closes Quick Look) and seeks
+        // with the arrows; only a picture has a fullscreen.
+        .when(video, |d| {
+            d.child(hint(&["K"], t!("preview.ql_key_play").into_owned()))
+                .child(hint(&["←", "→"], t!("preview.ql_key_seek").into_owned()))
+                .when(!audio, |d| {
+                    d.child(hint(&["F"], t!("preview.ql_key_fullscreen").into_owned()))
+                })
+        })
+        .child(hint(&[enter_key], t!("menu.open").into_owned()))
+        .child(hint(&[esc_key], t!("toast.close").into_owned()))
 }
 
 /// Smallest card width that still shows the key hints next to the position.

@@ -2054,6 +2054,7 @@ impl Workspace {
                 ("home", false) => self.move_layout_cursor(|_, _| 0, cx),
                 ("end", false) => self.move_layout_cursor(|_, count| count - 1, cx),
                 ("delete", false) => self.hide_layout_cursor(cx),
+                ("backspace", false) if cfg!(target_os = "macos") => self.hide_layout_cursor(cx),
                 ("enter" | "space", false) => self.press_layout_cursor(window, cx),
                 _ => {}
             }
@@ -2333,7 +2334,24 @@ impl Workspace {
                 .track_focus(&editor.focus)
                 .key_context("LayoutEditor")
                 .a11y(gpui::Role::Group, t!("layout.edit"))
-                .aria_description(t!("layout.keys"))
+                .aria_description(t!(
+                    "layout.keys",
+                    move_key = if cfg!(target_os = "macos") {
+                        "⇧⌥"
+                    } else {
+                        "Shift+Alt"
+                    },
+                    delete_key = crate::commands::display(
+                        if cfg!(target_os = "macos") {
+                            "backspace"
+                        } else {
+                            "delete"
+                        },
+                        cx,
+                    ),
+                    enter_key = crate::commands::display("enter", cx),
+                    esc_key = crate::commands::display("escape", cx),
+                ))
                 .a11y_announce(move || said)
                 .absolute()
                 .inset_0()

@@ -62,8 +62,16 @@ impl Fixture {
     fn apply(&self, cx: &mut TestAppContext, roots: &[Root], mounts: &[MountedVolume]) {
         let snapshot = MountSnapshot::fixture(mounts.to_vec());
         self.global.update(cx, |g, cx| {
-            g.external
-                .reconcile(roots, false, &self.fs, &snapshot, Some(&self.home), cx);
+            let searches = Arc::clone(g.searches());
+            g.external.reconcile(
+                roots,
+                false,
+                &self.fs,
+                &searches,
+                &snapshot,
+                Some(&self.home),
+                cx,
+            );
             g.publish_services();
         });
     }
@@ -338,7 +346,11 @@ fn explicit_rebuild_retries_terminal_slots_with_fresh_identity(cx: &mut TestAppC
     f.global.update(cx, |g, cx| {
         g.rebuild(cx);
         assert!(old.load(Ordering::Acquire));
-        assert!(!g.external.receive(&old, Update::revoked(State::Changed)));
+        assert!(
+            g.external
+                .receive(&old, Update::revoked(State::Changed))
+                .is_none()
+        );
     });
     f.wait(cx, |g| g.external.state(&f.a.path) == Some(State::Failed));
     fs.stop_failing(&f.a.path);
@@ -398,7 +410,7 @@ fn explicit_selection_matches_traversal_without_mount_or_marker_crawl(cx: &mut T
         .collect();
     assert_eq!(hits(), fresh);
     assert!(
-        indexed_tree(base, false, &AtomicBool::new(false), &mut |_, _| panic!(
+        indexed_tree(base, false, &AtomicBool::new(false), &mut |_| panic!(
             "filtered tree escaped"
         ))
         .is_none()
@@ -431,16 +443,20 @@ fn stale_equal_count_offline_and_replaced_mount_cannot_publish(cx: &mut TestAppC
     f.wait(cx, |g| g.external.services().count() == 1);
     assert_eq!(count, f.global.read_with(cx, |g, _| g.total_count()));
     assert!(!still_published(old.revision));
-    assert!(!f.global.update(cx, |g, _| {
-        g.external.receive(
-            &token,
-            Update {
-                state: State::Ready(service.status()),
-                generation: service.snapshot_status().1,
-                service: Some(service),
-            },
-        )
-    }));
+    assert!(
+        f.global
+            .update(cx, |g, _| {
+                g.external.receive(
+                    &token,
+                    Update {
+                        state: State::Ready(service.status()),
+                        generation: service.snapshot_status().1,
+                        service: Some(service),
+                    },
+                )
+            })
+            .is_none()
+    );
     assert_eq!(hits(), [f.b.path.join("needle.txt")]);
     let selected = std::slice::from_ref(&f.b);
     f.apply(cx, selected, &[]);
@@ -897,7 +913,7 @@ impl MenuFixture {
             });
             let settings = &SettingsStore::global(cx).read(cx).settings;
             assert_eq!(
-                network_search_state(settings, &self.path),
+                network_search_state(settings, &[], &self.path),
                 Some(SearchIntent::Add)
             );
         });
@@ -972,4 +988,41 @@ fn stale_external_policy_revokes_before_marker_stat_watch_and_event_checks() {
             State::Building(_)
         ));
     }
+}
+
+#[gpui::test]
+fn external_scope_readiness_and_removal_notify_open_searches(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let f = Fixture::new(cx, Arc::clone(&fs) as Arc<dyn Fs>);
+    fs.insert_dir(&f.a.path, vec![]);
+    add_visible_file(&fs, &f.a.path, "needle.txt", 1);
+
+    let notified = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&notified);
+    let searches = f.global.read_with(cx, |g, _| Arc::clone(g.searches()));
+    let handle = searches.open(move || {
+        count.fetch_add(1, Ordering::AcqRel);
+    });
+    handle.begin("needle", arke_core::index_query::Clock::default());
+
+    let before = notified.load(Ordering::Acquire);
+    f.apply(
+        cx,
+        std::slice::from_ref(&f.a),
+        std::slice::from_ref(&f.mount),
+    );
+    f.wait(cx, |g| g.external.services().count() == 1);
+    assert!(
+        notified.load(Ordering::Acquire) > before,
+        "readying an external scope must wake live whole-PC searches"
+    );
+
+    // Re-arm the open search as a rerun would, then remove the scope.
+    handle.begin("needle", arke_core::index_query::Clock::default());
+    let after_ready = notified.load(Ordering::Acquire);
+    f.apply(cx, &[], std::slice::from_ref(&f.mount));
+    assert!(
+        notified.load(Ordering::Acquire) > after_ready,
+        "removing an external scope must wake live whole-PC searches"
+    );
 }

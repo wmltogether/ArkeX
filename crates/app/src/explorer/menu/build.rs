@@ -21,7 +21,7 @@ use super::{
 };
 use crate::assets::Icon;
 use crate::explorer::drop_policy::{Choice, Offers, Transfer};
-use crate::explorer::enter::as_folder;
+use crate::explorer::enter::{as_folder, is_shortcut_file};
 use crate::explorer::{Explorer, PendingDrop, ViewMode};
 use crate::settings::SettingsStore;
 
@@ -264,6 +264,8 @@ impl Explorer {
         extended: bool,
         cx: &mut Context<Self>,
     ) -> ContextMenu {
+        // The menu's timeline starts here: what it takes to make it counts too (#1945).
+        let asked = std::time::Instant::now();
         let targets = self.menu_targets();
         let pinned = {
             let settings = &SettingsStore::global(cx).read(cx).settings;
@@ -285,8 +287,9 @@ impl Explorer {
         // exclude).
         let net_search = match targets.as_slice() {
             [(path, true)] => {
-                let st = &SettingsStore::global(cx).read(cx).settings;
-                crate::global_search::folder_search_state(st, path, cx)
+                let store = SettingsStore::global(cx).read(cx);
+                let shares = store.state.get().net_places.clone();
+                crate::global_search::folder_search_state(&store.settings, &shares, path, cx)
             }
             _ => None,
         };
@@ -348,12 +351,15 @@ impl Explorer {
         }
         let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets, Some(&**cx));
         menu.downloads = downloads;
+        menu.timeline.made = asked;
+        menu.mark("Arke's rows built");
         // Shift held, as File Explorer: the Windows menu includes commands registered to show
         // only then (#272).
         menu.extended = extended;
         // A server's "New" and a zip's have Arke's own rows only, and keep them.
         menu.new_list = new_list.filter(|_| !off_disk);
         self.add_windows_menu(&mut menu, cx);
+        menu.mark("made");
         menu
     }
 
@@ -446,7 +452,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         menu.owner = Some(window.window_handle());
-        menu.mark("shown");
+        menu.mark(super::SHOWN);
         // Asked once, as the menu opens.
         if crate::platform::sys::keyboard_cues_always() {
             menu.cues.pressed();
@@ -805,7 +811,10 @@ impl Explorer {
                 C::ShowPackageContents,
             ));
         }
-        if all_folders {
+        // A shortcut may lead to a folder; whether it does is read when it is picked, not while
+        // the menu opens (#875).
+        let folder_shortcut = single && !*is_dir && !self.search.mode && is_shortcut_file(path);
+        if all_folders || folder_shortcut {
             entries.push(item_with_shortcut(
                 lab("open_tab", t!("menu.open_in_new_tab")),
                 KEYED.map(Into::into),
@@ -945,7 +954,7 @@ impl Explorer {
         // Into this folder, when the clipboard has something to paste (a format check only). It
         // has no key of its own on the right: Ctrl+V pastes into the folder shown (#1087).
         if new_in && self.can_paste_here() {
-            entries.push(item(t!("menu.paste"), None, C::Paste));
+            entries.push(item(t!("menu.paste"), None, C::PasteInto));
         }
         // Apps the user added, single selection only: a folder's as rows of their own, a file's
         // in its "Open with" submenu (#821).
@@ -1114,7 +1123,7 @@ impl Explorer {
             item_if(
                 selected,
                 lab("copy", t!("menu.copy")),
-                Some("Ctrl+C"),
+                Some(text_copy_shortcut_hint()),
                 C::CopyText,
             ),
             item(
@@ -1291,9 +1300,13 @@ impl Explorer {
                 .map(entry),
         );
         entries.push(MenuEntry::Separator);
-        entries.push(item(
+        entries.push(item_with_shortcut(
             lab("drop_cancel", t!("dnd.menu_cancel")),
-            Some("Esc"),
+            Some(if cfg!(target_os = "macos") {
+                crate::commands::display("escape", cx).into()
+            } else {
+                "Esc".into()
+            }),
             C::DropCancel,
         ));
         let focus = cx.focus_handle();
@@ -1335,6 +1348,16 @@ fn pref_key(entry: &MenuEntry) -> Option<&'static str> {
             C::OpenInNewTab => Some("new_tab"),
             C::OpenInNewWindow => Some("new_window"),
             C::TogglePin => Some("pin"),
+            C::ToggleSearchNetwork(_) => Some("search_network"),
+            C::OpenAsFolder => Some("open_as_folder"),
+            C::OpenInSplit => Some("open_split"),
+            // The empty space's and a folder's are two actions built in other places, so two
+            // entries; Redo is the same row as Undo.
+            C::Paste => Some("paste"),
+            C::PasteInto => Some("paste_into"),
+            C::Undo | C::Redo => Some("undo"),
+            // The rows only a place's menu has (`workspace/sidebar/menu.rs`).
+            C::Side(_, key) => key,
             C::OpenTerminal => Some("terminal"),
             C::ExtractToFolder | C::ExtractHere | C::ExtractAll => Some("extract"),
             C::Compress => Some("archive"),
@@ -1486,6 +1509,7 @@ const fn puts_in(command: &MenuCommand) -> bool {
     matches!(
         command,
         C::Paste
+            | C::PasteInto
             | C::NewFolder
             | C::NewTextFile
             | C::NewFolderIn
@@ -1542,6 +1566,7 @@ const fn not_in_fixed_archive(command: &MenuCommand) -> bool {
             command,
             C::Cut
                 | C::Paste
+                | C::PasteInto
                 | C::Rename
                 | C::Delete
                 | C::DeleteForever
@@ -1749,6 +1774,22 @@ pub(super) const fn properties_shortcut_hint() -> &'static str {
         "⌘I"
     } else {
         "Alt+Enter"
+    }
+}
+
+pub(super) const fn enter_shortcut_hint() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "↩"
+    } else {
+        "Enter"
+    }
+}
+
+const fn text_copy_shortcut_hint() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘C"
+    } else {
+        "Ctrl+C"
     }
 }
 

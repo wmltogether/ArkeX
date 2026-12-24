@@ -1,17 +1,14 @@
 //! Arke's own Properties window (Alt+Enter, "Properties" in the menus).
 //!
-//! A General pane in a window of its own (several can be open), built like the main window:
-//! the same material and title bar, cards like the settings page. From the top: what the item is
-//! (a picture or icon, the name, a line or two about it), quick actions, then cards for the
-//! general facts, the times, attributes and security, and, for folders, drives and several items,
-//! where the space goes. POSIX permission edits stay in a draft until Apply. Other changes
-//! apply immediately. Failures appear under the affected control. Local volumes also have a
-//! Disk Tools pane with direct actions and inline results.
+//! A separate window with the main window's material and title bar, and settings-style cards.
+//! macOS groups the cards into fixed General (including timestamps), Permissions and Space
+//! inspector pages; other targets keep the combined General page. Supported local volumes also
+//! have Disk Tools. POSIX permission edits stay in a draft until Apply, including across page
+//! switches. Other changes apply immediately. Failures appear under the affected control.
 //!
-//! Nothing here reads file contents unasked: sizes, times and attributes come from listings and
-//! `GetCompressedFileSize`, so a cloud file that is not on this device is never downloaded. The
-//! only reads are the picture of an image or video (never of a cloud file) and a checksum the
-//! user asks for.
+//! Sizes, times and attributes come from filesystem metadata. Pictures and native bundle
+//! declarations/architectures are read only for resident items; bundles are never loaded.
+//! Checksums require an explicit request. Cloud placeholders are not downloaded.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -45,6 +42,7 @@ mod hash;
 mod permissions;
 mod read;
 mod rename;
+mod tabs;
 mod tools;
 mod view;
 mod volume_info;
@@ -81,7 +79,7 @@ const EST_TITLE: f32 = 44.;
 const EST_FOOTER: f32 = 56.;
 const EST_NAME: f32 = 40.;
 const EST_LINE: f32 = 20.;
-const HERO_H: f32 = 96.;
+const HERO_H: f32 = if cfg!(target_os = "macos") { 72. } else { 96. };
 const EST_ACTIONS: f32 = 44.;
 const EST_HEADING: f32 = 34.;
 const EST_GAP: f32 = 14.;
@@ -110,6 +108,12 @@ struct Row {
     entry: Entry,
 }
 
+struct RenamedItem {
+    entry: Entry,
+    bundle: Option<crate::shell::BundleInfo>,
+    icon: Option<Arc<RenderImage>>,
+}
+
 /// A drive's capacity and file system.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Drive {
@@ -136,6 +140,7 @@ struct Loaded {
     /// Where a symbolic link or junction points.
     link_target: Option<PathBuf>,
     app: Option<String>,
+    bundle: Option<crate::shell::BundleInfo>,
     drive: Option<Drive>,
     cluster: u64,
     icon: Option<Arc<RenderImage>>,
@@ -206,6 +211,7 @@ enum Msg {
         op: FileOp,
         end: crate::explorer::ops::RenameEnd,
         as_admin: bool,
+        item: Option<Box<RenamedItem>>,
     },
     #[cfg(target_os = "macos")]
     App {
@@ -238,10 +244,10 @@ pub(crate) struct Properties {
     /// How long reading each drive's file table took before (`Settings::mft_list`).
     table_times: std::collections::BTreeMap<String, crate::settings::TableTime>,
     focus: FocusHandle,
-    tools_tab: tools::Pane,
+    pane: tabs::Pane,
     disk: disk_tools::State,
     disk_focus: [FocusHandle; 5],
-    tools_focus: [FocusHandle; 2],
+    pane_focus: [FocusHandle; 4],
     /// The items asked about, with whether each is a folder.
     targets: Vec<(PathBuf, bool)>,
     loaded: Option<Loaded>,
@@ -343,7 +349,8 @@ impl Properties {
         let input_focus = name_input.read(cx).focus_handle(cx);
         let user_sized = SettingsStore::global(cx)
             .read(cx)
-            .settings
+            .state
+            .get()
             .properties_window
             .as_ref()
             .is_some_and(|p| p.height.is_some());
@@ -387,10 +394,10 @@ impl Properties {
                 .mft_list
                 .clone(),
             focus,
-            tools_tab: tools::Pane::General,
+            pane: tabs::Pane::General,
             disk: disk_tools::State::default(),
             disk_focus: std::array::from_fn(|_| cx.focus_handle()),
-            tools_focus: std::array::from_fn(|_| cx.focus_handle()),
+            pane_focus: std::array::from_fn(|_| cx.focus_handle()),
             targets,
             loaded: None,
             name_input,
@@ -545,8 +552,9 @@ impl Properties {
                 op,
                 end,
                 as_admin,
+                item,
             } => {
-                self.rename_ended(generation, op, end, as_admin, cx);
+                self.rename_ended(generation, op, end, as_admin, item, cx);
             }
             #[cfg(target_os = "macos")]
             Msg::App {
@@ -646,8 +654,7 @@ impl Properties {
         }
         if let Some(row) = self.loaded.as_mut().and_then(|l| l.rows.first_mut()) {
             row.path = to;
-            row.entry.name = Arc::from(new_name);
-            row.entry.sort_key = Arc::from(new_name.to_lowercase());
+            row.entry = row.entry.renamed(new_name);
         }
     }
 

@@ -278,7 +278,11 @@ fn the_tabs_a_workspace_replaced_come_back_together(cx: &mut TestAppContext) {
     }
     open(cx, r"C:\closed");
     cx.simulate_keystrokes("ctrl-w");
-    cx.simulate_keystrokes("ctrl-3");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-3"
+    } else {
+        "ctrl-3"
+    });
     cx.run_until_parked();
     let before = shown(&ws, cx);
     assert_eq!(before.len(), names.len());

@@ -8,6 +8,82 @@ use crate::explorer::Choice;
 use crate::op_center::OpCenter;
 use crate::shell::{Landing, Placed, Seen, SettledOp};
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn command_numbers_choose_all_only_in_the_conflict_dialog(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    for folder in ["/source", "/dest"] {
+        fs.insert_dir(folder, vec![dated("a", 1, 1_000), dated("b", 2, 1_000)]);
+    }
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), "/dest");
+    ws.update_in(cx, |ws, window, cx| {
+        ws.open_tab(PathBuf::from("/source"), 1, true, window, cx);
+    });
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "source", loaded("/source"));
+    view.update(cx, |v, cx| {
+        v.run_transfer(
+            vec![PathBuf::from("/source/a"), PathBuf::from("/source/b")],
+            PathBuf::from("/dest"),
+            false,
+            cx,
+        );
+    });
+    wait_until(cx, &view, "conflicts", |v| v.conflict_rows().is_some());
+    screen::connect(cx);
+    let before = screen::Screen::read(cx);
+    let focus = before.focused().unwrap();
+    assert!(
+        focus.json()["element_id"].to_string().contains("conflict"),
+        "{}",
+        focus.json()
+    );
+    let choices = |cx: &mut VisualTestContext| {
+        rows(&view, cx)
+            .into_iter()
+            .map(|(_, _, c)| c)
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        rows(&view, cx)
+            .iter()
+            .all(|(_, replaceable, _)| *replaceable)
+    );
+    cx.simulate_keystrokes("2");
+    assert_eq!(choices(cx), [Choice::Replace, Choice::KeepBoth]);
+    for (key, choice) in [
+        ("cmd-1", Choice::KeepBoth),
+        ("cmd-2", Choice::Replace),
+        ("cmd-3", Choice::Skip),
+    ] {
+        cx.simulate_keystrokes(key);
+        assert_eq!(ws.update(cx, |ws, _| ws.active), 1, "{key} switched tabs");
+        assert_eq!(choices(cx), [choice; 2], "{key}");
+    }
+    cx.simulate_keystrokes("ctrl-1");
+    assert_eq!(choices(cx), [Choice::Skip; 2]);
+    let screen = screen::Screen::read(cx);
+    for (label, shortcut) in [
+        (t!("conflict.all_keep_both"), "⌘1"),
+        (t!("conflict.all_replace"), "⌘2"),
+        (t!("conflict.all_skip"), "⌘3"),
+    ] {
+        let name = t!("key.with", label = label, shortcut = shortcut);
+        assert_eq!(screen.named(&name).keyboard_shortcut(), Some(shortcut));
+    }
+    cx.dispatch_action(FocusPathBar);
+    assert!(!super::path_bar::editing_path(cx));
+    cx.simulate_keystrokes("escape");
+    wait_until(cx, &view, "cancelled", |v| v.running.count() == 0);
+    assert!(!asking(&view, cx));
+    assert!(shell.ops().is_empty() && settled(&shell).is_empty());
+    cx.dispatch_action(FocusPathBar);
+    cx.simulate_keystrokes("2");
+    assert!(super::path_bar::editing_path(cx));
+    assert!(!asking(&view, cx));
+}
+
 /// A file modified at `at` (seconds into 1970), as a real listing has it.
 fn dated(name: &str, size: u64, at: u64) -> Entry {
     let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(at);
@@ -193,9 +269,17 @@ fn apply_to_all_and_escape_runs_nothing(cx: &mut TestAppContext) {
         choices(&view, cx),
         [Choice::Replace, Choice::Replace, Choice::KeepBoth]
     );
-    cx.simulate_keystrokes("ctrl-3");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-3"
+    } else {
+        "ctrl-3"
+    });
     assert_eq!(choices(&view, cx), [Choice::Skip; 3]);
-    cx.simulate_keystrokes("ctrl-1");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-1"
+    } else {
+        "ctrl-1"
+    });
     assert_eq!(choices(&view, cx), [Choice::KeepBoth; 3]);
 
     cx.simulate_keystrokes("escape");
@@ -428,7 +512,11 @@ fn a_large_conflicting_paste_asks_once_and_applies_to_all(cx: &mut TestAppContex
     // Again, with Skip for all: only the free half goes.
     cx.simulate_keystrokes("ctrl-v");
     wait_until(cx, &view, "asks again", |v| v.conflict_rows().is_some());
-    cx.simulate_keystrokes("ctrl-3");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-3"
+    } else {
+        "ctrl-3"
+    });
     assert_eq!(choices(&view, cx), [Choice::Skip; TAKEN]);
     cx.simulate_keystrokes("enter");
     wait_until(cx, &view, "pasted again", |v| v.running.count() == 0);
@@ -541,7 +629,11 @@ fn a_screen_reader_hears_every_choice(cx: &mut TestAppContext) {
     assert_eq!(second.0, replaced);
     assert_ne!(first.1, second.1, "the same choice again is a new line");
     assert_eq!(reads(cx), go);
-    cx.simulate_keystrokes("ctrl-3");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-3"
+    } else {
+        "ctrl-3"
+    });
     assert_eq!(said(cx).unwrap().0, all("3", &t!("conflict.skip")));
 
     // One row: the keys' row, then one that can't be replaced, which says what it keeps.

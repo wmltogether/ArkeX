@@ -580,6 +580,16 @@ impl Seen {
             .unwrap_or_else(|later| later.duration());
         !found.is_dir && found.size == self.size && gap <= SEEN_SLACK
     }
+
+    /// Whether `found` is still the file the user saw where neither reading has a date: some
+    /// devices, servers and zip programs give none, so a size that is still the same has to do.
+    /// Never for a disk, whose files always have one ([`Seen::is`]).
+    pub const fn is_undated(&self, found: &Found) -> bool {
+        self.modified.is_none()
+            && found.modified.is_none()
+            && !found.is_dir
+            && found.size == self.size
+    }
 }
 
 /// A file operation whose name conflicts Arke has settled with the user before it runs, so the
@@ -1085,6 +1095,25 @@ pub struct DragImageRequest {
     pub badge: [u8; 3],
 }
 
+/// Native metadata for a directory package, without loading its executable.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BundleInfo {
+    /// The system's localized resource kind, rather than a suffix-derived folder label.
+    pub kind: Option<String>,
+    /// Localized display name or bundle name declared by the package.
+    pub name: Option<String>,
+    /// Declared bundle identifier; absent when the package supplies none.
+    pub identifier: Option<String>,
+    /// User-visible release version.
+    pub version: Option<String>,
+    /// Build version, retained separately from the release version.
+    pub build: Option<String>,
+    /// Human-readable copyright notice, with localization resolved by Foundation.
+    pub copyright: Option<String>,
+    /// Architectures found in the resident Mach-O executable; empty when unavailable.
+    pub architectures: Vec<String>,
+}
+
 /// What a Properties window shows that a folder listing does not have.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FileDetails {
@@ -1223,6 +1252,20 @@ pub struct LoadedModule {
     pub name: String,
     /// The company its version information names, when it has any.
     pub publisher: Option<String>,
+}
+
+/// What this process holds of the system's limited resources at one moment. A count the system
+/// doesn't give (GDI and USER objects exist on Windows only) is `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ResourceCounts {
+    /// Open handles (file descriptors on Linux).
+    pub handles: Option<u32>,
+    /// GDI objects.
+    pub gdi: Option<u32>,
+    /// USER objects (windows, menus, cursors, hooks).
+    pub user: Option<u32>,
+    /// Threads.
+    pub threads: Option<u32>,
 }
 
 /// One monitor as a problem report describes it.

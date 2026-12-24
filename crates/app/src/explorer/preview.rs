@@ -90,6 +90,7 @@ pub(crate) use text::{TextDoc, TextUpdate};
 pub(crate) use video::SEEK_STEP;
 #[cfg(test)]
 pub(crate) use video::VideoShown;
+pub(crate) use zoom::SvgSharp;
 
 /// Delay after the cursor stops before reading, so holding an arrow key doesn't read every row. The
 /// test clock doesn't advance on its own, so tests skip the delay.
@@ -690,6 +691,12 @@ impl Explorer {
         }
         self.preview.update(cx, |p, cx| match event {
             AppEvent::Preview { generation, data } => p.handle_preview(generation, data, cx),
+            AppEvent::PreviewBundle { generation, info } => {
+                if generation == p.previewer.generation {
+                    p.bundle_info = info;
+                    cx.notify();
+                }
+            }
             AppEvent::PreviewUnpacked { generation, copy } => p.unpacked(generation, copy),
             AppEvent::PanePdfPage(page) => p.handle_pane_pdf_page(page, cx),
             AppEvent::PreviewText { generation, update } => {
@@ -708,6 +715,13 @@ impl Explorer {
             }
             AppEvent::ZoomImage { generation, image } => {
                 p.handle_zoom_image(generation, image, cx);
+            }
+            AppEvent::ZoomSvg {
+                generation,
+                parsed,
+                sharp,
+            } => {
+                p.handle_zoom_svg(generation, parsed, sharp, cx);
             }
             AppEvent::PreviewFolderTotal {
                 generation,

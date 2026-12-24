@@ -105,7 +105,11 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
     assert!(bin_focused(cx));
     assert_eq!(bin_selected(cx), ["notes.txt"]);
     assert_eq!(bin_status(cx), one_selected());
-    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
     assert_eq!(bin_selected(cx), ["notes.txt"]);
     assert_eq!(bin_status(cx), one_selected());
 
@@ -130,7 +134,11 @@ fn ctrl_f_on_the_recycle_bin_filters_it_by_name_and_location(cx: &mut TestAppCon
 
     // A selection the filter hides is dropped, so Delete can't reach an item that isn't shown:
     // the status counts only the one shown.
-    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
     assert_eq!(bin_selected(cx), all);
     cx.simulate_keystrokes(super::explorer_shortcut("focus_filter"));
     cx.simulate_input("photo");

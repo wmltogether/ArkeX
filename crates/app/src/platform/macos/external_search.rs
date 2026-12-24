@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use arke_core::Fs;
-use arke_core::index_service::{IndexService, IndexStatus};
+use arke_core::index_service::{IndexService, IndexStatus, OpenSearches};
 pub(crate) use arke_platform::macos::volumes::search::Root;
 use arke_platform::macos::volumes::{MountSnapshot, MountedVolume, cached_mounts};
 use gpui::{App, Context, Task};
@@ -39,6 +39,7 @@ pub(crate) struct External {
 struct Slot {
     root: Root,
     fs: Arc<dyn Fs>,
+    searches: Arc<OpenSearches>,
     home: Option<PathBuf>,
     mounts: Option<Vec<MountedVolume>>,
     skip_build_dirs: bool,
@@ -99,6 +100,7 @@ impl External {
         &mut self,
         want: bool,
         fs: &Arc<dyn Fs>,
+        searches: &Arc<OpenSearches>,
         cx: &mut Context<GlobalSearch>,
     ) {
         let (roots, skip) = {
@@ -110,7 +112,7 @@ impl External {
             };
             (roots, settings.search_skip_build_dirs)
         };
-        self.sync(roots, skip, fs, cx);
+        self.sync(roots, skip, fs, searches, cx);
     }
 
     pub(crate) fn rebuild(&mut self, cx: &mut Context<GlobalSearch>) {
@@ -161,12 +163,14 @@ impl External {
         roots: Vec<Root>,
         skip: bool,
         fs: &Arc<dyn Fs>,
+        searches: &Arc<OpenSearches>,
         cx: &mut Context<GlobalSearch>,
     ) {
         self.reconcile(
             &roots,
             skip,
             fs,
+            searches,
             &cached_mounts(),
             crate::paths::home_dir().as_deref(),
             cx,
@@ -178,6 +182,7 @@ impl External {
         roots: &[Root],
         skip: bool,
         fs: &Arc<dyn Fs>,
+        searches: &Arc<OpenSearches>,
         mounts: &MountSnapshot,
         home: Option<&Path>,
         cx: &mut Context<GlobalSearch>,
@@ -188,7 +193,11 @@ impl External {
                 && skip == s.skip_build_dirs
                 && s.mounts == s.root.topology(mounts)
         });
-        let mut changed = self.slots.len() != before;
+        let removed = self.slots.len() != before;
+        let mut changed = removed;
+        if removed {
+            searches.all_changed();
+        }
         for root in roots {
             if self.state(&root.path).is_some() {
                 continue;
@@ -196,6 +205,7 @@ impl External {
             let mut slot = Slot {
                 root: root.clone(),
                 fs: Arc::clone(fs),
+                searches: Arc::clone(searches),
                 home: home.map(Path::to_owned),
                 mounts: root.topology(mounts),
                 skip_build_dirs: skip,
@@ -217,22 +227,19 @@ impl External {
         }
     }
 
-    fn receive(&mut self, token: &Arc<AtomicBool>, update: Update) -> bool {
-        let Some(slot) = self
+    fn receive(&mut self, token: &Arc<AtomicBool>, update: Update) -> Option<bool> {
+        let slot = self
             .slots
             .iter_mut()
-            .find(|s| Arc::ptr_eq(&s.cancel, token))
-        else {
-            return false;
-        };
+            .find(|s| Arc::ptr_eq(&s.cancel, token))?;
         let Update {
             state,
             generation,
             service,
         } = update;
-        if (state != slot.state || generation != slot.generation)
-            && (matches!(slot.state, State::Ready(_)) || matches!(state, State::Ready(_)))
-        {
+        let readiness_changed = (state != slot.state || generation != slot.generation)
+            && (matches!(slot.state, State::Ready(_)) || matches!(state, State::Ready(_)));
+        if readiness_changed {
             self.revision += 1;
         }
         if service.is_none()
@@ -243,7 +250,7 @@ impl External {
         slot.generation = generation;
         slot.service = service;
         slot.state = state;
-        true
+        Some(readiness_changed)
     }
 }
 
@@ -256,6 +263,7 @@ impl Slot {
         self.cancel = Arc::default();
         self.generation = 0;
         let fs = Arc::clone(&self.fs);
+        let searches = Arc::clone(&self.searches);
         let (tx, rx) = flume::unbounded();
         let root = self.root.clone();
         let skip = self.skip_build_dirs;
@@ -296,7 +304,7 @@ impl Slot {
                     Arc::clone(&token),
                     Arc::clone(&changes),
                 ));
-                let service = start_service(&root, skip, &scope, &changes);
+                let service = start_service(&root, skip, &scope, &changes, &searches);
                 let terminal = monitor(&scope, &home, &service, &changes, &notifications);
                 service.request_stop();
                 if let Some(state) = terminal {
@@ -319,10 +327,13 @@ impl Slot {
                     .unwrap_or_else(|_| Update::revoked(State::Failed));
                 let done = !matches!(update.state, State::Building(_) | State::Ready(_));
                 let accepted = global.update(cx, |g, cx| {
-                    if !g.external.receive(&token, update) {
+                    let Some(readiness_changed) = g.external.receive(&token, update) else {
                         return false;
-                    }
+                    };
                     g.publish_services();
+                    if readiness_changed {
+                        g.searches().all_changed();
+                    }
                     cx.notify();
                     true
                 });
@@ -366,6 +377,7 @@ fn start_service(
     skip: bool,
     scope: &Arc<scope::Scope>,
     changes: &Changes,
+    searches: &Arc<OpenSearches>,
 ) -> Arc<IndexService> {
     let mut options = local_index_options(
         vec![root.path.clone()],
@@ -381,6 +393,7 @@ fn start_service(
     // collector disconnects if that reader exits before returning its listing.
     options.threads = 1;
     options.max_items = Some(crate::global_search::NET_MAX_ITEMS);
+    options.searches = Arc::clone(searches);
     let wake = changes.wake.clone();
     Arc::new(IndexService::start(
         Arc::clone(scope) as Arc<dyn Fs>,

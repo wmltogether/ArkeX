@@ -507,7 +507,11 @@ impl SettingsPanel {
         let (title, message) = match ask.scope {
             Scope::All => (
                 tn!("settings.reset_all_title", count),
-                t!("settings.reset_all_message"),
+                if cfg!(target_os = "macos") {
+                    t!("settings.reset_all_message_macos")
+                } else {
+                    t!("settings.reset_all_message")
+                },
             ),
             Scope::Page(page) => (
                 tn!("settings.reset_page_title", count, page = page_name(page)),

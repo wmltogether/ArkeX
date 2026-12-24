@@ -289,7 +289,9 @@ fn validates_png_converts_tiff_with_alpha_and_rejects_malformed_or_oversized_dat
     let tiff = encode_sample(ImageFormat::Tiff);
     let converted = tiff_to_png(&tiff).unwrap();
     assert_eq!(&converted[..8], b"\x89PNG\r\n\x1a\n");
-    let decoded = image::load_from_memory(&converted).unwrap().to_rgba8();
+    let decoded = arke_core::thumbs::load_any_image(&converted)
+        .unwrap()
+        .to_rgba8();
     assert_eq!(decoded, sample_rgba_image());
 
     assert!(validate_png(Vec::new()).is_err());
@@ -325,7 +327,9 @@ fn converts_appkit_tiff_representation_to_png_preserving_alpha() {
             .TIFFRepresentation()
             .expect("AppKit encodes TIFF representation");
         let converted = tiff_to_png(&tiff.to_vec()).unwrap();
-        let decoded = image::load_from_memory(&converted).unwrap().to_rgba8();
+        let decoded = arke_core::thumbs::load_any_image(&converted)
+            .unwrap()
+            .to_rgba8();
         assert_eq!(decoded.dimensions(), (2, 2));
         // Fully transparent and fully opaque pixels remain exact; semi-transparent keeps alpha.
         assert_eq!(decoded.get_pixel(1, 0).0[3], 0);
@@ -362,7 +366,9 @@ fn reads_png_tiff_and_text_with_file_url_precedence_and_cached_availability() {
             panic!("expected TIFF to decode into PNG");
         };
         assert_eq!(
-            image::load_from_memory(&from_tiff).unwrap().to_rgba8(),
+            arke_core::thumbs::load_any_image(&from_tiff)
+                .unwrap()
+                .to_rgba8(),
             sample_rgba_image()
         );
 

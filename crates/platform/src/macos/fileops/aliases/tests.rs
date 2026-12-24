@@ -4,6 +4,39 @@ use std::sync::{Arc, Barrier};
 
 use super::*;
 
+#[test]
+fn only_resident_regular_finder_aliases_reach_the_bookmark_reader() {
+    use arke_core::fake::FakeFs;
+    use arke_core::fs::{Fs, RealFs};
+    use arke_core::{Entry, EntryKind};
+
+    let temp = tempfile::tempdir().unwrap();
+    let plain = temp.path().join("ordinary.alias");
+    fs::write(&plain, b"ordinary file").unwrap();
+    let alias = create_aliases(std::slice::from_ref(&plain), temp.path(), label)
+        .unwrap()
+        .remove(0);
+    let link = temp.path().join("link");
+    symlink(&alias, &link).unwrap();
+    let socket = temp.path().join("socket");
+    let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let reject = |path: &Path, fs: &dyn Fs| {
+        assert!(alias_target_with(path, fs, |_| panic!("unexpected bookmark read")).is_err());
+    };
+    for path in [&plain, &link, &socket, temp.path()] {
+        reject(path, &RealFs);
+    }
+    let offline = FakeFs::new();
+    let name = alias.file_name().unwrap().to_str().unwrap();
+    let entry = Entry::new(name, EntryKind::File, 4096, None, 0x1000)
+        .with_mode(RealFs.stat(&alias).unwrap().mode);
+    assert!(entry.is_cloud_placeholder());
+    offline.insert_dir(temp.path(), vec![entry]);
+    reject(&alias, &*offline);
+    assert_eq!(offline.statted().as_slice(), std::slice::from_ref(&alias));
+    assert_eq!(resolved(&alias), plain.canonicalize().unwrap());
+}
+
 fn label(name: &str) -> String {
     format!("{name} alias")
 }

@@ -924,7 +924,7 @@ impl Workspace {
         self.activate(2, window, cx);
     }
 
-    /// Ctrl+1..8 switches to tab N, Ctrl+9 to the last tab, as in browsers.
+    /// Cmd+1..8 (Ctrl+1..8 on Windows/Linux) switches to tab N, 9 to the last tab, as in browsers.
     pub(super) fn on_key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -932,7 +932,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let ks = &event.keystroke;
-        if !ks.modifiers.control || ks.modifiers.alt || ks.modifiers.shift {
+        let primary = ks.modifiers.secondary(cx)
+            && if cfg!(target_os = "macos") {
+                !ks.modifiers.control
+            } else {
+                !ks.modifiers.platform
+            };
+        if !primary || ks.modifiers.alt || ks.modifiers.shift {
             return;
         }
         let Ok(n) = ks.key.parse::<usize>() else {

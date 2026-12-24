@@ -216,21 +216,21 @@ nav.refresh:
   pl: Odśwież
   uk: Оновити
 path.placeholder:
-  en: Type a path, e.g. C:\Windows or %USERPROFILE%
-  zh-TW: 輸入路徑，例如 C:\Windows 或 %USERPROFILE%
-  zh-CN: 输入路径，例如 C:\Windows 或 %USERPROFILE%
-  de: "Pfad eingeben, z. B. C:\\Windows oder %USERPROFILE%"
-  es: "Escriba una ruta, p. ej. C:\\Windows o %USERPROFILE%"
-  pt-BR: "Digite um caminho, por exemplo C:\\Windows ou %USERPROFILE%"
-  ja: "パスを入力（例: C:\\Windows、%USERPROFILE%）"
-  ru: "Введите путь, например C:\\Windows или %USERPROFILE%"
-  fr: "Saisissez un chemin, par ex. C:\\Windows ou %USERPROFILE%"
-  ko: "경로 입력(예: C:\\Windows, %USERPROFILE%)"
-  th: "พิมพ์พาธ เช่น C:\\Windows หรือ %USERPROFILE%"
-  vi: "Nhập đường dẫn, ví dụ C:\\Windows hoặc %USERPROFILE%"
-  it: "Digita un percorso, ad esempio C:\\Windows o %USERPROFILE%"
-  pl: "Wpisz ścieżkę, np. C:\\Windows lub %USERPROFILE%"
-  uk: "Введіть шлях, наприклад C:\\Windows або %USERPROFILE%"
+  en: Type a path, e.g. %{example} or %{home}
+  zh-TW: 輸入路徑，例如 %{example} 或 %{home}
+  zh-CN: 输入路径，例如 %{example} 或 %{home}
+  de: "Pfad eingeben, z. B. %{example} oder %{home}"
+  es: "Escriba una ruta, p. ej. %{example} o %{home}"
+  pt-BR: "Digite um caminho, por exemplo %{example} ou %{home}"
+  ja: "パスを入力（例: %{example}、%{home}）"
+  ru: "Введите путь, например %{example} или %{home}"
+  fr: "Saisissez un chemin, par ex. %{example} ou %{home}"
+  ko: "경로 입력(예: %{example}, %{home})"
+  th: "พิมพ์พาธ เช่น %{example} หรือ %{home}"
+  vi: "Nhập đường dẫn, ví dụ %{example} hoặc %{home}"
+  it: "Digita un percorso, ad esempio %{example} o %{home}"
+  pl: "Wpisz ścieżkę, np. %{example} lub %{home}"
+  uk: "Введіть шлях, наприклад %{example} або %{home}"
 filter.placeholder:
   en: Search
   zh-TW: 搜尋
@@ -440,37 +440,37 @@ scope.search_in_hint:
   pl: "„%{name}” i wszystko, co w nim jest"
   uk: "%{name} і весь вміст"
 scope.chip_tip:
-  en: Search options (Alt+↓)
-  zh-TW: 搜尋選項（Alt+↓）
-  zh-CN: 搜索选项（Alt+↓）
-  de: Suchoptionen (Alt+↓)
-  es: Opciones de búsqueda (Alt+↓)
-  pt-BR: Opções de pesquisa (Alt+↓)
-  ja: 検索オプション (Alt+↓)
-  ru: "Параметры поиска (Alt+↓)"
-  fr: "Options de recherche (Alt+↓)"
-  ko: "검색 옵션 (Alt+↓)"
-  th: "ตัวเลือกการค้นหา (Alt+↓)"
-  vi: Tùy chọn tìm kiếm (Alt+↓)
-  it: Opzioni di ricerca (Alt+↓)
-  pl: Opcje wyszukiwania (Alt+↓)
-  uk: Параметри пошуку (Alt+↓)
+  en: "Search options (%{key})"
+  zh-TW: "搜尋選項（%{key}）"
+  zh-CN: "搜索选项（%{key}）"
+  de: "Suchoptionen (%{key})"
+  es: "Opciones de búsqueda (%{key})"
+  pt-BR: "Opções de pesquisa (%{key})"
+  ja: "検索オプション (%{key})"
+  ru: "Параметры поиска (%{key})"
+  fr: "Options de recherche (%{key})"
+  ko: "검색 옵션 (%{key})"
+  th: "ตัวเลือกการค้นหา (%{key})"
+  vi: "Tùy chọn tìm kiếm (%{key})"
+  it: "Opzioni di ricerca (%{key})"
+  pl: "Opcje wyszukiwania (%{key})"
+  uk: "Параметри пошуку (%{key})"
 scope.open_hint:
-  en: Alt+↓ for options
-  zh-TW: 按 Alt+↓ 調整選項
-  zh-CN: 按 Alt+↓ 调整选项
-  de: Alt+↓ für Optionen
-  es: Alt+↓ para ver opciones
-  pt-BR: Alt+↓ para opções
-  ja: Alt+↓ でオプション
-  ru: "Alt+↓ — параметры"
-  fr: "Alt+↓ pour les options"
-  ko: "Alt+↓: 옵션"
-  th: "กด Alt+↓ เพื่อดูตัวเลือก"
-  vi: Nhấn Alt+↓ để xem tùy chọn
-  it: Alt+↓ per le opzioni
-  pl: Alt+↓ — opcje
-  uk: Alt+↓ — параметри
+  en: "%{key} for options"
+  zh-TW: "按 %{key} 調整選項"
+  zh-CN: "按 %{key} 调整选项"
+  de: "%{key} für Optionen"
+  es: "%{key} para ver opciones"
+  pt-BR: "%{key} para opções"
+  ja: "%{key} でオプション"
+  ru: "%{key} — параметры"
+  fr: "%{key} pour les options"
+  ko: "%{key}: 옵션"
+  th: "กด %{key} เพื่อดูตัวเลือก"
+  vi: "Nhấn %{key} để xem tùy chọn"
+  it: "%{key} per le opzioni"
+  pl: "%{key} — opcje"
+  uk: "%{key} — параметри"
 scope.keys_hint:
   en: "Arrows to move · Enter to choose · Esc to close"
   zh-TW: "方向鍵移動 · Enter 選擇 · Esc 關閉"
@@ -4646,21 +4646,37 @@ props.cancel:
   pl: Anuluj
   uk: Скасувати
 props.space:
-  en: Where the space goes
-  zh-TW: 空間用在哪裡
-  zh-CN: 空间用在哪里
-  de: Wohin der Speicher geht
-  es: Dónde se va el espacio
-  pt-BR: Para onde vai o espaço
-  ja: 容量の内訳
-  ru: "Куда уходит место"
-  fr: "Où va l'espace"
-  ko: "공간 사용 내역"
-  th: "พื้นที่ถูกใช้ไปกับอะไร"
-  vi: Dung lượng dành cho đâu
-  it: Dove va lo spazio
-  pl: Na co idzie miejsce
-  uk: Куди йде місце
+  en: "Directory space analysis"
+  zh-TW: "目錄空間分析"
+  zh-CN: "目录空间分析"
+  de: "Speicheranalyse des Ordners"
+  es: "Análisis de espacio del directorio"
+  pt-BR: "Análise de espaço do diretório"
+  ja: "ディレクトリの容量分析"
+  ru: "Анализ места в каталоге"
+  fr: "Analyse de l’espace du dossier"
+  ko: "디렉터리 공간 분석"
+  th: "การวิเคราะห์พื้นที่ไดเรกทอรี"
+  vi: "Phân tích dung lượng thư mục"
+  it: "Analisi dello spazio della cartella"
+  pl: "Analiza miejsca w katalogu"
+  uk: "Аналіз місця в каталозі"
+props.space_tab:
+  en: "Space"
+  zh-TW: "空間"
+  zh-CN: "空间"
+  de: "Speicher"
+  es: "Espacio"
+  pt-BR: "Espaço"
+  ja: "容量"
+  ru: "Место"
+  fr: "Espace"
+  ko: "공간"
+  th: "พื้นที่"
+  vi: "Dung lượng"
+  it: "Spazio"
+  pl: "Miejsce"
+  uk: "Місце"
 props.cat_code:
   en: Code and build
   zh-TW: 程式碼與建置
@@ -4935,21 +4951,21 @@ preview.show_info:
   pl: Pokaż szczegóły
   uk: Показати подробиці
 preview.md_link_tip:
-  en: "%{url}\nCtrl+click to open"
-  zh-TW: "%{url}\nCtrl+點擊開啟"
-  zh-CN: "%{url}\nCtrl+点击打开"
-  de: "%{url}\nStrg+Klick zum Öffnen"
-  es: "%{url}\nCtrl+clic para abrir"
-  pt-BR: "%{url}\nCtrl+clique para abrir"
-  ja: "%{url}\nCtrl+クリックで開く"
-  ru: "%{url}\nCtrl+щелчок — открыть"
-  fr: "%{url}\nCtrl+clic pour ouvrir"
-  ko: "%{url}\nCtrl+클릭하여 열기"
-  th: "%{url}\nCtrl+คลิกเพื่อเปิด"
-  vi: "%{url}\nCtrl+bấm để mở"
-  it: "%{url}\nCtrl+clic per aprire"
-  pl: "%{url}\nCtrl+kliknięcie, aby otworzyć"
-  uk: "%{url}\nCtrl+клацання — відкрити"
+  en: "%{url}\n%{mod_key}+click to open"
+  zh-TW: "%{url}\n%{mod_key}+點擊開啟"
+  zh-CN: "%{url}\n%{mod_key}+点击打开"
+  de: "%{url}\n%{mod_key}+Klick zum Öffnen"
+  es: "%{url}\n%{mod_key}+clic para abrir"
+  pt-BR: "%{url}\n%{mod_key}+clique para abrir"
+  ja: "%{url}\n%{mod_key}+クリックで開く"
+  ru: "%{url}\n%{mod_key}+щелчок — открыть"
+  fr: "%{url}\n%{mod_key}+clic pour ouvrir"
+  ko: "%{url}\n%{mod_key}+클릭하여 열기"
+  th: "%{url}\n%{mod_key}+คลิกเพื่อเปิด"
+  vi: "%{url}\n%{mod_key}+bấm để mở"
+  it: "%{url}\n%{mod_key}+clic per aprire"
+  pl: "%{url}\n%{mod_key}+kliknięcie, aby otworzyć"
+  uk: "%{url}\n%{mod_key}+клацання — відкрити"
 preview.md_image:
   en: "[image]"
   zh-TW: "[圖片]"
@@ -6122,21 +6138,21 @@ preview.zoom_tip:
   pl: Przełącz między dopasowaniem a rzeczywistym rozmiarem (kółko myszy również powiększa)
   uk: Перемикання між вписуванням у вікно та фактичним розміром (масштабувати можна й коліщатком)
 preview.doc_zoom_tip:
-  en: Back to 100% (Ctrl+wheel or Ctrl+= and Ctrl+- zoom)
-  zh-TW: 回到 100%（以 Ctrl+滾輪或 Ctrl+= 與 Ctrl+- 縮放）
-  zh-CN: 回到 100%（以 Ctrl+滚轮或 Ctrl+= 与 Ctrl+- 缩放）
-  de: Zurück zu 100 % (Strg+Mausrad oder Strg+= und Strg+- zoomen)
-  es: Volver al 100% (Ctrl+rueda o Ctrl+= y Ctrl+- para el zoom)
-  pt-BR: Voltar a 100% (Ctrl+roda ou Ctrl+= e Ctrl+- dão zoom)
-  ja: 100% に戻す (Ctrl+ホイール、または Ctrl+= と Ctrl+- でズーム)
-  ru: "Вернуться к 100% (Ctrl+колесо или Ctrl+= и Ctrl+- масштабируют)"
-  fr: "Retour à 100 % (Ctrl+molette ou Ctrl+= et Ctrl+- pour zoomer)"
-  ko: "100%로 되돌리기(Ctrl+휠 또는 Ctrl+=, Ctrl+-로 확대/축소)"
-  th: "กลับไปที่ 100% (Ctrl+ล้อเมาส์ หรือ Ctrl+= และ Ctrl+- เพื่อซูม)"
-  vi: Quay về 100% (Ctrl+con lăn hoặc Ctrl+= và Ctrl+- để phóng to thu nhỏ)
-  it: Torna al 100% (Ctrl+rotellina o Ctrl+= e Ctrl+- per lo zoom)
-  pl: Wróć do 100% (Ctrl+kółko lub Ctrl+= i Ctrl+- powiększają)
-  uk: "Повернути 100% (масштабування: Ctrl+коліщатко або Ctrl+= і Ctrl+-)"
+  en: Back to 100% (%{mod_key}+wheel or %{zoom_in} and %{zoom_out} zoom)
+  zh-TW: 回到 100%（以 %{mod_key}+滾輪或 %{zoom_in} 與 %{zoom_out} 縮放）
+  zh-CN: 回到 100%（以 %{mod_key}+滚轮或 %{zoom_in} 与 %{zoom_out} 缩放）
+  de: Zurück zu 100 % (%{mod_key}+Mausrad oder %{zoom_in} und %{zoom_out} zoomen)
+  es: Volver al 100% (%{mod_key}+rueda o %{zoom_in} y %{zoom_out} para el zoom)
+  pt-BR: Voltar a 100% (%{mod_key}+roda ou %{zoom_in} e %{zoom_out} dão zoom)
+  ja: 100% に戻す (%{mod_key}+ホイール、または %{zoom_in} と %{zoom_out} でズーム)
+  ru: "Вернуться к 100% (%{mod_key}+колесо или %{zoom_in} и %{zoom_out} масштабируют)"
+  fr: "Retour à 100 % (%{mod_key}+molette ou %{zoom_in} et %{zoom_out} pour zoomer)"
+  ko: "100%로 되돌리기(%{mod_key}+휠 또는 %{zoom_in}, %{zoom_out}로 확대/축소)"
+  th: "กลับไปที่ 100% (%{mod_key}+ล้อเมาส์ หรือ %{zoom_in} และ %{zoom_out} เพื่อซูม)"
+  vi: Quay về 100% (%{mod_key}+con lăn hoặc %{zoom_in} và %{zoom_out} để phóng to thu nhỏ)
+  it: Torna al 100% (%{mod_key}+rotellina o %{zoom_in} e %{zoom_out} per lo zoom)
+  pl: Wróć do 100% (%{mod_key}+kółko lub %{zoom_in} i %{zoom_out} powiększają)
+  uk: "Повернути 100% (масштабування: %{mod_key}+коліщатко або %{zoom_in} і %{zoom_out})"
 preview.pages_n_one:
   en: "1 page"
   zh-TW: "%{count} 頁"
@@ -6689,3 +6705,88 @@ props.perm_unsupported_target:
   uk: "Тут неможливо змінити дозволи для цього об’єкта."
 # ─── Tab dragging
   th: "ไม่สามารถเปลี่ยนสิทธิ์ของรายการนี้ได้ที่นี่"
+
+bundle.kind:
+  en: "Package"
+  zh-TW: "軟體套件"
+  zh-CN: "软件包"
+  de: "Paket"
+  es: "Paquete"
+  pt-BR: "Pacote"
+  ja: "パッケージ"
+  ru: "Пакет"
+  fr: "Paquet"
+  ko: "패키지"
+  th: "แพ็กเกจ"
+  vi: "Gói"
+  it: "Pacchetto"
+  pl: "Pakiet"
+  uk: "Пакет"
+
+bundle.name:
+  en: "Bundle name"
+  zh-TW: "套件名稱"
+  zh-CN: "包名"
+  de: "Paketname"
+  es: "Nombre del paquete"
+  pt-BR: "Nome do pacote"
+  ja: "バンドル名"
+  ru: "Имя пакета"
+  fr: "Nom du paquet"
+  ko: "번들 이름"
+  th: "ชื่อบันเดิล"
+  vi: "Tên gói"
+  it: "Nome bundle"
+  pl: "Nazwa pakietu"
+  uk: "Назва пакета"
+
+bundle.version:
+  en: "Version"
+  zh-TW: "版本號"
+  zh-CN: "版本号"
+  de: "Version"
+  es: "Versión"
+  pt-BR: "Versão"
+  ja: "バージョン"
+  ru: "Версия"
+  fr: "Version"
+  ko: "버전"
+  th: "เวอร์ชัน"
+  vi: "Phiên bản"
+  it: "Versione"
+  pl: "Wersja"
+  uk: "Версія"
+
+bundle.copyright:
+  en: "Copyright"
+  zh-TW: "版權"
+  zh-CN: "版权"
+  de: "Copyright"
+  es: "Derechos de autor"
+  pt-BR: "Direitos autorais"
+  ja: "著作権"
+  ru: "Авторские права"
+  fr: "Droits d’auteur"
+  ko: "저작권"
+  th: "ลิขสิทธิ์"
+  vi: "Bản quyền"
+  it: "Copyright"
+  pl: "Prawa autorskie"
+  uk: "Авторські права"
+
+bundle.identifier:
+  en: "Bundle ID"
+  zh-TW: "套件識別碼"
+  zh-CN: "包标识"
+  de: "Bundle-ID"
+  es: "ID del paquete"
+  pt-BR: "ID do pacote"
+  ja: "バンドルID"
+  ru: "Идентификатор пакета"
+  fr: "Identifiant du paquet"
+  ko: "번들 ID"
+  th: "รหัสบันเดิล"
+  vi: "ID gói"
+  it: "ID bundle"
+  pl: "ID pakietu"
+  uk: "Ідентифікатор пакета"

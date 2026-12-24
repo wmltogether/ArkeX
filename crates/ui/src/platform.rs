@@ -32,4 +32,6 @@ pub fn is_item_delete_key(key: &str) -> bool {
 #[cfg(target_os = "macos")]
 pub(crate) use macos::material as macos_material;
 #[cfg(target_os = "macos")]
+pub(crate) use macos::window_geometry as macos_window_geometry;
+#[cfg(target_os = "macos")]
 pub(crate) use macos::window_stack as macos_window_stack;

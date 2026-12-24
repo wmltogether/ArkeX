@@ -8,7 +8,7 @@ use std::time::Instant;
 use arke_core::{Entry, NavKind, SearchHit, Selection};
 use gpui::{App, Context, KeyDownEvent, MouseDownEvent, Pixels, ScrollStrategy, Window};
 
-use super::enter::{EnterIn, as_folder};
+use super::enter::{EnterIn, as_folder, folder_shortcut_target, is_shortcut_file};
 use super::{
     AppEvent, CursorFirst, CursorLast, CursorLeft, CursorNext, CursorPrev, CursorRight, Escape,
     Explorer, ExplorerEvent, ExtendFirst, ExtendLast, ExtendLeft, ExtendNext, ExtendPageDown,
@@ -879,7 +879,7 @@ impl Explorer {
             .opening_ready()
             && let Some(folder) = as_folder(&path)
         {
-            let _ = self.events_tx.send(AppEvent::OpenArchive {
+            let _ = self.events_tx.send(AppEvent::OpenFolder {
                 generation: self.dir_service.current_gen(),
                 folder,
             });
@@ -890,9 +890,6 @@ impl Explorer {
         }
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
-        let shortcut = path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
         let archive = match crate::extensions::default_open_route(&path, cx) {
             crate::extensions::DefaultOpenRoute::ArchiveFolder(folder) => Some(folder),
             crate::extensions::DefaultOpenRoute::Extension => as_folder(&path),
@@ -900,12 +897,8 @@ impl Explorer {
         };
         let generation = self.dir_service.current_gen();
         spawn_thread("shell-open", move || {
-            if let Some(folder) = archive {
-                let _ = tx.send(AppEvent::OpenArchive { generation, folder });
-                return;
-            }
-            if shortcut && let Some((target, true)) = shell.shortcut_target(&path) {
-                let _ = tx.send(AppEvent::OpenFolder(target));
+            if let Some(folder) = archive.or_else(|| folder_shortcut_target(&*shell, &path)) {
+                let _ = tx.send(AppEvent::OpenFolder { generation, folder });
                 return;
             }
             if let Err(error) = open_using_system(&*shell, &path, sort) {
@@ -969,9 +962,8 @@ impl Explorer {
         {
             paths.retain(|path| !crate::extensions::open_default(path, cx));
         }
-        let is_shortcut =
-            |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
-        let (shortcuts, files): (Vec<_>, Vec<_>) = paths.into_iter().partition(is_shortcut);
+        let (shortcuts, files): (Vec<_>, Vec<_>) =
+            paths.into_iter().partition(|p| is_shortcut_file(p));
         for path in shortcuts {
             self.open_file(path, cx);
         }
@@ -989,6 +981,20 @@ impl Explorer {
         let sort = self.sort;
         let generation = self.dir_service.current_gen();
         spawn_thread("shell-open", move || {
+            // On macOS a Finder alias may have no suffix, so probe local items off the UI thread.
+            let files: Vec<PathBuf> = if cfg!(target_os = "macos") {
+                let mut rest = Vec::with_capacity(files.len());
+                for path in files {
+                    if let Some(folder) = folder_shortcut_target(&*shell, &path) {
+                        let _ = tx.send(AppEvent::OpenFolder { generation, folder });
+                    } else {
+                        rest.push(path);
+                    }
+                }
+                rest
+            } else {
+                files
+            };
             // Archives Arke goes into, each in a tab.
             let (folders, files): (Vec<PathBuf>, Vec<PathBuf>) =
                 files.into_iter().partition(|p| as_folder(p).is_some());
@@ -1377,7 +1383,8 @@ impl Explorer {
         self.open_row_in_tab(ix, activate, cx);
     }
 
-    /// Opens item `ix` in a new tab when it is a folder, or an archive Arke goes into.
+    /// Opens item `ix` in a new tab when it is a folder, an archive Arke goes into or a shortcut
+    /// to a folder (#875).
     fn open_row_in_tab(&self, ix: usize, activate: bool, cx: &mut Context<Self>) {
         match self.path_at(ix) {
             Some((path, true)) => cx.emit(ExplorerEvent::OpenInNewTab { path, activate }),

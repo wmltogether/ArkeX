@@ -1240,3 +1240,16 @@ fn native_clone_preserves_xattrs_and_drop_properties_uses_the_metadata_limited_f
         }
     }
 }
+
+#[test]
+fn enametoolong_distinguishes_component_name_from_total_path() {
+    let err = io::Error::from_raw_os_error(libc::ENAMETOOLONG);
+    let long_leaf = PathBuf::from("/tmp").join("a".repeat(256));
+    assert_eq!(failure(&long_leaf, &err).reason, FailReason::NameTooLong);
+
+    let mut deep = PathBuf::from("/tmp");
+    for _ in 0..12 {
+        deep.push("segment_of_safe_length_100_bytes".repeat(3));
+    }
+    assert_eq!(failure(&deep, &err).reason, FailReason::PathTooLong);
+}

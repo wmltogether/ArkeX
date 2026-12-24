@@ -5,11 +5,10 @@ use objc2::runtime::AnyClass;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAppearanceNameAccessibilityHighContrastAqua,
-    NSAppearanceNameAccessibilityHighContrastDarkAqua, NSAppearanceNameAqua,
-    NSAppearanceNameDarkAqua, NSAppearanceNameVibrantDark, NSAppearanceNameVibrantLight,
-    NSAutoresizingMaskOptions, NSGlassEffectView, NSGlassEffectViewStyle, NSView,
-    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView,
-    NSWindowOrderingMode, NSWorkspace,
+    NSAppearanceNameAccessibilityHighContrastDarkAqua, NSAppearanceNameVibrantDark,
+    NSAppearanceNameVibrantLight, NSAutoresizingMaskOptions, NSGlassEffectView,
+    NSGlassEffectViewStyle, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+    NSVisualEffectState, NSVisualEffectView, NSWindowOrderingMode, NSWorkspace,
 };
 use objc2_foundation::NSRect;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -90,7 +89,7 @@ pub(crate) fn apply_popup_material(window: &Window, bounds: NSRect) {
             );
             glass
         });
-        apply_appearance(&glass, false);
+        inherit_appearance(&glass);
         if glass.frame() != bounds {
             glass.setFrame(bounds);
         }
@@ -114,7 +113,7 @@ pub(crate) fn apply_popup_material(window: &Window, bounds: NSRect) {
         );
         effect
     });
-    apply_appearance(&effect, true);
+    apply_frosted_menu_appearance(&effect);
     if effect.frame() != bounds {
         effect.setFrame(bounds);
     }
@@ -130,24 +129,28 @@ fn renderer(window: &Window) -> Option<&NSView> {
     Some(unsafe { handle.ns_view.cast::<NSView>().as_ref() })
 }
 
-fn apply_appearance(view: &NSView, popup: bool) {
+fn inherit_appearance(view: &NSView) {
+    // Leave glass in the containing window's appearance hierarchy so AppKit owns its adaptive
+    // material. GPUI applies the application's light/dark override above this view.
+    if view.appearance().is_some() {
+        view.setAppearance(None);
+    }
+}
+
+fn apply_frosted_menu_appearance(effect: &NSVisualEffectView) {
     let contrast = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldIncreaseContrast();
-    // SAFETY: These built-in appearance names exist on every supported macOS version.
+    // SAFETY: These AppKit appearance names are available on all supported macOS versions.
     let name = unsafe {
         match (theme::is_dark(), contrast) {
-            (false, false) if popup => NSAppearanceNameVibrantLight,
-            (true, false) if popup => NSAppearanceNameVibrantDark,
-            (false, false) => NSAppearanceNameAqua,
-            (true, false) => NSAppearanceNameDarkAqua,
+            (false, false) => NSAppearanceNameVibrantLight,
+            (true, false) => NSAppearanceNameVibrantDark,
             (false, true) => NSAppearanceNameAccessibilityHighContrastAqua,
             (true, true) => NSAppearanceNameAccessibilityHighContrastDarkAqua,
         }
     };
-    let Some(appearance) = NSAppearance::appearanceNamed(name) else {
-        return;
-    };
-    if view.appearance().as_deref() != Some(&appearance) {
-        view.setAppearance(Some(&appearance));
+    let appearance = NSAppearance::appearanceNamed(name);
+    if effect.appearance().as_deref() != appearance.as_deref() {
+        effect.setAppearance(appearance.as_deref());
     }
 }
 
@@ -192,7 +195,7 @@ fn apply_glass(window: &Window, enabled: bool) {
         );
         glass
     });
-    apply_appearance(&glass, false);
+    inherit_appearance(&glass);
     if glass.frame() != frame {
         glass.setFrame(frame);
     }

@@ -4,6 +4,11 @@ For dependencies and the normal build loop, see [Contributing](../CONTRIBUTING.m
 Run native acceptance for the behavior changed; automated or compile-only checks do not
 establish native runtime acceptance. Use disposable fixtures and record the OS and CPU tested.
 
+The build script snapshots the executable from Cargo's artifact stream before building the
+archive extension. Test and example builds can replace Cargo's top-level executable with a
+`test-support` variant, whose popup monitors are simulated. Do not bundle that top-level file
+manually or use such a variant for native UI acceptance. The script rejects UI test support.
+
 ## Signing and optional integration
 
 The development bundle is ad hoc signed. Set `ARKEX_MACOS_SIGN_IDENTITY` to an Apple-issued
@@ -25,7 +30,30 @@ backend without opening a window.
 Inspect the affected UI in a real window on the supported OS versions. Check keyboard focus,
 legible text, a single set of window controls and native menu materials with and without
 Liquid Glass. Test the Solid preference and Reduce Transparency where material changes apply.
+Open file and folder context menus, a submenu and a dropdown; dismiss and reopen with Shift+F10.
+Verify actual pixels and placement inside the real display's work area, including panels that
+extend beyond the main window. Accessibility nodes and AppKit visibility flags alone do not
+establish that a panel is on the display.
+For the system Liquid Glass strength control, compare the same frame and open menu over the same
+backdrop. The frame's fixed readability scrim attenuates changes in the native material.
 Follow the [design guide](design.md); keep observations in the task's verification record.
+
+For Properties, verify the internal General, Permissions and Space segments separately from
+file-manager document tabs. Check selected contrast, inset separators, arrow/Home/End navigation,
+timestamp placement and permission drafts across page switches. Check both native material and
+opaque fallbacks. Use an owned package fixture to verify native kind, bundle metadata and sizes
+in both Properties and the preview pane. Rename it to an ordinary directory and back to verify
+classification refresh. Metadata is collected off the UI thread through public URL/NSBundle APIs;
+reading executable architectures must not load bundle code.
+General facts and timestamps share one content-sized card. Try both resize edges and restored
+wide saved geometry: macOS Properties starts at 680 points and stays within 620–800 points at
+the active interface scale. Longer translated labels may wrap naturally without equal-height
+column stretching.
+Switch the application language between English, Simplified Chinese and French while Properties
+and a preview remain open. Verify the date values as well as labels change, including returning
+to the first language. The formatter cache must not retain the previous language. Native regional
+format fixtures still cover system overrides, hour cycles and seconds. macOS 13 uses the public
+legacy country-code accessor because its replacement requires macOS 14.
 
 ## Icon maintenance
 

@@ -14,7 +14,7 @@ fn tabs_open_switch_and_close(cx: &mut TestAppContext) {
     wait_until(cx, &first, "load", loaded(r"C:\t"));
 
     // Ctrl+T then Enter: the first item opens a new tab on the current folder.
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes(super::explorer_shortcut("go_to_folder"));
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -27,7 +27,11 @@ fn tabs_open_switch_and_close(cx: &mut TestAppContext) {
     });
 
     // Back to the first tab; Ctrl+Enter opens two to its right.
-    cx.simulate_keystrokes("ctrl-1");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-1"
+    } else {
+        "ctrl-1"
+    });
     cx.run_until_parked();
     assert_eq!(ws.update(cx, |ws, _| ws.active), 0);
     cx.simulate_keystrokes("down down");
@@ -166,7 +170,7 @@ fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
     wait_until(cx, &first, "load", loaded(r"C:\t"));
 
     // Full path + Enter opens in a new tab.
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes(super::explorer_shortcut("go_to_folder"));
     cx.run_until_parked();
     cx.simulate_input(r"C:\t\one");
     cx.simulate_keystrokes("enter");
@@ -188,7 +192,7 @@ fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
     wait_until(cx, &second, "load", loaded(r"C:\t\one"));
 
     // Fuzzy match on recent folders: "t" is an open tab, so Enter switches to it.
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes(super::explorer_shortcut("go_to_folder"));
     cx.run_until_parked();
     ws.update(cx, |ws, cx| {
         let palette = ws.palette.open.as_ref().unwrap().0.read(cx);
@@ -200,7 +204,7 @@ fn ctrl_t_opens_typed_paths_recent_folders_and_splits(cx: &mut TestAppContext) {
     assert!(ws.update(cx, |ws, _| ws.palette.open.is_none()));
 
     // Shift+Enter opens in a split.
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes(super::explorer_shortcut("go_to_folder"));
     cx.run_until_parked();
     cx.simulate_input(r"C:\t\two");
     cx.simulate_keystrokes("shift-enter");
@@ -468,7 +472,11 @@ fn home_and_settings_live_in_tabs(cx: &mut TestAppContext) {
     assert_eq!(titles(cx)[0], home);
     assert_eq!(shown(cx), None, "folder tab should not show home");
     // Back to the first tab: home is still there.
-    cx.simulate_keystrokes("ctrl-1");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-1"
+    } else {
+        "ctrl-1"
+    });
     cx.run_until_parked();
     assert_eq!(shown(cx).as_deref(), Some(home.as_str()));
 
@@ -583,6 +591,6 @@ fn macos_browses_native_paths_and_switches_tabs(cx: &mut TestAppContext) {
         assert_eq!(ws.active, 1);
         assert_eq!(tab_paths(ws, cx), [Some(root.into()), Some(child.into())]);
     });
-    cx.simulate_keystrokes("ctrl-1");
+    cx.simulate_keystrokes("cmd-1");
     assert_eq!(ws.update(cx, |ws, _| ws.active), 0);
 }

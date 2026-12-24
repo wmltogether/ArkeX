@@ -4,6 +4,132 @@ use super::*;
 use crate::explorer::PreviewBody;
 use gpui::{Bounds, Pixels, px};
 
+#[gpui::test]
+fn package_preview_shows_native_metadata_and_drops_it_for_an_ordinary_file(
+    cx: &mut TestAppContext,
+) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        "/packages",
+        vec![dir("A.app").with_package(true), file("plain.txt", 3)],
+    );
+    fs.insert_dir("/packages/A.app", vec![file("payload", 5)]);
+    fs.set_content("/packages/plain.txt", b"abc".to_vec());
+    let shell = Arc::new(FakeShell {
+        explorer_folder_sizes: Some(false),
+        ..Default::default()
+    });
+    shell.bundles.lock().insert(
+        PathBuf::from("/packages/A.app"),
+        crate::shell::BundleInfo {
+            kind: Some("Application".into()),
+            name: Some("Sample".into()),
+            identifier: Some("com.arkex.fixture".into()),
+            version: Some("2.3.4".into()),
+            build: Some("234".into()),
+            copyright: Some("Owned copyright".into()),
+            architectures: vec!["arm64".into(), "x86_64".into()],
+        },
+    );
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), "/packages");
+    wait_until(cx, &view, "packages", loaded("/packages"));
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|settings| settings.folder_sizes = false, cx);
+        });
+    });
+    view.update(cx, |view, cx| {
+        view.display.preview_pane = true;
+        cx.notify();
+    });
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "package metadata", previewed);
+    assert_eq!(
+        info_value(cx, "Type").as_deref(),
+        Some("Application (arm64, x86_64)")
+    );
+    assert_eq!(info_value(cx, "Version").as_deref(), Some("2.3.4 (234)"));
+    assert_eq!(
+        info_value(cx, "Copyright").as_deref(),
+        Some("Owned copyright")
+    );
+    assert_eq!(
+        info_value(cx, "Bundle ID").as_deref(),
+        Some("com.arkex.fixture")
+    );
+    wait_info(cx, "Size", "Calculate");
+    click_drawn(cx, "pane-calculate-size");
+    wait_info(cx, "Size", "5 B");
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "ordinary file", |view, cx| {
+        previewed(view, cx)
+            && view
+                .preview
+                .read(cx)
+                .shown()
+                .is_some_and(|preview| preview.entry.name.as_ref() == "plain.txt")
+    });
+    assert!(info_value(cx, "Bundle ID").is_none());
+    assert!(info_value(cx, "Copyright").is_none());
+    assert_eq!(
+        *shell.bundles_read.lock(),
+        [PathBuf::from("/packages/A.app")]
+    );
+}
+
+#[gpui::test]
+fn late_package_metadata_cannot_replace_the_next_preview(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        "/packages",
+        vec![dir("A.app").with_package(true), file("plain.txt", 3)],
+    );
+    fs.set_content("/packages/plain.txt", b"abc".to_vec());
+    let shell = Arc::new(FakeShell::default());
+    let path = PathBuf::from("/packages/A.app");
+    shell.bundles.lock().insert(
+        path.clone(),
+        crate::shell::BundleInfo {
+            identifier: Some("stale.bundle".into()),
+            ..Default::default()
+        },
+    );
+    let (release, gate) = flume::bounded(1);
+    *shell.bundle_gate.lock() = Some(gate);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), "/packages");
+    wait_until(cx, &view, "packages", loaded("/packages"));
+    view.update(cx, |view, cx| {
+        view.display.preview_pane = true;
+        cx.notify();
+    });
+    cx.simulate_keystrokes("down");
+    wait_shell_in(cx, "bundle metadata blocked", || {
+        shell.bundles_read.lock().contains(&path)
+    });
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "ordinary file shown", |view, cx| {
+        previewed(view, cx)
+            && view
+                .preview
+                .read(cx)
+                .shown()
+                .is_some_and(|preview| preview.entry.name.as_ref() == "plain.txt")
+    });
+    *shell.bundle_gate.lock() = None;
+    release.send(()).unwrap();
+    wait_shell_in(cx, "old metadata completed", || {
+        shell.bundles_completed.lock().contains(&path)
+    });
+    cx.run_until_parked();
+    assert!(info_value(cx, "Bundle ID").is_none());
+    assert!(view.read_with(cx, |view, cx| {
+        view.preview
+            .read(cx)
+            .shown()
+            .is_some_and(|preview| preview.entry.name.as_ref() == "plain.txt")
+    }));
+}
+
 /// A file with a long name, a type label longer than a narrow value column, a size and both
 /// dates.
 fn long_file() -> Entry {
@@ -413,6 +539,104 @@ fn a_jpeg_xl_picture_previews_with_its_own_size(cx: &mut TestAppContext) {
         Some(PreviewBody::Nothing)
     )));
     assert_eq!(info_value(cx, &t!("preview.dimensions")), None);
+}
+
+/// A picture over the size Arke decodes (a PNG of 8192 × 4572 can be), or one it can't decode,
+/// previews what Windows makes of it, as its thumbnail is, and shows the file's own size from its
+/// header. A cloud placeholder is never opened for it.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_picture_arke_cant_decode_previews_what_windows_makes(cx: &mut TestAppContext) {
+    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    let dir = r"C:\pics2321";
+    let over = arke_core::filetype::MAX_THUMBNAIL_SOURCE + 1;
+    let fs = FakeFs::new();
+    fs.set_content(
+        format!(r"{dir}\a-over.png"),
+        super::thumbnails::png_claiming(8192, 4572),
+    );
+    // Within the size limit, but its pixels are more than Arke decodes.
+    fs.set_content(
+        format!(r"{dir}\b-claims.png"),
+        super::thumbnails::png_claiming(40_000, 40_000),
+    );
+    fs.set_content(
+        format!(r"{dir}\c-cloud.png"),
+        super::thumbnails::png_claiming(8192, 4572),
+    );
+    fs.insert_dir(
+        dir,
+        vec![
+            Entry::new("a-over.png", EntryKind::File, over, None, 0),
+            Entry::new("b-claims.png", EntryKind::File, 100, None, 0),
+            Entry::new(
+                "c-cloud.png",
+                EntryKind::File,
+                over,
+                None,
+                RECALL_ON_DATA_ACCESS,
+            ),
+        ],
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), dir);
+    wait_until(cx, &view, "load", loaded(dir));
+    view.update(cx, |v, cx| {
+        v.display.preview_pane = true;
+        cx.notify();
+    });
+    let shown = |name: &'static str| {
+        move |v: &Explorer, cx: &App| {
+            v.preview.read(cx).shown().is_some_and(|p| {
+                p.path.ends_with(name) && !matches!(p.body, PreviewBody::Loading(_))
+            })
+        }
+    };
+
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "the oversized picture", shown("a-over.png"));
+    assert!(view.update(cx, |v, cx| matches!(
+        v.preview.read(cx).shown().map(|p| &p.body),
+        Some(PreviewBody::Image {
+            width: 8192,
+            height: 4572,
+            ..
+        })
+    )));
+    assert_eq!(
+        info_value(cx, &t!("preview.dimensions")).as_deref(),
+        Some("8192 × 4572")
+    );
+
+    cx.simulate_keystrokes("down");
+    wait_until_app(
+        cx,
+        &view,
+        "the one claiming too much",
+        shown("b-claims.png"),
+    );
+    assert!(view.update(cx, |v, cx| matches!(
+        v.preview.read(cx).shown().map(|p| &p.body),
+        Some(PreviewBody::Image {
+            width: 40_000,
+            height: 40_000,
+            ..
+        })
+    )));
+
+    cx.simulate_keystrokes("down");
+    wait_until_app(cx, &view, "the cloud file", shown("c-cloud.png"));
+    assert!(view.update(cx, |v, cx| matches!(
+        v.preview.read(cx).shown().map(|p| &p.body),
+        Some(PreviewBody::Cloud)
+    )));
+    let asked = shell.video_thumbs.lock().clone();
+    assert!(
+        asked.contains(&PathBuf::from(format!(r"{dir}\a-over.png")))
+            && asked.contains(&PathBuf::from(format!(r"{dir}\b-claims.png")))
+            && !asked.contains(&PathBuf::from(format!(r"{dir}\c-cloud.png"))),
+        "{asked:?}"
+    );
 }
 
 /// Put a video into the loading state (past the grace period) and keep the real load from

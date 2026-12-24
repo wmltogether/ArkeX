@@ -790,20 +790,15 @@ fn the_window_fits_its_content_and_remembers_its_place(cx: &mut TestAppContext) 
     assert!(!user);
 
     cx.update(|_, cx| {
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(
-                |s| {
-                    s.properties_window = Some(PropertiesPlace {
-                        x: 100.,
-                        y: 80.,
-                        width: 800.,
-                        height: None,
-                        scale: None,
-                        other: serde_json::Map::new(),
-                    });
-                },
-                cx,
-            );
+        SettingsStore::global(cx).read(cx).state.change(|s| {
+            s.properties_window = Some(PropertiesPlace {
+                x: 100.,
+                y: 80.,
+                width: 800.,
+                height: None,
+                scale: None,
+                other: serde_json::Map::new(),
+            });
         });
     });
     let bounds = cx.update(|_, cx| crate::properties::start_bounds(None, cx));
@@ -817,45 +812,51 @@ fn the_window_fits_its_content_and_remembers_its_place(cx: &mut TestAppContext) 
     );
     // A width from the old, narrow window would give a single column: the new default is used.
     cx.update(|_, cx| {
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(
-                |s| {
-                    s.properties_window = Some(PropertiesPlace {
-                        x: 100.,
-                        y: 80.,
-                        width: 500.,
-                        height: None,
-                        scale: None,
-                        other: serde_json::Map::new(),
-                    });
-                },
-                cx,
-            );
+        SettingsStore::global(cx).read(cx).state.change(|s| {
+            s.properties_window = Some(PropertiesPlace {
+                x: 100.,
+                y: 80.,
+                width: 500.,
+                height: None,
+                scale: None,
+                other: serde_json::Map::new(),
+            });
         });
     });
     let bounds = cx.update(|_, cx| crate::properties::start_bounds(None, cx));
-    assert_eq!(f32::from(bounds.size.width), 760.);
+    assert_eq!(
+        f32::from(bounds.size.width),
+        if cfg!(target_os = "macos") {
+            680.
+        } else {
+            760.
+        }
+    );
     assert_eq!(f32::from(bounds.size.height), 520.);
     // A place that is on no screen any more is not used.
     cx.update(|_, cx| {
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(
-                |s| {
-                    s.properties_window = Some(PropertiesPlace {
-                        x: 90_000.,
-                        y: 90_000.,
-                        width: 800.,
-                        height: Some(700.),
-                        scale: None,
-                        other: serde_json::Map::new(),
-                    });
-                },
-                cx,
-            );
+        SettingsStore::global(cx).read(cx).state.change(|s| {
+            s.properties_window = Some(PropertiesPlace {
+                x: 90_000.,
+                y: 90_000.,
+                width: 1600.,
+                height: Some(700.),
+                scale: None,
+                other: serde_json::Map::new(),
+            });
         });
     });
     let bounds = cx.update(|_, cx| crate::properties::start_bounds(None, cx));
     assert!(f32::from(bounds.origin.x) < 5_000., "centered instead");
+    assert_eq!(
+        f32::from(bounds.size.width),
+        if cfg!(target_os = "macos") {
+            800.
+        } else {
+            1200.
+        },
+        "restored width respects the platform limit"
+    );
     assert_eq!(
         f32::from(bounds.size.height),
         700.,
@@ -863,9 +864,9 @@ fn the_window_fits_its_content_and_remembers_its_place(cx: &mut TestAppContext) 
     );
 }
 
-/// A wide window puts the cards in two columns side by side, a narrow one in a single column.
+/// macOS keeps one inspector column; other targets adapt between two columns and one.
 #[gpui::test]
-fn wide_windows_use_two_columns_and_narrow_ones_one(cx: &mut TestAppContext) {
+fn property_cards_follow_the_platform_layout_at_different_widths(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\w", vec![file("a.txt", 5)]);
     let shell = Arc::new(FakeShell::default());
@@ -875,15 +876,20 @@ fn wide_windows_use_two_columns_and_narrow_ones_one(cx: &mut TestAppContext) {
 
     cx.simulate_resize(size(px(760.), px(520.)));
     cx.run_until_parked();
-    assert_eq!(view.update(cx, |v, _| v.columns_for_test()), 2);
-    let left = cx.debug_bounds("props-col-left").expect("left column");
-    let right = cx.debug_bounds("props-col-right").expect("right column");
-    assert!(left.right() <= right.left(), "side by side");
-    assert_eq!(left.top(), right.top(), "cards start at a common top");
-    assert!(
-        (left.size.width - right.size.width).abs() < px(1.),
-        "equal columns"
-    );
+    if cfg!(target_os = "macos") {
+        assert_eq!(view.update(cx, |v, _| v.columns_for_test()), 1);
+        assert!(cx.debug_bounds("props-col-right").is_none());
+    } else {
+        assert_eq!(view.update(cx, |v, _| v.columns_for_test()), 2);
+        let left = cx.debug_bounds("props-col-left").expect("left column");
+        let right = cx.debug_bounds("props-col-right").expect("right column");
+        assert!(left.right() <= right.left(), "side by side");
+        assert_eq!(left.top(), right.top(), "cards start at a common top");
+        assert!(
+            (left.size.width - right.size.width).abs() < px(1.),
+            "equal columns"
+        );
+    }
 
     cx.simulate_resize(size(px(640.), px(520.)));
     cx.run_until_parked();

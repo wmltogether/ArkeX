@@ -20,10 +20,11 @@ fn icons_of(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> (ViewMode, I
 
 fn ctrl_wheel(cx: &mut VisualTestContext, view: &Entity<Explorer>, notches: f32) {
     let list = view.update(cx, |v, _| v.list_bounds_for_test());
+    let zoom_mod = cx.update(|_, cx| Modifiers::secondary_key(cx));
     cx.simulate_event(ScrollEvent {
         position: list.origin + point(px(80.), px(60.)),
         delta: ScrollDelta::Lines(point(0., notches)),
-        modifiers: Modifiers::control(),
+        modifiers: zoom_mod,
         ..ScrollEvent::default()
     });
     cx.run_until_parked();
@@ -110,11 +111,12 @@ fn icon_sizes_by_keys_and_ctrl_wheel(cx: &mut TestAppContext) {
     assert_eq!(icons_of(&view, cx), (ViewMode::Icons, IconSize::SMALL));
     // Touchpads send small precise amounts; they add up to a step.
     let list = view.update(cx, |v, _| v.list_bounds_for_test());
+    let zoom_mod = cx.update(|_, cx| Modifiers::secondary_key(cx));
     for _ in 0..3 {
         cx.simulate_event(ScrollEvent {
             position: list.origin + point(px(80.), px(60.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(20.))),
-            modifiers: Modifiers::control(),
+            modifiers: zoom_mod,
             ..ScrollEvent::default()
         });
     }

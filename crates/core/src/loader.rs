@@ -10,6 +10,8 @@
 //!   would do the same item twice.
 //! - Workers start when there is work and end after [`IDLE_EXIT`] without any, so a loader with
 //!   nothing to do (no window open, a folder without pictures) holds no threads (#658).
+//! - Work that takes long (a big file read over the network) may ask, as it goes, whether its item
+//!   is still wanted ([`Loader::cancellable`]), and stop once it scrolled away.
 
 use parking_lot::{Condvar, Mutex};
 use std::collections::{HashSet, VecDeque};
@@ -27,6 +29,8 @@ struct State<K> {
     in_flight: HashSet<K>,
     /// Done, waiting for the UI to take it.
     delivered: HashSet<K>,
+    /// In flight, and the UI already took its result.
+    taken_early: HashSet<K>,
     /// Workers running, busy or waiting.
     workers: usize,
     /// Workers waiting for work.
@@ -34,7 +38,8 @@ struct State<K> {
     shutdown: bool,
 }
 
-type Work<K> = dyn Fn(&K, &dyn Fn() -> bool) + Send + Sync;
+/// What a loader runs for each item: the item, and what tells whether it is still wanted.
+type Work<K> = Box<dyn Fn(&K, &dyn Fn() -> bool) + Send + Sync>;
 
 struct Shared<K> {
     state: Mutex<State<K>>,
@@ -42,7 +47,17 @@ struct Shared<K> {
     name: String,
     max_workers: usize,
     idle_exit: Duration,
-    work: Box<Work<K>>,
+    /// The item, and what tells whether it is still wanted.
+    work: Work<K>,
+}
+
+impl<K: Eq + Hash> Shared<K> {
+    /// Whether `key` is still wanted: the UI's last [`Loader::set_wanted`] has it, and the loader
+    /// wasn't dropped.
+    fn still_wanted(&self, key: &K) -> bool {
+        let state = self.state.lock();
+        !state.shutdown && state.wanted.contains(key)
+    }
 }
 
 /// Priority load queue served by a pool of worker threads; dropping it stops the workers.
@@ -67,30 +82,34 @@ where
         idle_exit: Duration,
         work: impl Fn(&K) + Send + Sync + 'static,
     ) -> Self {
-        Self::build(name, threads, idle_exit, move |key, _| work(key))
+        Self::build(
+            name,
+            threads,
+            idle_exit,
+            Box::new(move |key: &K, _: &dyn Fn() -> bool| work(key)),
+        )
     }
 
-    /// A loader whose work can stop when its key is no longer wanted or the loader is dropped.
-    pub fn with_cancellation(
+    /// [`Loader::new`] whose `work` is also given what tells whether its item is still wanted: a
+    /// long piece of work asks it as it goes and stops once the UI no longer wants the item (it
+    /// scrolled away, its folder was left, its window closed), instead of holding a thread for
+    /// nothing. Cheap to ask: a lock and a set lookup.
+    pub fn cancellable(
         name: &str,
         threads: usize,
         work: impl Fn(&K, &dyn Fn() -> bool) + Send + Sync + 'static,
     ) -> Self {
-        Self::build(name, threads, IDLE_EXIT, work)
+        Self::build(name, threads, IDLE_EXIT, Box::new(work))
     }
 
-    fn build(
-        name: &str,
-        threads: usize,
-        idle_exit: Duration,
-        work: impl Fn(&K, &dyn Fn() -> bool) + Send + Sync + 'static,
-    ) -> Self {
+    fn build(name: &str, threads: usize, idle_exit: Duration, work: Work<K>) -> Self {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 queue: VecDeque::new(),
                 wanted: HashSet::new(),
                 in_flight: HashSet::new(),
                 delivered: HashSet::new(),
+                taken_early: HashSet::new(),
                 workers: 0,
                 idle: 0,
                 shutdown: false,
@@ -99,7 +118,7 @@ where
             name: name.to_owned(),
             max_workers: threads.max(1),
             idle_exit,
-            work: Box::new(work),
+            work,
         });
         Self { shared }
     }
@@ -139,7 +158,13 @@ where
     /// The UI took the result for `key`; wanting it again later (e.g. after cache eviction) redoes
     /// it.
     pub fn acknowledge(&self, key: &K) {
-        self.shared.state.lock().delivered.remove(key);
+        let mut state = self.shared.state.lock();
+        state.delivered.remove(key);
+        // `work` sends its result before it returns, so this can come first (#1638): remember it,
+        // or the worker would mark the item delivered afterwards and it would never load again.
+        if state.in_flight.contains(key) {
+            state.taken_early.insert(key.clone());
+        }
     }
 
     /// Number of queued items not yet started.
@@ -152,11 +177,24 @@ where
         self.shared.state.lock().workers
     }
 
+    /// The most worker threads this loader runs at once.
+    pub fn threads(&self) -> usize {
+        self.shared.max_workers
+    }
+
     /// The items a worker is at now (not the queued ones, nor the ones done and not taken yet): a
     /// read on a server that doesn't answer stays here as long as it hangs, though nothing wants
-    /// the item anymore.
+    /// the item anymore. Not the ones whose result the UI took already ([`Loader::acknowledge`]):
+    /// their work only has to return, so the UI may count their place free as soon as it has the
+    /// result, without waiting for that.
     pub fn in_flight(&self) -> Vec<K> {
-        self.shared.state.lock().in_flight.iter().cloned().collect()
+        let state = self.shared.state.lock();
+        state
+            .in_flight
+            .iter()
+            .filter(|key| !state.taken_early.contains(*key))
+            .cloned()
+            .collect()
     }
 }
 
@@ -188,8 +226,6 @@ fn worker<K: Clone + Eq + Hash>(shared: &Shared<K>) {
                         && !state.delivered.contains(&key)
                     {
                         state.in_flight.insert(key.clone());
-                        // A receiver may acknowledge the result before the callback returns.
-                        state.delivered.insert(key.clone());
                         drop(state);
                         break key;
                     }
@@ -207,18 +243,17 @@ fn worker<K: Clone + Eq + Hash>(shared: &Shared<K>) {
             }
         };
         // A panic in `work` fails only this item; the thread survives.
-        let cancelled = || {
-            let state = shared.state.lock();
-            state.shutdown || !state.wanted.contains(&key)
-        };
+        let still_wanted = || shared.still_wanted(&key);
         let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            (shared.work)(&key, &cancelled);
+            (shared.work)(&key, &still_wanted);
         }))
         .is_ok();
         let mut state = shared.state.lock();
         state.in_flight.remove(&key);
-        if !ok {
-            state.delivered.remove(&key);
+        // The UI may have taken the result before `work` returned; nothing is left to wait for.
+        let taken = state.taken_early.remove(&key);
+        if ok && !taken {
+            state.delivered.insert(key);
         }
     }
 }
@@ -246,10 +281,10 @@ mod tests {
     fn in_flight_work_observes_scroll_and_shutdown() {
         for shutdown in [false, true] {
             let (tx, rx) = flume::unbounded();
-            let loader = Loader::with_cancellation("cancel", 1, move |_: &u32, cancelled| {
-                tx.send(cancelled()).unwrap();
-                wait_for(cancelled);
-                tx.send(cancelled()).unwrap();
+            let loader = Loader::cancellable("cancel", 1, move |_: &u32, still_wanted| {
+                tx.send(!still_wanted()).unwrap();
+                wait_for(|| !still_wanted());
+                tx.send(!still_wanted()).unwrap();
             });
             loader.set_wanted(vec![1]);
             assert!(!rx.recv_timeout(Duration::from_secs(2)).unwrap());
@@ -319,6 +354,51 @@ mod tests {
         assert_eq!(loader.in_flight(), [1], "scrolled away, still hung");
         gate_tx.send(()).unwrap();
         wait_for(|| loader.in_flight().is_empty());
+    }
+
+    /// Work that asks whether its item is still wanted hears yes while the UI wants it, and no
+    /// once the UI wants other items: a long read stops there instead of going on for nothing.
+    #[test]
+    fn cancellable_work_hears_when_its_item_is_no_longer_wanted() {
+        let (step_tx, step_rx) = flume::unbounded::<()>();
+        let (seen_tx, seen_rx) = flume::unbounded::<bool>();
+        let loader = Loader::cancellable("t", 1, move |k: &u32, wanted: &dyn Fn() -> bool| {
+            if *k != 1 {
+                return;
+            }
+            // Two looks, each when the test says.
+            for _ in 0..2 {
+                let _ = step_rx.recv();
+                let _ = seen_tx.send(wanted());
+            }
+        });
+        loader.set_wanted(vec![1]);
+        step_tx.send(()).unwrap();
+        assert!(seen_rx.recv().unwrap(), "wanted while the UI asks for it");
+        loader.set_wanted(vec![2]);
+        step_tx.send(()).unwrap();
+        assert!(
+            !seen_rx.recv().unwrap(),
+            "no longer wanted once it scrolled away"
+        );
+    }
+
+    /// Once the UI took an item's result, the item no longer counts as under way, though its
+    /// work still has to return: what waits for its place may go at once.
+    #[test]
+    fn a_taken_result_is_not_in_flight() {
+        let (sent_tx, sent_rx) = flume::unbounded::<()>();
+        let (release_tx, release_rx) = flume::unbounded::<()>();
+        let loader = Loader::new("t", 1, move |_: &u32| {
+            let _ = sent_tx.send(());
+            let _ = release_rx.recv();
+        });
+        loader.set_wanted(vec![1]);
+        sent_rx.recv().unwrap();
+        assert_eq!(loader.in_flight(), [1], "under way, result not taken");
+        loader.acknowledge(&1);
+        assert!(loader.in_flight().is_empty(), "taken: its place is free");
+        release_tx.send(()).unwrap();
     }
 
     #[test]

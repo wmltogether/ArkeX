@@ -934,21 +934,21 @@ settings.checkboxes:
   pl: Pola wyboru elementów
   uk: Прапорці вибору
 settings.checkboxes_desc:
-  en: "Select several items without holding Ctrl"
-  zh-TW: "不按 Ctrl 也能用滑鼠多選"
-  zh-CN: "不按 Ctrl 也能用鼠标多选"
-  de: Mehrere Elemente ohne Strg auswählen
-  es: Seleccione varios elementos sin mantener Ctrl
-  pt-BR: Selecione vários itens sem segurar Ctrl
-  ja: Ctrl キーを押さずに複数の項目を選択
-  ru: "Выбор нескольких элементов без удержания Ctrl"
-  fr: "Sélectionnez plusieurs éléments sans maintenir Ctrl"
-  ko: "Ctrl 키를 누르지 않고 여러 항목 선택"
-  th: "เลือกหลายรายการโดยไม่ต้องกด Ctrl ค้างไว้"
-  vi: Chọn nhiều mục mà không cần giữ Ctrl
-  it: Seleziona più elementi senza tenere premuto Ctrl
-  pl: Zaznaczaj wiele elementów bez przytrzymywania Ctrl
-  uk: Вибирайте кілька елементів, не утримуючи Ctrl
+  en: "Select several items without holding %{mod_key}"
+  zh-TW: "不按 %{mod_key} 也能用滑鼠多選"
+  zh-CN: "不按 %{mod_key} 也能用鼠标多选"
+  de: "Mehrere Elemente ohne %{mod_key} auswählen"
+  es: "Seleccione varios elementos sin mantener %{mod_key}"
+  pt-BR: "Selecione vários itens sem segurar %{mod_key}"
+  ja: "%{mod_key} キーを押さずに複数の項目を選択"
+  ru: "Выбор нескольких элементов без удержания %{mod_key}"
+  fr: "Sélectionnez plusieurs éléments sans maintenir %{mod_key}"
+  ko: "%{mod_key} 키를 누르지 않고 여러 항목 선택"
+  th: "เลือกหลายรายการโดยไม่ต้องกด %{mod_key} ค้างไว้"
+  vi: "Chọn nhiều mục mà không cần giữ %{mod_key}"
+  it: "Seleziona più elementi senza tenere premuto %{mod_key}"
+  pl: "Zaznaczaj wiele elementów bez przytrzymywania %{mod_key}"
+  uk: "Вибирайте кілька елементів, не утримуючи %{mod_key}"
 settings.status_chip:
   en: "Status bar under the list"
   zh-TW: "在清單下方顯示狀態列"
@@ -1189,22 +1189,38 @@ menuorder.kind:
   it: "Menu"
   pl: "Menu"
   uk: "Меню"
+menuorder.shared:
+  en: "All right-click menus share one order and the same hidden items"
+  zh-TW: "所有右鍵選單共用同一份順序和不顯示的項目"
+  zh-CN: "所有右键菜单共用同一份顺序和不显示的项目"
+  de: "Alle Kontextmenüs teilen sich eine Reihenfolge und dieselben ausgeblendeten Einträge"
+  es: "Todos los menús contextuales comparten un mismo orden y los mismos elementos ocultos"
+  pt-BR: "Todos os menus de contexto compartilham a mesma ordem e os mesmos itens ocultos"
+  ja: "すべての右クリックメニューで、順序と非表示の項目は共通です"
+  ru: "У всех контекстных меню общий порядок и одни и те же скрытые пункты"
+  fr: "Tous les menus contextuels partagent le même ordre et les mêmes éléments masqués"
+  ko: "모든 오른쪽 클릭 메뉴는 순서와 숨긴 항목을 함께 씁니다"
+  th: "เมนูคลิกขวาทั้งหมดใช้ลำดับและรายการที่ซ่อนชุดเดียวกัน"
+  vi: "Mọi menu chuột phải dùng chung một thứ tự và các mục ẩn"
+  it: "Tutti i menu contestuali condividono lo stesso ordine e gli stessi elementi nascosti"
+  pl: "Wszystkie menu kontekstowe mają wspólną kolejność i te same ukryte elementy"
+  uk: "Усі контекстні меню мають спільний порядок і ті самі приховані елементи"
 menuorder.keys:
-  en: "Alt+Up or Alt+Down moves the item; Space hides it or shows it again"
-  zh-TW: "Alt+上/下鍵移動項目；空白鍵隱藏或重新顯示"
-  zh-CN: "Alt+上/下键移动项目；空格键隐藏或重新显示"
-  de: "Alt+Nach-oben oder Alt+Nach-unten verschiebt den Eintrag, die Leertaste blendet ihn aus oder wieder ein"
-  es: "Alt+Arriba o Alt+Abajo mueve el elemento; Espacio lo oculta o lo vuelve a mostrar"
-  pt-BR: "Alt+Seta para cima ou Alt+Seta para baixo move o item; Espaço o oculta ou o mostra de novo"
-  ja: "Alt+↑/↓ キーで項目を移動、Space キーで非表示または再表示"
-  ru: "Alt+Вверх или Alt+Вниз перемещает пункт, Пробел скрывает его или показывает снова"
-  fr: "Alt+Haut ou Alt+Bas déplace l'élément ; Espace le masque ou l'affiche à nouveau"
-  ko: "Alt+위쪽/아래쪽 화살표로 항목을 옮기고, Space 키로 숨기거나 다시 표시합니다"
-  th: "Alt+ลูกศรขึ้น/ลง เพื่อย้ายรายการ, Space เพื่อซ่อนหรือแสดงอีกครั้ง"
-  vi: "Alt+Lên hoặc Alt+Xuống để di chuyển mục; Space để ẩn hoặc hiện lại"
-  it: "Alt+Su o Alt+Giù sposta l'elemento; Spazio lo nasconde o lo mostra di nuovo"
-  pl: "Alt+Strzałka w górę lub w dół przenosi element; Spacja ukrywa go lub pokazuje ponownie"
-  uk: "Alt+Вгору або Alt+Вниз переміщує елемент, Пробіл приховує його або показує знову"
+  en: "%{up} or %{down} moves the item; Space hides it or shows it again"
+  zh-TW: "%{up} 或 %{down} 移動項目；空白鍵隱藏或重新顯示"
+  zh-CN: "%{up} 或 %{down} 移动项目；空格键隐藏或重新显示"
+  de: "%{up} oder %{down} verschiebt den Eintrag, die Leertaste blendet ihn aus oder wieder ein"
+  es: "%{up} o %{down} mueve el elemento; Espacio lo oculta o lo vuelve a mostrar"
+  pt-BR: "%{up} ou %{down} move o item; Espaço o oculta ou o mostra de novo"
+  ja: "%{up} / %{down} で項目を移動、Space キーで非表示または再表示"
+  ru: "%{up} или %{down} перемещает пункт, Пробел скрывает его или показывает снова"
+  fr: "%{up} ou %{down} déplace l'élément ; Espace le masque ou l'affiche à nouveau"
+  ko: "%{up} 또는 %{down} 키로 항목을 옮기고, Space 키로 숨기거나 다시 표시합니다"
+  th: "%{up} หรือ %{down} เพื่อย้ายรายการ, Space เพื่อซ่อนหรือแสดงอีกครั้ง"
+  vi: "%{up} hoặc %{down} để di chuyển mục; Space để ẩn hoặc hiện lại"
+  it: "%{up} o %{down} sposta l'elemento; Spazio lo nasconde o lo mostra di nuovo"
+  pl: "%{up} lub %{down} przenosi element; Spacja ukrywa go lub pokazuje ponownie"
+  uk: "%{up} або %{down} переміщує елемент, Пробіл приховує його або показує знову"
 menuorder.hidden:
   en: "Hidden items"
   zh-TW: "不顯示的項目"
@@ -1574,21 +1590,21 @@ report.what_cut:
   pl: Dokładnie to zostanie zapisane. Jest dłuższe, niż może być zgłoszenie na GitHubie, więc kopiowanie pomija najstarsze wiersze dziennika. Nazwa konta, folder profilu i nazwy serwerów są zastąpione; zapisz to jako plik, aby edytować przed wysłaniem.
   uk: Зберігається саме це. Воно довше, ніж дозволяє завдання на GitHub, тому під час копіювання найстаріші рядки журналу пропускаються. Ім’я облікового запису, папка профілю й імена серверів замінюються; збережіть у файл, щоб відредагувати перед надсиланням.
 report.paste_hint:
-  en: "The GitHub form gets only the most useful log lines. The complete report is on the clipboard: press Ctrl+V in the form's Log box to replace them. If it is too long, drag the saved file in."
-  zh-TW: "GitHub 表單只會填入最有用的記錄。完整內容在剪貼簿裡：在表單的 Log 欄按 Ctrl+V 取代；太長的話，把存好的檔案拖進去。"
-  zh-CN: "GitHub 表单里只会填入最有用的日志。完整内容在剪贴板里：在表单的 Log 框按 Ctrl+V 替换；太长的话，把保存的文件拖进去。"
-  de: "Das GitHub-Formular erhält nur die nützlichsten Protokollzeilen. Der vollständige Bericht liegt in der Zwischenablage: Drücken Sie Strg+V im Feld „Log“, um sie zu ersetzen. Ist er zu lang, ziehen Sie die gespeicherte Datei hinein."
-  es: "El formulario de GitHub recibe solo las líneas de registro más útiles. El informe completo está en el portapapeles: pulse Ctrl+V en el cuadro Log para sustituirlas. Si es demasiado largo, arrastre el archivo guardado."
-  pt-BR: "O formulário do GitHub recebe apenas as linhas de log mais úteis. O relatório completo está na área de transferência: pressione Ctrl+V na caixa Log para substituí-las. Se for longo demais, arraste o arquivo salvo para lá."
-  ja: "GitHub のフォームには、特に役立つログの行だけが入ります。完全なレポートはクリップボードにあります。フォームの Log 欄で Ctrl+V を押すと置き換えられます。長すぎる場合は、保存したファイルをドラッグしてください。"
-  ru: "В форму GitHub попадают только самые полезные строки журнала. Полный отчет находится в буфере обмена: нажмите Ctrl+V в поле Log, чтобы заменить их. Если он слишком длинный, перетащите в форму сохраненный файл."
-  fr: "Le formulaire GitHub ne reçoit que les lignes de journal les plus utiles. Le rapport complet est dans le presse-papiers : appuyez sur Ctrl+V dans la zone Log pour les remplacer. S'il est trop long, faites glisser le fichier enregistré."
-  ko: "GitHub 양식에는 가장 유용한 로그 줄만 채워집니다. 전체 보고서는 클립보드에 있으니 양식의 Log 칸에서 Ctrl+V를 눌러 바꾸세요. 너무 길면 저장한 파일을 끌어다 놓으세요."
-  th: "แบบฟอร์ม GitHub จะมีเฉพาะบรรทัดบันทึกที่มีประโยชน์ที่สุด รายงานฉบับเต็มอยู่ในคลิปบอร์ด กด Ctrl+V ในช่อง Log เพื่อแทนที่ ถ้ายาวเกินไป ให้ลากไฟล์ที่บันทึกไว้เข้าไป"
-  vi: "Biểu mẫu GitHub chỉ nhận những dòng nhật ký hữu ích nhất. Báo cáo đầy đủ nằm trong bảng nhớ tạm: nhấn Ctrl+V trong ô Log của biểu mẫu để thay thế chúng. Nếu quá dài, hãy kéo tệp đã lưu vào."
-  it: "Il modulo di GitHub riceve solo le righe di log più utili. La segnalazione completa è negli Appunti: premi Ctrl+V nel campo Log del modulo per sostituirle. Se è troppo lunga, trascina il file salvato."
-  pl: "Formularz GitHuba otrzymuje tylko najbardziej przydatne wiersze dziennika. Pełne zgłoszenie jest w schowku: naciśnij Ctrl+V w polu Log formularza, aby je zastąpić. Jeśli jest za długie, przeciągnij zapisany plik."
-  uk: "Форма GitHub отримує лише найкорисніші рядки журналу. Повний звіт у буфері обміну: натисніть Ctrl+V у полі Log форми, щоб замінити їх. Якщо він задовгий, перетягніть збережений файл."
+  en: "The GitHub form gets only the most useful log lines. The complete report is on the clipboard: press %{paste_key} in the form's Log box to replace them. If it is too long, drag the saved file in."
+  zh-TW: "GitHub 表單只會填入最有用的記錄。完整內容在剪貼簿裡：在表單的 Log 欄按 %{paste_key} 取代；太長的話，把存好的檔案拖進去。"
+  zh-CN: "GitHub 表单里只会填入最有用的日志。完整内容在剪贴板里：在表单的 Log 框按 %{paste_key} 替换；太长的话，把保存的文件拖进去。"
+  de: "Das GitHub-Formular erhält nur die nützlichsten Protokollzeilen. Der vollständige Bericht liegt in der Zwischenablage: Drücken Sie %{paste_key} im Feld „Log“, um sie zu ersetzen. Ist er zu lang, ziehen Sie die gespeicherte Datei hinein."
+  es: "El formulario de GitHub recibe solo las líneas de registro más útiles. El informe completo está en el portapapeles: pulse %{paste_key} en el cuadro Log para sustituirlas. Si es demasiado largo, arrastre el archivo guardado."
+  pt-BR: "O formulário do GitHub recebe apenas as linhas de log mais úteis. O relatório completo está na área de transferência: pressione %{paste_key} na caixa Log para substituí-las. Se for longo demais, arraste o arquivo salvo para lá."
+  ja: "GitHub のフォームには、特に役立つログの行だけが入ります。完全なレポートはクリップボードにあります。フォームの Log 欄で %{paste_key} を押すと置き換えられます。長すぎる場合は、保存したファイルをドラッグしてください。"
+  ru: "В форму GitHub попадают только самые полезные строки журнала. Полный отчет находится в буфере обмена: нажмите %{paste_key} в поле Log, чтобы заменить их. Если он слишком длинный, перетащите в форму сохраненный файл."
+  fr: "Le formulaire GitHub ne reçoit que les lignes de journal les plus utiles. Le rapport complet est dans le presse-papiers : appuyez sur %{paste_key} dans la zone Log pour les remplacer. S'il est trop long, faites glisser le fichier enregistré."
+  ko: "GitHub 양식에는 가장 유용한 로그 줄만 채워집니다. 전체 보고서는 클립보드에 있으니 양식의 Log 칸에서 %{paste_key}를 눌러 바꾸세요. 너무 길면 저장한 파일을 끌어다 놓으세요."
+  th: "แบบฟอร์ม GitHub จะมีเฉพาะบรรทัดบันทึกที่มีประโยชน์ที่สุด รายงานฉบับเต็มอยู่ในคลิปบอร์ด กด %{paste_key} ในช่อง Log เพื่อแทนที่ ถ้ายาวเกินไป ให้ลากไฟล์ที่บันทึกไว้เข้าไป"
+  vi: "Biểu mẫu GitHub chỉ nhận những dòng nhật ký hữu ích nhất. Báo cáo đầy đủ nằm trong bảng nhớ tạm: nhấn %{paste_key} trong ô Log của biểu mẫu để thay thế chúng. Nếu quá dài, hãy kéo tệp đã lưu vào."
+  it: "Il modulo di GitHub riceve solo le righe di log più utili. La segnalazione completa è negli Appunti: premi %{paste_key} nel campo Log del modulo per sostituirle. Se è troppo lunga, trascina il file salvato."
+  pl: "Formularz GitHuba otrzymuje tylko najbardziej przydatne wiersze dziennika. Pełne zgłoszenie jest w schowku: naciśnij %{paste_key} w polu Log formularza, aby je zastąpić. Jeśli jest za długie, przeciągnij zapisany plik."
+  uk: "Форма GitHub отримує лише найкорисніші рядки журналу. Повний звіт у буфері обміну: натисніть %{paste_key} у полі Log форми, щоб замінити їх. Якщо він задовгий, перетягніть збережений файл."
 report.github:
   en: Report a problem on GitHub
   zh-TW: 在 GitHub 回報問題
@@ -2742,21 +2758,21 @@ settings.single_click:
   pl: Otwórz elementy jednym kliknięciem
   uk: Відкривати елементи одним клацанням
 settings.single_click_desc:
-  en: "Ctrl+click or Shift+click to select"
-  zh-TW: "按住 Ctrl 或 Shift 再按一下即可選取"
-  zh-CN: "按住 Ctrl 或 Shift 单击来选择"
-  de: Strg+Klick oder Umschalt+Klick zum Auswählen
-  es: Ctrl+clic o Mayús+clic para seleccionar
-  pt-BR: Ctrl+clique ou Shift+clique para selecionar
-  ja: Ctrl+クリックまたは Shift+クリックで選択
-  ru: "Для выделения — щелчок с Ctrl или Shift"
-  fr: "Ctrl+clic ou Shift+clic pour sélectionner"
-  ko: "Ctrl+클릭 또는 Shift+클릭으로 선택"
-  th: "Ctrl+คลิก หรือ Shift+คลิก เพื่อเลือก"
-  vi: Ctrl+bấm hoặc Shift+bấm để chọn
-  it: Ctrl+clic o Maiusc+clic per selezionare
-  pl: Ctrl+kliknięcie lub Shift+kliknięcie, aby zaznaczyć
-  uk: Ctrl+клацання або Shift+клацання — для вибору
+  en: "%{mod_key}+click or Shift+click to select"
+  zh-TW: "按住 %{mod_key} 或 Shift 再按一下即可選取"
+  zh-CN: "按住 %{mod_key} 或 Shift 单击来选择"
+  de: "%{mod_key}+Klick oder Umschalt+Klick zum Auswählen"
+  es: "%{mod_key}+clic o Mayús+clic para seleccionar"
+  pt-BR: "%{mod_key}+clique ou Shift+clique para selecionar"
+  ja: "%{mod_key}+クリックまたは Shift+クリックで選択"
+  ru: "Для выделения — щелчок с %{mod_key} или Shift"
+  fr: "%{mod_key}+clic ou Shift+clic pour sélectionner"
+  ko: "%{mod_key}+클릭 또는 Shift+클릭으로 선택"
+  th: "%{mod_key}+คลิก หรือ Shift+คลิก เพื่อเลือก"
+  vi: "%{mod_key}+bấm hoặc Shift+bấm để chọn"
+  it: "%{mod_key}+clic o Maiusc+clic per selezionare"
+  pl: "%{mod_key}+kliknięcie lub Shift+kliknięcie, aby zaznaczyć"
+  uk: "%{mod_key}+клацання або Shift+клацання — для вибору"
 settings.point_to_select:
   en: Select an item when the pointer rests on it
   zh-TW: 滑鼠停在項目上時選取
@@ -3543,21 +3559,21 @@ settings.folders:
   pl: Foldery
   uk: Папки
 settings.folders_first:
-  en: "Before files"
-  zh-TW: "排在檔案前面"
-  zh-CN: "排在文件前面"
-  de: Vor Dateien
-  es: Antes que los archivos
-  pt-BR: Antes dos arquivos
-  ja: ファイルより前
-  ru: "Перед файлами"
-  fr: "Avant les fichiers"
-  ko: "파일보다 앞"
-  th: "ก่อนไฟล์"
-  vi: Trước các tệp
-  it: Prima dei file
-  pl: Przed plikami
-  uk: Перед файлами
+  en: "Follow the sort direction"
+  zh-TW: "跟著排序方向"
+  zh-CN: "跟随排序方向"
+  de: Der Sortierrichtung folgen
+  es: Seguir el sentido del orden
+  pt-BR: Seguir a direção da ordem
+  ja: 並べ替えの向きに従う
+  ru: "По направлению сортировки"
+  fr: "Suivre le sens du tri"
+  ko: "정렬 방향을 따름"
+  th: "ตามทิศทางการเรียง"
+  vi: Theo chiều sắp xếp
+  it: Seguire il verso dell'ordinamento
+  pl: Zgodnie z kierunkiem sortowania
+  uk: За напрямком сортування
 settings.folders_always_first:
   en: "Always first"
   zh-TW: "永遠在最前面"
@@ -3976,6 +3992,22 @@ settings.keep_running_desc:
   it: Si apre più rapidamente la volta successiva
   pl: Następnym razem otworzy się szybciej
   uk: Наступного разу відкриється швидше
+settings.needs_keep_running:
+  en: "Needs “Keep running after closing windows”"
+  zh-TW: "需要開啟「關閉視窗後繼續在背景執行」"
+  zh-CN: "需要开启“关闭窗口后继续在后台运行”"
+  de: "Benötigt „Nach dem Schließen der Fenster weiterlaufen“"
+  es: "Requiere «Seguir en ejecución al cerrar las ventanas»"
+  pt-BR: "Requer “Continuar em execução após fechar as janelas”"
+  ja: "「ウィンドウを閉じても実行を続ける」が必要です"
+  ru: "Требуется «Продолжать работу после закрытия окон»"
+  fr: "Nécessite « Continuer à s'exécuter après la fermeture des fenêtres »"
+  ko: "“창을 닫아도 계속 실행”을 켜야 합니다"
+  th: "ต้องเปิด “ทำงานต่อหลังจากปิดหน้าต่าง”"
+  vi: "Cần bật “Tiếp tục chạy sau khi đóng cửa sổ”"
+  it: "Richiede “Continua l’esecuzione dopo la chiusura delle finestre”"
+  pl: "Wymaga „Pozostaw uruchomiony po zamknięciu okien”"
+  uk: "Потрібно ввімкнути «Продовжувати працювати після закриття вікон»"
 settings.takeover:
   en: "Open folders in Arke"
   zh-TW: "用 Arke 開啟資料夾"
@@ -6911,6 +6943,22 @@ settings.reset_all_message:
   it: Aspetto, esplorazione, schede e le altre impostazioni tornano ai valori predefiniti. Preferiti, menu di scelta rapida, scorciatoie da tastiera, cartelle escluse dalla ricerca e modo in cui Arke lavora con Windows (apertura delle cartelle, Win+E, menu Start, avvio all’accesso, esecuzione in background) restano invariati.
   pl: Wygląd, przeglądanie, karty i pozostałe ustawienia wrócą do wartości domyślnych. Ulubione, menu kontekstowe, skróty klawiaturowe, foldery wykluczone z wyszukiwania i sposób współpracy Arke z systemem Windows (otwieranie folderów, Win+E, menu Start, uruchamianie po zalogowaniu, działanie w tle) pozostaną bez zmian.
   uk: Зовнішній вигляд, перегляд, вкладки та інші налаштування повернуться до значень за замовчуванням. Ваше вибране, контекстне меню, комбінації клавіш, папки, виключені з пошуку, і взаємодія Arke з Windows (відкриття папок, Win+E, меню «Пуск», запуск під час входу, фонова робота) не зміняться.
+settings.reset_all_message_macos:
+  en: "Appearance, browsing, tabs and the other settings go back to their defaults. Your favorites, context menu, keyboard shortcuts and the folders left out of search stay as they are."
+  zh-TW: "外觀、瀏覽、分頁等設定會回到預設。最愛、右鍵選單、快速鍵與搜尋排除的資料夾不會變。"
+  zh-CN: "外观、浏览、标签页等设置会恢复默认。收藏夹、右键菜单、快捷键以及搜索排除的文件夹不会变。"
+  de: "Darstellung, Durchsuchen, Registerkarten und die übrigen Einstellungen werden zurückgesetzt. Favoriten, Kontextmenü, Tastenkombinationen und die von der Suche ausgeschlossenen Ordner bleiben, wie sie sind."
+  es: "La apariencia, la exploración, las pestañas y los demás ajustes vuelven a sus valores predeterminados. Sus favoritos, el menú contextual, los métodos abreviados y las carpetas excluidas de la búsqueda no cambian."
+  pt-BR: "Aparência, navegação, guias e as demais configurações voltam ao padrão. Seus favoritos, o menu de contexto, os atalhos de teclado e as pastas excluídas da pesquisa continuam como estão."
+  ja: "外観、閲覧、タブなどの設定が既定に戻ります。お気に入り、コンテキスト メニュー、キーボード ショートカット、検索から除外したフォルダーは変わりません。"
+  ru: "Оформление, просмотр, вкладки и остальные параметры вернутся к значениям по умолчанию. Избранное, контекстное меню, сочетания клавиш и папки, исключенные из поиска, останутся как есть."
+  fr: "L'apparence, la navigation, les onglets et les autres paramètres reviennent à leurs valeurs par défaut. Vos favoris, le menu contextuel, les raccourcis clavier et les dossiers exclus de la recherche restent tels quels."
+  ko: "모양, 탐색, 탭 등의 설정이 기본값으로 돌아갑니다. 즐겨찾기, 바로 가기 메뉴, 키보드 바로 가기 및 검색에서 제외한 폴더는 그대로 유지됩니다."
+  th: "รูปลักษณ์ การเรียกดู แท็บ และการตั้งค่าอื่น ๆ จะกลับเป็นค่าเริ่มต้น รายการโปรด เมนูบริบท แป้นพิมพ์ลัด และโฟลเดอร์ที่ยกเว้นจากการค้นหาจะคงไว้ตามเดิม"
+  vi: Giao diện, duyệt, thẻ và các cài đặt khác sẽ trở về mặc định. Mục yêu thích, menu ngữ cảnh, phím tắt và các thư mục bị loại khỏi tìm kiếm được giữ nguyên.
+  it: Aspetto, esplorazione, schede e le altre impostazioni tornano ai valori predefiniti. Preferiti, menu di scelta rapida, scorciatoie da tastiera e cartelle escluse dalla ricerca restano invariati.
+  pl: Wygląd, przeglądanie, karty i pozostałe ustawienia wrócą do wartości domyślnych. Ulubione, menu kontekstowe, skróty klawiaturowe oraz foldery wykluczone z wyszukiwania pozostaną bez zmian.
+  uk: Зовнішній вигляд, перегляд, вкладки та інші налаштування повернуться до значень за замовчуванням. Ваше вибране, контекстне меню, комбінації клавіш і папки, виключені з пошуку, не зміняться.
 settings.reset_page_one:
   en: "Reset this page (1 changed)"
   zh-TW: "重設這頁（%{count} 項已變更）"

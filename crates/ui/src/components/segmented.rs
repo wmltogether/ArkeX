@@ -15,6 +15,7 @@ use crate::theme;
 pub struct Segmented {
     children: Vec<AnyElement>,
     refine: StyleRefinement,
+    glass: bool,
 }
 
 impl Segmented {
@@ -23,16 +24,31 @@ impl Segmented {
         Self::default()
     }
 
+    /// A floating track over the window's native material, for related inspector pages.
+    pub fn glass(mut self) -> Self {
+        self.glass = true;
+        self
+    }
+
     /// The track as the `div` it draws, for what the app adds itself (an id, a group's role, a
     /// debug selector).
     pub fn into_div(self) -> Div {
-        let Self { children, refine } = self;
+        let Self {
+            children,
+            refine,
+            glass,
+        } = self;
         let mut el = div()
             .flex()
-            .gap(theme::s_2())
+            .gap(if glass { gpui::px(0.) } else { theme::s_2() })
             .p(theme::s_2())
-            .rounded(theme::r_8())
-            .bg(theme::segment_track())
+            .rounded(if glass { theme::r_12() } else { theme::r_8() })
+            .bg(if glass {
+                theme::glass_segment_track()
+            } else {
+                theme::segment_track()
+            })
+            .when(glass, |d| d.border_1().border_color(theme::line()))
             .children(children);
         el.style().refine(&refine);
         el
@@ -82,5 +98,38 @@ pub fn segment<E: Styled + StatefulInteractiveElement>(
         el.text_color(idle)
             .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
             .active(|s| s.bg(theme::wash_strong()))
+    }
+}
+
+/// Inspector-page segment with a distinct selected face and an optional inset separator.
+/// Hide separators next to the selected face so they do not intersect its rounded edge.
+pub fn glass_segment<E: Styled + StatefulInteractiveElement + ParentElement>(
+    el: E,
+    on: bool,
+    separator: bool,
+) -> E {
+    let el = el.relative().rounded(theme::r_8());
+    let el = if separator {
+        el.child(
+            div()
+                .absolute()
+                .left(gpui::px(0.))
+                .top(theme::s_8())
+                .bottom(theme::s_8())
+                .w(theme::scaled_px(1.))
+                .bg(theme::line_strong()),
+        )
+    } else {
+        el
+    };
+    if on {
+        el.bg(theme::glass_segment_thumb())
+            .shadow(theme::elev_thumb())
+            .text_color(theme::text())
+            .font_weight(theme::FW_STRONG)
+    } else {
+        el.text_color(theme::text_muted())
+            .hover(|style| style.bg(theme::wash()).text_color(theme::text()))
+            .active(|style| style.bg(theme::wash_strong()))
     }
 }

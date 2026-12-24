@@ -169,9 +169,9 @@ fn cached_and_incremental_system_paths_preserve_ordinary_lookalikes() {
             None,
             true,
             &AtomicBool::new(false),
-            &mut |relative, entry| {
-                if !entry.concealed(true) {
-                    visible.push(Path::new("/").join(relative));
+            &mut |item| {
+                if !item.entry().concealed(true) {
+                    visible.push(Path::new("/").join(item.rel));
                 }
                 std::ops::ControlFlow::Continue(())
             },

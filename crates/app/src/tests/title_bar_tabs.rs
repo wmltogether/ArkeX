@@ -638,7 +638,7 @@ fn the_tabs_take_their_width_before_the_drag_area_does(cx: &mut TestAppContext) 
     let plus = bounds(cx, "strip-new-tab");
     let tail = bounds(cx, "toggle-tab-layout");
     assert!(
-        near(drag.left(), plus.right(), 0.5) && near(drag.right(), tail.left(), 0.5),
+        near(drag.left(), plus.right(), 0.5) && near(drag.right() + theme::s_6(), tail.left(), 0.5),
         "remaining drag space: {plus:?}, {drag:?}, {tail:?} in {row:?}"
     );
     assert!(drag.size.width >= theme::scaled_px(48.) - px(0.5));

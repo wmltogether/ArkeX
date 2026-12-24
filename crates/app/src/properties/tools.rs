@@ -5,18 +5,11 @@ use super::{
 };
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
-use crate::components::{Button, ButtonVariant, Segmented, segment};
-use crate::keynav::KeyStop as _;
+use crate::components::{Button, ButtonVariant};
 use crate::theme;
 use arke_platform::disk_tools::Action;
-use gpui::{AnyElement, Context, Window, div, prelude::*, svg};
+use gpui::{AnyElement, Context, div, prelude::*, svg};
 use rust_i18n::t;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Pane {
-    General,
-    DiskTools,
-}
 
 impl Properties {
     pub(super) fn has_tools_tab(&self) -> bool {
@@ -31,85 +24,6 @@ impl Properties {
                 .targets
                 .first()
                 .is_some_and(|(path, _)| !arke_core::site::off_disk(path))
-    }
-
-    fn select_tools_tab(&mut self, tools: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.tools_tab = if tools {
-            Pane::DiskTools
-        } else {
-            Pane::General
-        };
-        self.permission_menu = None;
-        if tools {
-            self.refresh_native_disk(cx);
-        }
-        window.focus(&self.tools_focus[usize::from(tools)], cx);
-        cx.notify();
-    }
-
-    pub(super) fn tools_tabs(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.has_tools_tab().then(|| {
-            div()
-                .flex_none()
-                .flex()
-                .justify_center()
-                .pt(theme::s_8())
-                .pb(theme::s_12())
-                .child(
-                    Segmented::new()
-                        .into_div()
-                        .id("props-tools-tabs")
-                        .a11y(
-                            gpui::Role::TabList,
-                            super::window::window_title(&self.targets),
-                        )
-                        .children(
-                            [
-                                (false, "props-tab-general", t!("props.general")),
-                                (true, "props-tab-tools", t!("disk.tools")),
-                            ]
-                            .into_iter()
-                            .map(|(tools, id, label)| {
-                                segment(
-                                    div()
-                                        .id(id)
-                                        .debug_selector(move || id.into())
-                                        .a11y(gpui::Role::Tab, label.clone())
-                                        .aria_selected((self.tools_tab == Pane::DiskTools) == tools)
-                                        .key_stop()
-                                        .track_focus(&self.tools_focus[usize::from(tools)])
-                                        .h(theme::h_ctl_md())
-                                        .px(theme::s_20())
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.select_tools_tab(tools, window, cx);
-                                        }))
-                                        .on_key_down(cx.listener(
-                                            move |this, event: &gpui::KeyDownEvent, window, cx| {
-                                                if !event.keystroke.modifiers.modified()
-                                                    && matches!(
-                                                        event.keystroke.key.as_str(),
-                                                        "left" | "right"
-                                                    )
-                                                {
-                                                    this.select_tools_tab(!tools, window, cx);
-                                                    cx.stop_propagation();
-                                                }
-                                            },
-                                        )),
-                                    (self.tools_tab == Pane::DiskTools) == tools,
-                                    theme::text_muted(),
-                                )
-                                .child(label.into_owned())
-                                .into_any_element()
-                            }),
-                        ),
-                )
-                .into_any_element()
-        })
     }
 
     fn disk_action_button(&self, action: Action, cx: &mut Context<Self>) -> AnyElement {

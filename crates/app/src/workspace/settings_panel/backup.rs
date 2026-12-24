@@ -24,6 +24,7 @@ use gpui::{
 };
 use rust_i18n::t;
 
+use super::rows::{readable, row_desc};
 use super::{Browse, SettingsEvent, SettingsPanel};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -491,13 +492,12 @@ fn section_text(title: Cow<'static, str>, desc: Cow<'static, str>) -> AnyElement
         .flex()
         .flex_col()
         .gap(theme::s_2())
-        .child(div().text_size(theme::fs_14()).child(title.into_owned()))
         .child(
             div()
-                .text_size(theme::fs_12())
-                .text_color(theme::text_subtle())
-                .child(desc.into_owned()),
+                .text_size(theme::fs_14())
+                .child(readable(title.into_owned())),
         )
+        .child(row_desc(desc))
         .into_any_element()
 }
 
@@ -669,7 +669,7 @@ mod tests {
         let mut settings = Settings {
             density: Density::Compact,
             show_hidden: true,
-            recent: vec![PathBuf::from("/tmp/recent")],
+            taskbar_pins_id: Some("machine-specific".to_owned()),
             ..Settings::default()
         };
 
@@ -678,7 +678,10 @@ mod tests {
         let parsed = crate::settings::parse_export(&std::fs::read(&target).unwrap()).unwrap();
         assert_eq!(parsed.density, Density::Compact);
         assert!(parsed.show_hidden);
-        assert!(parsed.recent.is_empty(), "per-machine state is stripped");
+        assert!(
+            parsed.taskbar_pins_id.is_none(),
+            "per-machine state is stripped"
+        );
 
         // Replacing an existing file updates its contents and leaves no temp files behind.
         settings.density = Density::Comfortable;

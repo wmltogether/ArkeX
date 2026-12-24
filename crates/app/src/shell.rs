@@ -30,9 +30,9 @@ pub(crate) use crate::platform::types::AssocApp;
 #[cfg(test)]
 pub(crate) use crate::platform::types::Holder;
 pub(crate) use crate::platform::types::{
-    Access, BinAnswer, BinQuestion, ClipboardData, ClipboardFiles, CloudAction, CloudScan,
-    CloudThumb, DragImage, DragImageRequest, DragOffers, DriveMedia, FileDetails, FileOp,
-    FolderVisit, Found, ItemFailure, Landing, NetConnect, OpOutcome, OpProgress, OsError,
+    Access, BinAnswer, BinQuestion, BundleInfo, ClipboardData, ClipboardFiles, CloudAction,
+    CloudScan, CloudThumb, DragImage, DragImageRequest, DragOffers, DriveMedia, FileDetails,
+    FileOp, FolderVisit, Found, ItemFailure, Landing, NetConnect, OpOutcome, OpProgress, OsError,
     PdfRender, PickRequest, Placed, PosixPermissions, PosixPermissionsUnsupported, PutBack,
     RecycleIds, RecycledItem, Seen, SettledOp, ShellMenu, ShellMenuEntry, TypeApp, Undo,
     VolumeInfo, WindowRef, tidy_separators,
@@ -353,8 +353,9 @@ pub(crate) enum ShellError {
     /// allowed for the location: they are asked (#381, #1404).
     #[error("{}", arke_remote::RemoteError::Elsewhere(.0.clone()))]
     Elsewhere(String),
-    /// Not available on this shell (default trait implementations).
-    #[error("{}", t!("undo.unsupported"))]
+    /// Not available on this shell (default trait implementations). The text names no command: it
+    /// is shown for whichever one hit it (Undo, Choose another app, ...).
+    #[error("{}", t!("error.unsupported"))]
     Unsupported,
     /// The system has no way to ask for administrator permission (Linux: no `pkexec`, or no
     /// polkit agent to show its prompt), so nothing ran as administrator.
@@ -547,6 +548,7 @@ pub(crate) fn failure_text(failure: &ItemFailure) -> String {
         FailReason::StillBusy => t!("fail.still_busy", name = name),
         FailReason::ReadOnly => t!("fail.read_only", name = name),
         FailReason::PathTooLong => t!("fail.too_long", name = name),
+        FailReason::NameTooLong => t!("fail.name_too_long", name = name),
         FailReason::NoRecycleBin => t!("fail.no_recycle_bin", name = name),
         FailReason::TooBigForBin => t!("fail.too_big_for_bin", name = name),
         FailReason::BadName => t!("fail.bad_name", name = name),
@@ -733,6 +735,7 @@ fn failures_summary_text(summary: &FailureSummary) -> String {
         FailReason::StillBusy => t!("fail.why_still_busy").into_owned(),
         FailReason::ReadOnly => t!("fail.why_read_only").into_owned(),
         FailReason::PathTooLong => t!("fail.why_too_long").into_owned(),
+        FailReason::NameTooLong => t!("fail.why_name_too_long").into_owned(),
         FailReason::NoRecycleBin | FailReason::TooBigForBin => t!("fail.why_no_bin").into_owned(),
         FailReason::BadName | FailReason::BadNameInside => t!("fail.why_bad_name").into_owned(),
         FailReason::DiskFull => t!("fail.why_disk_full").into_owned(),
@@ -942,7 +945,21 @@ pub(crate) fn redo_of(op: &FileOp, undo: &Undo) -> Option<FileOp> {
     };
     // Looked up once per source, in a set: in the list, recycling 20,000 files held the UI thread
     // for 8 s when it ended (20,000 × 20,000 path comparisons).
-    let reached_set: HashSet<&Path> = done.iter().map(PathBuf::as_path).collect();
+    let mut reached_set: HashSet<&Path> = done.iter().map(PathBuf::as_path).collect();
+    // A folder merged into one of its name was moved item by item, each into a folder of its own:
+    // the folder moves again as a whole, or its items would all land in the destination itself.
+    if matches!(op, FileOp::Move { .. }) {
+        let mut folders: HashSet<&Path> = HashSet::new();
+        for item in &done {
+            for folder in item.ancestors().skip(1) {
+                if !folders.insert(folder) {
+                    // So are the folders around it.
+                    break;
+                }
+            }
+        }
+        reached_set.extend(folders);
+    }
     let reached = |sources: &[PathBuf]| -> Vec<PathBuf> {
         let kept: Vec<PathBuf> = sources
             .iter()
@@ -1261,6 +1278,11 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = path;
         FileDetails::default()
     }
+    /// Native directory-package metadata, read off the UI thread without loading code.
+    fn bundle_info(&self, path: &Path) -> Option<BundleInfo> {
+        let _ = path;
+        None
+    }
     /// Folders pinned to Quick Access in Windows' File Explorer, in Explorer's order. `None` when
     /// they could not be read; `Some` of an empty list when none are pinned. Read only: Arke never
     /// changes Windows' Quick Access. Background thread.
@@ -1550,6 +1572,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = progress;
         self.undo(undo, owner)
     }
+    /// The folders to watch to hear of every change to the Recycle Bin (items put in or taken out
+    /// by any program), one per drive that has a bin, as of now: asked again each time the bin is
+    /// listed, so a drive that got its bin since is covered. Background thread.
+    fn recycle_bin_watch_dirs(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
     /// Recycle Bin contents across all drives, handed to `found` a few items at a time as they are
     /// read (#660); `found` returns `false` to stop there. Read only. Background thread.
     fn recycle_bin(
@@ -1757,7 +1785,8 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn supports_folder_pictures(&self) -> bool {
         true
     }
-    /// Whether browsing may enumerate selected folders and compute recursive totals outside Properties.
+    /// Whether browsing may enumerate ordinary folders and compute their recursive totals.
+    /// A package preview may still measure its own contents as the displayed document's size.
     fn supports_explorer_folder_sizes(&self) -> bool {
         true
     }
@@ -1830,6 +1859,13 @@ pub(crate) trait Shell: Send + Sync + 'static {
 
     /// System file or package icon. Background thread; may read the file.
     fn file_icon(&self, path: &Path, size: u32) -> Option<arke_core::thumbs::Thumbnail>;
+
+    /// [`Self::file_icon`] for a file known to have been written over since its icon was last
+    /// read: where the system keeps icons it made by name and would give the old one back, the
+    /// icon is read from the file again (#2256).
+    fn file_icon_again(&self, path: &Path, size: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        self.file_icon(path, size)
+    }
 
     /// The icon Windows has for files of type `ext` (lowercase, no dot) from the program
     /// registered for it; `None` when none is registered (the theme icon stays). Reads no file.
@@ -1999,6 +2035,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
     /// manifest (`platform/src/windows/packaged.rs`); empty when unknown. Background thread.
     fn packaged_item_types(&self, _clsid: &str) -> Vec<String> {
         Vec::new()
+    }
+    /// Whether the COM class `clsid` (`{...}`) of a context menu extension or a packaged app's
+    /// command is registered on this PC, which an uninstalled program no longer is. `true` where
+    /// that can't be told: a row is only taken out of the menu on a sure "no". Background thread.
+    fn com_class_registered(&self, _clsid: &str) -> bool {
+        true
     }
     /// Every packaged app's context menu command (`{...}`) registered for item kind `kind`
     /// (`win_packaged::commands`). Background thread.
@@ -2171,6 +2213,13 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = path;
         Err(ShellError::Unsupported)
     }
+    /// Where the system keeps what [`Shell::recent_files`] and [`Shell::quick_access_pinned`]
+    /// read, to watch it: the folder of the recent files' shortcuts, and the file File
+    /// Explorer's Quick Access pins are kept in. `None` where they aren't files (they are then
+    /// read again each time Arke's window is activated). Background thread.
+    fn recent_items_paths(&self) -> Option<(PathBuf, PathBuf)> {
+        None
+    }
     /// Which physical drive `path` is on, for the operation queue: jobs on the same key run one
     /// after another. The default is the volume (`E:`, or `\\server\share` for network shares). Background thread.
     fn drive_key(&self, path: &Path) -> String {
@@ -2331,6 +2380,11 @@ pub(crate) trait Shell: Send + Sync + 'static {
         let _ = (path, application);
         Err(ShellError::Unsupported)
     }
+    /// Whether [`Self::set_default_app`] works here: Properties offers "Change..." only then. The
+    /// Linux desktops have no chooser for a type's default app that a program can ask for.
+    fn sets_default_app(&self) -> bool {
+        cfg!(windows)
+    }
     fn open_terminal(&self, dir: &Path) -> Result<(), ShellError> {
         let _ = dir;
         Err(ShellError::Unsupported)
@@ -2390,6 +2444,12 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn net_connect(&self, request: &NetConnect) -> Result<Option<u32>, ShellError> {
         let _ = request;
         Err(ShellError::Unsupported)
+    }
+    /// Whether [`Self::net_connect`] or the app-managed SMB client works here: "Add network
+    /// location" offers SMB only then, and `smb://` or `\\server\share` typed in the path bar says
+    /// so when it doesn't. Linux has no built-in SMB client here (#1791).
+    fn connects_smb(&self) -> bool {
+        cfg!(windows)
     }
     /// Disconnects a network drive (`Z:\`). Background thread.
     fn net_disconnect(&self, drive: &Path) -> Result<(), ShellError> {
@@ -2583,6 +2643,15 @@ mod direct_verb_tests {
         assert_eq!(direct_verb_target(&[]), None);
         let two = [PathBuf::from(r"C:\a"), PathBuf::from(r"C:\b")];
         assert_eq!(direct_verb_target(&two), None);
+    }
+
+    /// A command the shell lacks (Choose another app, Change...) says so in words of its own, not
+    /// the ones of Undo (#2306).
+    #[test]
+    fn an_unsupported_command_has_a_text_of_its_own() {
+        let text = ShellError::Unsupported.to_string();
+        assert_eq!(text, t!("error.unsupported"));
+        assert!(!text.is_empty() && !text.contains("Undo"), "{text}");
     }
 }
 

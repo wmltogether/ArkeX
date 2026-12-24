@@ -1,7 +1,6 @@
 //! What the list shows and in which order: sorting (inline, or in the background for large
 //! folders) and the filter box and search on top of it.
 
-use rust_i18n::t;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -520,7 +519,7 @@ impl Explorer {
         let filter = self.filter_placeholder(locale, false, cx);
         // The next frame fits it to the box's width again.
         self.reset_placeholder_fit();
-        let path = t!("path.placeholder", locale = locale).to_string();
+        let path = super::path_bar::path_placeholder(locale);
         self.filter_input
             .update(cx, |input, cx| input.set_placeholder(filter, cx));
         self.path_bar

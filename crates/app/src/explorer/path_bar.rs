@@ -40,6 +40,21 @@ use gpui::{
 };
 use rust_i18n::t;
 
+pub(super) fn path_placeholder(locale: &str) -> String {
+    let (example, home) = if cfg!(windows) {
+        (r"C:\Windows", "%USERPROFILE%")
+    } else {
+        ("/usr", "~")
+    };
+    t!(
+        "path.placeholder",
+        locale = locale,
+        example = example,
+        home = home
+    )
+    .into_owned()
+}
+
 use super::drop_policy::{Role, Target as DropTarget};
 use super::{
     AppEvent, DropPlace, Explorer, ExplorerEvent, Look, TakesDrops as _, kind_icon, spawn_thread,
@@ -671,7 +686,8 @@ impl Explorer {
         // Network: the shares opened before, by name, as the sidebar's Network lists them.
         let mut shares: Vec<std::path::PathBuf> = crate::settings::SettingsStore::global(cx)
             .read(cx)
-            .settings
+            .state
+            .get()
             .net_places
             .iter()
             .filter(|s| !crate::place_names::listed_among(&self.places, s))
@@ -771,11 +787,8 @@ impl Explorer {
         match target {
             Some(Go::Folder(target)) => self.open_from_path_bar(target, cx),
             Some(Go::Home) => cx.emit(super::ExplorerEvent::OpenHome),
-            Some(Go::ClearHistory) => {
-                // The same history "Clear history" in the bar's right-click menu forgets.
-                crate::settings::SettingsStore::global(cx)
-                    .update(cx, |s, cx| s.update(|st| st.recent.clear(), cx));
-            }
+            // The same history "Clear history" in the bar's right-click menu forgets.
+            Some(Go::ClearHistory) => crate::session_state::clear_recent_folders(cx),
             None => {}
         }
     }
@@ -795,7 +808,8 @@ impl Explorer {
         self.clear_suggestions();
         let recent = crate::settings::SettingsStore::global(cx)
             .read(cx)
-            .settings
+            .state
+            .get()
             .recent
             .clone();
         let mut items: Vec<PopupItem> = recent_locations(&recent)
@@ -1184,7 +1198,7 @@ impl Explorer {
         let capture = canvas(
             move |b, window, _| {
                 if slot.replace(b.size.width) != b.size.width {
-                    window.on_next_frame(|window, _| window.refresh());
+                    crate::redraw::after_this_frame(window);
                 }
             },
             |_, (), _, _| {},
@@ -1257,7 +1271,7 @@ impl Explorer {
         let capture = canvas(
             move |b, window, _| {
                 if bounds.replace(b) != b {
-                    window.refresh();
+                    crate::redraw::after_this_frame(window);
                 }
             },
             |_, (), _, _| {},
@@ -1402,7 +1416,7 @@ impl Explorer {
             .turn(std::f32::consts::FRAC_PI_2)
             .into_div()
             .debug_selector(|| "path-recent".to_owned())
-            .aria_keyshortcuts("Alt+Down")
+            .aria_keyshortcuts(crate::commands::display("alt-down", cx))
             .a11y_on_expand(crumb_recent(cx.entity().downgrade()))
             .on_click(cx.listener(|this, e: &ClickEvent, window, cx| {
                 // Not a click on the bar, which would start editing the path.
@@ -1975,8 +1989,8 @@ fn crumb_piece(
             let target = target.clone();
             move |this, e: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                // Ctrl: a new tab (in front with Shift too), as a link in a browser (#291).
-                if e.modifiers().control {
+                // Cmd (Ctrl on Windows/Linux): a new tab (in front with Shift too), as a link in a browser (#291).
+                if e.modifiers().secondary(cx) {
                     cx.emit(super::ExplorerEvent::OpenInNewTab {
                         path: target.clone(),
                         activate: e.modifiers().shift,
@@ -1992,7 +2006,7 @@ fn crumb_piece(
                 cx.stop_propagation();
                 cx.emit(super::ExplorerEvent::OpenInNewTab {
                     path: target.clone(),
-                    activate: e.modifiers.control,
+                    activate: e.modifiers.secondary(cx),
                 });
             }),
         )
@@ -2229,6 +2243,25 @@ impl Explorer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_examples_are_substituted_in_every_language() {
+        for locale in arke_lang::codes() {
+            let hint = path_placeholder(locale);
+            assert!(!hint.contains("%{"), "{locale}: {hint}");
+            if cfg!(windows) {
+                assert!(
+                    hint.contains(r"C:\Windows") && hint.contains("%USERPROFILE%"),
+                    "{locale}: {hint}"
+                );
+            } else {
+                assert!(
+                    hint.contains("/usr") && hint.contains('~') && !hint.contains("USERPROFILE"),
+                    "{locale}: {hint}"
+                );
+            }
+        }
+    }
 
     #[test]
     #[cfg_attr(not(windows), ignore = "Windows folder names ignore case")]

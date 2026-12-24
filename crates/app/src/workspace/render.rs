@@ -134,6 +134,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::new_window))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::edit_layout))
+            .on_action(cx.listener(Self::read_status_line))
             .on_action(cx.listener(Self::focus_next_region))
             .on_action(cx.listener(Self::focus_prev_region))
             .on_action(cx.listener(Self::focus_next_stop))
@@ -269,11 +270,10 @@ impl Render for Workspace {
                     });
                 }),
             )
-            // Pressing or releasing Ctrl/Shift/Alt during a drag updates the drop action shown on the drag card.
+            // Pressing or releasing Ctrl/Shift/Alt during a drag updates the drop action shown on
+            // the drag card at once (#1474).
             .on_modifiers_changed(|_, window, cx| {
-                if cx.has_active_drag() {
-                    window.refresh();
-                }
+                crate::explorer::keys_changed_mid_drag(window, cx);
             })
             .child(body)
             .children((Self::title_inset() > px(0.)).then(|| {
@@ -389,6 +389,8 @@ impl Render for Workspace {
             .children(crate::frame_probe::marker())
             // Linux client-side resize edges sit above the content; native frames need none.
             .children(crate::chrome::resize_frame(window))
+            // What "Read status line" says (`status_read.rs`).
+            .children(self.status_said.element())
             // Last, so it is what a screen reader finds at the window's bottom edge.
             .children(self.render_status_line(cx))
     }

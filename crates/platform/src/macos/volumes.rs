@@ -23,7 +23,7 @@ pub use desktop::{
     DesktopVolume, desktop_volume, desktop_volumes, disconnect_network_drive, eject_drive,
     is_ejectable, is_optical,
 };
-pub use disk::{drive_key, drive_seeks};
+pub use disk::{drive_key, drive_seek_penalty, drive_seeks};
 pub use size_fs::folder_size_fs;
 
 // sys/mount.h exposes this flag, but libc 0.2.191 does not export it.

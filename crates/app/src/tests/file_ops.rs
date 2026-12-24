@@ -372,7 +372,7 @@ fn a_folders_menu_pastes_into_that_folder(cx: &mut TestAppContext) {
         menu_labels(&view, cx).unwrap().contains(&paste),
         "the folder offers Paste"
     );
-    run_command(&view, cx, MenuCommand::Paste);
+    run_command(&view, cx, MenuCommand::PasteInto);
     wait_until(cx, &view, "paste done", |v| {
         v.running.count() == 0 && !shell.ops().is_empty()
     });
@@ -993,7 +993,7 @@ fn recycling_offers_undo_on_the_notice_and_in_the_progress_center(cx: &mut TestA
     );
 }
 
-/// Ctrl+D recycles like Delete, as in File Explorer.
+/// Ctrl+D (Cmd+Backspace on macOS) recycles like Delete.
 #[gpui::test]
 fn ctrl_d_recycles_like_delete(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
@@ -1004,7 +1004,11 @@ fn ctrl_d_recycles_like_delete(cx: &mut TestAppContext) {
     let (view, cx) = setup(cx, Arc::clone(&fs), Arc::clone(&shell), r"C:\k");
     wait_until(cx, &view, "load", loaded(r"C:\k"));
     wait_watcher(&fs, dir_path);
-    cx.simulate_keystrokes("down ctrl-d");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "down cmd-backspace"
+    } else {
+        "down ctrl-d"
+    });
     wait_until(cx, &view, "recycled", |v| names(v) == ["b.txt"]);
 }
 
@@ -1399,6 +1403,27 @@ fn redo_replays_what_the_operation_actually_did() {
         redo_of(&moved, &reached_one),
         Some(FileOp::Move {
             sources: vec![PathBuf::from(r"C:\a\1")],
+            dest: PathBuf::from(r"D:\b"),
+        })
+    );
+    // Folder 2 was merged into a folder of its name: its items went into that one, so it is
+    // moved again as a folder, not its items one by one into D:\b.
+    let merged = Undo::PutBack(
+        [("x", r"C:\a\2"), ("y", r"C:\a\2\in")]
+            .map(|(name, parent)| PutBack {
+                now: Path::new(&parent.replace(r"C:\a", r"D:\b"))
+                    .join(name)
+                    .to_string_lossy()
+                    .into_owned(),
+                parent: PathBuf::from(parent),
+                name: name.into(),
+            })
+            .into(),
+    );
+    assert_eq!(
+        redo_of(&moved, &merged),
+        Some(FileOp::Move {
+            sources: vec![PathBuf::from(r"C:\a\2")],
             dest: PathBuf::from(r"D:\b"),
         })
     );

@@ -126,8 +126,7 @@ impl Explorer {
                 );
                 cx.notify();
             }
-            AppEvent::OpenFolder(path) => self.open_default_folder(path, cx),
-            AppEvent::OpenArchive { generation, folder } => {
+            AppEvent::OpenFolder { generation, folder } => {
                 if generation == self.dir_service.current_gen() {
                     self.open_default_folder(folder, cx);
                 }
@@ -206,6 +205,7 @@ impl Explorer {
             }
             AppEvent::CloudScanFailed(revision) => self.cloud_scan_failed(revision, cx),
             AppEvent::CloudFolderHint(dir) => self.cloud_folder_hint(&dir),
+            AppEvent::CloudPinned(paths) => self.cloud_pinned(&paths),
             AppEvent::CloudItems {
                 dir,
                 checked,
@@ -302,9 +302,11 @@ impl Explorer {
             | AppEvent::PreviewText { .. }
             | AppEvent::PreviewCreated { .. }
             | AppEvent::PreviewMedia { .. }
+            | AppEvent::PreviewBundle { .. }
             | AppEvent::PreviewImages { .. }
             | AppEvent::PreviewFolderTotal { .. }
-            | AppEvent::ZoomImage { .. }) => self.preview_result(event, cx),
+            | AppEvent::ZoomImage { .. }
+            | AppEvent::ZoomSvg { .. }) => self.preview_result(event, cx),
             AppEvent::PathFolders {
                 request,
                 dir,

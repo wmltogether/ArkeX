@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use arke_core::dirsize::{Category, Usage};
-use arke_core::format::{format_count, format_size, type_label};
+use arke_core::format::{format_count, format_size};
 use arke_core::path::{folder_of, shown_text};
 use rust_i18n::t;
 
@@ -118,7 +118,7 @@ impl Properties {
         }
         let size = self.displayed_size(format_size);
         if let Some(row) = self.single() {
-            let mut parts = vec![type_label(&row.entry)];
+            let mut parts = vec![crate::bundle_info::kind(&row.entry, loaded.bundle.as_ref())];
             parts.extend(size);
             if let Some(photo) = loaded.photo.as_ref() {
                 parts.push(format!("{} × {}", photo.width, photo.height));

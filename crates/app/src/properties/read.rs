@@ -46,10 +46,13 @@ pub(super) fn read_items(
             continue;
         }
         match services.fs.stat(path) {
-            Ok(entry) => rows.push(Row {
-                path: path.clone(),
-                entry,
-            }),
+            Ok(entry) => {
+                entry.read_package(|| path.clone());
+                rows.push(Row {
+                    path: path.clone(),
+                    entry,
+                });
+            }
             Err(err) => {
                 log::info!("properties: cannot read {}: {err}", path.display());
                 unreadable += 1;
@@ -62,6 +65,9 @@ pub(super) fn read_items(
         .map_or_default(|r| shell.file_details(&r.path));
     let volume_only = single.is_some_and(|row| is_volume_root(&row.path));
     ready(if volume_only { &[] } else { &rows }, details, cluster);
+    let bundle = single
+        .filter(|row| row.entry.is_package() && !row.entry.is_cloud_placeholder())
+        .and_then(|row| shell.bundle_info(&row.path));
     let target = single
         .filter(|r| r.entry.extension().eq_ignore_ascii_case("lnk"))
         .and_then(|r| shell.shortcut_target(&r.path))
@@ -129,6 +135,7 @@ pub(super) fn read_items(
         target,
         link_target,
         app,
+        bundle,
         drive,
         cluster,
         icon,
@@ -142,9 +149,12 @@ pub(super) fn read_items(
 }
 
 /// The big picture at the top: a photo or a frame of a video where there is one, else the icon
-/// Windows has for the item. A cloud file that is not on this device is never opened for it
+/// the system has for the item. A cloud file that is not on this device is never opened for it
 /// (`can_thumbnail` and `wants_system_icon` leave those out), so it gets the kind icon.
-fn hero_of(services: &Services, row: &Row) -> (Option<Arc<RenderImage>>, bool, Option<PhotoMeta>) {
+pub(super) fn hero_of(
+    services: &Services,
+    row: &Row,
+) -> (Option<Arc<RenderImage>>, bool, Option<PhotoMeta>) {
     let entry = &row.entry;
     if can_thumbnail(entry)
         && let Ok(bytes) = services
@@ -173,7 +183,8 @@ fn hero_of(services: &Services, row: &Row) -> (Option<Arc<RenderImage>>, bool, O
         let image = crate::media::to_render_image(frame);
         return (image.clone(), image.is_some(), None);
     }
-    let thumb = if wants_system_icon(entry) {
+    let thumb = if wants_system_icon(entry) || (entry.is_package() && !entry.is_cloud_placeholder())
+    {
         services
             .shell
             .file_icon(&row.path, crate::media::SYSTEM_ICON_SIZE)

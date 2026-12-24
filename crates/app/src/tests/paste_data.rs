@@ -87,7 +87,7 @@ fn a_bitmap_is_pasted_as_a_png(cx: &mut TestAppContext) {
     let [(_, NewFill::Data(bytes))] = written.as_slice() else {
         panic!("one file filled with bytes, got {written:?}");
     };
-    let pixel = image::load_from_memory(bytes)
+    let pixel = arke_core::thumbs::load_any_image(bytes)
         .expect("what was written is a PNG")
         .to_rgba8();
     assert_eq!(pixel.get_pixel(0, 0).0, [255, 0, 0, 255]);
@@ -182,7 +182,7 @@ fn a_folders_menu_pastes_data_into_that_folder(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\p"));
 
     right_click(&view, cx, Some(0));
-    run_command(&view, cx, MenuCommand::Paste);
+    run_command(&view, cx, MenuCommand::PasteInto);
     wait_until(cx, &view, "pasted", |v| {
         v.running.count() == 0 && !shell.ops().is_empty()
     });
@@ -678,7 +678,7 @@ fn macos_native_tempdir_paste_creates_files_respects_symlink_collision_and_undoe
         std::fs::read(sub.join("Pasted 2026-12-06 153012.png")).unwrap(),
         b"keep-sub"
     );
-    let decoded = image::load_from_memory(&std::fs::read(&expected_png).unwrap())
+    let decoded = arke_core::thumbs::load_any_image(&std::fs::read(&expected_png).unwrap())
         .unwrap()
         .to_rgba8();
     assert_eq!(decoded.get_pixel(0, 0).0, [200, 100, 50, 128]);

@@ -197,6 +197,69 @@ pub fn memory_use() -> Option<(u64, u64, u64, u64)> {
     Some((peak_working_set, working_set, peak_commit, commit))
 }
 
+/// Current process resource counts: open file descriptors (`PROC_PIDLISTFDS`) and live threads
+/// (`PROC_PIDTASKINFO.pti_threadnum`). GDI/USER counters are Windows-only.
+pub fn resource_counts() -> crate::types::ResourceCounts {
+    // SAFETY: `getpid` is always safe and returns this process's PID.
+    let pid = unsafe { libc::getpid() };
+    // Calling `proc_pidinfo(PROC_PIDLISTFDS)` with a null buffer returns the kernel table's
+    // high-water capacity (including empty slots), not the live FD count. Allocate a buffer of
+    // that size and read the actual populated `proc_fdinfo` entries to get the true open count.
+    let handles = (|| -> Option<u32> {
+        let entry_size = size_of::<libc::proc_fdinfo>();
+        // SAFETY: Null buffer queries the required buffer size without writing to memory.
+        let required =
+            unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDLISTFDS, 0, std::ptr::null_mut(), 0) };
+        if required <= 0 {
+            return None;
+        }
+        let cap_entries = usize::try_from(required)
+            .ok()?
+            .div_ceil(entry_size)
+            .saturating_add(16);
+        let cap_bytes = cap_entries.checked_mul(entry_size)?;
+        let cap_len = c_int::try_from(cap_bytes).ok()?;
+        let mut buf: Vec<std::mem::MaybeUninit<libc::proc_fdinfo>> =
+            vec![std::mem::MaybeUninit::uninit(); cap_entries];
+        // SAFETY: `buf` is writable for `cap_len` bytes and aligned to `proc_fdinfo`.
+        let filled = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDLISTFDS,
+                0,
+                buf.as_mut_ptr().cast(),
+                cap_len,
+            )
+        };
+        let filled = usize::try_from(filled).ok()?;
+        u32::try_from(filled / entry_size).ok()
+    })();
+
+    // SAFETY: `proc_taskinfo` is a plain C struct of integer counters; zeroing is valid.
+    let mut task_info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    let task_size = c_int::try_from(size_of::<libc::proc_taskinfo>()).unwrap_or(0);
+    // SAFETY: `task_info` matches `PROC_PIDTASKINFO` layout and `task_size` is its exact byte size.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTASKINFO,
+            0,
+            (&raw mut task_info).cast(),
+            task_size,
+        )
+    };
+    let threads = (written == task_size)
+        .then(|| u32::try_from(task_info.pti_threadnum).ok())
+        .flatten();
+
+    crate::types::ResourceCounts {
+        handles,
+        gdi: None,
+        user: None,
+        threads,
+    }
+}
+
 /// Operating system version description for problem reports (e.g. `macOS Version 15.4 (Build ...)`).
 pub fn os_version() -> String {
     autoreleasepool(|_| {
@@ -772,5 +835,25 @@ mod tests {
             recorded.starts_with(&format!("{}:", libc::SIGSEGV)),
             "{recorded}"
         );
+    }
+
+    #[test]
+    fn resource_counts_reports_open_fds_and_threads() {
+        let before = resource_counts();
+        let before_fds = before.handles.expect("open FD count should be reported");
+        let threads = before.threads.expect("thread count should be reported");
+        assert!(before_fds > 0, "process must have open FDs: {before:?}");
+        assert!(
+            threads >= 1,
+            "process must have at least one thread: {before:?}"
+        );
+        let file = tempfile::tempfile().expect("create temp file");
+        let after = resource_counts();
+        let after_fds = after.handles.expect("open FD count after open");
+        assert!(
+            after_fds > before_fds,
+            "opening a file should raise open FD count: before={before:?}, after={after:?}"
+        );
+        drop(file);
     }
 }

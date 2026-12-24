@@ -10,7 +10,7 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::{Msg, Properties, is_drive_root};
+use super::{Msg, Properties, RenamedItem, Row, is_drive_root};
 use crate::components::{Button, Dialog, DialogButtons};
 use crate::explorer::ops::{JobEnv, RenameEnd};
 use crate::explorer::{
@@ -80,7 +80,10 @@ impl Properties {
         else {
             return;
         };
-        let (path, is_file) = (row.path.clone(), !row.entry.is_dir_like());
+        let (path, is_file) = (
+            row.path.clone(),
+            !row.entry.is_dir_like() || row.entry.is_package(),
+        );
         let typed = self.name_input.read(cx).text().trim().to_owned();
         if typed.is_empty() || typed == self.name {
             return;
@@ -118,14 +121,43 @@ impl Properties {
         let generation = self.rename_generation;
         self.name_error = None;
         let env = JobEnv::outside_pane(&self.services, Explorer::owner_from(window));
+        let directory = self.single().is_some_and(|row| row.entry.is_dir_like());
+        let services = self.services.clone();
         let tx = self.tx.clone();
         spawn_thread("properties-rename", move || {
             let end = env.rename(&op, as_admin);
+            let item = if directory && matches!(&end.result, Ok(OpOutcome::Done)) {
+                match &op {
+                    FileOp::Rename { path, new_name } => {
+                        let target = path.with_file_name(new_name);
+                        services.fs.stat(&target).ok().map(|entry| {
+                            entry.read_package(|| target.clone());
+                            let info = (entry.is_package() && !entry.is_cloud_placeholder())
+                                .then(|| services.shell.bundle_info(&target))
+                                .flatten();
+                            let row = Row {
+                                path: target,
+                                entry,
+                            };
+                            let (icon, _, _) = super::read::hero_of(&services, &row);
+                            Box::new(RenamedItem {
+                                entry: row.entry,
+                                bundle: info,
+                                icon,
+                            })
+                        })
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
             let _ = tx.send(Msg::Renamed {
                 generation,
                 op,
                 end,
                 as_admin,
+                item,
             });
         });
     }
@@ -137,6 +169,7 @@ impl Properties {
         op: FileOp,
         end: RenameEnd,
         as_admin: bool,
+        item: Option<Box<RenamedItem>>,
         cx: &mut Context<Self>,
     ) {
         if generation != self.rename_generation {
@@ -167,6 +200,17 @@ impl Properties {
                 crate::workspace::follow_own_renames(&[(path.clone(), to.clone())], cx);
                 if self.single().is_some_and(|row| row.path == *path) {
                     self.renamed(to, new_name);
+                    if let Some(loaded) = self.loaded.as_mut() {
+                        loaded.bundle = None;
+                        if let Some(item) = item {
+                            if let Some(row) = loaded.rows.first_mut() {
+                                row.entry = item.entry;
+                            }
+                            loaded.bundle = item.bundle;
+                            loaded.icon = item.icon;
+                            loaded.picture = false;
+                        }
+                    }
                     self.perm_generation += 1;
                 }
                 if let Some(undo) = end.undo {

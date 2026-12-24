@@ -161,7 +161,7 @@ impl Explorer {
             let mut folders: Vec<PathBuf> = archives.iter().filter_map(|p| as_folder(p)).collect();
             if paths.is_empty() && folders.len() == 1 {
                 // As for one folder: here.
-                let _ = tx.send(AppEvent::OpenArchive {
+                let _ = tx.send(AppEvent::OpenFolder {
                     generation,
                     folder: folders.remove(0),
                 });

@@ -315,7 +315,15 @@ impl<'a> Batch<'a> {
 fn failure(path: &Path, error: &io::Error) -> ItemFailure {
     let reason = match error.raw_os_error() {
         Some(libc::ENOSPC | libc::EDQUOT) => FailReason::DiskFull,
-        Some(libc::ENAMETOOLONG) => FailReason::PathTooLong,
+        Some(libc::ENAMETOOLONG) => {
+            if path.components().any(|part| {
+                matches!(part, Component::Normal(name) if name.as_encoded_bytes().len() > 255)
+            }) {
+                FailReason::NameTooLong
+            } else {
+                FailReason::PathTooLong
+            }
+        }
         Some(libc::EFBIG) => FailReason::TooBigForDrive,
         Some(libc::EBUSY) => FailReason::InUse,
         Some(libc::ENODEV | libc::ENXIO) => FailReason::DriveGone,

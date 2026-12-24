@@ -21,7 +21,7 @@ impl Explorer {
                 None => return,
             },
             [(file, false)] => (file.clone(), true),
-            [(folder, true), ..] => (folder.clone(), false),
+            [(folder, true), ..] => (folder.clone(), self.is_package_path(folder)),
             _ => return,
         };
         if self.remove_favorite(&path, cx) {

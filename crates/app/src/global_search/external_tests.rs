@@ -20,7 +20,7 @@ fn stale_removal_cannot_select_the_replacement_folder(cx: &mut gpui::TestAppCont
     let fixture = MenuFixture::new(cx);
     let intent = cx.update(|cx| {
         let settings = &SettingsStore::global(cx).read(cx).settings;
-        folder_search_state(settings, &fixture.path, cx).unwrap()
+        folder_search_state(settings, &[], &fixture.path, cx).unwrap()
     });
     assert_eq!(intent, SearchIntent::Remove);
     fixture.replace_after_removal(cx);

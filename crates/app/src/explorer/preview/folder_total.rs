@@ -109,9 +109,11 @@ impl PreviewPane {
     }
 
     fn folder_preview(&self) -> Option<&super::Preview> {
-        self.preview
-            .as_ref()
-            .filter(|p| matches!(p.body, PreviewBody::Folder { .. }))
+        self.preview.as_ref().filter(|p| {
+            matches!(p.body, PreviewBody::Folder { .. })
+                || (p.entry.is_package()
+                    && matches!(p.body, PreviewBody::Image { .. } | PreviewBody::Nothing))
+        })
     }
 
     /// The walk, or the look in the cache, finished.

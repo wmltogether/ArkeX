@@ -2,6 +2,7 @@
 //! folder navigation always stays in the browser; external applications use Open with.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use arke_core::NavKind;
 use arke_core::archive::Unchangeable;
@@ -9,7 +10,8 @@ use arke_core::archive_path::{ArchivePath, in_archive};
 use gpui::Context;
 
 use super::search_select::MAX_LOCATION_TABS;
-use super::{AppEvent, Explorer, ExplorerEvent};
+use super::{AppEvent, Explorer, ExplorerEvent, spawn_thread};
+use crate::shell::Shell;
 
 /// Where an archive opens as a folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +58,30 @@ pub(crate) fn place_through(path: &Path) -> Option<PathBuf> {
     ArchivePath::find(&arke_core::RealFs, path).map(|place| place.to_path())
 }
 
+/// Whether `path` is a `.lnk` shortcut file, by its name.
+pub(super) fn is_shortcut_file(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+}
+
+/// The folder the shortcut `path` leads to, `None` for any other file or a shortcut to a file.
+/// The one place that tells, for a double click and for every "in a new tab"; reads the shortcut,
+/// so not for the UI thread. On macOS, native Finder aliases may lack any `.alias` suffix while
+/// ordinary files may carry `.alias`, so local paths are probed through [`Shell::shortcut_target`]
+/// off the UI thread rather than relying on a suffix-only heuristic.
+pub(super) fn folder_shortcut_target(shell: &dyn Shell, path: &Path) -> Option<PathBuf> {
+    if cfg!(target_os = "macos") {
+        if arke_core::site::off_disk(path) {
+            return None;
+        }
+    } else if !is_shortcut_file(path) {
+        return None;
+    }
+    shell
+        .shortcut_target(path)
+        .and_then(|(target, is_dir)| is_dir.then_some(target))
+}
+
 pub(super) enum DeferredArchiveOpen {
     Arrived { path: PathBuf, folder: PathBuf },
     Folder(PathBuf),
@@ -63,21 +89,42 @@ pub(super) enum DeferredArchiveOpen {
 }
 
 impl Explorer {
-    /// Ctrl+Enter, a middle click and the like on files: the archives among them that Arke goes
-    /// into open where `how` says; nothing happens for the rest.
+    /// Ctrl+Enter, a middle click, "Open in new tab" and the like on files: the archives among
+    /// them that Arke goes into, and the shortcuts to a folder (#875, resolved as opening one
+    /// does), open where `how` says; nothing happens for the rest.
     pub(super) fn open_archives_in(&self, paths: &[PathBuf], how: EnterIn, _cx: &gpui::App) {
-        let folders = paths
+        let candidates: Vec<PathBuf> = paths
             .iter()
-            .filter_map(|path| as_folder(path))
+            .filter(|path| {
+                as_folder(path).is_some()
+                    || is_shortcut_file(path)
+                    || (cfg!(target_os = "macos") && !arke_core::site::off_disk(path))
+            })
             .take(MAX_LOCATION_TABS)
-            .collect::<Vec<_>>();
-        if !folders.is_empty() {
-            let _ = self.events_tx.send(AppEvent::EnterArchives {
-                generation: self.dir_service.current_gen(),
-                folders,
-                how,
-            });
+            .cloned()
+            .collect();
+        if candidates.is_empty() {
+            return;
         }
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.events_tx.clone();
+        let generation = self.dir_service.current_gen();
+        spawn_thread("archive-opens", move || {
+            let folders: Vec<PathBuf> = candidates
+                .into_iter()
+                .filter_map(|path| match as_folder(&path) {
+                    Some(folder) => Some(folder),
+                    None => folder_shortcut_target(&*shell, &path),
+                })
+                .collect();
+            if !folders.is_empty() {
+                let _ = tx.send(AppEvent::EnterArchives {
+                    generation,
+                    folders,
+                    how,
+                });
+            }
+        });
     }
 
     /// A background ordinary-open decision is applied with the current extension settings.
@@ -253,5 +300,42 @@ impl Explorer {
         if let Some(pending) = &mut self.pending {
             pending.file_arrival = file_arrival;
         }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+    use crate::platform::SystemShell;
+
+    #[test]
+    fn folder_shortcut_target_resolves_suffixless_finder_alias_and_rejects_lookalike() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let target = dir.path().join("real-folder");
+        std::fs::create_dir(&target).expect("create target dir");
+
+        let alias_dir = dir.path().join("aliases");
+        std::fs::create_dir(&alias_dir).expect("create alias dir");
+        let shell = SystemShell;
+        let created = shell
+            .create_shortcuts(std::slice::from_ref(&target), &alias_dir)
+            .expect("create Finder alias")
+            .into_iter()
+            .next()
+            .expect("one alias created");
+        // Rename the alias to drop any `.alias` suffix so detection cannot rely on filename suffix.
+        let suffixless = alias_dir.join("projects-link");
+        std::fs::rename(&created, &suffixless).expect("rename alias without suffix");
+        let resolved = folder_shortcut_target(&shell, &suffixless)
+            .expect("suffixless Finder alias should resolve to folder");
+        assert_eq!(
+            std::fs::canonicalize(&resolved).unwrap(),
+            std::fs::canonicalize(&target).unwrap()
+        );
+
+        // An ordinary file ending in `.alias` must NOT be misclassified as a folder alias.
+        let lookalike = dir.path().join("plain.alias");
+        std::fs::write(&lookalike, b"not a bookmark").expect("write lookalike");
+        assert_eq!(folder_shortcut_target(&shell, &lookalike), None);
     }
 }

@@ -341,7 +341,10 @@ fn delayed_archive_answers_recheck_extension_enablement(cx: &mut TestAppContext)
 
     enable_archiver(cx, false);
     view.update(cx, |v, _| {
-        v.queue_event_for_test(AppEvent::OpenFolder(root.clone()));
+        v.queue_event_for_test(AppEvent::OpenFolder {
+            generation: v.listing_generation_for_test(),
+            folder: root.clone(),
+        });
     });
     enable_archiver(cx, true);
     assert_eq!(next_launch(cx), archive);
@@ -364,7 +367,10 @@ fn delayed_archive_answers_recheck_extension_enablement(cx: &mut TestAppContext)
     );
 
     view.update(cx, |v, _| {
-        v.queue_event_for_test(AppEvent::OpenFolder(root.clone()));
+        v.queue_event_for_test(AppEvent::OpenFolder {
+            generation: v.listing_generation_for_test(),
+            folder: root.clone(),
+        });
     });
     enable_archiver(cx, false);
     wait_until(
@@ -577,7 +583,7 @@ fn a_delayed_archive_open_keeps_its_home_pane_after_a_split_switch(cx: &mut Test
         cx.spawn(async move |cx| {
             let _ = gate.recv_async().await;
             source.update(cx, |v, _| {
-                v.queue_event_for_test(AppEvent::OpenArchive { generation, folder });
+                v.queue_event_for_test(AppEvent::OpenFolder { generation, folder });
             });
         })
         .detach();

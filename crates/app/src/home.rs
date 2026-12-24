@@ -240,7 +240,7 @@ fn reveal_card(scroll: &ScrollHandle, card: Bounds<Pixels>, window: &mut Window)
     let y = (offset.y + shift).min(px(0.)).max(-scroll.max_offset().y);
     scroll.set_offset(point(offset.x, y));
     // This runs while the window draws: the next frame shows the page at its new place.
-    window.on_next_frame(|window, _| window.refresh());
+    crate::redraw::after_this_frame(window);
 }
 
 /// Recent files listed: enough to find today's work, few enough to stay a list and not a log.
@@ -319,13 +319,12 @@ fn usage_bar(used: f32) -> gpui::Div {
         )
 }
 
+/// The free and total bytes of a drive, once known.
+type Space = Option<(u64, u64)>;
+
 /// The space of a place that has a card among the drives (`Some(None)`: no space known), or `None`
 /// when it has none: mapped drives are shown with the network, unless that is hidden.
-#[expect(
-    clippy::option_option,
-    reason = "whether the place has a card, then whether its space is known"
-)]
-fn drive_card_space(place: &Place, network_hidden: bool) -> Option<Option<(u64, u64)>> {
+fn drive_card_space(place: &Place, network_hidden: bool) -> Option<Space> {
     match place.kind {
         PlaceKind::Drive { remote, space, .. } if !remote || network_hidden => Some(space),
         PlaceKind::Phone => Some(None),
@@ -487,6 +486,9 @@ struct RecentState {
 pub(crate) struct HomePage {
     shell: Arc<dyn Shell>,
     recent: RecentState,
+    /// How many changes of Windows' recent files the watch had seen when they were last read
+    /// (`recent_watch::files_seen`); `None` when not watched.
+    recent_seen: Option<u64>,
     /// The sidebar's places, shared with the pane they come from (see `Explorer::places`).
     places: Arc<[Place]>,
     /// The sidebar's favorites, in its order with its names (edited there, not here).
@@ -685,6 +687,7 @@ impl HomePage {
                 #[cfg(test)]
                 remove_completions: 0,
             },
+            recent_seen: None,
             places,
             favorites,
             favorite_images: HashMap::new(),
@@ -780,8 +783,19 @@ impl HomePage {
         }
     }
 
-    /// Reload recent files (when the home page opens, Arke regains focus, or the setting turns on).
+    /// Reloads the recent files when Windows' list changed since this page read it, or when that
+    /// isn't known (no watch, `recent_watch.rs`): ArkeX came in front again.
+    pub(crate) fn reload_if_changed(&mut self, cx: &mut Context<Self>) {
+        let now = crate::recent_watch::files_seen(cx);
+        if now.is_none() || now != self.recent_seen {
+            self.reload(cx);
+        }
+    }
+
+    /// Reload recent files (when the home page opens, or the list changed).
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+        // Changes from here on are new to this read.
+        self.recent_seen = crate::recent_watch::files_seen(cx);
         // Hidden in Settings (#710 #1021): the recent-document source isn't read either.
         let wanted = SettingsStore::global(cx)
             .read(cx)
@@ -2039,29 +2053,36 @@ impl Render for HomePage {
             );
             drives.push(card.into_any_element());
         }
-        // Network: mapped drives and recently opened shares
-        let mut net: Vec<(String, PathBuf)> = self
+        // Network: mapped drives, with their space as in the sidebar once their server told it
+        // (`net_space.rs`), and recently opened shares.
+        let mut net: Vec<(String, PathBuf, Space)> = self
             .places
             .iter()
-            .filter(|p| !network_hidden && matches!(p.kind, PlaceKind::Drive { remote: true, .. }))
-            .map(|p| {
-                (
+            .filter(|_| !network_hidden)
+            .filter_map(|p| match p.kind {
+                PlaceKind::Drive {
+                    remote: true,
+                    space,
+                    ..
+                } => Some((
                     crate::place_names::place_label(&self.names, p),
                     p.path.clone(),
-                )
+                    space,
+                )),
+                _ => None,
             })
             .collect();
         for share in self.shares.iter().filter(|_| !network_hidden) {
-            if !net.iter().any(|(_, p)| arke_core::path::same(p, share)) {
+            if !net.iter().any(|(_, p, _)| arke_core::path::same(p, share)) {
                 let label = crate::place_names::shown_name(&self.names, share)
                     .unwrap_or_else(|| share.display().to_string());
-                net.push((label, share.clone()));
+                net.push((label, share.clone(), None));
             }
         }
         let net: Vec<AnyElement> = net
             .into_iter()
             .enumerate()
-            .map(|(ix, (label, path))| {
+            .map(|(ix, (label, path, space))| {
                 // The path under the name, unless the name already is the path, or it is a
                 // mapped drive's `Z:\`, whose letter the name already ends with.
                 let detail = (label != path.display().to_string()
@@ -2074,7 +2095,7 @@ impl Render for HomePage {
                     Icon::NetDrive,
                     self.card_name(&path, label),
                     detail,
-                    None,
+                    space,
                     HomeEvent::OpenFolder(path.clone()),
                     cx,
                 );

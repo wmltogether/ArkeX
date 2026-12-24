@@ -2,7 +2,47 @@
 //! the pure grouping behind it.
 
 use super::*;
+use crate::settings::SettingsStore;
 use crate::shell::{open_groups, runs_itself};
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_late_folder_alias_cannot_replace_a_newer_location(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/source", vec![file("alias", 1), file("ordinary.txt", 1)]);
+    fs.insert_dir("/target", vec![]);
+    fs.insert_dir("/elsewhere", vec![]);
+    let shell = Arc::new(FakeShell::default());
+    shell.shortcuts.lock().push((
+        PathBuf::from("/source/alias"),
+        PathBuf::from("/target"),
+        true,
+    ));
+    let (release, gate) = flume::bounded(1);
+    *shell.shortcut_gate.lock() = Some(gate);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), "/source");
+    wait_until(cx, &view, "source", loaded("/source"));
+    cx.simulate_keystrokes("cmd-a enter");
+    wait_shell_in(cx, "alias probe held", || {
+        shell.shortcuts_read.lock().as_slice() == [PathBuf::from("/source/alias")]
+    });
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from("/elsewhere"), NavKind::New, cx);
+    });
+    wait_until(cx, &view, "new location", loaded("/elsewhere"));
+    *shell.shortcut_gate.lock() = None;
+    release.send(()).unwrap();
+    // The worker hands the ordinary file to the shell only after sending the folder event.
+    wait_shell_in(cx, "ordinary file opened", || {
+        !shell.opened.lock().is_empty()
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        *shell.opened.lock(),
+        [PathBuf::from("/source/ordinary.txt")]
+    );
+    assert!(view.update(cx, |v, _| loaded("/elsewhere")(v)));
+}
 
 fn directory_packages() -> (Arc<FakeFs>, Arc<FakeShell>, String) {
     let root = if cfg!(windows) {
@@ -280,24 +320,100 @@ fn ordinary_directories_have_no_package_command_and_still_open_in_place(cx: &mut
 }
 
 #[gpui::test]
-fn applications_in_search_results_launch_without_entering_the_bundle(cx: &mut TestAppContext) {
+fn directory_packages_in_search_results_open_without_entering_their_contents(
+    cx: &mut TestAppContext,
+) {
     let (fs, shell, root) = directory_packages();
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), &root);
     wait_until(cx, &view, "packages listed", loaded(&root));
-    cx.dispatch_action(FocusSearch);
-    cx.simulate_input("Editor.app");
-    wait_until(cx, &view, "application search result", |v| {
-        v.search
-            .results
-            .as_ref()
-            .is_some_and(|results| !results.searching && results.hits.len() == 1)
-    });
-    cx.simulate_keystrokes("down enter");
-    wait_shell_in(cx, "application search result opened", || {
-        !shell.opened.lock().is_empty()
-    });
-    assert_eq!(*shell.opened.lock(), [Path::new(&root).join("Editor.app")]);
-    assert!(view.update(cx, |v, _| v.search.mode));
+    for (opened, name) in [
+        "Editor.app",
+        "Other.APP",
+        "Project.xcodeproj",
+        "Workspace.xcworkspace",
+        "Resources.bundle",
+        "Photos.photoslibrary",
+        "Music.musiclibrary",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        cx.dispatch_action(FocusSearch);
+        cx.simulate_input(name);
+        wait_until(cx, &view, "package search result", |v| {
+            v.search.results.as_ref().is_some_and(|results| {
+                !results.searching
+                    && results.hits.len() == 1
+                    && &*results.hits[0].entry.name == name
+            })
+        });
+        assert!(
+            view.update(cx, |v, _| v.search.results.as_ref().unwrap().hits[0]
+                .entry
+                .is_package()),
+            "{name}"
+        );
+        cx.simulate_keystrokes("down enter");
+        wait_shell_in(cx, "package search result opened", || {
+            shell.opened.lock().len() == opened + 1
+        });
+        assert_eq!(
+            shell.opened.lock().last(),
+            Some(&Path::new(&root).join(name))
+        );
+        assert!(view.update(cx, |v, _| v.search.mode));
+    }
+}
+
+#[gpui::test]
+fn package_favorites_keep_document_opening_instead_of_directory_navigation(
+    cx: &mut TestAppContext,
+) {
+    let (fs, shell, root) = directory_packages();
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), &root);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "packages listed", loaded(&root));
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(1000.)));
+    for (opened, name) in [
+        "Editor.app",
+        "Project.xcodeproj",
+        "Resources.bundle",
+        "Photos.photoslibrary",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = Path::new(&root).join(name);
+        let row = view.update(cx, |v, _| {
+            names(v).iter().position(|value| value == name).unwrap()
+        });
+        right_click(&view, cx, Some(row));
+        run_command(&view, cx, MenuCommand::TogglePin);
+        assert!(cx.update(|_, cx| {
+            SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .is_favorite_file(&path)
+        }));
+        let pin = cx.update(|_, cx| {
+            SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .pinned
+                .iter()
+                .position(|item| item == &path)
+                .unwrap()
+        });
+        let bounds = cx
+            .debug_bounds(["pin-row-0", "pin-row-1", "pin-row-2", "pin-row-3"][pin])
+            .unwrap();
+        cx.simulate_click(bounds.center(), gpui::Modifiers::none());
+        wait_shell_in(cx, "favorite package opened", || {
+            shell.opened.lock().len() == opened + 1
+        });
+        assert_eq!(shell.opened.lock().last(), Some(&path));
+        assert!(view.update(cx, |v, _| loaded(&root)(v)));
+    }
 }
 
 #[cfg(target_os = "macos")]

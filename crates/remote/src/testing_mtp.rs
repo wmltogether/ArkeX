@@ -140,6 +140,18 @@ struct Fake {
     trip: Option<(u64, Trip)>,
     /// What it won't delete.
     kept: Vec<String>,
+    /// It gives no last-change date for anything it lists.
+    undated: bool,
+}
+
+impl Fake {
+    /// `object`, without its date when the device gives none.
+    fn shown(&self, object: Object) -> Object {
+        Object {
+            modified: object.modified.filter(|_| !self.undated),
+            ..object
+        }
+    }
 }
 
 impl Fake {
@@ -232,7 +244,13 @@ impl FakeDevices {
             access: Access::ALL,
             trip: None,
             kept: Vec::new(),
+            undated: false,
         });
+    }
+
+    /// The device gives no last-change date for anything it lists, as some do.
+    pub fn set_undated(&self, key: &str) {
+        self.change(key, |fake| fake.undated = true);
     }
 
     /// Disconnects the device `key`; it keeps what it holds.
@@ -384,9 +402,10 @@ impl Portable for FakeDevices {
 
     fn list(&self, device: &str, path: &str) -> RemoteResult<Vec<Object>> {
         self.with(device, |fake| match fake.root.at(path) {
-            Some(Node::Folder(items)) => {
-                Ok(items.iter().map(|(k, v)| Node::object(k, v)).collect())
-            }
+            Some(Node::Folder(items)) => Ok(items
+                .iter()
+                .map(|(k, v)| fake.shown(Node::object(k, v)))
+                .collect()),
             Some(Node::File(_)) => Err(RemoteError::Server("not a folder".into())),
             None => Err(RemoteError::NotFound),
         })
@@ -396,7 +415,7 @@ impl Portable for FakeDevices {
         self.with(device, |fake| {
             let node = fake.root.at(path).ok_or(RemoteError::NotFound)?;
             let name = segments(path).last().copied().unwrap_or_default();
-            Ok(Node::object(name, node))
+            Ok(fake.shown(Node::object(name, node)))
         })
     }
 

@@ -76,8 +76,10 @@ struct DiskIdentity {
     /// Physical disk group key (e.g. `disk:disk0`), network server key (`net:nas.local`), or mount
     /// point for virtual filesystems.
     key: String,
-    /// True for rotational hard disks and network mounts where concurrent reads thrash.
-    seeks: bool,
+    /// `Some(true)` for rotational hard disks and network mounts, `Some(false)` for confirmed
+    /// solid-state or virtual mounts, and `None` when the medium type is unknown (for example an
+    /// external USB enclosure that does not report `Medium Type`).
+    seeks: Option<bool>,
 }
 
 #[derive(Default)]
@@ -88,10 +90,17 @@ struct IokitDiskInfo {
     rotational: Option<bool>,
 }
 
-/// Whether the mounted filesystem containing `path` has a seek/round-trip penalty (rotational
-/// spinning disk or network mount). Call on a background thread.
+/// Whether the mounted filesystem containing `path` has a seek/round-trip penalty: `Some(true)`
+/// for rotational disks and network mounts, `Some(false)` for confirmed solid-state or virtual
+/// mounts, and `None` when the storage medium is unknown. Call on a background thread.
+pub fn drive_seek_penalty(path: &Path) -> Option<bool> {
+    disk_identity(path)?.seeks
+}
+
+/// Whether the mounted filesystem containing `path` has a known seek/round-trip penalty
+/// (rotational spinning disk or network mount). Call on a background thread.
 pub fn drive_seeks(path: &Path) -> bool {
-    disk_identity(path).is_some_and(|disk| disk.seeks)
+    drive_seek_penalty(path) == Some(true)
 }
 
 /// Physical disk or network server key for `path`, used to serialize competing file operations
@@ -163,7 +172,10 @@ fn classify_mount(
 ) -> DiskIdentity {
     if !local {
         let key = network_server_key(source).unwrap_or_else(|| mount_point.to_owned());
-        return DiskIdentity { key, seeks: true };
+        return DiskIdentity {
+            key,
+            seeks: Some(true),
+        };
     }
     if let Some(bsd_name) = bsd_disk_name(source) {
         let iokit = bsd_disk_candidates(bsd_name)
@@ -181,12 +193,12 @@ fn classify_mount(
         };
         return DiskIdentity {
             key,
-            seeks: rotational.unwrap_or(false),
+            seeks: rotational,
         };
     }
     DiskIdentity {
         key: mount_point.to_owned(),
-        seeks: false,
+        seeks: Some(false),
     }
 }
 
@@ -509,8 +521,8 @@ mod tests {
         let data = classify_mount(true, "/dev/disk3s1", "/System/Volumes/Data", ssd_probe);
         assert_eq!(root.key, "disk:disk0");
         assert_eq!(data.key, "disk:disk0");
-        assert!(!root.seeks);
-        assert!(!data.seeks);
+        assert_eq!(root.seeks, Some(false));
+        assert_eq!(data.seeks, Some(false));
 
         let hdd_probe = |_bsd: &str| {
             Some(IokitDiskInfo {
@@ -522,28 +534,29 @@ mod tests {
         let p2 = classify_mount(true, "/dev/disk4s2", "/Volumes/PartB", hdd_probe);
         assert_eq!(p1.key, "disk:disk4");
         assert_eq!(p2.key, "disk:disk4");
-        assert!(p1.seeks);
-        assert!(p2.seeks);
+        assert_eq!(p1.seeks, Some(true));
+        assert_eq!(p2.seeks, Some(true));
 
-        // Fallback when IOKit cannot inspect a block device still groups partitions on one whole disk.
+        // Fallback when IOKit cannot inspect a block device still groups partitions on one whole
+        // disk and reports unknown seek penalty (`None`) so callers can serialize conservatively.
         let fallback_a = classify_mount(true, "/dev/disk8s1", "/Volumes/A", |_| None);
         let fallback_b = classify_mount(true, "/dev/disk8s2", "/Volumes/B", |_| None);
         assert_eq!(fallback_a.key, "disk:disk8");
         assert_eq!(fallback_b.key, "disk:disk8");
-        assert!(!fallback_a.seeks);
+        assert_eq!(fallback_a.seeks, None);
 
         // Network mounts always seek and share a key per server.
         let share_a = classify_mount(false, "//u@nas.local/A", "/Volumes/A", |_| None);
         let share_b = classify_mount(false, "//u@NAS.local/B", "/Volumes/B", |_| None);
         assert_eq!(share_a.key, "net:nas.local");
         assert_eq!(share_b.key, "net:nas.local");
-        assert!(share_a.seeks);
-        assert!(share_b.seeks);
+        assert_eq!(share_a.seeks, Some(true));
+        assert_eq!(share_b.seeks, Some(true));
 
         // Virtual mounts keep their mount point and do not seek.
         let devfs = classify_mount(true, "devfs", "/dev", |_| None);
         assert_eq!(devfs.key, "/dev");
-        assert!(!devfs.seeks);
+        assert_eq!(devfs.seeks, Some(false));
     }
 
     #[test]

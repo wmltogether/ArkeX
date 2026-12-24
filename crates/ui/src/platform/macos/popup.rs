@@ -101,6 +101,10 @@ impl AnchoredPopup {
                 panel.setStyleMask(NSWindowStyleMask::NonactivatingPanel);
                 panel.setBecomesKeyOnlyIfNeeded(true);
                 panel.setHidesOnDeactivate(true);
+                // AppKit observes the source's effective appearance for the life of the panel,
+                // including changes while the panel stays open at the same bounds.
+                // SAFETY: NSWindow implements NSAppearanceCustomization.
+                unsafe { panel.setAppearanceSource(Some(&parent)) };
             }
             panel.setHasShadow(crate::theme::native_menus_visible());
             let showing = panel.isVisible();

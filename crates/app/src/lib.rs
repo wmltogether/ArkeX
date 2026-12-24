@@ -87,6 +87,7 @@ mod crashlog;
 mod demo_phone;
 mod disk_turns;
 mod drive_check;
+mod droppable;
 mod explorer;
 mod extension_host;
 mod extensions;
@@ -110,6 +111,7 @@ mod layout;
 mod legacy_tools;
 mod localized;
 mod locked_drives;
+mod low_memory;
 mod media;
 mod media_budget;
 mod menu_layout;
@@ -130,27 +132,32 @@ mod palette;
 mod phone_host;
 // Where Arke keeps its files; part of the platform layer (`platform/src/paths.rs`)
 use platform::paths;
+mod bundle_info;
 mod place_names;
 mod platform;
 mod prefs;
 mod press_guard;
 mod properties;
 mod quick_access;
+mod recent_watch;
 mod recycle_bin;
 mod redraw;
 mod remote_shell;
 mod resident;
 mod resident_service;
+mod resource_growth;
 mod run_script;
 mod saved_workspaces;
 mod search_history;
 mod session;
+mod session_state;
 mod settings;
 mod shelf;
 mod shell;
 #[cfg(windows)]
 mod shell_host;
 mod spring;
+mod startup_wait;
 mod texts;
 #[cfg(windows)]
 mod thumb_host;
@@ -451,6 +458,17 @@ fn app_main(mut args: Args) {
         }
         return;
     }
+    // Opening a window would end the program without a word (#2352). Before this copy becomes the
+    // resident one, which others would wait for while the message is up.
+    #[cfg(windows)]
+    if platform::sys::too_old_for_windows() {
+        log::error!("this Windows is too old for Arke's windows");
+        if !args.background && !args.embedding {
+            uninstall::message_box(&rust_i18n::t!("start.too_old"), false, true);
+        }
+        crashlog::flush(Duration::from_millis(200));
+        return;
+    }
     // Started by Inno Setup with Windows' RedirectionGuard on (#406): start again through the
     // desktop shell without it, and exit. Here, after the one-shot commands the installer waits for
     // (`--quit` above, `--uninstall` in main), with the log open for why, and before this copy
@@ -733,6 +751,8 @@ fn app_main(mut args: Args) {
         // automatic updates on it goes in when Arke quits (`update_quiet.rs`).
         if bench.is_none() {
             cx.on_app_quit(|cx| {
+                // Before the update goes in, which uses up why ArkeX quits.
+                platform::takeover::give_back_on_quit(update_quiet::quit_reason(), cx);
                 if !cfg!(target_os = "macos") {
                     update_quiet::on_quit(cx);
                 }
@@ -763,6 +783,8 @@ fn app_main(mut args: Args) {
                 if let Ok(Some(file)) = pending_rx.recv_async().await {
                     cx.update(|cx| update_quiet::restore(file, cx));
                 }
+                // Hourly (`update::CHECK_EVERY_SECS` says why): nothing tells this PC that a
+                // release came out, so there is no event to wait for instead.
                 loop {
                     cx.update(update::auto_check);
                     cx.background_executor()
@@ -804,6 +826,8 @@ fn app_main(mut args: Args) {
             }
         }
         if !benchmarking {
+            // After the first window: gives caches back when the system is short of memory.
+            low_memory::watch(cx);
             prewarm_shell_host();
             // What the system drive's Recycle Bin holds, for the first delete (#379).
             platform::sys::warm_up_recycle_bin();

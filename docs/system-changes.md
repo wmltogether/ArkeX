@@ -139,15 +139,36 @@ administrator). Declined, only those programs keep using File Explorer.
 put back exactly when you turn the setting off or run `arkex --restore-explorer`. Turning it off or
 removing ArkeX asks to remove the COM class again.
 
+**A copy you didn't install** (an exe run from where you downloaded or copied it, not the
+installer's, winget's or Scoop's) puts the same values back each time it quits, without turning the
+setting off: while it isn't running, folders open in File Explorer, so moving or deleting the exe
+never leaves folders that don't open. The next time it starts, it registers again. An update that
+restarts it keeps the registration. While ArkeX runs, renaming its exe or moving it to another folder
+of the same drive is followed: the registration names the new place at once. Programs running as
+administrator need the approval again for that place ("Fix" under the setting).
+
+**A portable copy** (with an `arkex-data` folder or a `portable` file next to it) never registers
+anything, and shows the setting off. When it starts and finds folders registered to an ArkeX exe
+that is gone, or to itself (registered before it was made portable), it puts back what was there
+before, as `arkex --restore-explorer` does, and turns that copy's setting off; another program's
+values and another copy of ArkeX that is still there are left alone.
+
 ArkeX also keeps watching for new File Explorer windows for the cases the registration can't reach,
-such as `explorer.exe /select,...`. On PCs where Windows sends Win+E straight to File Explorer without
+such as `explorer.exe /select,...`. It hides such a window, opens its folder in ArkeX and closes the
+window, or shows it again if ArkeX can't open the folder; when a program running as administrator
+asked for it, the window is hidden the moment it appears. Clicking the taskbar's File Explorer icon
+can make Windows show one of its own windows that is otherwise always hidden, named
+`MS_WebcheckMonitor`; ArkeX hides that one again. The log names each window ArkeX acts on and its
+process. On PCs where Windows sends Win+E straight to File Explorer without
 asking the registration (a change Windows has been rolling out since late 2026), ArkeX takes Win+E with
 a keyboard hook while it runs in the background: it only reacts to E while a Windows key is held and
 never records what you type. When File Explorer opens at Home or This PC anyway, the log gets one line
 saying how long ago a key and a Windows key reached the hook, and whether Shift, Ctrl or Alt was held
 with a Win+E; when the program in front ran as administrator (Windows passes none of its keys to
-the hook then), also that program's file name. Where no hook runs, the line says instead what ArkeX
-read to decide that Windows doesn't send Win+E straight to File Explorer. Each Win+E ArkeX takes gets
+the hook then), also that program's file name. When a program running as administrator asks File
+Explorer for a window, which ArkeX can't take from it, the log names that program. Where no hook
+runs, the line says instead what ArkeX read to decide that Windows doesn't send Win+E straight to
+File Explorer. Each Win+E ArkeX takes gets
 a line too: how long the hook took, and whether another program's keyboard hook kept the key or sent
 it again. The same Windows change sends the taskbar's File Explorer icon straight to File Explorer,
 which ArkeX does not work around: Settings › Integration says so under the setting, and the way to
@@ -205,6 +226,8 @@ From a terminal or a script: `arkex --uninstall`, with `--keep-settings`, `--qui
 the administrator prompt) or `--dry-run` (only lists what it would remove). Installed with Scoop?
 `arkex --uninstall` leaves the exe to it; remove it with `scoop uninstall arkex`.
 
-Removing ArkeX by hand instead? Turn "Open folders in ArkeX" off (or run `arkex --restore-explorer`)
-**before** deleting the exe, so folders keep opening in File Explorer. Already deleted it and folders
-don't open? Run `arkex --restore-explorer` with any copy of ArkeX, a portable one too.
+Removing an installed ArkeX by hand instead? Turn "Open folders in ArkeX" off (or run
+`arkex --restore-explorer`) **before** deleting the exe, so folders keep opening in File Explorer:
+Windows starts the exe from where it was registered and doesn't fall back to File Explorer when it is
+gone. Already deleted it and folders don't open? Run `arkex --restore-explorer` with any copy of ArkeX,
+a portable one too.

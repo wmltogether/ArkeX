@@ -243,6 +243,7 @@ fn home_index_reconciles_unhide_dot_rename_hide_and_visible_move() {
         incremental: false,
         defaults: crate::index::DefaultExclusions::default(),
         private_bytes: || None,
+        searches: Arc::default(),
     };
     let service = IndexService::start(fs, opts, || {});
     wait_for("initial home index ready", || {
@@ -348,6 +349,7 @@ fn home_index_reconciles_noindex_markers_and_suffix_renames() {
             incremental: false,
             defaults: crate::index::DefaultExclusions::default(),
             private_bytes: || None,
+            searches: Arc::default(),
         },
         || {},
     );
@@ -440,6 +442,7 @@ fn home_index_skips_unreadable_subdir_while_reconciling_readable_siblings() {
         incremental: false,
         defaults: crate::index::DefaultExclusions::default(),
         private_bytes: || None,
+        searches: Arc::default(),
     };
     let service = IndexService::start(fs, opts, || {});
     wait_for("initial home index ready", || {
@@ -527,6 +530,7 @@ fn home_index_reconciles_coalesced_same_name_nested_replacement() {
         incremental: false,
         defaults: crate::index::DefaultExclusions::default(),
         private_bytes: || None,
+        searches: Arc::default(),
     };
     let service = IndexService::start(Arc::clone(&fs), opts, || {});
     wait_for("initial home index ready", || {
@@ -596,6 +600,7 @@ fn macos_home_index_reconciles_native_same_name_nested_replacement() {
         incremental: false,
         defaults: crate::index::DefaultExclusions::default(),
         private_bytes: || None,
+        searches: Arc::default(),
     };
     let service = IndexService::start(Arc::clone(&fs), opts, || {});
     wait_for("initial native home index ready", || {
@@ -661,6 +666,7 @@ fn home_index_keeps_native_package_names_and_omits_hidden_items_even_in_hidden_q
             incremental: false,
             defaults: crate::index::DefaultExclusions::default(),
             private_bytes: || None,
+            searches: Arc::default(),
         },
         || {},
     );

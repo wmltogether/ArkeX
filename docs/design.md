@@ -41,10 +41,14 @@ On macOS, native regular Liquid Glass backs the frame when available. Separate c
 windows use clear native glass with a translucent theme tint (50% in light mode, 10% in dark
 mode). The light surface stays pale without replacing the native blur with an opaque fill.
 Before macOS 26 they use AppKit's active Menu material with a vibrant appearance.
-Native materials follow the app's light/dark appearance and the system's contrast preference.
-Chrome uses a protective theme scrim over native glass (75% light, 85% dark), including custom
-tints, so background text and bright windows do not compete with navigation labels. Search has
-its own surface at the same opacity; focused input stays opaque. Text/icons keep normal opacity.
+Native glass inherits its window's AppKit appearance. Menu panels use their parent window as
+their appearance source so changes also reach open menus. AppKit resolves the native glass
+effect from the system appearance. The application supplies its light/dark override and
+uses the system's accessibility preferences for its material fallback.
+Chrome uses a protective theme scrim over Liquid Glass (40% light, 55% dark), including custom
+tints. Older frosted materials keep the stronger backing (75% light, 85% dark). Search uses
+its own 75%/85% surface; focused input stays opaque. Text/icons keep normal opacity.
+The fixed scrim limits how much a change in the native glass is visible in the chrome.
 Menu material
 stops at the panel edge, leaving its shadow margin clear. Content sheets, inline dialogs and
 focused editing fields keep their ordinary surfaces.
@@ -59,6 +63,30 @@ Only the background color is translucent; text and icons keep their normal opaci
 shortcut labels use theme ink for contrast over native material. Open panels refresh their
 material when the appearance changes, including when their bounds stay the same. Other targets
 retain their menu state colors.
+
+The macOS Properties window uses fixed inspector pages: General (including timestamps),
+Permissions and Space, plus Disk Tools when the volume supports them. These are a segmented
+control inside one window, independent of the file manager's document tabs. They cannot be
+closed, reordered or detached. The selected segment has a raised, stronger face and semibold
+text; inset vertical separators separate the other segments. The translucent GPUI control sits
+over the window's existing native material; it does not embed an AppKit segmented control.
+Solid appearance and Reduce Transparency retain the opaque segmented palette. Switching pages
+preserves permission drafts, with Apply and Reset on the Permissions page only.
+General facts and timestamps share one card in a single column, including at wide window sizes.
+Cards and rows fit their contents instead of stretching to equal column heights. The default
+macOS inspector width is 680 points, with 36-point minimum fact rows and a 72-point hero icon
+area. Width is constrained to 620–800 points at the current interface scale; restored widths
+above the limit are clamped, and AppKit enforces the maximum during interactive resizing.
+macOS file date values follow the active application language, as their labels do. Foundation
+retains compatible native regional overrides; a different requested language uses that locale's
+formats. Formatter/text caches include the requested locale and expire on native locale changes.
+Changing ArkeX's language refreshes already-open Properties, date columns and previews.
+
+Native directory packages retain their filesystem directory identity but use macOS package
+classification for opening, previews and Properties. General shows available bundle metadata
+and executable architectures. Package size is the existing recursive logical file total;
+allocated space is shown separately where available. Neither includes application data outside
+the package, and allocated totals do not promise exclusive APFS physical usage.
 
 Popup windows borrow shared entities through `set_borrowed_entity_owner`. A menu-only frame must
 not force a repaint of the entire file window to restore event routing. Real shared-state changes

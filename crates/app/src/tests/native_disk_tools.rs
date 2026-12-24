@@ -188,13 +188,28 @@ fn property_tool_tabs_follow_arrow_keys_without_losing_focus(cx: &mut TestAppCon
     let (view, cx) = props(cx, &fs, &shell, &[(fixture_root(), true)]);
     ready(cx, &view);
     click(cx, "props-tab-general");
-    cx.simulate_keystrokes("right");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "right right right"
+    } else {
+        "right"
+    });
     cx.run_until_parked();
     wait_done(cx);
     assert!(cx.debug_bounds("disk-check").is_some());
     cx.simulate_keystrokes("left");
     cx.run_until_parked();
     assert!(cx.debug_bounds("disk-check").is_none());
+    #[cfg(target_os = "macos")]
+    {
+        let screen = super::properties_window::read(cx);
+        let selected = screen
+            .with_role("Tab")
+            .find(|tab| tab.selected() == Some(true))
+            .unwrap();
+        assert_eq!(selected.label(), "Space");
+        cx.simulate_keystrokes("home");
+        cx.run_until_parked();
+    }
     assert!(cx.debug_bounds("props-col-left").is_some());
     assert_eq!(shell.native_disk_reads.load(Ordering::Relaxed), 1);
 }

@@ -3,6 +3,38 @@
 use super::*;
 use crate::settings::SettingsStore;
 
+#[gpui::test]
+fn path_examples_follow_the_platform_when_the_field_is_reopened(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/fixture", Vec::new());
+    let (_view, cx) = setup(cx, fs, Arc::default(), "/fixture");
+    screen::connect(cx);
+    cx.dispatch_action(FocusPathBar);
+    for _ in 0..2 {
+        cx.run_until_parked();
+        let (example, home) = if cfg!(windows) {
+            (r"C:\Windows", "%USERPROFILE%")
+        } else {
+            ("/usr", "~")
+        };
+        let expected = t!("path.placeholder", example = example, home = home);
+        let screen = screen::Screen::read(cx);
+        assert!(
+            screen.with_role("TextInput").any(|n| n.label() == expected),
+            "{expected}"
+        );
+        assert!(!expected.contains("%{"), "{expected}");
+        if cfg!(windows) {
+            assert!(expected.contains(r"C:\Windows") && expected.contains("%USERPROFILE%"));
+        } else {
+            assert!(expected.contains("/usr") && expected.contains('~'));
+            assert!(!expected.contains("USERPROFILE") && !expected.contains("C:"));
+        }
+        cx.simulate_keystrokes("escape");
+        cx.dispatch_action(FocusPathBar);
+    }
+}
+
 /// Whether a path is being typed: the address bar holds a text field in place of the folder's
 /// levels, as a screen reader finds it.
 pub(super) fn editing_path(cx: &mut VisualTestContext) -> bool {
@@ -258,9 +290,10 @@ fn copy_as_path_and_the_path_bar_menu(cx: &mut TestAppContext) {
     );
 
     cx.update(|_, cx| {
-        SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(|st| st.recent = vec![PathBuf::from(r"C:\x")], cx);
-        });
+        SettingsStore::global(cx)
+            .read(cx)
+            .state
+            .change(|st| st.recent = vec![PathBuf::from(r"C:\x")]);
     });
     let open_menu = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
@@ -275,7 +308,8 @@ fn copy_as_path_and_the_path_bar_menu(cx: &mut TestAppContext) {
         assert!(
             SettingsStore::global(cx)
                 .read(cx)
-                .settings
+                .state
+                .get()
                 .recent
                 .is_empty()
         );
@@ -433,15 +467,10 @@ fn the_path_bar_lists_recent_locations(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\a"));
     // The settings keep spellings apart; the list shows a place once.
     cx.update(|_, cx| {
-        SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(
-                |st| {
-                    st.recent = [r"C:\c", r"C:\b", r"c:\B\", r"C:\a"]
-                        .map(PathBuf::from)
-                        .to_vec();
-                },
-                cx,
-            );
+        SettingsStore::global(cx).read(cx).state.change(|st| {
+            st.recent = [r"C:\c", r"C:\b", r"c:\B\", r"C:\a"]
+                .map(PathBuf::from)
+                .to_vec();
         });
     });
     let rows = |view: &Entity<Explorer>, cx: &mut VisualTestContext| {
@@ -482,7 +511,8 @@ fn the_path_bar_lists_recent_locations(cx: &mut TestAppContext) {
         assert!(
             SettingsStore::global(cx)
                 .read(cx)
-                .settings
+                .state
+                .get()
                 .recent
                 .is_empty()
         );

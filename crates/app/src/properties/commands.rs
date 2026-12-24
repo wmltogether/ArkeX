@@ -353,7 +353,7 @@ impl Properties {
             return;
         };
         let path = row.path.clone();
-        if row.entry.is_dir_like() {
+        if row.entry.is_dir_like() && !row.entry.is_package() {
             cx.defer(move |cx| show_in_arke(path, Vec::new(), false, cx));
             return;
         }

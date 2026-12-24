@@ -1438,8 +1438,8 @@ pub fn frame() -> Rgba {
     let base = mix(ground(), signal(), p().frame_tint);
     #[cfg(target_os = "macos")]
     match native_material() {
-        NativeMaterial::Glass | NativeMaterial::Frosted => {
-            return native_frame(base, is_dark());
+        material @ (NativeMaterial::Glass | NativeMaterial::Frosted) => {
+            return native_frame(base, is_dark(), material);
         }
         NativeMaterial::Opaque => {}
     }
@@ -1487,11 +1487,16 @@ pub fn native_menus_visible() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn native_frame(ground: Rgba, dark: bool) -> Rgba {
+fn native_frame(ground: Rgba, dark: bool, material: NativeMaterial) -> Rgba {
     // Native glass can expose text and bright windows behind chrome; keep labels readable
     // without relying on the backdrop's luminance adaptation.
     let base = if dark { hex(0x1e1e1e) } else { hex(0xf6f6f6) };
-    alpha(mix(ground, base, 0.73), native_chrome_opacity(dark))
+    let opacity = if material == NativeMaterial::Glass {
+        if dark { 0.55 } else { 0.40 }
+    } else {
+        native_chrome_opacity(dark)
+    };
+    alpha(mix(ground, base, 0.73), opacity)
 }
 
 /// The frame's color without Mica's transparency, for what is drawn over the content (the
@@ -2270,6 +2275,26 @@ pub fn segment_track() -> Rgba {
 pub fn segment_thumb() -> Rgba {
     p().overlay
 }
+/// A subtle track that leaves the native window material visible beneath inspector tabs.
+pub fn glass_segment_track() -> Rgba {
+    if native_menus_visible() {
+        alpha(p().ink, if is_dark() { 0.06 } else { 0.04 })
+    } else {
+        segment_track()
+    }
+}
+/// Selected inspector tab: a brighter face with opaque fallback for Solid/accessibility mode.
+pub fn glass_segment_thumb() -> Rgba {
+    if native_menus_visible() {
+        if is_dark() {
+            alpha(p().ink, 0.18)
+        } else {
+            alpha(p().overlay, 0.8)
+        }
+    } else {
+        segment_thumb()
+    }
+}
 /// The selected segment's lift: a hairline and a 1 px soft shadow.
 pub fn elev_thumb() -> Vec<BoxShadow> {
     vec![
@@ -2745,8 +2770,26 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn macos_native_chrome_preserves_label_contrast_over_extreme_backdrops() {
+    fn macos_glass_chrome_retains_the_selected_backing_without_masking_the_material() {
+        for (dark, palette, opacity) in [
+            (false, &LIGHT, 0.40),
+            (true, &DARK, 0.55),
+            (true, &GRAY, 0.55),
+        ] {
+            let frame = native_frame(palette.ground, dark, NativeMaterial::Glass);
+            assert_eq!(frame.a, opacity);
+            let below = [hex(0x303030), hex(0xd0d0d0)];
+            let shown = below.map(|color| mix(color, frame, frame.a));
+            assert!((shown[1].r - shown[0].r) > (below[1].r - below[0].r) * 0.4);
+            assert!(toolbar_search_surface_in(palette.surface, dark).a > frame.a);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_frosted_chrome_preserves_label_contrast_over_extreme_backdrops() {
         for (dark, palette) in [(false, &LIGHT), (true, &DARK), (true, &GRAY)] {
+            let backing_opacity = if dark { 0.85 } else { 0.75 };
             let backdrops = [hex(0x000000), hex(0x808080), hex(0xffffff)];
             let grounds = std::iter::once(palette.ground).chain(
                 ACCENT_PRESETS
@@ -2754,10 +2797,12 @@ mod tests {
                     .map(|&(_, rgb)| tint_for(hex(rgb), palette)),
             );
             for ground in grounds {
-                let frame = native_frame(ground, dark);
+                let frame = native_frame(ground, dark, NativeMaterial::Frosted);
+                let search = toolbar_search_surface_in(palette.surface, dark);
+                assert_eq!(frame.a, backing_opacity);
+                assert_eq!(search.a, backing_opacity);
                 for backdrop in backdrops {
                     let background = mix(backdrop, frame, frame.a);
-                    let search = toolbar_search_surface_in(palette.surface, dark);
                     let search_background = mix(background, search, search.a);
                     for (role, surface) in [("frame", background), ("search", search_background)] {
                         for opacity in [1., palette.a_muted] {

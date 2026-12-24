@@ -207,7 +207,7 @@ fn measure(geometry: &Rc<RefCell<PanelGeometry>>, what: Measured) -> impl IntoEl
     canvas(
         move |bounds, window, _| {
             if geometry.borrow_mut().set(what, bounds) {
-                window.refresh();
+                crate::redraw::after_this_frame(window);
             }
         },
         |_, (), _, _| {},
@@ -616,7 +616,16 @@ impl Explorer {
             .a11y_open_close(open, cx.entity().downgrade(), move |this, window, cx| {
                 this.toggle_filter_menu(facet, true, window, cx);
             })
-            .when(set, |d| d.aria_keyshortcuts("Delete"))
+            .when(set, |d| {
+                d.aria_keyshortcuts(crate::commands::display(
+                    if cfg!(target_os = "macos") {
+                        "backspace"
+                    } else {
+                        "delete"
+                    },
+                    cx,
+                ))
+            })
             .when(
                 at && !open,
                 gpui::StatefulInteractiveElement::aria_active_descendant,

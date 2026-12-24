@@ -1,0 +1,82 @@
+test(gpui): use macOS Hoefler Text system font for ligature-break test
+
+Replaces the unpublished Zed Lilex font include_bytes! fixture with macOS built-in Hoefler Text (ffi/fi ligatures) so all gpui-pre-apple library tests including MetalAtlas and AppleTextSystem compile and run cleanly against published crates.
+
+
+diff --git a/src/text_system.rs b/src/text_system.rs
+index 74cd7cc7ce0fcae2990ea9e8fd1d3f78af5014cf..e3507391c099bcac672eebd7ae19e218fa96574b 100644
+--- a/src/text_system.rs
++++ b/src/text_system.rs
+@@ -866,13 +866,6 @@ mod tests {
+     #[test]
+     fn test_layout_line_breaks_ligatures_between_runs() {
+         let fonts = AppleTextSystem::new();
+-        fonts
+-            .add_fonts(vec![
+-                include_bytes!("../../../assets/fonts/lilex/Lilex-Regular.ttf")
+-                    .as_slice()
+-                    .into(),
+-            ])
+-            .unwrap();
+         let glyphs = |text: &str, runs: &[(FontId, usize)]| -> Vec<GlyphId> {
+             let runs = runs
+                 .iter()
+@@ -886,32 +879,37 @@ mod tests {
+                 .collect()
+         };
+ 
+-        let lilex = fonts.font_id(&font("Lilex")).unwrap();
+-        let gt = glyphs(">", &[(lilex, 1)])[0];
+-        assert_ne!(glyphs(">>>", &[(lilex, 3)]), vec![gt; 3], ">>> as one run");
+-        assert_eq!(
+-            glyphs(">>>", &[(lilex, 1), (lilex, 1), (lilex, 1)]),
+-            vec![gt; 3]
++        // Use a standard macOS system font with `ffi`/`fi` ligatures instead of Zed's unpublished
++        // Lilex font file so the Apple renderer test suite runs cleanly against published crates.
++        let primary = fonts.font_id(&font("Hoefler Text")).unwrap();
++        let f_glyph = glyphs("f", &[(primary, 1)])[0];
++        let i_glyph = glyphs("i", &[(primary, 1)])[0];
++        let unligated_ffi = vec![f_glyph, f_glyph, i_glyph];
++        assert_ne!(
++            glyphs("ffi", &[(primary, 3)]),
++            unligated_ffi,
++            "ffi as one run"
+         );
+-        let mut split = glyphs(">>", &[(lilex, 2)]);
+-        split.push(gt);
+-        assert_eq!(glyphs(">>>", &[(lilex, 2), (lilex, 1)]), split);
+-        let mut split = vec![gt];
+-        split.extend(glyphs(">>", &[(lilex, 2)]));
+-        assert_eq!(glyphs(">>>", &[(lilex, 1), (lilex, 2)]), split);
++        assert_eq!(
++            glyphs("ffi", &[(primary, 1), (primary, 1), (primary, 1)]),
++            unligated_ffi
++        );
++        let mut split = glyphs("ff", &[(primary, 2)]);
++        split.push(i_glyph);
++        assert_eq!(glyphs("ffi", &[(primary, 2), (primary, 1)]), split);
++        let mut split = vec![f_glyph];
++        split.extend(glyphs("fi", &[(primary, 2)]));
++        assert_eq!(glyphs("ffi", &[(primary, 1), (primary, 2)]), split);
+ 
+         // Distinct font ids that resolve to the same font.
+-        let zed_mono = fonts.font_id(&font(".ZedMono")).unwrap();
+-        let mut no_fallbacks = font("Lilex");
++        let mut no_fallbacks = font("Hoefler Text");
+         no_fallbacks.fallbacks = Some(FontFallbacks(Arc::new(Vec::new())));
+         let no_fallbacks = fonts.font_id(&no_fallbacks).unwrap();
+-        for other in [zed_mono, no_fallbacks] {
+-            assert_ne!(lilex, other);
+-            assert_eq!(
+-                glyphs(">>>", &[(lilex, 1), (other, 1), (lilex, 1)]),
+-                vec![gt; 3]
+-            );
+-        }
++        assert_ne!(primary, no_fallbacks);
++        assert_eq!(
++            glyphs("ffi", &[(primary, 1), (no_fallbacks, 1), (primary, 1)]),
++            unligated_ffi
++        );
+ 
+         // Empty runs between two runs of one font.
+         let times = fonts.font_id(&font("Times")).unwrap();

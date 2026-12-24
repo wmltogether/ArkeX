@@ -17,10 +17,19 @@ use crate::theme;
 
 /// Window width and the height it starts with; it then grows to fit what is shown, up to the
 /// height of the screen (only what does not fit on the screen scrolls).
-const WIDTH: f32 = 760.;
+const WIDTH: f32 = if cfg!(target_os = "macos") {
+    680.
+} else {
+    760.
+};
 const START_HEIGHT: f32 = 520.;
 /// The window is never smaller than this, and keeps this much of the screen free.
 const MIN_WIDTH: f32 = 620.;
+const MAX_WIDTH: f32 = if cfg!(target_os = "macos") {
+    800.
+} else {
+    1200.
+};
 const MIN_HEIGHT: f32 = 440.;
 const SCREEN_MARGIN: f32 = 72.;
 /// How long after the window resized itself a size change is still its own.
@@ -72,6 +81,8 @@ pub(crate) fn open(
             ..Default::default()
         },
         move |window, cx| {
+            #[cfg(target_os = "macos")]
+            arke_ui::chrome::set_maximum_content_width(window, px(sc(MAX_WIDTH)));
             // Pinned from its taskbar button, it starts Arke too (#589).
             if let Some(hwnd) = crate::shell::window_ref(window) {
                 crate::platform::sys::label_app_window(hwnd);
@@ -101,19 +112,20 @@ pub(crate) struct Source {
 pub(crate) fn start_bounds(source: Option<&Source>, cx: &mut App) -> Bounds<gpui::Pixels> {
     let saved = SettingsStore::global(cx)
         .read(cx)
-        .settings
+        .state
+        .get()
         .properties_window
         .clone();
     let height = saved
         .as_ref()
         .and_then(|p| p.height)
         .unwrap_or_else(|| sc(START_HEIGHT));
-    // A width saved by the old, narrow window would only give a single column: start afresh.
+    // Ignore saved sizes below the current controls' minimum width.
     let narrow = saved.as_ref().is_some_and(|p| p.width < sc(MIN_WIDTH));
     let width = saved
         .as_ref()
         .filter(|p| !narrow && p.width >= sc(MIN_WIDTH))
-        .map_or_else(|| sc(WIDTH), |p| p.width.min(sc(1200.)));
+        .map_or_else(|| sc(WIDTH), |p| p.width.min(sc(MAX_WIDTH)));
     let fresh = size(px(width), px(height));
     // Only the monitor `open` passes to gpui. Each monitor has its own logical pixels, so the
     // bounds of two can overlap and a search by position may pick the wrong one.
@@ -129,8 +141,19 @@ pub(crate) fn start_bounds(source: Option<&Source>, cx: &mut App) -> Bounds<gpui
         // The fresh width is already at this window's scale.
         scale: if narrow { None } else { p.scale },
     });
-    place_window(source, &displays, fresh, saved)
-        .unwrap_or_else(|| Bounds::centered(None, fresh, cx))
+    let bounds = place_window(source, &displays, fresh, saved)
+        .unwrap_or_else(|| Bounds::centered(None, fresh, cx));
+    #[cfg(target_os = "macos")]
+    {
+        Bounds::new(
+            bounds.origin,
+            size(bounds.size.width.min(px(sc(MAX_WIDTH))), bounds.size.height),
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        bounds
+    }
 }
 
 /// A saved Properties window: where and how big it was, and the scale of its monitor then.
@@ -215,15 +238,11 @@ impl Properties {
             scale: Some(window.scale_factor()),
             other: serde_json::Map::new(),
         };
-        SettingsStore::global(cx).update(cx, |store, cx| {
-            store.update(
-                |s| {
-                    let mut place = place;
-                    place.keep_unknown_keys_of(s.properties_window.as_ref());
-                    s.properties_window = Some(place);
-                },
-                cx,
-            );
+        // In memory as it moves, written with the session (`session_state.rs`).
+        SettingsStore::global(cx).read(cx).state.change(|s| {
+            let mut place = place;
+            place.keep_unknown_keys_of(s.properties_window.as_ref());
+            s.properties_window = Some(place);
         });
     }
 

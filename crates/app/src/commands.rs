@@ -59,12 +59,19 @@ mod default_keys {
     pub(crate) const FILE_PASTE_KEYS: &[&str] = &["win-v", "ctrl-v"];
     pub(crate) const FILE_UNDO_KEYS: &[&str] = &["win-z", "ctrl-z"];
     pub(crate) const FILE_REDO_KEYS: &[&str] = &["win-shift-z", "ctrl-y", "ctrl-shift-z"];
+    pub(crate) const FILE_DELETE_KEYS: &[&str] = &["win-backspace", "delete"];
+    pub(crate) const FILE_DELETE_PERMANENTLY_KEYS: &[&str] = &["alt-win-backspace", "shift-delete"];
     pub(crate) const COMMAND_PALETTE_KEYS: &[&str] = &["win-shift-p"];
+    pub(crate) const GO_TO_FOLDER_KEYS: &[&str] = &["win-t"];
+    pub(crate) const TOGGLE_SYNC_BROWSING_KEYS: &[&str] = &["win-shift-s"];
+    pub(crate) const COMPARE_FOLDERS_KEYS: &[&str] = &["win-shift-d"];
+    pub(crate) const TOGGLE_SIDEBAR_KEYS: &[&str] = &["win-b"];
     pub(crate) const CLOSE_TAB_KEYS: &[&str] = &["win-w"];
     pub(crate) const REOPEN_TAB_KEYS: &[&str] = &["win-shift-t"];
     pub(crate) const NEW_WINDOW_KEYS: &[&str] = &["win-n"];
     pub(crate) const OPEN_SETTINGS_KEYS: &[&str] = &["win-,"];
     pub(crate) const NEW_FOLDER_KEYS: &[&str] = &["win-shift-n"];
+    pub(crate) const FIT_COLUMNS_KEYS: &[&str] = &["win-+"];
     pub(crate) const OPEN_IN_NEW_TAB_KEYS: &[&str] = &["win-enter", "ctrl-enter"];
 }
 
@@ -75,13 +82,29 @@ mod default_keys {
     pub(crate) const FILE_PASTE_KEYS: &[&str] = &["ctrl-v"];
     pub(crate) const FILE_UNDO_KEYS: &[&str] = &["ctrl-z"];
     pub(crate) const FILE_REDO_KEYS: &[&str] = &["ctrl-y", "ctrl-shift-z"];
+    pub(crate) const FILE_DELETE_KEYS: &[&str] = &["delete", "ctrl-d"];
+    pub(crate) const FILE_DELETE_PERMANENTLY_KEYS: &[&str] = &["shift-delete"];
     pub(crate) const COMMAND_PALETTE_KEYS: &[&str] = &["ctrl-shift-p"];
+    pub(crate) const GO_TO_FOLDER_KEYS: &[&str] = &["ctrl-t"];
+    pub(crate) const TOGGLE_SYNC_BROWSING_KEYS: &[&str] = &["ctrl-shift-s"];
+    pub(crate) const COMPARE_FOLDERS_KEYS: &[&str] = &["ctrl-shift-d"];
+    pub(crate) const TOGGLE_SIDEBAR_KEYS: &[&str] = &["ctrl-b"];
     pub(crate) const CLOSE_TAB_KEYS: &[&str] = &["ctrl-w", "ctrl-f4"];
     pub(crate) const REOPEN_TAB_KEYS: &[&str] = &["ctrl-shift-t"];
     pub(crate) const NEW_WINDOW_KEYS: &[&str] = &["ctrl-n"];
     pub(crate) const OPEN_SETTINGS_KEYS: &[&str] = &["ctrl-,"];
     pub(crate) const NEW_FOLDER_KEYS: &[&str] = &["ctrl-shift-n"];
+    pub(crate) const FIT_COLUMNS_KEYS: &[&str] = &["ctrl-+"];
     pub(crate) const OPEN_IN_NEW_TAB_KEYS: &[&str] = &["ctrl-enter"];
+}
+
+/// The primary action modifier label for click/prose hints (`⌘` on macOS, `Ctrl` elsewhere).
+pub(crate) const fn secondary_modifier_label() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘"
+    } else {
+        "Ctrl"
+    }
 }
 
 pub(crate) struct Command {
@@ -185,7 +208,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "go_to_folder",
         WORKSPACE,
-        ["ctrl-t"],
+        GO_TO_FOLDER_KEYS,
         crate::workspace::OpenPalette
     ),
     command!("new_tab", WORKSPACE, [], crate::workspace::NewTab),
@@ -252,19 +275,19 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "toggle_sync_browsing",
         WORKSPACE,
-        ["ctrl-shift-s"],
+        TOGGLE_SYNC_BROWSING_KEYS,
         crate::workspace::ToggleSyncBrowsing
     ),
     command!(
         "compare_folders",
         WORKSPACE,
-        ["ctrl-shift-d"],
+        COMPARE_FOLDERS_KEYS,
         crate::workspace::CompareFolders
     ),
     command!(
         "toggle_sidebar",
         WORKSPACE,
-        ["ctrl-b"],
+        TOGGLE_SIDEBAR_KEYS,
         crate::workspace::ToggleSidebar
     ),
     command!(
@@ -298,6 +321,15 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::workspace::OpenSetupGuide
     ),
     command!("edit_layout", WORKSPACE, [], crate::layout::EditLayout),
+    // No key by default (#2206): there is no convention for screen reader commands, and Arke's
+    // defaults stay off the keys screen readers use; it is in the palette and can be given one in
+    // Settings.
+    command!(
+        "read_status_line",
+        WORKSPACE,
+        [],
+        crate::workspace::ReadStatusLine
+    ),
     command!(
         "go_up",
         EXPLORER_PAGES,
@@ -448,14 +480,13 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         files "delete",
         EXPLORER,
-        // Ctrl+D as in File Explorer.
-        ["delete", "ctrl-d"],
+        FILE_DELETE_KEYS,
         crate::explorer::ops::DeleteFiles
     ),
     command!(
         files "delete_permanently",
         EXPLORER,
-        ["shift-delete"],
+        FILE_DELETE_PERMANENTLY_KEYS,
         crate::explorer::ops::DeletePermanently
     ),
     command!("rename", EXPLORER, ["f2"], crate::explorer::ops::RenameFile),
@@ -531,8 +562,13 @@ pub(crate) static COMMANDS: &[Command] = &[
         },
         crate::explorer::SelectAll
     ),
-    // Ctrl+numpad plus, as in Explorer: every Details column to fit its content.
-    command!("fit_columns", LIST, ["ctrl-+"], crate::explorer::FitColumns),
+    // Explorer's Ctrl+numpad plus (Command+numpad plus on macOS): fit every Details column.
+    command!(
+        "fit_columns",
+        LIST,
+        FIT_COLUMNS_KEYS,
+        crate::explorer::FitColumns
+    ),
     command!(
         "invert_selection",
         LIST,

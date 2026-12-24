@@ -381,7 +381,7 @@ impl Layout<'_> {
         let tips = std::rc::Rc::clone(&targets);
         let linked = InteractiveText::new(("md-text", id), styled)
             .on_click(link_ranges, move |ix, window, cx| {
-                if window.modifiers().control
+                if window.modifiers().secondary(cx)
                     && let Some(url) = targets.get(ix)
                 {
                     open_link(url, cx);
@@ -390,7 +390,12 @@ impl Layout<'_> {
             .tooltip(move |at, _, cx| {
                 let ix = ranges.iter().position(|r| r.contains(&at))?;
                 let url = tips.get(ix)?;
-                let tip = t!("preview.md_link_tip", url = url).into_owned();
+                let tip = t!(
+                    "preview.md_link_tip",
+                    url = url,
+                    mod_key = crate::commands::secondary_modifier_label()
+                )
+                .into_owned();
                 Some(cx.new(|_| crate::workspace::Tooltip(tip.into())).into())
             });
         div()

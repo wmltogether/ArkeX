@@ -1,0 +1,336 @@
+perf(gpui): keep Metal image atlas tiles apart from glyphs (zed#67659)
+
+Image tiles get atlas pages of their own and tiles over 512 px get exact-size dedicated Metal textures, so dropping images frees whole textures. Implements PlatformAtlas::remove_where and texture_bytes and AtlasBackend::insert(..., is_image, ...) and texture_bytes for MetalAtlas.
+
+
+diff --git a/src/metal_atlas.rs b/src/metal_atlas.rs
+index 8bb14d607951c63fd3a67d9994366d59d1b33f44..5e7a64b181b403a2fd8cd8615e970a6ab1554aed 100644
+--- a/src/metal_atlas.rs
++++ b/src/metal_atlas.rs
+@@ -1,5 +1,5 @@
+ use anyhow::{Context as _, Result, ensure};
+-use etagere::BucketedAtlasAllocator;
++use etagere::AtlasAllocator;
+ use gpui::{
+     AtlasBackend, AtlasKey, AtlasState, AtlasTextureId, AtlasTextureKind, AtlasTextureList,
+     AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point, Size,
+@@ -12,6 +12,25 @@ use objc2_metal::{
+ use parking_lot::Mutex;
+ use std::{borrow::Cow, ptr::NonNull};
+ 
++// zed#67659 (page layout): image tiles get pages of their own, apart from glyphs and SVGs,
++// and tiles over 512 px on a side get exact-size dedicated textures so dropping images frees
++// whole Metal textures.
++const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
++    width: DevicePixels(1024),
++    height: DevicePixels(1024),
++};
++// Max texture size on all modern Apple GPUs. Anything bigger than that crashes in validateWithDevice.
++const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
++    width: DevicePixels(16384),
++    height: DevicePixels(16384),
++};
++const DEDICATED_TEXTURE_THRESHOLD: i32 = 512;
++const MAX_PACKED_TILES_PER_TEXTURE: u32 = 16_384;
++
++fn is_dedicated_size(size: Size<DevicePixels>) -> bool {
++    size.width.0 > DEDICATED_TEXTURE_THRESHOLD || size.height.0 > DEDICATED_TEXTURE_THRESHOLD
++}
++
+ pub struct MetalAtlas(Mutex<AtlasState<MetalAtlasTextures>>);
+ 
+ impl MetalAtlas {
+@@ -58,17 +77,26 @@ impl PlatformAtlas for MetalAtlas {
+     fn remove(&self, key: &AtlasKey) {
+         self.0.lock().remove(key);
+     }
++
++    fn remove_where(&self, predicate: &mut dyn FnMut(&AtlasKey) -> bool) {
++        self.0.lock().remove_where(predicate);
++    }
++
++    fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize {
++        self.0.lock().texture_bytes(texture_id)
++    }
+ }
+ 
+ impl AtlasBackend for MetalAtlasTextures {
+     fn insert(
+         &mut self,
+         kind: AtlasTextureKind,
++        is_image: bool,
+         size: Size<DevicePixels>,
+         bytes: &[u8],
+     ) -> Result<AtlasTile> {
+         let upload = AtlasUpload::new(kind, size, bytes)?;
+-        let tile = self.allocate(size, kind)?;
++        let tile = self.allocate(size, kind, is_image)?;
+         let texture = self
+             .texture(tile.texture_id)
+             .context("looking up allocated atlas texture")?;
+@@ -103,6 +131,11 @@ impl AtlasBackend for MetalAtlasTextures {
+             }
+         }
+     }
++
++    fn texture_bytes(&self, texture_id: AtlasTextureId) -> usize {
++        self.texture(texture_id)
++            .map_or(0, |texture| texture.byte_size)
++    }
+ }
+ 
+ impl MetalAtlasTextures {
+@@ -110,8 +143,17 @@ impl MetalAtlasTextures {
+         &mut self,
+         size: Size<DevicePixels>,
+         texture_kind: AtlasTextureKind,
++        is_image: bool,
+     ) -> Result<AtlasTile> {
+-        {
++        ensure!(
++            size.width.0 > 0
++                && size.height.0 > 0
++                && size.width.0 <= MAX_ATLAS_SIZE.width.0
++                && size.height.0 <= MAX_ATLAS_SIZE.height.0,
++            "atlas tile dimensions out of range"
++        );
++        let dedicated = is_dedicated_size(size);
++        if !dedicated {
+             let textures = match texture_kind {
+                 AtlasTextureKind::Monochrome => &mut self.monochrome_textures,
+                 AtlasTextureKind::Polychrome => &mut self.polychrome_textures,
+@@ -121,13 +163,14 @@ impl MetalAtlasTextures {
+             if let Some(tile) = textures
+                 .iter_mut()
+                 .rev()
++                .filter(|texture| !texture.dedicated && texture.is_image == is_image)
+                 .find_map(|texture| texture.allocate(size))
+             {
+                 return Ok(tile);
+             }
+         }
+ 
+-        let texture = self.push_texture(size, texture_kind)?;
++        let texture = self.push_texture(size, texture_kind, dedicated, is_image)?;
+         texture.allocate(size).context("allocating atlas tile")
+     }
+ 
+@@ -135,36 +178,39 @@ impl MetalAtlasTextures {
+         &mut self,
+         min_size: Size<DevicePixels>,
+         kind: AtlasTextureKind,
++        dedicated: bool,
++        is_image: bool,
+     ) -> Result<&mut MetalAtlasTexture> {
+-        const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
+-            width: DevicePixels(1024),
+-            height: DevicePixels(1024),
++        let size = if dedicated {
++            min_size.min(&MAX_ATLAS_SIZE)
++        } else {
++            DEFAULT_ATLAS_SIZE.min(&MAX_ATLAS_SIZE)
+         };
+-        // Max texture size on all modern Apple GPUs. Anything bigger than that crashes in validateWithDevice.
+-        const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
+-            width: DevicePixels(16384),
+-            height: DevicePixels(16384),
+-        };
+-        let size = min_size.min(&MAX_ATLAS_SIZE).max(&DEFAULT_ATLAS_SIZE);
+         let texture_descriptor = MTLTextureDescriptor::new();
+-        // SAFETY: Both dimensions are clamped to the existing 1024..=16384 atlas size limits.
++        // SAFETY: Both dimensions are positive and bounded by MAX_ATLAS_SIZE.
+         unsafe {
+             texture_descriptor.setWidth(size.width.0 as usize);
+             texture_descriptor.setHeight(size.height.0 as usize);
+         }
+         let pixel_format;
+         let usage;
++        let bytes_per_pixel;
+         match kind {
+             AtlasTextureKind::Monochrome => {
+                 pixel_format = MTLPixelFormat::A8Unorm;
+                 usage = MTLTextureUsage::ShaderRead;
++                bytes_per_pixel = 1usize;
+             }
+             AtlasTextureKind::Polychrome => {
+                 pixel_format = MTLPixelFormat::BGRA8Unorm;
+                 usage = MTLTextureUsage::ShaderRead;
++                bytes_per_pixel = 4usize;
+             }
+             AtlasTextureKind::Subpixel => unreachable!(),
+         }
++        let byte_size = (size.width.0 as usize)
++            .saturating_mul(size.height.0 as usize)
++            .saturating_mul(bytes_per_pixel);
+         texture_descriptor.setPixelFormat(pixel_format);
+         texture_descriptor.setUsage(usage);
+         // Shared memory mode can be used only on Apple GPU families
+@@ -196,7 +242,10 @@ impl MetalAtlasTextures {
+                 index: index as u32,
+                 kind,
+             },
+-            allocator: etagere::BucketedAtlasAllocator::new(size_to_etagere(size)),
++            dedicated,
++            is_image,
++            byte_size,
++            allocator: AtlasAllocator::new(size_to_etagere(size)),
+             metal_texture,
+             live_atlas_keys: 0,
+         };
+@@ -216,13 +265,19 @@ impl MetalAtlasTextures {
+ 
+ struct MetalAtlasTexture {
+     id: AtlasTextureId,
+-    allocator: BucketedAtlasAllocator,
++    dedicated: bool,
++    is_image: bool,
++    byte_size: usize,
++    allocator: AtlasAllocator,
+     metal_texture: Retained<ProtocolObject<dyn MTLTexture>>,
+     live_atlas_keys: u32,
+ }
+ 
+ impl MetalAtlasTexture {
+     fn allocate(&mut self, size: Size<DevicePixels>) -> Option<AtlasTile> {
++        if !self.dedicated && self.live_atlas_keys >= MAX_PACKED_TILES_PER_TEXTURE {
++            return None;
++        }
+         let allocation = self.allocator.allocate(size_to_etagere(size))?;
+         let tile = AtlasTile {
+             texture_id: self.id,
+@@ -418,22 +473,96 @@ mod tests {
+             width: DevicePixels(64),
+             height: DevicePixels(64),
+         };
+-        let big = Size {
+-            width: DevicePixels(700),
+-            height: DevicePixels(700),
++        let medium = Size {
++            width: DevicePixels(500),
++            height: DevicePixels(500),
+         };
+ 
+         let keeper_key = make_image_key(1, 0);
+-        let big_key_a = make_image_key(2, 0);
+-        let big_key_b = make_image_key(3, 0);
++        let medium_key_a = make_image_key(2, 0);
++        let medium_key_b = make_image_key(3, 0);
++        let medium_key_c = make_image_key(4, 0);
+ 
+         let keeper_tile = insert_tile(&atlas, keeper_key, small);
+-        let tile_a = insert_tile(&atlas, big_key_a.clone(), big);
++        let tile_a = insert_tile(&atlas, medium_key_a.clone(), medium);
++        let tile_b = insert_tile(&atlas, medium_key_b, medium);
+         assert_eq!(keeper_tile.texture_id, tile_a.texture_id);
++        assert_eq!(keeper_tile.texture_id, tile_b.texture_id);
+ 
+-        atlas.remove(&big_key_a);
+-        let tile_b = insert_tile(&atlas, big_key_b, big);
+-        assert_eq!(tile_b.texture_id, keeper_tile.texture_id);
++        atlas.remove(&medium_key_a);
++        let tile_c = insert_tile(&atlas, medium_key_c, medium);
++        assert_eq!(tile_c.texture_id, keeper_tile.texture_id);
++    }
++
++    #[test]
++    fn test_image_and_glyph_tiles_use_separate_pages() {
++        let Some(atlas) = create_atlas() else {
++            return;
++        };
++
++        let small = size(DevicePixels(64), DevicePixels(64));
++        let glyph_key = AtlasKey::Glyph(gpui::RenderGlyphParams {
++            font_id: gpui::FontId(1),
++            glyph_id: gpui::GlyphId(1),
++            font_size: gpui::px(16.0),
++            subpixel_variant: point(0, 0),
++            scale_factor: 1.0,
++            is_emoji: true,
++            subpixel_rendering: false,
++            dilation: 0,
++        });
++        let image_key = make_image_key(10, 0);
++
++        let glyph_tile = insert_tile(&atlas, glyph_key, small);
++        let image_tile = insert_tile(&atlas, image_key.clone(), small);
++        assert_ne!(glyph_tile.texture_id, image_tile.texture_id);
++
++        atlas.remove(&image_key);
++        assert!(atlas.metal_texture(image_tile.texture_id).is_none());
++        assert_eq!(atlas.texture_bytes(image_tile.texture_id), 0);
++        assert!(atlas.metal_texture(glyph_tile.texture_id).is_some());
++        assert_eq!(atlas.texture_bytes(glyph_tile.texture_id), 1024 * 1024 * 4);
++    }
++
++    #[test]
++    fn test_large_tile_uses_exact_size_dedicated_texture_and_frees_on_remove() {
++        let Some(atlas) = create_atlas() else {
++            return;
++        };
++
++        let small_key = make_image_key(1, 0);
++        let large_key = make_image_key(2, 0);
++        let small_tile = insert_tile(&atlas, small_key, size(DevicePixels(64), DevicePixels(64)));
++        let large_tile = insert_tile(&atlas, large_key.clone(), size(DevicePixels(600), DevicePixels(400)));
++
++        assert_ne!(small_tile.texture_id, large_tile.texture_id);
++        assert_eq!(atlas.texture_bytes(large_tile.texture_id), 600 * 400 * 4);
++        let metal_tex = atlas.metal_texture(large_tile.texture_id).unwrap();
++        assert_eq!((metal_tex.width(), metal_tex.height()), (600, 400));
++
++        atlas.remove(&large_key);
++        assert!(atlas.metal_texture(large_tile.texture_id).is_none());
++        assert_eq!(atlas.texture_bytes(large_tile.texture_id), 0);
++        assert!(atlas.metal_texture(small_tile.texture_id).is_some());
++    }
++
++    #[test]
++    fn test_remove_where_evicts_matching_tiles() {
++        let Some(atlas) = create_atlas() else {
++            return;
++        };
++        let small = size(DevicePixels(64), DevicePixels(64));
++        let key_a = make_image_key(1, 0);
++        let key_b = make_image_key(2, 0);
++        let tile_a = insert_tile(&atlas, key_a, small);
++        let tile_b = insert_tile(&atlas, key_b, small);
++        assert_eq!(tile_a.texture_id, tile_b.texture_id);
++
++        atlas.remove_where(&mut |key| matches!(key, AtlasKey::Image(p) if p.image_id.0 == 1));
++        assert!(atlas.metal_texture(tile_a.texture_id).is_some());
++
++        atlas.remove_where(&mut |key| matches!(key, AtlasKey::Image(p) if p.image_id.0 == 2));
++        assert!(atlas.metal_texture(tile_b.texture_id).is_none());
+     }
+ 
+     #[test]
+@@ -473,7 +602,12 @@ mod tests {
+                 assert_eq!(
+                     state
+                         .backend
+-                        .insert(kind, size(DevicePixels(width), DevicePixels(height)), bytes)
++                        .insert(
++                            kind,
++                            true,
++                            size(DevicePixels(width), DevicePixels(height)),
++                            bytes
++                        )
+                         .err()
+                         .map(|error| error.to_string()),
+                     Some(expected_error.to_owned())
+@@ -498,9 +632,12 @@ mod tests {
+             (AtlasTextureKind::Monochrome, 1),
+             (AtlasTextureKind::Polychrome, 4),
+         ] {
+-            let texture = state
+-                .backend
+-                .push_texture(size(DevicePixels(8), DevicePixels(8)), kind)?;
++            let texture = state.backend.push_texture(
++                size(DevicePixels(8), DevicePixels(8)),
++                kind,
++                false,
++                false,
++            )?;
+             texture.upload(
+                 Point::default(),
+                 &AtlasUpload::new(

@@ -150,7 +150,11 @@ fn every_command_is_named_in_every_language() {
 fn a_web_address_in_the_palette_opens_in_the_browser(cx: &mut TestAppContext) {
     let (ws, cx) = start(cx);
     let tabs = ws.read_with(cx, |ws, _| ws.tab_views().count());
-    cx.simulate_keystrokes("ctrl-t");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-t"
+    } else {
+        "ctrl-t"
+    });
     cx.run_until_parked();
     cx.simulate_input("https://example.com/a?b=1");
     cx.run_until_parked();
@@ -347,9 +351,9 @@ fn recent_commands_come_first_and_a_typed_greater_than_switches(cx: &mut TestApp
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
 
-    // Ctrl+T is the folder box; ">" in it turns it into the command box, and deleting the ">"
-    // turns it back.
-    cx.simulate_keystrokes("ctrl-t");
+    // Go to folder (`⌘T` on macOS, `Ctrl+T` elsewhere); ">" in it turns it into the command box,
+    // and deleting the ">" turns it back.
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("go_to_folder"));
     cx.run_until_parked();
     assert!(!palette(&ws, cx).update(cx, |p, _| p.is_commands()));
     cx.simulate_input(">");
@@ -1110,8 +1114,9 @@ fn only_changes_are_stored_and_a_default_is_not_a_change() {
     assert!(overrides.is_empty());
 
     // A swap changes both commands; swapping back leaves nothing.
-    crate::commands::assign(&mut overrides, "go_up", "ctrl-t", true);
-    assert_eq!(overrides["go_up"], ["ctrl-t"]);
+    let go_to = crate::commands::GO_TO_FOLDER_KEYS[0];
+    crate::commands::assign(&mut overrides, "go_up", go_to, true);
+    assert_eq!(overrides["go_up"], [go_to]);
     assert_eq!(overrides["go_to_folder"], ["alt-up"]);
     crate::commands::assign(&mut overrides, "go_up", "alt-up", true);
     assert!(overrides.is_empty(), "{overrides:?}");
@@ -1294,6 +1299,90 @@ fn go_to_home_is_a_command(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     assert!(cx.debug_bounds("home-path-row").is_some(), "Home shows");
+}
+
+/// What a screen reader was told by "Read status line" (#2206): the status nodes that are not the
+/// window's status bar or a pane's own row, as (node id, text).
+fn said_on_request(cx: &mut VisualTestContext) -> Vec<(accesskit::NodeId, String)> {
+    let screen = screen::Screen::read(cx);
+    screen
+        .with_role("Status")
+        .filter(|n| {
+            ["window-status", "status-row", "status-row-a11y"]
+                .iter()
+                .all(|id| !n.made_as(id))
+        })
+        .map(|n| (n.id(), n.label().to_owned()))
+        .collect()
+}
+
+/// #2206: "Read status line" is in the palette with no key, and reads the pane's status line out;
+/// run again it is read again, as a new line.
+#[gpui::test]
+fn read_status_line_reads_the_line_each_time(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    screen::connect(cx);
+    assert!(said_on_request(cx).is_empty(), "nothing before it is run");
+    let line = ws
+        .update(cx, |ws, cx| ws.active_view().read(cx).status_line(cx))
+        .expect("the pane has a status line");
+
+    cx.simulate_keystrokes(crate::tests::explorer_shortcut("command_palette"));
+    cx.run_until_parked();
+    cx.simulate_input("read status");
+    cx.run_until_parked();
+    assert_eq!(
+        labels(&ws, cx).first(),
+        Some(&t!("cmd.read_status_line").into_owned())
+    );
+    assert_eq!(
+        palette(&ws, cx)
+            .update(cx, |p, _| p.row_shortcuts())
+            .first(),
+        Some(&None),
+        "no key"
+    );
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let first = said_on_request(cx);
+    assert_eq!(first.len(), 1, "{first:?}");
+    // A folder being read again at that moment adds "Loading…" after the count.
+    assert!(first[0].1.starts_with(&line), "{first:?}");
+
+    cx.dispatch_action(crate::workspace::ReadStatusLine);
+    cx.run_until_parked();
+    let second = said_on_request(cx);
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert!(second[0].1.starts_with(&line), "{second:?}");
+    assert_ne!(second[0].0, first[0].0, "a new line, so it is read again");
+}
+
+/// #2206: with the status row hidden (Settings › Browsing) the line is still read; on a page there
+/// is no list, and it says so.
+#[gpui::test]
+fn read_status_line_works_with_the_row_hidden_and_on_a_page(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+    screen::connect(cx);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.status_chip = false, cx));
+    });
+    cx.run_until_parked();
+    let line = ws
+        .update(cx, |ws, cx| ws.active_view().read(cx).status_line(cx))
+        .expect("the pane has a status line with its row hidden");
+    cx.dispatch_action(crate::workspace::ReadStatusLine);
+    cx.run_until_parked();
+    let said = said_on_request(cx);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].1.starts_with(&line), "{said:?}");
+
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    cx.dispatch_action(crate::workspace::ReadStatusLine);
+    cx.run_until_parked();
+    let said = said_on_request(cx);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].1, t!("status.nothing_to_read"));
 }
 
 #[gpui::test]
@@ -1869,4 +1958,83 @@ fn new_tab_menu_hint_tracks_the_native_binding_and_overrides(cx: &mut TestAppCon
         1,
         "custom binding activates the folder tab"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_command_defaults_overrides_and_tab_numbers_stay_coherent(cx: &mut TestAppContext) {
+    let (ws, cx) = start(cx);
+
+    // A8: macOS defaults use Command chords and omit Windows Ctrl+D from Delete.
+    cx.update(|_, cx| {
+        assert_eq!(
+            crate::commands::hint("go_to_folder", cx).as_deref(),
+            Some("⌘T")
+        );
+        assert_eq!(
+            crate::commands::hint("toggle_sidebar", cx).as_deref(),
+            Some("⌘B")
+        );
+        assert_eq!(
+            crate::commands::hint("toggle_sync_browsing", cx).as_deref(),
+            Some("⇧⌘S")
+        );
+        assert_eq!(
+            crate::commands::hint("compare_folders", cx).as_deref(),
+            Some("⇧⌘D")
+        );
+        assert_eq!(
+            crate::commands::hint("fit_columns", cx).as_deref(),
+            Some("⌘+")
+        );
+        assert_eq!(crate::commands::hint("delete", cx).as_deref(), Some("⌘⌫"));
+        assert_eq!(
+            crate::commands::hint("delete_permanently", cx).as_deref(),
+            Some("⌥⌘⌫")
+        );
+        let delete = crate::commands::find("delete").unwrap();
+        assert!(
+            !delete.default_keys().contains(&"ctrl-d"),
+            "macOS delete must not claim Ctrl+D"
+        );
+    });
+
+    // Explicit user overrides (including custom Control chords) are preserved verbatim.
+    set_shortcuts(cx, |keys| {
+        keys.insert("toggle_sidebar".to_owned(), vec!["ctrl-b".to_owned()]);
+    });
+    cx.update(|_, cx| {
+        assert_eq!(
+            crate::commands::hint("toggle_sidebar", cx).as_deref(),
+            Some("⌃B")
+        );
+    });
+    assert_eq!(
+        shortcuts(cx).get("toggle_sidebar"),
+        Some(&vec!["ctrl-b".to_owned()])
+    );
+
+    // Cmd+1..9 switches tabs on macOS; Ctrl+1..9 does not hijack tab switching.
+    cx.dispatch_action(crate::workspace::NewTab);
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.active), 1);
+    cx.simulate_keystrokes("ctrl-1");
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.active), 1);
+    cx.simulate_keystrokes("cmd-1");
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.active), 0);
+    cx.simulate_keystrokes("cmd-9");
+    cx.run_until_parked();
+    assert_eq!(ws.update(cx, |ws, _| ws.active), 1);
+
+    // A9: macOS reset-all message stays free of Windows Win+E / Start-menu claims across locales.
+    for locale in arke_lang::codes() {
+        let msg = t!("settings.reset_all_message_macos", locale = locale);
+        assert_ne!(msg, "settings.reset_all_message_macos", "{locale}");
+        assert!(
+            !msg.contains("Win+E") && !msg.contains("Windows"),
+            "{locale}: {msg}"
+        );
+    }
 }

@@ -109,6 +109,7 @@ impl HomeIndexFixture {
             max_items: None,
             incremental: false,
             private_bytes: || None,
+            searches: Arc::default(),
         };
         let fs = arke_core::fs::macos::home_index_fs(
             Arc::new(arke_core::RealFs),

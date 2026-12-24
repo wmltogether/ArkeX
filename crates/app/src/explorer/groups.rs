@@ -1152,8 +1152,8 @@ impl Explorer {
                 let Some(view) = this.view() else {
                     return;
                 };
-                // Ctrl adds to the existing selection.
-                let mut names: Vec<std::sync::Arc<str>> = if event.modifiers().control {
+                // Cmd (Ctrl on Windows/Linux) adds to the existing selection.
+                let mut names: Vec<std::sync::Arc<str>> = if event.modifiers().secondary(cx) {
                     this.selection.names().cloned().collect()
                 } else {
                     Vec::new()

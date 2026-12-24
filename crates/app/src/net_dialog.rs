@@ -98,6 +98,29 @@ pub(crate) enum Protocol {
     Ftp,
 }
 
+impl Protocol {
+    /// The kinds the add dialog offers, in order (never empty).
+    fn offered(shell: &dyn Shell) -> Vec<Self> {
+        let caps = shell.network_capabilities();
+        let connects_smb = shell.connects_smb();
+        [
+            Self::Smb,
+            Self::SmbClient,
+            Self::Sftp,
+            Self::WebDav,
+            Self::Ftp,
+        ]
+        .into_iter()
+        .filter(|p| match p {
+            Self::Smb => caps.smb && connects_smb,
+            Self::SmbClient => shell.supports_smb_client(),
+            Self::Sftp | Self::Ftp => true,
+            Self::WebDav => caps.webdav,
+        })
+        .collect()
+    }
+}
+
 /// The open list of drive letters.
 struct LetterList {
     /// The option the keyboard is on, the chosen one until a key moves it.
@@ -228,12 +251,17 @@ impl NetDialog {
             NetDialogKind::Map { letters } => letters.last().copied(),
             _ => None,
         };
-        let mut protocol =
-            if matches!(kind, NetDialogKind::Map { .. }) && !shell.network_capabilities().smb {
-                Protocol::Sftp
-            } else {
-                Protocol::Smb
-            };
+        // Default to SMB when the native share tab is offered (#1791); otherwise SFTP so the
+        // dialog opens on a protocol that supports saved credentials even when app-managed SMB
+        // is also offered on macOS.
+        let offered = Protocol::offered(shell.as_ref());
+        let mut protocol = if offered.contains(&Protocol::Smb) {
+            Protocol::Smb
+        } else if offered.contains(&Protocol::Sftp) {
+            Protocol::Sftp
+        } else {
+            offered[0]
+        };
         let mut use_key = false;
         if let NetDialogKind::RemoteLogin { url, key_file: key } = &kind
             && let Some(url) = RemoteUrl::from_path(url)
@@ -315,6 +343,9 @@ impl NetDialog {
             InputEvent::Confirm => self.submit(cx),
             InputEvent::Cancel => self.cancel(cx),
             InputEvent::Changed => {
+                if input == &self.host {
+                    self.take_password_from_host(cx);
+                }
                 // Another server or account: a pending host key no longer applies.
                 if (input == &self.host || input == &self.port) && self.pending_key.take().is_some()
                 {
@@ -340,6 +371,21 @@ impl NetDialog {
         cx.emit(NetDialogEvent::Closed);
     }
 
+    /// An address with a password in it (`ftp://user:password@host:port/dir`, #2151), as the path
+    /// bar takes one (`arke_core::remote::split_password`): the password moves to the masked
+    /// Password field and the Server field keeps `user@host:port/dir`, so it is never on view,
+    /// nor in the Server field's Undo (`set_text` starts that over).
+    fn take_password_from_host(&mut self, cx: &mut Context<Self>) {
+        let text = self.host.read(cx).text().to_owned();
+        let Some((address, password)) = arke_core::remote::split_password(&text) else {
+            return;
+        };
+        self.host
+            .update(cx, |input, cx| input.set_text(address, cx));
+        self.password
+            .update(cx, |input, cx| input.set_text(password, cx));
+    }
+
     fn clear_password(&mut self, cx: &mut Context<Self>) {
         self.password.update(cx, |input, cx| input.set_text("", cx));
     }
@@ -353,7 +399,8 @@ impl NetDialog {
     }
 
     fn set_protocol(&mut self, protocol: Protocol, window: &mut Window, cx: &mut Context<Self>) {
-        if self.protocol == protocol || !self.protocols().contains(&protocol) {
+        if self.protocol == protocol || !Protocol::offered(self.shell.as_ref()).contains(&protocol)
+        {
             return;
         }
         let previous = self.protocol;
@@ -653,11 +700,13 @@ impl NetDialog {
         reason = "one flow: host key, plain-http consent, sign-in and the folder check in order"
     )]
     fn submit_remote(&mut self, cx: &mut Context<Self>) {
-        if !self.protocols().contains(&self.protocol) {
+        if !Protocol::offered(self.shell.as_ref()).contains(&self.protocol) {
             self.error = Some(crate::shell::ShellError::Unsupported.to_string().into());
             cx.notify();
             return;
         }
+        // Whatever got a password into the Server field without a change event.
+        self.take_password_from_host(cx);
         let url = match self.remote_url(cx) {
             Ok(url) => url,
             Err(why) => {
@@ -805,6 +854,12 @@ impl NetDialog {
     #[cfg(test)]
     pub(crate) fn remote_url_for_test(&self, cx: &App) -> Result<RemoteUrl, String> {
         self.remote_url(cx)
+    }
+
+    /// What the Password field holds, for tests (the field itself is masked).
+    #[cfg(test)]
+    pub(crate) fn password_for_test(&self, cx: &App) -> String {
+        self.password.read(cx).text().to_owned()
     }
 }
 
@@ -1008,58 +1063,45 @@ impl NetDialog {
             && self.shell.network_capabilities().remember_passwords
     }
 
-    fn protocols(&self) -> Vec<Protocol> {
-        let caps = self.shell.network_capabilities();
-        [
-            Protocol::Smb,
-            Protocol::SmbClient,
-            Protocol::Sftp,
-            Protocol::WebDav,
-            Protocol::Ftp,
-        ]
-        .into_iter()
-        .filter(|p| match p {
-            Protocol::Smb => caps.smb,
-            Protocol::SmbClient => self.shell.supports_smb_client(),
-            Protocol::Sftp | Protocol::Ftp => true,
-            Protocol::WebDav => caps.webdav,
-        })
-        .collect()
-    }
-
     fn render_protocols(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let all = self.protocols();
+        let all = Protocol::offered(self.shell.as_ref());
         let selected = all.iter().position(|p| *p == self.protocol);
-        let keys = all.clone();
+        let picks = all.clone();
         chip_group(
             "net-protocols",
             t!("net.protocol").into_owned(),
             &self.chip_keys[0],
             (all.len(), selected),
-            move |this, ix, window, cx| this.set_protocol(keys[ix], window, cx),
+            move |this, ix, window, cx| this.set_protocol(picks[ix], window, cx),
             cx,
         )
         .children(
-            [
-                (Protocol::Smb, t!("net.proto_smb")),
-                (Protocol::SmbClient, t!("net.proto_smb_client")),
-                (Protocol::Sftp, t!("net.proto_sftp")),
-                (Protocol::WebDav, t!("net.proto_dav")),
-                (Protocol::Ftp, t!("net.proto_ftp")),
-            ]
-            .into_iter()
-            .filter(|(protocol, _)| all.contains(protocol))
-            .enumerate()
-            .map(|(ix, (protocol, text))| {
-                chip(
-                    ("net-proto", ix),
-                    text.into_owned(),
-                    self.protocol == protocol,
-                )
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.set_protocol(protocol, window, cx);
-                }))
-            }),
+            all.into_iter()
+                .map(|protocol| {
+                    (
+                        protocol,
+                        match protocol {
+                            Protocol::Smb => t!("net.proto_smb"),
+                            Protocol::SmbClient => t!("net.proto_smb_client"),
+                            Protocol::Sftp => t!("net.proto_sftp"),
+                            Protocol::WebDav => t!("net.proto_dav"),
+                            Protocol::Ftp => t!("net.proto_ftp"),
+                        },
+                    )
+                })
+                .enumerate()
+                .map(|(ix, (protocol, text))| {
+                    chip(
+                        ("net-proto", ix),
+                        text.into_owned(),
+                        self.protocol == protocol,
+                    )
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, window, cx| {
+                            this.set_protocol(protocol, window, cx);
+                        },
+                    ))
+                }),
         )
     }
 

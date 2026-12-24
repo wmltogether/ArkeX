@@ -17,7 +17,8 @@ use super::{
     unix_secs,
 };
 use crate::entry::{Entry, EntryKind};
-use crate::fs::{Fs, boundary::Boundary};
+use crate::fs::Fs;
+pub(crate) use crate::fs::boundary::Boundary;
 use crate::journal::{LISTED_ROOT, Listed};
 
 /// Folder listings at most waiting for the walk's collector (#1242): more than the listers have in

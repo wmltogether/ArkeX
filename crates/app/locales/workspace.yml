@@ -2209,6 +2209,38 @@ cmd.edit_layout:
   it: Modifica layout
   pl: Edytuj układ
   uk: Редагувати макет
+cmd.read_status_line:
+  en: Read status line
+  zh-TW: 朗讀狀態列
+  zh-CN: 朗读状态栏
+  de: Statuszeile vorlesen
+  es: Leer la barra de estado
+  pt-BR: Ler a barra de status
+  ja: ステータスバーを読み上げ
+  ru: "Прочитать строку состояния"
+  fr: "Lire la barre d'état"
+  ko: "상태 표시줄 읽기"
+  th: "อ่านแถบสถานะ"
+  vi: Đọc thanh trạng thái
+  it: Leggi la barra di stato
+  pl: Odczytaj pasek stanu
+  uk: Прочитати рядок стану
+status.nothing_to_read:
+  en: Nothing to read here
+  zh-TW: 這裡沒有可朗讀的狀態
+  zh-CN: 这里没有可朗读的状态
+  de: Hier gibt es nichts vorzulesen
+  es: No hay nada que leer aquí
+  pt-BR: Não há nada para ler aqui
+  ja: ここには読み上げる内容がありません
+  ru: "Здесь нечего читать"
+  fr: "Rien à lire ici"
+  ko: "여기에는 읽을 내용이 없습니다"
+  th: "ไม่มีสิ่งที่ต้องอ่านที่นี่"
+  vi: Không có gì để đọc ở đây
+  it: Niente da leggere qui
+  pl: Nie ma tu nic do odczytania
+  uk: Тут нічого читати
 cmd.go_up:
   en: Up one level
   zh-TW: 上一層
@@ -3108,21 +3140,21 @@ layout.tip:
   pl: Przeciągaj przyciski, aby je przenosić; Esc anuluje.
   uk: Перетягніть кнопки, щоб перемістити їх; Esc — скасувати.
 layout.keys:
-  en: "Shift+Alt with an arrow key moves the item, Delete hides it, Enter shows it again; Esc cancels."
-  zh-TW: "Shift+Alt 加方向鍵移動項目，Delete 隱藏，Enter 重新顯示；按 Esc 取消。"
-  zh-CN: "Shift+Alt 加方向键移动项目，Delete 隐藏，Enter 重新显示；按 Esc 取消。"
-  de: "Umschalt+Alt mit einer Pfeiltaste verschiebt das Element, Entf blendet es aus, Eingabe wieder ein; Esc bricht ab."
-  es: "Mayús+Alt con una tecla de flecha mueve el elemento, Supr lo oculta, Entrar lo vuelve a mostrar; Esc cancela."
-  pt-BR: "Shift+Alt com uma seta move o item, Delete o oculta, Enter o mostra de novo; Esc cancela."
-  ja: "Shift+Alt と方向キーで項目を移動、Delete で非表示、Enter で再表示します。Esc でキャンセルします。"
-  ru: "Shift+Alt со стрелкой перемещает элемент, Delete скрывает его, Enter показывает снова; Esc — отмена."
-  fr: "Shift+Alt avec une flèche déplace l'élément, Suppr le masque, Entrée l'affiche de nouveau ; Échap annule."
-  ko: "Shift+Alt와 화살표 키로 항목을 이동하고, Delete로 숨기고, Enter로 다시 표시합니다. Esc 키를 누르면 취소됩니다."
-  th: "กด Shift+Alt พร้อมปุ่มลูกศรเพื่อย้ายรายการ กด Delete เพื่อซ่อน กด Enter เพื่อแสดงอีกครั้ง กด Esc เพื่อยกเลิก"
-  vi: Shift+Alt với phím mũi tên để di chuyển mục, Delete để ẩn, Enter để hiển thị lại; Esc để hủy.
-  it: Maiusc+Alt con un tasto freccia sposta l’elemento, Canc lo nasconde, Invio lo mostra di nuovo; Esc annulla.
-  pl: Shift+Alt ze strzałką przesuwa element, Delete ukrywa go, Enter pokazuje go ponownie; Esc anuluje.
-  uk: Shift+Alt зі стрілкою переміщує елемент, Delete ховає його, Enter показує знову; Esc — скасувати.
+  en: "%{move_key} with an arrow key moves the item, %{delete_key} hides it, %{enter_key} shows it again; %{esc_key} cancels."
+  zh-TW: "%{move_key} 加方向鍵移動項目，%{delete_key} 隱藏，%{enter_key} 重新顯示；按 %{esc_key} 取消。"
+  zh-CN: "%{move_key} 加方向键移动项目，%{delete_key} 隐藏，%{enter_key} 重新显示；按 %{esc_key} 取消。"
+  de: "%{move_key} mit einer Pfeiltaste verschiebt das Element, %{delete_key} blendet es aus, %{enter_key} wieder ein; %{esc_key} bricht ab."
+  es: "%{move_key} con una tecla de flecha mueve el elemento, %{delete_key} lo oculta, %{enter_key} lo vuelve a mostrar; %{esc_key} cancela."
+  pt-BR: "%{move_key} com uma seta move o item, %{delete_key} o oculta, %{enter_key} o mostra de novo; %{esc_key} cancela."
+  ja: "%{move_key} と方向キーで項目を移動、%{delete_key} で非表示、%{enter_key} で再表示します。%{esc_key} でキャンセルします。"
+  ru: "%{move_key} со стрелкой перемещает элемент, %{delete_key} скрывает его, %{enter_key} показывает снова; %{esc_key} — отмена."
+  fr: "%{move_key} avec une flèche déplace l'élément, %{delete_key} le masque, %{enter_key} l'affiche de nouveau ; %{esc_key} annule."
+  ko: "%{move_key}와 화살표 키로 항목을 이동하고, %{delete_key}로 숨기고, %{enter_key}로 다시 표시합니다. %{esc_key} 키를 누르면 취소됩니다."
+  th: "กด %{move_key} พร้อมปุ่มลูกศรเพื่อย้ายรายการ กด %{delete_key} เพื่อซ่อน กด %{enter_key} เพื่อแสดงอีกครั้ง กด %{esc_key} เพื่อยกเลิก"
+  vi: "%{move_key} với phím mũi tên để di chuyển mục, %{delete_key} để ẩn, %{enter_key} để hiển thị lại; %{esc_key} để hủy."
+  it: "%{move_key} con un tasto freccia sposta l’elemento, %{delete_key} lo nasconde, %{enter_key} lo mostra di nuovo; %{esc_key} annulla."
+  pl: "%{move_key} ze strzałką przesuwa element, %{delete_key} ukrywa go, %{enter_key} pokazuje go ponownie; %{esc_key} anuluje."
+  uk: "%{move_key} зі стрілкою переміщує елемент, %{delete_key} ховає його, %{enter_key} показує знову; %{esc_key} — скасувати."
 layout.unshown:
   en: "Not shown here now"
   zh-TW: "目前沒有顯示的"

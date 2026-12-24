@@ -12,7 +12,7 @@ use std::sync::Arc;
 use arke_core::Entry;
 use arke_core::archive::{ArchiveListing, archive_kind};
 use arke_core::filetype::{FileKind, known_kind};
-use arke_core::format::{format_size, type_label};
+use arke_core::format::format_size;
 use arke_core::text::TextEncoding;
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, MouseDownEvent, MouseMoveEvent, ObjectFit, Pixels,
@@ -151,6 +151,7 @@ pub(crate) struct PreviewPane {
     pub(super) events_tx: flume::Sender<AppEvent>,
     /// The item shown, and what was read of it.
     pub(crate) preview: Option<Preview>,
+    pub(super) bundle_info: Option<Box<crate::shell::BundleInfo>>,
     /// The reads, scrolling, zoom and dividers.
     pub(crate) previewer: Previewer,
     /// Dates as the details show them (see `details.rs`), kept for the minute they were made in.
@@ -171,11 +172,13 @@ impl PreviewPane {
         events_tx: flume::Sender<AppEvent>,
         cx: &mut Context<Self>,
     ) -> Self {
+        PdfCache::register_droppable(cx);
         Self {
             props: PreviewProps::default(),
             services,
             events_tx,
             preview: None,
+            bundle_info: None,
             previewer: Previewer::new(),
             dates: std::cell::RefCell::default(),
             look_first: std::cell::RefCell::default(),
@@ -234,6 +237,7 @@ impl PreviewPane {
 
     /// Nothing to show: the item goes, and with it its pictures on the GPU.
     pub(in crate::explorer) fn clear(&mut self, cx: &mut Context<Self>) {
+        self.bundle_info = None;
         // Called on every render of a pane with nothing to show: only a preview that goes
         // redraws, or the pane would be asked to draw again each frame.
         if self.preview.is_some() {
@@ -572,10 +576,11 @@ impl PreviewPane {
     /// actions don't fit side by side (a narrow pane, a long name), the actions move to a line of
     /// their own and the name gets the whole width, wrapping instead of being cut.
     pub(super) fn pane_title(&self, preview: &Preview, cx: &mut Context<Self>) -> AnyElement {
-        // A shortcut or link has no icon of Arke's that says what it opens: its own, as in the list.
+        // Packages and shortcuts keep the system icon that identifies what they open.
         let own = &self.props.icon;
         let leads = known_kind(&preview.path, &preview.entry) == FileKind::Shortcut
-            || crate::media::is_file_link(&preview.entry);
+            || crate::media::is_file_link(&preview.entry)
+            || preview.entry.is_package();
         let icon = own
             .image
             .as_ref()
@@ -827,8 +832,13 @@ impl PreviewPane {
         if !preview.entry.is_dir_like() {
             return Some(format_size(preview.entry.size));
         }
-        if !self.services.shell.supports_explorer_folder_sizes() {
+        if !self.services.shell.supports_explorer_folder_sizes() && !preview.entry.is_package() {
             return None;
+        }
+        if preview.entry.is_package()
+            && matches!(self.folder_total(), Some(Total::Calculating) | None)
+        {
+            return Some(t!("props.calculating").into_owned());
         }
         match self.folder_total() {
             Some(Total::Known(bytes)) => Some(format_size(bytes)),
@@ -851,7 +861,17 @@ impl PreviewPane {
 
     pub(super) fn preview_details(&self, preview: &Preview) -> Vec<(String, String)> {
         let shell = &self.services.shell;
-        let mut rows = vec![(t!("col.type").to_string(), type_label(&preview.entry))];
+        let mut rows = vec![(
+            t!("col.type").to_string(),
+            crate::bundle_info::kind(&preview.entry, self.bundle_info.as_deref()),
+        )];
+        if let Some(info) = self.bundle_info.as_deref() {
+            rows.extend(
+                crate::bundle_info::rows(info)
+                    .into_iter()
+                    .map(|(_, label, value)| (label, value)),
+            );
+        }
         if let Some(size) = self.size_row(preview) {
             rows.push((t!("col.size").to_string(), size));
         }
@@ -882,33 +902,7 @@ impl PreviewPane {
                 }
             }
         }
-        // A video's or audio file's own details (#574), as File Explorer has them.
-        if let Some(media) = self.media_shown() {
-            if let Some((width, height)) = media.resolution() {
-                rows.push((
-                    t!("preview.dimensions").to_string(),
-                    format!("{width} × {height}"),
-                ));
-            }
-            if let Some(ms) = media.duration_ms {
-                rows.push((
-                    t!("preview.duration").to_string(),
-                    arke_core::media_info::format_duration(ms),
-                ));
-            }
-            if let Some(bitrate) = media.bitrate {
-                rows.push((
-                    t!("preview.bitrate").to_string(),
-                    arke_core::media_info::format_bitrate(bitrate),
-                ));
-            }
-            if let Some(rate) = media.frame_rate {
-                rows.push((
-                    t!("preview.frame_rate").to_string(),
-                    arke_core::media_info::format_frame_rate(rate),
-                ));
-            }
-        }
+        self.append_media_details(&mut rows);
         if let PreviewBody::Gzip(inner)
         | PreviewBody::Text {
             inner: Some(inner), ..
@@ -947,6 +941,36 @@ impl PreviewPane {
                 .map_or_default(|folder| arke_core::path::shown_text(&folder)),
         ));
         rows
+    }
+
+    fn append_media_details(&self, rows: &mut Vec<(String, String)>) {
+        // A video's or audio file's own details (#574), as File Explorer has them.
+        if let Some(media) = self.media_shown() {
+            if let Some((width, height)) = media.resolution() {
+                rows.push((
+                    t!("preview.dimensions").to_string(),
+                    format!("{width} × {height}"),
+                ));
+            }
+            if let Some(ms) = media.duration_ms {
+                rows.push((
+                    t!("preview.duration").to_string(),
+                    arke_core::media_info::format_duration(ms),
+                ));
+            }
+            if let Some(bitrate) = media.bitrate {
+                rows.push((
+                    t!("preview.bitrate").to_string(),
+                    arke_core::media_info::format_bitrate(bitrate),
+                ));
+            }
+            if let Some(rate) = media.frame_rate {
+                rows.push((
+                    t!("preview.frame_rate").to_string(),
+                    arke_core::media_info::format_frame_rate(rate),
+                ));
+            }
+        }
     }
 
     /// Scrollable content (text, Markdown, folders, archives) gets a scrollbar overlay.
@@ -1685,7 +1709,7 @@ impl PreviewPane {
             },
             move |bounds, (), window, _| {
                 if bounds.size.height.clamp(pane_frame_min_h(), frame_h) != shown.height {
-                    window.refresh();
+                    crate::redraw::after_this_frame(window);
                 }
             },
         )
@@ -1706,7 +1730,7 @@ impl PreviewPane {
             },
             move |bounds, (), window, _| {
                 if share_set && bounds.size.height != used_column {
-                    window.refresh();
+                    crate::redraw::after_this_frame(window);
                 }
             },
         )
@@ -2047,6 +2071,19 @@ pub(super) fn loading_skeleton(since: std::time::Instant) -> AnyElement {
 
 /// The previewed file's type icon, by what its content was found to be where its name doesn't say.
 pub(super) fn preview_icon(preview: &Preview, size: gpui::Pixels) -> AnyElement {
+    if preview.entry.is_package() {
+        if let PreviewBody::Image { image, .. } = &preview.body {
+            return img(Arc::clone(image))
+                .size(size)
+                .object_fit(ObjectFit::Contain)
+                .into_any_element();
+        }
+        return typed_icon(
+            arke_core::filetype::kind_for_extension(preview.entry.extension()),
+            preview.entry.extension(),
+            size,
+        );
+    }
     typed_icon(
         known_kind(&preview.path, &preview.entry),
         preview.entry.extension(),

@@ -1373,6 +1373,14 @@ fn drawn_rows(keys: &[&str]) -> Vec<String> {
     keys.iter()
         .map(|k| match k.split_once('|') {
             _ if *k == "-" => "-".to_owned(),
+            Some((label, "menu.ctrl_click")) => format!(
+                "{} [{}]",
+                t!(label),
+                t!(
+                    "menu.ctrl_click",
+                    mod_key = crate::commands::secondary_modifier_label()
+                )
+            ),
             Some((label, key)) => format!("{} [{}]", t!(label), t!(key)),
             None => t!(*k).into_owned(),
         })
@@ -1492,6 +1500,59 @@ fn folder_menus_match_wherever_the_folder_is(cx: &mut TestAppContext) {
     assert_eq!(side_menus::drawn(cx), Some(tile));
 }
 
+/// A favorite whose folder is gone still has "Remove from favorites" in its menu, wherever it is
+/// shown: a tile, a list row, a card on Home and a button of the collapsed sidebar, whether or not
+/// the pane has tried to open it.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_favorite_with_its_folder_gone_can_be_removed_everywhere(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    // Neither folder is in the fake file system.
+    change(cx, |st| {
+        st.favorites = Some(vec![p("gone1")]);
+        st.pinned = vec![p("gone2")];
+    });
+    refresh(cx);
+    let remove = t!("sidebar.remove_favorite").into_owned();
+    let has_remove = |cx: &mut VisualTestContext, selector: &str| {
+        // The last menu closes first, as a click elsewhere closes it.
+        click(cx, over_the_content());
+        side_menus::right_click(cx, selector);
+        if side_menus::labels(cx).is_none() {
+            side_menus::right_click(cx, selector);
+        }
+        let labels = side_menus::labels(cx).unwrap_or_else(|| panic!("{selector}: no menu"));
+        labels.contains(&remove)
+    };
+    assert!(has_remove(cx, "tile-slot-0"), "a tile");
+    assert!(has_remove(cx, "pin-row-0"), "a list row");
+
+    // The pane failed to open the folder (its error page is up): the same.
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    view.update(cx, |v, cx| {
+        v.navigate(p("gone1"), NavKind::New, cx);
+    });
+    // With a folder already shown the failure is a notice; with none, the error page.
+    wait_until(cx, &view, "the failure", |v| {
+        v.failed.is_some() || v.error.is_some()
+    });
+    refresh(cx);
+    assert!(has_remove(cx, "tile-slot-0"), "a tile, after it failed");
+    assert!(has_remove(cx, "pin-row-0"), "a list row, after it failed");
+
+    open_home(cx, false);
+    refresh(cx);
+    assert!(has_remove(cx, "home-favorite gone1"), "a card on Home");
+
+    change(cx, |st| st.sidebar_collapsed = true);
+    refresh(cx);
+    assert!(
+        has_remove(cx, "rail gone1"),
+        "a button of the collapsed sidebar"
+    );
+    assert!(has_remove(cx, "rail gone2"), "a list button of it");
+}
+
 /// On Home, a favorite's menu has the items of "More options" in it as well when Settings ›
 /// Context menu says so (#885): Arke's rows first, then Windows'.
 #[gpui::test]
@@ -1527,7 +1588,10 @@ fn a_home_favorites_menu_has_the_windows_items_in_it(cx: &mut TestAppContext) {
     let first = format!(
         "{} [{}]",
         t!("sidebar.open_in_new_tab"),
-        t!("menu.ctrl_click")
+        t!(
+            "menu.ctrl_click",
+            mod_key = crate::commands::secondary_modifier_label()
+        )
     );
     assert_eq!(rows.first(), Some(&first), "{rows:?}");
 }

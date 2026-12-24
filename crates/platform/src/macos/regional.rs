@@ -4,6 +4,8 @@
 //! 12 or 24 hour clock and any custom time pattern (with seconds when that pattern has them), as
 //! the system's own date formatters apply them. Which language the interface starts in follows
 //! the ordered preferred-language list, the way macOS picks a localization for an application.
+//! Callers may request the app's active locale; compatible native regional overrides remain,
+//! while a different language uses Foundation's formats for that locale.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -67,6 +69,7 @@ const MEMO_LIMIT: usize = 4096;
 #[derive(Default)]
 struct Formatters {
     generation: u64,
+    locale: Option<String>,
     by_layout: HashMap<Layout, Option<Retained<NSDateFormatter>>>,
     texts: HashMap<(Layout, i64), String>,
 }
@@ -247,13 +250,40 @@ fn build_formatter(layout: Layout, locale: &NSLocale) -> Option<Retained<NSDateF
 
 /// `wall_secs` (seconds since 1970 on the local wall clock: the Unix time plus the UTC offset
 /// then) written as `layout` in the user's regional format.
-fn format(layout: Layout, wall_secs: i64) -> Option<String> {
+#[expect(
+    deprecated,
+    reason = "NSLocale::regionCode requires macOS 14; macOS 13 remains supported"
+)]
+fn locale_region(locale: &NSLocale) -> Option<Retained<NSString>> {
+    locale.countryCode()
+}
+
+fn formatter_locale(requested: Option<&str>, current: Retained<NSLocale>) -> Retained<NSLocale> {
+    let Some(identifier) = requested else {
+        return current;
+    };
+    let selected = NSLocale::localeWithLocaleIdentifier(&NSString::from_str(identifier));
+    let same_region = locale_region(&selected)
+        .is_none_or(|country| locale_region(&current).is_some_and(|value| value == country));
+    let same_script = selected
+        .scriptCode()
+        .is_none_or(|script| current.scriptCode().is_some_and(|value| value == script));
+    if selected.languageCode() == current.languageCode() && same_region && same_script {
+        // Keep native regional overrides when the app requests the same language/variant.
+        current
+    } else {
+        selected
+    }
+}
+
+fn format(layout: Layout, wall_secs: i64, locale: Option<&str>) -> Option<String> {
     watch_locale_changes();
     let generation = LOCALE_GENERATION.load(Ordering::Acquire);
     FORMATTERS.with_borrow_mut(|cache| {
-        if cache.generation != generation {
+        if cache.generation != generation || cache.locale.as_deref() != locale {
             *cache = Formatters {
                 generation,
+                locale: locale.map(str::to_owned),
                 ..Formatters::default()
             };
         }
@@ -264,7 +294,9 @@ fn format(layout: Layout, wall_secs: i64) -> Option<String> {
             let formatter = cache
                 .by_layout
                 .entry(layout)
-                .or_insert_with(|| build_formatter(layout, &NSLocale::currentLocale()))
+                .or_insert_with(|| {
+                    build_formatter(layout, &formatter_locale(locale, NSLocale::currentLocale()))
+                })
                 .as_ref()?;
             let date = NSDate::dateWithTimeIntervalSince1970(wall_secs as f64);
             Some(formatter.stringFromDate(&date).to_string())
@@ -282,25 +314,26 @@ fn format(layout: Layout, wall_secs: i64) -> Option<String> {
 
 /// The date and time of day at `wall_secs` in the user's regional format, in the order and
 /// joined as the system writes them (`12/14/2026, 1:36 AM`, `14.12.2026, 01:36`).
-pub fn date_time(wall_secs: i64, length: DateLength) -> Option<String> {
-    format(Layout::DateTime(length), wall_secs)
+/// `locale` selects an app language; `None` follows the system region.
+pub fn date_time(wall_secs: i64, length: DateLength, locale: Option<&str>) -> Option<String> {
+    format(Layout::DateTime(length), wall_secs, locale)
 }
 
 /// The date at `wall_secs` in the user's regional format.
-pub fn date(wall_secs: i64, length: DateLength) -> Option<String> {
-    format(Layout::Date(length), wall_secs)
+pub fn date(wall_secs: i64, length: DateLength, locale: Option<&str>) -> Option<String> {
+    format(Layout::Date(length), wall_secs, locale)
 }
 
 /// The month and day at `wall_secs` in the user's short regional date order, without the year
 /// (`04.12.`, `12/4`, `04/12`, `12/04`).
-pub fn month_day(wall_secs: i64) -> Option<String> {
-    format(Layout::MonthDay, wall_secs)
+pub fn month_day(wall_secs: i64, locale: Option<&str>) -> Option<String> {
+    format(Layout::MonthDay, wall_secs, locale)
 }
 
 /// The time of day at `wall_secs` in the user's time pattern: their 12 or 24 hour clock, and
 /// the seconds when a custom pattern of theirs shows them.
-pub fn time_of_day(wall_secs: i64) -> Option<String> {
-    format(Layout::Time, wall_secs)
+pub fn time_of_day(wall_secs: i64, locale: Option<&str>) -> Option<String> {
+    format(Layout::Time, wall_secs, locale)
 }
 
 /// The language identifiers the user ordered in System Settings, most preferred first
@@ -520,9 +553,12 @@ mod tests {
     #[test]
     fn the_current_formats_are_remembered_until_the_locale_changes() {
         let at = wall(2026, 12, 14, 13, 6, 9);
-        let first = date_time(at, DateLength::Short).expect("the system formats a date");
+        let first = date_time(at, DateLength::Short, None).expect("the system formats a date");
         assert!(!first.is_empty());
-        assert_eq!(date_time(at, DateLength::Short).as_deref(), Some(&*first));
+        assert_eq!(
+            date_time(at, DateLength::Short, None).as_deref(),
+            Some(&*first)
+        );
         assert!(FORMATTERS.with_borrow(|cache| {
             cache
                 .texts
@@ -536,11 +572,42 @@ mod tests {
             NSNotificationCenter::defaultCenter().postNotificationName_object(name, None);
         }
         assert!(LOCALE_GENERATION.load(Ordering::Acquire) > before);
-        assert_eq!(date_time(at, DateLength::Short).as_deref(), Some(&*first));
+        assert_eq!(
+            date_time(at, DateLength::Short, None).as_deref(),
+            Some(&*first)
+        );
         assert_eq!(
             FORMATTERS.with_borrow(|cache| cache.generation),
             LOCALE_GENERATION.load(Ordering::Acquire)
         );
+    }
+
+    #[test]
+    fn changing_the_requested_locale_replaces_cached_date_texts() {
+        let at = wall(2026, 12, 14, 13, 6, 9);
+        let english = date_time(at, DateLength::Long, Some("en")).unwrap();
+        assert!(english.contains("December"), "{english}");
+        let chinese = date_time(at, DateLength::Long, Some("zh-CN")).unwrap();
+        assert!(
+            chinese.contains('年') && chinese.contains('月'),
+            "{chinese}"
+        );
+        let french = date_time(at, DateLength::Long, Some("fr")).unwrap();
+        assert!(french.contains("décembre"), "{french}");
+        assert_eq!(date_time(at, DateLength::Long, Some("en")), Some(english));
+    }
+
+    #[test]
+    fn a_compatible_app_language_retains_the_native_regional_locale() {
+        let current = NSLocale::localeWithLocaleIdentifier(&NSString::from_str("en_GB"));
+        let identifier = current.localeIdentifier();
+        assert_eq!(
+            formatter_locale(Some("en"), current).localeIdentifier(),
+            identifier
+        );
+        let current = NSLocale::localeWithLocaleIdentifier(&NSString::from_str("pt_PT"));
+        let selected = formatter_locale(Some("pt-BR"), current);
+        assert_eq!(locale_region(&selected).unwrap().to_string(), "BR");
     }
 
     #[test]
@@ -572,8 +639,8 @@ mod tests {
                     let v_true = NSNumber::new_bool(true);
                     set_domain(&[&k_locale, &k_24], &[&v_locale, &v_true]);
                     assert_eq!(user_locale_name(), "en-US");
-                    assert_eq!(time_of_day(at).as_deref(), Some("13:06"));
-                    let short = date_time(at, DateLength::Short).unwrap();
+                    assert_eq!(time_of_day(at, None).as_deref(), Some("13:06"));
+                    let short = date_time(at, DateLength::Short, None).unwrap();
                     assert!(short.contains("12/14/2026"), "{short}");
                     assert!(short.contains("13:06"), "{short}");
                 }
@@ -583,9 +650,9 @@ mod tests {
                     let v_locale = NSString::from_str("de_DE");
                     let v_true = NSNumber::new_bool(true);
                     set_domain(&[&k_locale, &k_12], &[&v_locale, &v_true]);
-                    let clock = time_of_day(at).unwrap();
+                    let clock = time_of_day(at, None).unwrap();
                     assert!(clock.starts_with("1:06"), "{clock}");
-                    let short = date_time(at, DateLength::Short).unwrap();
+                    let short = date_time(at, DateLength::Short, None).unwrap();
                     assert!(short.contains("14.12.2026"), "{short}");
                     assert!(short.contains("1:06"), "{short}");
                 }
@@ -600,11 +667,11 @@ mod tests {
                         &[&*v_pattern],
                     );
                     set_domain(&[&k_locale, &k_time], &[&v_locale, &patterns]);
-                    assert_eq!(time_of_day(at).as_deref(), Some("13:06:09"));
-                    let short = date_time(at, DateLength::Short).unwrap();
+                    assert_eq!(time_of_day(at, None).as_deref(), Some("13:06:09"));
+                    let short = date_time(at, DateLength::Short, None).unwrap();
                     assert!(short.contains("12/14/2026"), "{short}");
                     assert!(short.contains("13:06:09"), "{short}");
-                    let long = date_time(at, DateLength::Long).unwrap();
+                    let long = date_time(at, DateLength::Long, None).unwrap();
                     assert!(long.contains("December 14, 2026"), "{long}");
                     assert!(long.contains("13:06:09"), "{long}");
                 }
@@ -621,9 +688,9 @@ mod tests {
                     assert_eq!(system_display_locale(), Some("th"));
                     assert_eq!(ui_locale(), "th");
                     assert_eq!(user_locale_name(), "th-TH");
-                    let short = date(at, DateLength::Short).unwrap();
+                    let short = date(at, DateLength::Short, None).unwrap();
                     assert!(short.contains("2569") || short.contains("2026"), "{short}");
-                    let long = date_time(at, DateLength::Long).unwrap();
+                    let long = date_time(at, DateLength::Long, None).unwrap();
                     assert!(!long.is_empty());
                 }
                 other => panic!("unexpected regional test case: {other}"),

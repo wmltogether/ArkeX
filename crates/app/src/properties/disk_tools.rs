@@ -142,7 +142,7 @@ impl Properties {
                 .unwrap_or(true)
         });
         cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() && this.tools_tab == super::tools::Pane::DiskTools {
+            if window.is_window_active() && this.pane == super::tabs::Pane::DiskTools {
                 this.refresh_native_disk(cx);
             }
         })

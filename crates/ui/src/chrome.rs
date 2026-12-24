@@ -44,7 +44,12 @@ pub fn resize_frame(window: &gpui::Window) -> Option<gpui::AnyElement> {
 #[cfg(target_os = "macos")]
 pub use crate::platform::macos_material::{apply_window_material, has_liquid_glass};
 
-/// Restores native macOS window order without activating the application, and queries active Space
-/// membership for external window reuse.
 #[cfg(target_os = "macos")]
-pub use crate::platform::macos_window_stack::{stack_windows, windows_on_current_space};
+pub use crate::platform::macos_window_geometry::set_maximum_content_width;
+
+/// Restores native macOS window order without activating the application, and queries active Space
+/// membership and miniaturized state.
+#[cfg(target_os = "macos")]
+pub use crate::platform::macos_window_stack::{
+    minimized_windows, stack_windows, windows_on_current_space,
+};

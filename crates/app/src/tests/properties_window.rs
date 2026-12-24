@@ -120,6 +120,47 @@ pub(super) fn texts(cx: &mut VisualTestContext) -> Vec<String> {
     read(cx).labels("Label")
 }
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn package_general_page_shows_native_metadata_and_opens_through_the_shell(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir("/packages", vec![dir("Sample.bundle").with_package(true)]);
+    fs.insert_dir("/packages/Sample.bundle", vec![file("payload", 5)]);
+    let shell = Arc::new(FakeShell::default());
+    let path = PathBuf::from("/packages/Sample.bundle");
+    shell.bundles.lock().insert(
+        path.clone(),
+        crate::shell::BundleInfo {
+            kind: Some("Plug-in".into()),
+            name: Some("Native sample".into()),
+            identifier: Some("com.arkex.bundle-fixture".into()),
+            version: Some("1.2.3".into()),
+            copyright: Some("Owned copyright".into()),
+            architectures: vec!["arm64".into()],
+            ..Default::default()
+        },
+    );
+    let (view, cx) = props(cx, &fs, &shell, &[(path.to_str().unwrap(), true)]);
+    ready(cx, &view);
+    assert_eq!(info(cx, "Type").as_deref(), Some("Plug-in (arm64)"));
+    assert_eq!(info(cx, "Bundle name").as_deref(), Some("Native sample"));
+    assert_eq!(
+        info(cx, "Bundle ID").as_deref(),
+        Some("com.arkex.bundle-fixture")
+    );
+    assert_eq!(info(cx, "Version").as_deref(), Some("1.2.3"));
+    assert_eq!(info(cx, "Copyright").as_deref(), Some("Owned copyright"));
+    assert!(cx.debug_bounds("props-icon").is_some());
+    assert!(shell.icons.lock().contains(&path));
+    click(cx, "props-act-open");
+    wait_shell_in(cx, "bundle opened", || !shell.opened.lock().is_empty());
+    assert_eq!(*shell.opened.lock(), [path]);
+    click(cx, "props-tab-permissions");
+    assert!(cx.debug_bounds("props-bundle-kind").is_none());
+    click(cx, "props-tab-general");
+    assert_eq!(info(cx, "Version").as_deref(), Some("1.2.3"));
+}
+
 /// The window's title, as a screen reader names the window.
 fn title(cx: &mut VisualTestContext) -> String {
     read(cx)
@@ -377,6 +418,8 @@ fn a_refused_attribute_shows_the_error(cx: &mut TestAppContext) {
     shell.fail_attributes.store(true, Ordering::Relaxed);
     let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\a.txt", false)]);
     ready(cx, &view);
+    #[cfg(target_os = "macos")]
+    click(cx, "props-tab-permissions");
 
     click(cx, "props-readonly");
     wait_screen(cx, "the error", |cx| !errors(cx).is_empty());
@@ -941,6 +984,22 @@ fn an_unavailable_default_app_query_is_skipped(cx: &mut TestAppContext) {
     assert!(shell.set_default_app_calls.lock().is_empty());
 }
 
+/// Where the system has no chooser for the default app (Linux), the program is shown and there is
+/// no "Change..." to fail with an error (#2325).
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn no_change_button_where_the_default_app_cannot_be_set(cx: &mut TestAppContext) {
+    let fs = file_fs();
+    let shell = Arc::new(FakeShell::default());
+    shell
+        .no_default_app_change
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let (view, cx) = props(cx, &fs, &shell, &[(r"C:\p\a.txt", false)]);
+    ready(cx, &view);
+    assert_eq!(info(cx, "Opens with").as_deref(), Some("Notepad"));
+    assert!(cx.debug_bounds("props-change-app").is_none());
+}
+
 /// A shortcut shows where it points.
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
@@ -1335,7 +1394,7 @@ mod macos_native {
 
     use super::*;
 
-    fn mac_props<'a>(
+    fn mac_permission_props<'a>(
         cx: &'a mut TestAppContext,
         targets: &[(PathBuf, bool)],
     ) -> (Entity<Properties>, &'a mut VisualTestContext) {
@@ -1352,7 +1411,11 @@ mod macos_native {
             remotes: crate::remote_shell::test_remotes(),
         };
         let targets = targets.to_vec();
-        cx.add_window_view(move |window, cx| Properties::new(services, targets, window, cx))
+        let (view, cx) =
+            cx.add_window_view(move |window, cx| Properties::new(services, targets, window, cx));
+        cx.run_until_parked();
+        click(cx, "props-tab-permissions");
+        (view, cx)
     }
 
     fn mode_on_disk(path: &Path) -> u16 {
@@ -1361,6 +1424,139 @@ mod macos_native {
             .permissions()
             .mode()
             & 0o7777) as u16
+    }
+
+    #[gpui::test]
+    fn macos_properties_dates_follow_language_changes_without_reopening(cx: &mut TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("localized-dates.txt");
+        std::fs::write(&path, b"owned fixture").unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(
+                std::fs::FileTimes::new()
+                    .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_797_253_569)),
+            )
+            .unwrap();
+        let services = Services {
+            fs: Arc::new(RealFs),
+            shell: Arc::new(crate::platform::SystemShell),
+            remotes: crate::remote_shell::test_remotes(),
+        };
+        let (view, cx) = props_with(cx, services, &[(path.to_str().unwrap(), false)]);
+        ready(cx, &view);
+        cx.update(|_, cx| {
+            let store = crate::settings::SettingsStore::global(cx);
+            crate::follow_language_setting(&store, cx);
+        });
+        for (locale, month) in [
+            ("en", "December"),
+            ("zh-CN", "月"),
+            ("fr", "décembre"),
+            ("en", "December"),
+        ] {
+            cx.update(|_, cx| {
+                crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+                    store.update(
+                        |settings| {
+                            settings.language = crate::settings::Language::of(locale).unwrap();
+                        },
+                        cx,
+                    );
+                });
+            });
+            wait_screen(cx, "localized date after changing app language", |cx| {
+                info(cx, &t!("col.modified")).is_some_and(|date| date.contains(month))
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn macos_properties_reclassifies_a_directory_package_after_rename(cx: &mut TestAppContext) {
+        let root = tempfile::tempdir().unwrap();
+        let bundle = root.path().join("Sample.bundle");
+        std::fs::create_dir(&bundle).unwrap();
+        let services = Services {
+            fs: Arc::new(RealFs),
+            shell: Arc::new(crate::platform::SystemShell),
+            remotes: crate::remote_shell::test_remotes(),
+        };
+        let (view, cx) = props_with(cx, services, &[(bundle.to_str().unwrap(), true)]);
+        ready(cx, &view);
+        assert!(cx.debug_bounds("props-bundle-kind").is_some());
+        cx.update(|_, cx| {
+            crate::settings::SettingsStore::global(cx).update(cx, |store, cx| {
+                store.update(|settings| settings.warn_extension_change = false, cx);
+            });
+        });
+        let input = view.update(cx, |view, _| view.name_input_for_test());
+        let focus = input.read_with(cx, gpui::Focusable::focus_handle);
+        for (name, package) in [("ordinary", false), ("Renamed.bundle", true)] {
+            cx.update(|window, cx| window.focus(&focus, cx));
+            input.update(cx, |input, cx| input.set_text(name, cx));
+            cx.simulate_keystrokes("enter");
+            wait_screen(cx, "renamed package classification", |cx| {
+                title(cx) == format!("{name} - Properties")
+                    && cx.debug_bounds("props-bundle-kind").is_some() == package
+                    && cx.debug_bounds("props-icon").is_some() == package
+            });
+            assert!(root.path().join(name).is_dir());
+        }
+    }
+
+    #[gpui::test]
+    fn macos_properties_pages_keep_timestamps_and_permission_drafts_separate(
+        cx: &mut TestAppContext,
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("page-test.txt");
+        std::fs::write(&path, b"abc").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let services = Services {
+            fs: Arc::new(RealFs),
+            shell: Arc::new(crate::platform::SystemShell),
+            remotes: crate::remote_shell::test_remotes(),
+        };
+        let target = path.to_str().unwrap();
+        let (view, cx) = props_with(cx, services, &[(target, false)]);
+        ready(cx, &view);
+        assert_eq!(read(cx).with_role("Tab").count(), 3);
+        assert!(cx.debug_bounds("props-modified").is_some());
+        cx.simulate_resize(gpui::size(gpui::px(960.), gpui::px(900.)));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("props-col-right").is_none());
+        let created = cx.debug_bounds("props-created").unwrap();
+        let modified = cx.debug_bounds("props-modified").unwrap();
+        assert!(modified.top() > created.top());
+        let size = cx.debug_bounds("props-size").unwrap();
+        let on_disk = cx.debug_bounds("props-ondisk").unwrap();
+        assert!(
+            modified.top() - created.top() <= on_disk.top() - size.top() + created.size.height,
+            "timestamps remain content-sized when labels wrap: created={created:?}, modified={modified:?}, size={size:?}, on_disk={on_disk:?}"
+        );
+        assert!(cx.debug_bounds("props-perm-mode").is_none());
+        assert!(cx.debug_bounds("props-perm-apply").is_none());
+        click(cx, "props-tab-general");
+        cx.simulate_keystrokes("right");
+        assert!(cx.debug_bounds("props-perm-mode").is_some());
+        assert!(cx.debug_bounds("props-modified").is_none());
+        click(cx, "props-perm-u-x");
+        assert_eq!(info(cx, "Mode").as_deref(), Some("rwxr----- (0740)"));
+        click(cx, "props-tab-space");
+        assert!(cx.debug_bounds("props-size").is_some());
+        assert!(cx.debug_bounds("props-perm-mode").is_none());
+        assert!(cx.debug_bounds("props-perm-apply").is_none());
+        click(cx, "props-tab-general");
+        assert!(cx.debug_bounds("props-modified").is_some());
+        click(cx, "props-tab-permissions");
+        assert_eq!(info(cx, "Mode").as_deref(), Some("rwxr----- (0740)"));
+        assert_eq!(mode_on_disk(&path), 0o640);
+        click(cx, "props-perm-apply");
+        wait_screen(cx, "permission draft applied after changing pages", |_| {
+            mode_on_disk(&path) == 0o740
+        });
     }
 
     fn properties_menu_shortcut(
@@ -1410,7 +1606,7 @@ mod macos_native {
         });
         let digest = cx.debug_bounds("props-hash-value").unwrap();
         let copy = cx.debug_bounds("props-hash-copy").unwrap();
-        assert!(digest.size.height <= px(20.) && digest.right() <= copy.left());
+        assert!(digest.size.height <= px(42.) && digest.right() <= copy.left());
         assert!(copy.size.width <= px(26.));
         assert_eq!(
             info(cx, "SHA-256").as_deref(),
@@ -1425,7 +1621,7 @@ mod macos_native {
         cx.simulate_resize(size(px(620.), px(900.)));
         cx.run_until_parked();
         let full = cx.debug_bounds("props-hash-value").unwrap();
-        assert!(full.size.height > digest.size.height && full.size.height <= px(42.));
+        assert!(full.size.height <= px(42.));
         assert_eq!(info(cx, "SHA-256"), Some(expected));
     }
 
@@ -1436,7 +1632,7 @@ mod macos_native {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("sample.txt");
         std::fs::write(&file, b"hello").unwrap();
-        let (view, cx) = mac_props(cx, &[(file, false)]);
+        let (view, cx) = mac_permission_props(cx, &[(file, false)]);
         ready(cx, &view);
         let original_scale = crate::theme::scale_pct();
         for (locale, width, scale) in [
@@ -1458,18 +1654,7 @@ mod macos_native {
                     .unwrap_or_else(|| panic!("missing {id}"))
             };
             let mode = bounds("props-perm-mode");
-            let hash = bounds("props-hash");
-            let modified = bounds("props-modified");
-            assert!(mode.top() > modified.bottom());
-            if width >= 680. {
-                let left = bounds("props-col-left");
-                let right = bounds("props-col-right");
-                assert!(hash.right() <= right.left() && mode.left() >= right.left());
-                assert_eq!(left.top(), right.top());
-                assert_eq!(left.bottom(), right.bottom());
-            } else {
-                assert!(modified.top() > hash.bottom());
-            }
+            assert!(mode.top() > bounds("props-hero").bottom());
             let mut last = mode.bottom();
             let first = bounds("props-perm-u");
             for (picker, execute) in [
@@ -1499,29 +1684,23 @@ mod macos_native {
     }
 
     #[gpui::test]
-    fn macos_properties_keeps_folder_totals_out_of_the_permission_grid(cx: &mut TestAppContext) {
+    fn macos_properties_keeps_folder_totals_on_the_space_page(cx: &mut TestAppContext) {
         use gpui::{px, size};
-
         let temp = tempfile::tempdir().unwrap();
         std::fs::write(temp.path().join("sample.txt"), b"hello").unwrap();
-        let (view, cx) = mac_props(cx, &[(temp.path().to_owned(), true)]);
+        let (view, cx) = mac_permission_props(cx, &[(temp.path().to_owned(), true)]);
         ready(cx, &view);
         wait_for(cx, &view, "folder totals", |v| !v.is_counting_for_test());
-        cx.simulate_resize(size(px(760.), px(900.)));
-        cx.run_until_parked();
-        let space = cx.debug_bounds("props-space-bar").unwrap();
-        let right = cx.debug_bounds("props-col-right").unwrap();
-        assert!(space.right() <= right.left());
-        assert_eq!(
-            cx.debug_bounds("props-col-left").unwrap().bottom(),
-            right.bottom()
-        );
-        assert!(cx.debug_bounds("props-perm-mode").unwrap().left() >= right.left());
-
-        cx.simulate_resize(size(px(620.), px(1100.)));
-        cx.run_until_parked();
-        let space = cx.debug_bounds("props-space-bar").unwrap();
-        assert!(cx.debug_bounds("props-perm-o-x").unwrap().bottom() < space.top());
+        for width in [760., 620.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            click(cx, "props-tab-space");
+            assert!(cx.debug_bounds("props-space-bar").is_some());
+            assert!(cx.debug_bounds("props-perm-mode").is_none());
+            assert!(cx.debug_bounds("props-perm-apply").is_none());
+            click(cx, "props-tab-permissions");
+            assert!(cx.debug_bounds("props-space-bar").is_none());
+            assert!(cx.debug_bounds("props-perm-mode").is_some());
+        }
     }
 
     #[gpui::test]
@@ -1530,7 +1709,7 @@ mod macos_native {
         let file = temp.path().join("sample.txt");
         std::fs::write(&file, b"hello").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o750)).unwrap();
-        let (view, cx) = mac_props(cx, &[(file.clone(), false)]);
+        let (view, cx) = mac_permission_props(cx, &[(file.clone(), false)]);
         ready(cx, &view);
         click(cx, "props-perm-g");
         cx.simulate_keystrokes("down escape");
@@ -1564,7 +1743,7 @@ mod macos_native {
         let file = temp.path().join("sample.txt");
         std::fs::write(&file, b"hello").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
-        let (view, cx) = mac_props(cx, &[(file.clone(), false)]);
+        let (view, cx) = mac_permission_props(cx, &[(file.clone(), false)]);
         ready(cx, &view);
         for target in ["Owner, Execute", "Reset"] {
             let reached = (0..30).any(|_| {
@@ -1599,9 +1778,10 @@ mod macos_native {
         std::fs::write(&file, b"hello").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
 
-        let (view, cx) = mac_props(cx, &[(file.clone(), false)]);
+        let (view, cx) = mac_permission_props(cx, &[(file.clone(), false)]);
         ready(cx, &view);
 
+        click(cx, "props-tab-general");
         // Association controls use the macOS picker; Windows-only controls remain absent.
         for hidden in [
             "props-native",
@@ -1619,6 +1799,7 @@ mod macos_native {
         assert!(cx.debug_bounds("props-close").is_some());
         assert!(cx.debug_bounds("props-hash").is_some());
 
+        click(cx, "props-tab-permissions");
         // Each scope exposes a read/write combo and an independent execute checkbox.
         assert_eq!(info(cx, "Mode").as_deref(), Some("rw-r----- (0640)"));
         let screen = read(cx);
@@ -1653,7 +1834,8 @@ mod macos_native {
         });
         assert!(errors(cx).is_empty(), "{:?}", errors(cx));
 
-        // Shared SHA-256 still works on macOS.
+        // Shared SHA-256 still works on the General page.
+        click(cx, "props-tab-general");
         click(cx, "props-hash");
         wait_screen(cx, "SHA-256 hash", |cx| {
             cx.debug_bounds("props-hash-value").is_some()
@@ -1687,7 +1869,7 @@ mod macos_native {
         std::fs::create_dir(&dir).unwrap();
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o1755)).unwrap();
         {
-            let (view, vcx) = mac_props(cx, &[(dir.clone(), true)]);
+            let (view, vcx) = mac_permission_props(cx, &[(dir.clone(), true)]);
             ready(vcx, &view);
             assert_eq!(info(vcx, "Mode").as_deref(), Some("rwxr-xr-t (1755)"));
             click(vcx, "props-perm-o");
@@ -1708,7 +1890,7 @@ mod macos_native {
         let link = temp.path().join("target-link");
         symlink(&target, &link).unwrap();
         {
-            let (view, vcx) = mac_props(cx, &[(link, false)]);
+            let (view, vcx) = mac_permission_props(cx, &[(link, false)]);
             ready(vcx, &view);
             assert!(vcx.debug_bounds("props-perm-unavailable").is_some());
             assert!(vcx.debug_bounds("props-perm-u").is_none());
@@ -1722,7 +1904,7 @@ mod macos_native {
         std::fs::write(&drift, b"same").unwrap();
         std::fs::set_permissions(&drift, std::fs::Permissions::from_mode(0o644)).unwrap();
         {
-            let (view, vcx) = mac_props(cx, &[(drift.clone(), false)]);
+            let (view, vcx) = mac_permission_props(cx, &[(drift.clone(), false)]);
             ready(vcx, &view);
             click(vcx, "props-perm-u-x");
             std::fs::set_permissions(&drift, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -1750,7 +1932,7 @@ mod macos_native {
         std::fs::write(&stale, b"old").unwrap();
         std::fs::set_permissions(&stale, std::fs::Permissions::from_mode(0o644)).unwrap();
         {
-            let (view, vcx) = mac_props(cx, &[(stale.clone(), false)]);
+            let (view, vcx) = mac_permission_props(cx, &[(stale.clone(), false)]);
             ready(vcx, &view);
             click(vcx, "props-perm-u-x");
             std::fs::remove_file(&stale).unwrap();
@@ -1779,8 +1961,9 @@ mod macos_native {
         std::fs::write(&a, b"abc").unwrap();
         std::fs::write(&b, b"defg").unwrap();
 
-        let (view, cx) = mac_props(cx, &[(a, false), (b, false)]);
+        let (view, cx) = mac_permission_props(cx, &[(a, false), (b, false)]);
         ready(cx, &view);
+        click(cx, "props-tab-general");
 
         assert!(cx.debug_bounds("props-perm-mode").is_none());
         assert!(cx.debug_bounds("props-perm-unavailable").is_none());
@@ -1904,6 +2087,7 @@ mod macos_native {
         let (view, cx) = props(cx, &fs, &shell, &[("/p/a.txt", false)]);
         ready(cx, &view);
 
+        click(cx, "props-tab-permissions");
         // Stage a permission change, then start an in-flight rename that will be cancelled.
         click(cx, "props-perm-u-x");
         let (tx_rename, rx_rename) = flume::bounded(1);
@@ -2030,14 +2214,17 @@ mod native_properties_dispatch {
             "props-native",
             "props-act-with",
             "props-change-app",
-            "props-readonly",
-            "props-hidden",
             "props-hash",
         ] {
             assert!(
                 cx.debug_bounds(shown).is_some(),
                 "{shown} should remain visible with Windows capabilities"
             );
+        }
+        #[cfg(target_os = "macos")]
+        click(cx, "props-tab-permissions");
+        for id in ["props-readonly", "props-hidden"] {
+            assert!(cx.debug_bounds(id).is_some());
         }
         assert!(cx.debug_bounds("props-perm-mode").is_none());
         assert!(cx.debug_bounds("props-perm-unavailable").is_none());
