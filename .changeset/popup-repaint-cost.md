@@ -1,5 +1,6 @@
 ---
 default: patch
+area: tabs
 ---
 
 Menus no longer redraw the entire file window on every hover or animation frame; quick-action text measurement is cached until its labels or appearance change

@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 ArkeX on macOS can drag local files and folders to Finder and copy local items dragged in from Finder.

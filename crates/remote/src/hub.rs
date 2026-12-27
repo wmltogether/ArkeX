@@ -1,10 +1,14 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! [`Remotes`]: every remote server Arke talks to, and the phones on this PC (`mtp.rs`), behind
 //! one blocking API for background threads. Keeps app-owned SMB and SFTP sessions, the
 //! passwords typed this session, and a download cache for previews and opened files.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use arke_core::remote::{RemoteUrl, Scheme};
@@ -110,7 +114,10 @@ pub struct Remotes {
     redirects: Arc<Mutex<HashMap<String, HashSet<String>>>>,
     conns: Arc<Mutex<HashMap<String, Slot>>>,
     smb_conns: Arc<Mutex<HashMap<String, SmbSlot>>>,
+    /// FTP servers, by origin.
     ftp: Arc<Mutex<HashMap<String, Arc<ftp::Server>>>>,
+    /// The encoding of the system's language ([`Self::set_name_encoding`]).
+    name_encoding: Arc<OnceLock<&'static encoding_rs::Encoding>>,
 }
 
 async fn timed<T>(limit: Duration, fut: impl Future<Output = RemoteResult<T>>) -> RemoteResult<T> {
@@ -175,7 +182,16 @@ impl Remotes {
             conns: Arc::default(),
             smb_conns: Arc::default(),
             ftp: Arc::default(),
+            name_encoding: Arc::new(OnceLock::new()),
         })
+    }
+
+    /// The encoding of the system's language (`None`: it has none but UTF-8), which an FTP
+    /// server's names that aren't UTF-8 are read in. Set before the first connection.
+    pub fn set_name_encoding(&self, encoding: Option<&'static encoding_rs::Encoding>) {
+        if let Some(encoding) = encoding {
+            let _ = self.name_encoding.set(encoding);
+        }
     }
 
     /// Runs a future on the remote runtime from a background thread.
@@ -201,7 +217,8 @@ impl Remotes {
         };
     }
 
-    /// Allows (or takes back) sending the password unencrypted (plain http, FTP) to this location.
+    /// Allows (or takes back) sending the password unencrypted (plain http, FTP) to this location,
+    /// or, for SFTP, taking a server's word signed with SHA-1 ([`RemoteError::OldHostKey`]).
     /// Keyed by origin like passwords are; a private address is not trusted by itself, so this is
     /// per location, never per network.
     pub fn set_insecure_allowed(&self, url: &RemoteUrl, allowed: bool) {
@@ -213,7 +230,7 @@ impl Remotes {
         }
     }
 
-    /// Whether the user allowed unencrypted sign-in to this location.
+    /// Whether the user allowed unencrypted sign-in, or an old signature, for this location.
     pub fn insecure_allowed(&self, url: &RemoteUrl) -> bool {
         self.insecure.lock().contains(&url.origin())
     }
@@ -265,6 +282,7 @@ impl Remotes {
         SshAuth {
             secret,
             key_file: self.key_files.lock().get(&origin).cloned(),
+            allow_sha1: self.insecure_allowed(url),
         }
     }
 
@@ -476,11 +494,12 @@ impl Remotes {
     }
 
     fn ftp_server(&self, url: &RemoteUrl) -> Arc<ftp::Server> {
+        let system = self.name_encoding.get().copied();
         Arc::clone(
             self.ftp
                 .lock()
                 .entry(url.origin())
-                .or_insert_with(|| Arc::new(ftp::Server::new(ftp::Tuning::default()))),
+                .or_insert_with(|| Arc::new(ftp::Server::new(ftp::Tuning::default(), system))),
         )
     }
 
@@ -521,9 +540,13 @@ impl Remotes {
         let target = url.path.as_str();
         let server = self.ftp_server(url);
         if server.uploads_direct() {
-            return self.ftp_run(url, false, &cancel, |s| {
+            let stored = self.ftp_run(url, false, &cancel, |s| {
                 s.store(target, reader, &cancel, &mut |n| sink.add_bytes(n))
             });
+            if matches!(stored, Err(RemoteError::Incomplete)) {
+                self.discard_ftp_file(url, target);
+            }
+            return stored;
         }
         let temp = ftp::temp_path(target);
         let stored = self.ftp_run(url, false, &cancel, |s| {
@@ -870,13 +893,15 @@ impl Remotes {
         })
     }
 
-    /// Downloads one file to `dest`. On failure or cancel the partial file is removed. A file
+    /// Downloads one file to `dest`, dated `modified`, the original's last change as the server
+    /// or device gave it (#1999). On failure or cancel the partial file is removed. A file
     /// already there is replaced only once the new one is complete: it is written beside it
     /// first.
     pub fn download_file(
         &self,
         url: &RemoteUrl,
         dest: &Path,
+        modified: Option<SystemTime>,
         sink: &dyn TransferSink,
     ) -> RemoteResult<()> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -896,6 +921,13 @@ impl Remotes {
             Err(e) => return Err(e.into()),
         };
         let result = self.download_to(url, &mut out, sink);
+        // Once it is all written, while it is still open. A drive that can't take the date
+        // (FAT begins in 1980) keeps the file all the same.
+        if result.is_ok()
+            && let Some(time) = modified
+        {
+            let _ = out.set_modified(time);
+        }
         drop(out);
         let written = part.as_deref().unwrap_or(dest);
         let result = result.and_then(|()| match &part {
@@ -964,8 +996,8 @@ impl Remotes {
 
     /// Uploads `len` bytes from `reader` to `url` (SMB creates exclusively; callers pick
     /// free names first). `source` is the local file read, if any (an empty path when there is
-    /// none): a copy on a phone is dated with the original's last change, not the time of the
-    /// copy.
+    /// none): the copy is dated with the original's last change, not the time of the copy, where
+    /// the place takes a date ([`Self::set_modified`]).
     pub fn upload_file(
         &self,
         source: &Path,
@@ -974,6 +1006,9 @@ impl Remotes {
         len: u64,
         sink: &dyn TransferSink,
     ) -> RemoteResult<()> {
+        let modified = (!source.as_os_str().is_empty())
+            .then(|| std::fs::metadata(source).and_then(|m| m.modified()).ok())
+            .flatten();
         if url.scheme == Scheme::Smb {
             return self.block_on(async {
                 let conn = self.smb_conn(url).await?;
@@ -982,14 +1017,48 @@ impl Remotes {
             });
         }
         if url.scheme.is_portable() {
-            let modified = (!source.as_os_str().is_empty())
-                .then(|| std::fs::metadata(source).and_then(|m| m.modified()).ok())
-                .flatten();
             let file = crate::mtp::NewFile { len, modified };
             return self
                 .for_operation(std::slice::from_ref(url))?
                 .phone_upload(url, reader, file, sink);
         }
+        self.send_file(url, reader, len, sink)?;
+        if let Some(time) = modified {
+            self.set_modified(url, time);
+        }
+        Ok(())
+    }
+
+    /// Dates an item on an SFTP or FTP server (one with `MFMT`). WebDAV has no standard way to,
+    /// and a phone is dated as its file is made. Best effort: the copy is whole without it.
+    pub fn set_modified(&self, url: &RemoteUrl, time: SystemTime) {
+        if url.scheme.is_portable() || url.scheme.is_dav() {
+            return;
+        }
+        let path = url.path.clone();
+        let result = if url.scheme.is_ftp() {
+            self.ftp_run(url, true, &|| false, |s| {
+                s.set_modified(&path, time, &|| false)
+            })
+        } else {
+            self.with_sftp(url, |c| {
+                let path = path.clone();
+                async move { c.set_modified(&path, time).await }
+            })
+        };
+        if let Err(err) = result {
+            log::info!("{}: an item's date wasn't kept: {err}", url.host);
+        }
+    }
+
+    /// The contents of [`Self::upload_file`], for a server.
+    fn send_file(
+        &self,
+        url: &RemoteUrl,
+        reader: &mut dyn std::io::Read,
+        len: u64,
+        sink: &dyn TransferSink,
+    ) -> RemoteResult<()> {
         if url.scheme.is_dav() {
             let mut last = 0u64;
             return self.dav(url).upload(&url.path, reader, len, &mut |sent| {
@@ -1065,12 +1134,7 @@ impl Remotes {
             return Ok(local);
         }
         let part = local.with_extension("arke-part");
-        self.download_file(url, &part, &NoProgress)?;
-        if let Some(time) = entry.modified
-            && let Ok(file) = std::fs::File::options().write(true).open(&part)
-        {
-            let _ = file.set_modified(time);
-        }
+        self.download_file(url, &part, entry.modified, &NoProgress)?;
         let _ = std::fs::remove_file(&local);
         std::fs::rename(&part, &local)?;
         Ok(local)

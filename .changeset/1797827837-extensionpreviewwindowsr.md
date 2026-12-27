@@ -1,5 +1,6 @@
 ---
 default: patch
+area: tabs
 ---
 
 Extension preview windows reuse prepared lists and images, release replaced preview textures, decode native macOS images in memory without temporary files, and fence callbacks immediately on quit

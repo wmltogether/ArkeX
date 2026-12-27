@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Use ptp:// locations for Android photo-transfer mode while keeping MTP locations separate

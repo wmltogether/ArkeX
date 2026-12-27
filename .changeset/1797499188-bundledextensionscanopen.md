@@ -1,5 +1,6 @@
 ---
 default: minor
+area: tabs
 ---
 
 Bundled extensions can open their own windows, including an archive previewer with images, search, code pages, modal extraction progress and ZIP updates

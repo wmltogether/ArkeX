@@ -1,5 +1,6 @@
 ---
 default: patch
+area: files
 ---
 
 Reject API requests to run commands unavailable on the current platform

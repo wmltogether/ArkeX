@@ -96,3 +96,7 @@ cd ArkeX
 ## ライセンス
 
 ArkeX は Arke の改変版で、[AGPL-3.0](LICENSE) に基づいて配布しています。著作権と再配布に関する告知は [NOTICE](NOTICE) をご覧ください。第三者に関する告知とライセンス全文は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) と [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) にあります。
+
+Arke はフォークして変更できます。変更版を公開する場合は、著作権表示を残し、変更版であることを明記し、独自の名前とロゴを付けてください。詳しくは [NOTICE](NOTICE) と [TRADEMARK.md](TRADEMARK.md) をご覧ください。
+
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

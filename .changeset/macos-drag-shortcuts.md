@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Hide unsupported shortcut creation from drag-and-drop menus and feedback

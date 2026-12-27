@@ -1,5 +1,6 @@
 ---
 default: minor
+area: tabs
 ---
 
 Linux: edit owner, group and other access permissions in Properties on local writable filesystems, with target-identity checks and special permission bits preserved

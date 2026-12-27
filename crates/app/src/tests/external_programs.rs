@@ -1,9 +1,176 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for the external copy and preview programs (`external.rs`): copies and moves, and
 //! Space, go to the program the settings name, started through the shell's launcher (the fake one
 //! here records it).
 
 use super::*;
 use crate::settings::SettingsStore;
+
+#[cfg(target_os = "macos")]
+mod native_commands {
+    use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::*;
+
+    struct Capture {
+        root: tempfile::TempDir,
+        program: PathBuf,
+        output: PathBuf,
+    }
+
+    impl Capture {
+        fn new(program_name: &str) -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let program = root.path().join(program_name);
+            let output = root.path().join("captured.bin");
+            std::fs::write(&program, b"#!/bin/sh\noutput=$1\nshift\nprintf '%s\\0' \"$@\" > \"$output.part\"\n/bin/mv \"$output.part\" \"$output\"\n").unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            Self {
+                root,
+                program,
+                output,
+            }
+        }
+
+        fn files(&self, names: &[&str]) -> Vec<PathBuf> {
+            names
+                .iter()
+                .map(|name| {
+                    let path = self.root.path().join(name);
+                    std::fs::write(&path, b"owned source").unwrap();
+                    path
+                })
+                .collect()
+        }
+
+        fn run(&self, template: &str, files: &[PathBuf]) -> Result<(), crate::shell::ShellError> {
+            let args = format!("\"{}\" {template}", self.output.display());
+            let line = crate::external::item_command_line(&self.program, &args)?;
+            crate::external::Command::parse(&line, crate::external::Use::Items)
+                .unwrap()
+                .unwrap()
+                .run_on(&crate::platform::SystemShell, files, self.root.path())
+        }
+
+        fn captured(&self) -> Vec<Vec<u8>> {
+            wait_shell("native command argv", || self.output.is_file());
+            let bytes = std::fs::read(&self.output).unwrap();
+            bytes
+                .strip_suffix(&[0])
+                .unwrap()
+                .split(|byte| *byte == 0)
+                .map(<[u8]>::to_vec)
+                .collect()
+        }
+    }
+
+    #[test]
+    fn native_custom_command_preserves_source_paths_in_argv() {
+        let capture = Capture::new("capture-argv");
+        let files = capture.files(&[
+            "with space.txt",
+            r"literal\$money",
+            r"back\`tick",
+            r"double\\slash",
+            "trailing\\",
+            "工具;$(literal).txt",
+        ]);
+        capture.run("{sources}", &files).unwrap();
+        let expected: Vec<_> = files
+            .iter()
+            .map(|path| path.as_os_str().as_bytes().to_vec())
+            .collect();
+        assert_eq!(capture.captured(), expected);
+    }
+
+    #[test]
+    fn native_custom_command_preserves_quotes_inside_placeholders() {
+        for template in [r#""pre:{file}.tail""#, "'pre:{file}.tail'"] {
+            let capture = Capture::new("capture-argv");
+            let files = capture.files(&["report \"quoted\" 'single' \\ $`;"]);
+            capture.run(template, &files).unwrap();
+            let mut expected = b"pre:".to_vec();
+            expected.extend_from_slice(files[0].as_os_str().as_bytes());
+            expected.extend_from_slice(b".tail");
+            assert_eq!(capture.captured(), [expected]);
+        }
+    }
+
+    #[test]
+    fn native_custom_command_keeps_quoted_sources_separate() {
+        let capture = Capture::new("capture-argv");
+        let files = capture.files(&["first file", "second\\"]);
+        capture.run(r#""{sources}""#, &files).unwrap();
+        let expected: Vec<_> = files
+            .iter()
+            .map(|path| path.as_os_str().as_bytes().to_vec())
+            .collect();
+        assert_eq!(capture.captured(), expected);
+    }
+
+    #[test]
+    fn native_custom_command_preserves_the_program_path() {
+        let capture = Capture::new("capture \"argv\" ");
+        let files = capture.files(&["source"]);
+        capture.run("{file}", &files).unwrap();
+        assert_eq!(capture.captured(), [files[0].as_os_str().as_bytes()]);
+    }
+
+    #[test]
+    fn native_custom_command_keeps_quote_state_between_placeholders() {
+        let capture = Capture::new("capture-argv");
+        let files = capture.files(&["with space"]);
+        capture
+            .run(r#""pre:\{file}" "second:{file}""#, &files)
+            .unwrap();
+        let path = files[0].to_str().unwrap();
+        assert_eq!(
+            capture.captured(),
+            [
+                format!("pre:\\{path}").into_bytes(),
+                format!("second:{path}").into_bytes()
+            ]
+        );
+    }
+
+    #[test]
+    fn native_custom_command_rejects_lossy_source_paths() {
+        let capture = Capture::new("capture-argv");
+        let file = capture
+            .root
+            .path()
+            .join(std::ffi::OsString::from_vec(b"non-utf8-\xff".to_vec()));
+        let result = capture.run("{file}", &[file]);
+        if result.is_ok() {
+            let _ = capture.captured();
+        }
+        assert!(
+            matches!(result, Err(crate::shell::ShellError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidInput)
+        );
+        assert!(!capture.output.exists());
+    }
+
+    #[test]
+    fn native_custom_command_rejects_a_lossy_list_file() {
+        let capture = Capture::new("capture-argv");
+        let file = capture
+            .root
+            .path()
+            .join(std::ffi::OsString::from_vec(b"non-utf8-\xff".to_vec()));
+        let result = capture.run("{list}", &[file]);
+        if result.is_ok() {
+            let _ = capture.captured();
+        }
+        assert!(
+            matches!(result, Err(crate::shell::ShellError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidInput)
+        );
+        assert!(!capture.output.exists());
+    }
+}
 
 fn set_programs(cx: &mut VisualTestContext, copy: &str, preview: &str) {
     let (copy, preview) = (copy.to_owned(), preview.to_owned());

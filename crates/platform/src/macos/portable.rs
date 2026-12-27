@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Native USB MTP/PTP locations. Discovery does not claim an interface; sessions open lazily on
 //! background callers and close after an idle interval so another application can use the phone.
 

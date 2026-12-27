@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Current-user process commands; persistent launchd registration belongs to the app.
 
 use std::io::{self, Write as _};

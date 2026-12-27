@@ -1,6 +1,10 @@
-//! Local time, from the C library: it reads `TZ` and `/etc/localtime`, daylight saving time
-//! included.
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
 
+//! POSIX primitives shared by the native adapters.
+
+pub mod command_line;
 pub(crate) mod permissions;
 
 /// A moment as the local wall clock shows it.

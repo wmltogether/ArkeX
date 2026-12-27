@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 // Generated from libarchive 3.8.11 with bindgen 0.72.1.
 // The platform types and Windows wide-path declarations follow archive_entry.h and archive.h.
 #![expect(non_camel_case_types, reason = "C API type names from bindgen")]
@@ -43,20 +47,30 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub(super) fn archive_read_support_format_rar5(arg1: *mut archive) -> ::std::os::raw::c_int;
 }
-#[cfg(not(windows))]
+pub(super) type ReadCallback = unsafe extern "C" fn(
+    *mut archive,
+    *mut ::std::os::raw::c_void,
+    *mut *const ::std::os::raw::c_void,
+) -> la_ssize_t;
+pub(super) type SeekCallback = unsafe extern "C" fn(
+    *mut archive,
+    *mut ::std::os::raw::c_void,
+    la_int64_t,
+    ::std::os::raw::c_int,
+) -> la_int64_t;
 unsafe extern "C" {
-    pub(super) fn archive_read_open_filenames(
+    pub(super) fn archive_read_set_seek_callback(
         arg1: *mut archive,
-        _filenames: *mut *const ::std::os::raw::c_char,
-        _block_size: usize,
+        arg2: SeekCallback,
     ) -> ::std::os::raw::c_int;
 }
-#[cfg(windows)]
 unsafe extern "C" {
-    pub(super) fn archive_read_open_filenames_w(
-        archive: *mut archive,
-        filenames: *mut *const wchar_t,
-        block_size: usize,
+    pub(super) fn archive_read_open(
+        arg1: *mut archive,
+        client_data: *mut ::std::os::raw::c_void,
+        open_callback: *const ::std::os::raw::c_void,
+        read_callback: ReadCallback,
+        close_callback: *const ::std::os::raw::c_void,
     ) -> ::std::os::raw::c_int;
 }
 unsafe extern "C" {

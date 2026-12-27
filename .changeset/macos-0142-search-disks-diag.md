@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS explicit external search scopes now wake live whole-Mac search results, disk-turn scheduling distinguishes solid-state, rotational, and unknown USB enclosures, UI stall diagnostics park cleanly until the main run loop wakes with thread CPU time, and line-by-line log scrubbing masks macOS user home paths.

@@ -16,6 +16,8 @@ settings.page_extensions:
   it: "Estensioni"
   pl: "Rozszerzenia"
   uk: "Розширення"
+  sk: "Rozšírenia"
+  cs: "Rozšíření"
 extensions.bundled:
   en: Bundled extensions
   zh-TW: 內建擴充功能
@@ -33,6 +35,8 @@ extensions.bundled:
   it: "Estensioni incluse"
   pl: "Dołączone rozszerzenia"
   uk: "Вбудовані розширення"
+  sk: "Zabudované rozšírenia"
+  cs: "Vestavěná rozšíření"
 extensions.image_empty:
   en: No image selected
   zh-TW: 未選取圖片
@@ -50,6 +54,8 @@ extensions.image_empty:
   it: "Nessuna immagine selezionata"
   pl: "Nie wybrano obrazu"
   uk: "Зображення не вибрано"
+  sk: "Nie je vybratý žiadny obrázok"
+  cs: "Není vybrán žádný obrázek"
 extensions.image_unavailable:
   en: This image cannot be displayed
   zh-TW: 無法顯示此圖片
@@ -67,6 +73,8 @@ extensions.image_unavailable:
   it: "Impossibile visualizzare questa immagine"
   pl: "Nie można wyświetlić tego obrazu"
   uk: "Неможливо показати це зображення"
+  sk: "Tento obrázok nemožno zobraziť"
+  cs: "Tento obrázek nelze zobrazit"
 extensions.failed:
   en: The extension stopped unexpectedly
   zh-TW: 擴充功能意外停止
@@ -84,6 +92,8 @@ extensions.failed:
   it: "L’estensione si è interrotta inaspettatamente"
   pl: "Rozszerzenie niespodziewanie przestało działać"
   uk: "Розширення несподівано припинило роботу"
+  sk: "Rozšírenie sa neočakávane zastavilo"
+  cs: "Rozšíření se neočekávaně zastavilo"
 extensions.status_ready:
   en: Ready
   zh-TW: 就緒
@@ -101,6 +111,8 @@ extensions.status_ready:
   it: "Pronto"
   pl: "Gotowe"
   uk: "Готово"
+  sk: "Pripravené"
+  cs: "Připraveno"
 extensions.status_running:
   en: Running
   zh-TW: 執行中
@@ -118,6 +130,8 @@ extensions.status_running:
   it: "In esecuzione"
   pl: "Uruchomione"
   uk: "Працює"
+  sk: "Beží"
+  cs: "Běží"
 extensions.status_unavailable:
   en: Unavailable
   zh-TW: 無法使用
@@ -134,3 +148,5 @@ extensions.status_unavailable:
   it: "Non disponibile"
   pl: "Niedostępne"
   uk: "Недоступно"
+  sk: "Nedostupné"
+  cs: "Nedostupné"

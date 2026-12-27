@@ -336,9 +336,10 @@ dependencies = [
 
 [[package]]
 name = "arke-app"
-version = "0.14.2"
+version = "0.15.1"
 dependencies = [
  "accesskit",
+ "arke-channel",
  "arke-core",
  "arke-extension-api",
  "arke-indexd",
@@ -349,11 +350,11 @@ dependencies = [
  "arke-ui",
  "arke-video",
  "arkex-plugin-archiver-metadata",
+ "base64 0.22.1",
  "block2 0.6.2",
  "embed-resource",
  "env_logger",
  "flate2",
- "flume",
  "foldhash",
  "gpui-pre",
  "gpui-pre-macos",
@@ -387,16 +388,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "arke-channel"
+version = "0.0.0"
+dependencies = [
+ "flume",
+]
+
+[[package]]
 name = "arke-core"
 version = "0.0.0"
 dependencies = [
  "aho-corasick",
+ "arke-channel",
  "arke-formats",
  "bzip2",
  "crc32fast",
  "flate2",
- "flume",
  "hashbrown 0.16.1",
+ "ignore",
  "image",
  "jiff",
  "jpeg-decoder",
@@ -417,6 +426,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sevenz-rust2",
+ "sha1 0.11.0",
+ "sha2 0.11.1",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -442,11 +453,11 @@ dependencies = [
 
 [[package]]
 name = "arke-indexd"
-version = "0.14.2"
+version = "0.15.1"
 dependencies = [
+ "arke-channel",
  "arke-core",
  "env_logger",
- "flume",
  "libc",
  "log",
  "parking_lot",
@@ -467,6 +478,7 @@ version = "0.0.0"
 name = "arke-platform"
 version = "0.0.0"
 dependencies = [
+ "arke-channel",
  "arke-core",
  "arke-lang",
  "arke-remote",
@@ -476,7 +488,6 @@ dependencies = [
  "cc",
  "crc32fast",
  "encoding_rs",
- "flume",
  "futures-lite",
  "futures-timer",
  "idevice",
@@ -522,10 +533,10 @@ dependencies = [
 name = "arke-remote"
 version = "0.0.0"
 dependencies = [
+ "arke-channel",
  "arke-core",
  "base64 0.22.1",
  "encoding_rs",
- "flume",
  "jiff",
  "log",
  "num-bigint 0.5.1",
@@ -569,7 +580,7 @@ dependencies = [
 name = "arke-video"
 version = "0.0.0"
 dependencies = [
- "flume",
+ "arke-channel",
  "libc",
  "log",
  "serde",
@@ -1919,6 +1930,16 @@ checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
  "getrandom 0.4.3",
  "hybrid-array",
+ "rand_core 0.10.1",
+]
+
+[[package]]
+name = "crypto-primes"
+version = "0.7.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3633a51a39c69ebbaa4feaa694bd83d241e4093901c84a0963b19d9bb3f0cf8f"
+dependencies = [
+ "crypto-bigint",
  "rand_core 0.10.1",
 ]
 
@@ -4152,7 +4173,7 @@ dependencies = [
  "plist",
  "plist-macro",
  "rand 0.10.3",
- "rsa",
+ "rsa 0.9.10",
  "rustls",
  "serde",
  "sha2 0.10.9",
@@ -6253,6 +6274,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pkcs1"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6250dd7321adbe93d12b750aee0ced159fd13e77f625edcdf1cb6f83cd99f650"
+dependencies = [
+ "der 0.8.3",
+ "spki 0.8.1",
+]
+
+[[package]]
 name = "pkcs5"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7095,13 +7126,34 @@ dependencies = [
  "num-bigint-dig 0.8.6",
  "num-integer",
  "num-traits",
- "pkcs1",
+ "pkcs1 0.7.5",
  "pkcs8 0.10.2",
  "rand_core 0.6.4",
  "sha2 0.10.9",
  "signature 2.2.0",
  "spki 0.7.3",
  "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "rsa"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23e77fd77e0dea28b3011fd62d15445b7de7959333b0276d930e03be0f755699"
+dependencies = [
+ "const-oid 0.10.3",
+ "crypto-bigint",
+ "crypto-common 0.2.2",
+ "crypto-primes",
+ "digest 0.11.3",
+ "hmac 0.13.0",
+ "pkcs1 0.8.0",
+ "pkcs8 0.11.0",
+ "rand_core 0.10.1",
+ "sha2 0.11.1",
+ "signature 3.0.0",
+ "spki 0.8.1",
  "zeroize",
 ]
 
@@ -7158,12 +7210,14 @@ dependencies = [
  "p521",
  "pageant",
  "pbkdf2 0.13.0",
+ "pkcs1 0.8.0",
  "pkcs5",
  "pkcs8 0.11.0",
  "polyval",
  "rand 0.10.3",
  "rand_core 0.10.1",
  "ring",
+ "rsa 0.10.0",
  "russh-cryptovec",
  "russh-util",
  "salsa20 0.11.0",
@@ -8112,6 +8166,7 @@ checksum = "7b54d0ed0498daf3f78d82e00e28c8eec9d75a067c4cfbcc7a0f7d0f4077749e"
 dependencies = [
  "base64ct",
  "bytes",
+ "crypto-bigint",
  "ctutils",
  "digest 0.11.3",
  "pem-rfc7468 1.0.0",
@@ -8134,6 +8189,7 @@ dependencies = [
  "p384",
  "p521",
  "rand_core 0.10.1",
+ "rsa 0.10.0",
  "sec1",
  "sha1 0.11.0",
  "sha2 0.11.1",

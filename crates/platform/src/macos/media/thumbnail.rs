@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Native macOS video thumbnail generation via AVFoundation (`AVAssetImageGenerator`).
 //!
 //! Runs on background threads only, revalidates the final canonical target (including Finder

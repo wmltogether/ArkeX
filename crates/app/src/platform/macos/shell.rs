@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Native [`Shell`] implementation for macOS.
 
 use std::path::{Path, PathBuf};
@@ -24,6 +28,27 @@ impl MacShell {
                 && !home
                     .components()
                     .any(|part| part == std::path::Component::ParentDir)
+        })
+    }
+
+    fn known_folder_path(kind: KnownFolder) -> Option<PathBuf> {
+        if kind == KnownFolder::Profile {
+            return Self::home_directory();
+        }
+        let directory = match kind {
+            KnownFolder::Profile => unreachable!(),
+            KnownFolder::Desktop => Directory::DesktopDirectory,
+            KnownFolder::Downloads => Directory::DownloadsDirectory,
+            KnownFolder::Documents => Directory::DocumentDirectory,
+            KnownFolder::Pictures => Directory::PicturesDirectory,
+            KnownFolder::Music => Directory::MusicDirectory,
+            KnownFolder::Videos => Directory::MoviesDirectory,
+        };
+        objc2::rc::autoreleasepool(|_| {
+            NSFileManager::defaultManager()
+                .URLsForDirectory_inDomains(directory, Domain::UserDomainMask)
+                .firstObject()
+                .and_then(|url| url.to_file_path())
         })
     }
 
@@ -350,6 +375,145 @@ impl Shell for MacShell {
         arke_platform::macos::run_shell_script(path).map_err(ShellError::from)
     }
 
+    fn run_command(
+        &self,
+        program: &Path,
+        args: &std::ffi::OsStr,
+        dir: &Path,
+    ) -> Result<(), ShellError> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "run_command must not run on the UI thread"
+        );
+        arke_platform::macos::run_command(program, args, dir).map_err(ShellError::from)
+    }
+
+    fn font_weights(&self, family: &str, _locale: &str) -> Vec<(u16, String)> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "font_weights must not run on the UI thread"
+        );
+        arke_platform::macos::system::font_weights(family)
+    }
+
+    fn refuses_new(&self, folder: &Path, _files: bool, _folders: bool) -> Option<std::io::Error> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "refuses_new must not run on the UI thread"
+        );
+        arke_platform::macos::system::refuses_new(folder)
+    }
+
+    fn recycle_bin_holds_any(&self) -> bool {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "recycle_bin_holds_any must not run on the UI thread"
+        );
+        arke_platform::macos::system::trash_holds_any()
+    }
+
+    fn drive_look(&self, root: &Path) -> crate::drive_looks::DriveLook {
+        use crate::drive_looks::DriveLook;
+        use crate::shell::DriveMedia;
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "drive_look must not run on the UI thread"
+        );
+        match arke_platform::macos::volumes::desktop_volume(root) {
+            Ok(volume) => match volume.media {
+                DriveMedia::Optical => DriveLook::Disc,
+                DriveMedia::MemoryCard => DriveLook::Stick,
+                DriveMedia::Disk if volume.ejectable => DriveLook::External,
+                DriveMedia::Disk => DriveLook::Fixed,
+            },
+            Err(_) => DriveLook::Fixed,
+        }
+    }
+
+    fn system_icon(
+        &self,
+        of: &crate::shell::SystemIcon,
+        px: u32,
+    ) -> Option<arke_core::thumbs::Thumbnail> {
+        use crate::shell::{KnownFolder, SystemIcon};
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "system_icon must not run on the UI thread"
+        );
+        match of {
+            SystemIcon::Folder => arke_platform::macos::icons::folder_icon(px),
+            SystemIcon::Known(kind) => {
+                let path = match kind {
+                    KnownFolder::Profile => Self::home_directory(),
+                    KnownFolder::Desktop => Self::known_folder_path(KnownFolder::Desktop),
+                    KnownFolder::Downloads => Self::known_folder_path(KnownFolder::Downloads),
+                    KnownFolder::Documents => Self::known_folder_path(KnownFolder::Documents),
+                    KnownFolder::Pictures => Self::known_folder_path(KnownFolder::Pictures),
+                    KnownFolder::Music => Self::known_folder_path(KnownFolder::Music),
+                    KnownFolder::Videos => Self::known_folder_path(KnownFolder::Videos),
+                };
+                path.and_then(|path| arke_platform::macos::icons::file_icon(&path, px))
+                    .or_else(|| arke_platform::macos::icons::folder_icon(px))
+            }
+            SystemIcon::Type(ext) if ext.is_empty() => {
+                arke_platform::macos::icons::generic_file_icon(px)
+            }
+            SystemIcon::Type(ext) => arke_platform::macos::icons::type_icon(ext, px),
+            SystemIcon::Drive(root) => arke_platform::macos::icons::file_icon(root, px),
+        }
+    }
+
+    fn program_version(&self, path: &Path) -> Option<crate::shell::ProgramVersion> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "program_version must not run on the UI thread"
+        );
+        let bundle = self.bundle_info(path)?;
+        let version = crate::shell::ProgramVersion {
+            version: bundle.version.unwrap_or_default(),
+            description: bundle.name.unwrap_or_default(),
+            company: bundle.copyright.unwrap_or_default(),
+        };
+        if version.description.is_empty()
+            && version.version.is_empty()
+            && version.company.is_empty()
+        {
+            None
+        } else {
+            Some(version)
+        }
+    }
+
+    fn kept_tags(&self, path: &Path) -> Vec<crate::shell::Mark> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "kept_tags must not run on the UI thread"
+        );
+        arke_platform::macos::tag_mark::read(path)
+    }
+
+    fn keep_tags(&self, path: &Path, now: &[crate::shell::Mark], ours: &dyn Fn(&str) -> bool) {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "keep_tags must not run on the UI thread"
+        );
+        if let Err(err) = arke_platform::macos::tag_mark::write(path, now, ours) {
+            log::debug!("tags aren't kept with the item itself: {err}");
+        }
+    }
+
+    fn file_id(&self, path: &Path) -> Option<crate::shell::FileId> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "file_id must not run on the UI thread"
+        );
+        arke_platform::macos::tag_mark::file_id(path)
+    }
+
+    fn locate(&self, id: crate::shell::FileId, last: &Path) -> crate::shell::Whereabouts {
+        arke_platform::macos::tag_mark::locate(id, last)
+    }
+
     fn volume_info(&self, path: &Path) -> Option<crate::shell::VolumeInfo> {
         arke_platform::macos::volumes::desktop_volume(path)
             .ok()
@@ -429,7 +593,12 @@ impl Shell for MacShell {
         apps
     }
 
-    fn open_with_type_app(&self, path: &Path, id: &str) -> Result<bool, ShellError> {
+    fn open_with_type_app(
+        &self,
+        path: &Path,
+        id: &str,
+        _sort: Option<arke_core::sort::SortSpec>,
+    ) -> Result<bool, ShellError> {
         debug_assert!(
             !arke_core::fs::is_ui_thread(),
             "open_with_type_app must not run on the UI thread"
@@ -603,6 +772,10 @@ impl Shell for MacShell {
         clipboard::general().has_files()
     }
 
+    fn clipboard_has_paths(&self) -> bool {
+        clipboard::general().has_paths()
+    }
+
     fn clipboard_has_data(&self) -> bool {
         clipboard::general().has_data()
     }
@@ -758,6 +931,30 @@ impl Shell for MacShell {
         arke_platform::macos::icons::file_icon(path, size)
     }
 
+    fn icon_resource(
+        &self,
+        path: &Path,
+        index: i32,
+        px: u32,
+    ) -> Option<arke_core::thumbs::Thumbnail> {
+        debug_assert!(
+            !arke_core::fs::is_ui_thread(),
+            "icon_resource must not run on the UI thread"
+        );
+        if index != 0 {
+            return None;
+        }
+        if path.is_absolute() {
+            return arke_platform::macos::icons::file_icon(path, px);
+        }
+        let resolved = std::env::var_os("PATH").and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|dir| dir.join(path))
+                .find(|candidate| candidate.is_file())
+        })?;
+        arke_platform::macos::icons::file_icon(&resolved, px)
+    }
+
     fn type_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
         arke_platform::macos::icons::type_icon(ext, if px == 0 { 256 } else { px })
     }
@@ -784,6 +981,24 @@ impl Shell for MacShell {
             !arke_core::fs::is_ui_thread(),
             "video_thumbnail must not run on the UI thread"
         );
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase);
+        if ext
+            .as_deref()
+            .is_some_and(arke_core::filetype::is_shell_image_extension)
+        {
+            return match arke_platform::macos::images::load_rgba(path, max_side, cancelled) {
+                Ok((width, height, rgba)) => Ok(Some(arke_core::thumbs::Thumbnail {
+                    width,
+                    height,
+                    rgba,
+                })),
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => Ok(None),
+                Err(_) => Ok(None),
+            };
+        }
         arke_platform::macos::media::video_thumbnail_cancellable(path, max_side, cancelled)
             .map_err(ShellError::from)
     }

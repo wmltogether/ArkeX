@@ -1,5 +1,6 @@
 ---
 default: patch
+area: sidebar
 ---
 
 Refresh sidebar place names when changing the app language, while preserving custom favorite names and folder paths.

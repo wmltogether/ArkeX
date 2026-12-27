@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: wait for visible external file writers before transferring temporary drops, and use the system alert sound when typed navigation finds no match

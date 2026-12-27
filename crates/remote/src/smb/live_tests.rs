@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Run only against an explicitly configured disposable loopback SMB server.
 
 use std::path::Path;
@@ -87,7 +91,7 @@ fn smb_streams_cancels_and_preserves_existing_data() {
     let local = temp.path().join("existing.txt");
     std::fs::write(&local, b"keep existing").unwrap();
     assert!(matches!(
-        hub.download_file(&file, &local, &CancelAfterChunk(AtomicU64::new(0))),
+        hub.download_file(&file, &local, None, &CancelAfterChunk(AtomicU64::new(0))),
         Err(RemoteError::Cancelled)
     ));
     assert_eq!(std::fs::read(&local).unwrap(), b"keep existing");
@@ -186,13 +190,13 @@ fn smb_fault_early_eof_keeps_existing_destination() {
     let local = temp.path().join("existing.txt");
     std::fs::write(&local, b"keep existing").unwrap();
     assert!(matches!(
-        hub.download_file(&file, &local, &NoProgress),
+        hub.download_file(&file, &local, None, &NoProgress),
         Err(RemoteError::Lost)
     ));
     assert_eq!(std::fs::read(&local).unwrap(), b"keep existing");
     let new = temp.path().join("new.bin");
     assert!(matches!(
-        hub.download_file(&file, &new, &NoProgress),
+        hub.download_file(&file, &new, None, &NoProgress),
         Err(RemoteError::Lost)
     ));
     assert!(!new.exists());

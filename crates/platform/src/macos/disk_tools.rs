@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! diskutil owns native filesystem maintenance and authorization. Disk Utility owns advanced tools.
 use crate::disk_tools::{self, Action, Details, Error, Snapshot, SpaceUsage, Volume};
 use objc2::rc::autoreleasepool;

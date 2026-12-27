@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Finder file icons and Uniform Type Identifier document icons.
 
 use std::path::Path;
@@ -40,6 +44,30 @@ pub fn registered_type_name(extension: &str) -> Option<String> {
         let description = content.localizedDescription()?.to_string();
         let name = description.trim();
         (!name.is_empty()).then(|| name.to_owned())
+    })
+}
+
+/// Looks up the system's generic folder icon without reading any directory. Call on a background
+/// thread.
+pub fn folder_icon(px: u32) -> Option<Thumbnail> {
+    autoreleasepool(|_| {
+        let content = UTType::typeWithIdentifier(&NSString::from_str("public.folder"))?;
+        rasterize(
+            &NSWorkspace::sharedWorkspace().iconForContentType(&content),
+            px,
+        )
+    })
+}
+
+/// Looks up the system's generic file icon for files without an extension. Call on a background
+/// thread.
+pub fn generic_file_icon(px: u32) -> Option<Thumbnail> {
+    autoreleasepool(|_| {
+        let content = UTType::typeWithIdentifier(&NSString::from_str("public.data"))?;
+        rasterize(
+            &NSWorkspace::sharedWorkspace().iconForContentType(&content),
+            px,
+        )
     })
 }
 

@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 The macOS bundle shows the ArkeX icon in the Dock and Finder.

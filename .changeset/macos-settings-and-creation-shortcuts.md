@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Add Settings to the app menu and use Command shortcuts for Settings, New Window and New Folder

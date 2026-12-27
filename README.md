@@ -99,3 +99,9 @@ The script builds and launches ArkeX. To open a specific folder, pass its path t
 ## License
 
 ArkeX is a modified distribution of Arke licensed under [AGPL-3.0](LICENSE). See [NOTICE](NOTICE) for copyright and redistribution notices, [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party notices and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for license texts.
+
+You can fork and change Arke. If you publish a modified version, keep the copyright notice, say that
+it is modified, and give it its own name and logo: see [NOTICE](NOTICE) and
+[TRADEMARK.md](TRADEMARK.md).
+
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

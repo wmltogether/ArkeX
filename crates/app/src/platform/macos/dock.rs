@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Native macOS Dock tile progress bar for running file operations.
 //!
 //! Draws an AppKit progress bar over the application icon while jobs are active (starting AppKit's

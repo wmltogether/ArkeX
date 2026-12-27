@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! A cached volume overview: identity, storage accounting and native facts above direct tools.
 use super::Properties;
 use crate::a11y::A11yExt as _;
@@ -107,10 +111,7 @@ impl Properties {
                 )
                 .key_stop()
                 .disabled(self.disk.busy())
-                .tooltip(|_, cx| {
-                    cx.new(|_| crate::workspace::Tooltip(t!("disk.refresh").into_owned().into()))
-                        .into()
-                })
+                .tooltip(crate::workspace::tooltip(t!("disk.refresh").into_owned()))
                 .on_click(cx.listener(|this, _, _, cx| this.refresh_native_disk(cx)))
                 .into_div()
                 .track_focus(&self.disk_focus[3]),

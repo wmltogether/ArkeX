@@ -1,18 +1,27 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Reader backed by the statically linked libarchive release.
 //!
 //! Only the reading side is used, and entries are written by the shared code in `archive.rs`, so
 //! libarchive never touches the destination. Only the RAR formats are enabled, with no external
 //! compression programs.
+//!
+//! The archive's own files are opened here too ([`Input`]) so helper processes started during
+//! extraction do not inherit open archive handles (#2889).
 
 use super::contents::{Each, Found, FoundKind};
 use super::{
     ArchiveError, ArchiveKind, ArchiveListing, ExtractOptions, ExtractProgress, ExtractSummary,
-    LibarchiveError, Place, Places, Verified, Watch, cancelled, dates, rar_sums, rar_volumes,
-    shortlist,
+    LibarchiveError, Place, Places, Verified, Watch, cancelled, dates,
+    rar_sums::{self, Stated},
+    rar_volumes, shortlist,
+    split::SplitFile,
 };
 use std::ffi::{CStr, c_int};
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -27,20 +36,72 @@ const FORMAT: &str = ArchiveKind::Rar.label();
 /// libarchive's read buffer per volume.
 const BLOCK_SIZE: usize = 64 * 1024;
 
-#[cfg(not(windows))]
-use ffi::archive_read_open_filenames as open_filenames;
-#[cfg(windows)]
-use ffi::archive_read_open_filenames_w as open_filenames;
+/// The files libarchive reads, one after the other.
+struct Input {
+    file: SplitFile,
+    /// What libarchive was given last; it stays as it is until libarchive asks for more.
+    block: Vec<u8>,
+    /// Why reading failed, which libarchive isn't told.
+    failed: Option<io::Error>,
+}
 
-#[cfg(windows)]
-use self::windows::filename;
-#[cfg(windows)]
-mod windows;
+impl Input {
+    fn new(volumes: Vec<PathBuf>) -> Result<Self, ArchiveError> {
+        Ok(Self {
+            file: SplitFile::joined(volumes)?,
+            block: vec![0; BLOCK_SIZE],
+            failed: None,
+        })
+    }
 
-#[cfg(not(windows))]
-fn filename(path: &Path) -> Option<std::ffi::CString> {
-    use std::os::unix::ffi::OsStrExt as _;
-    std::ffi::CString::new(path.as_os_str().as_bytes()).ok()
+    unsafe extern "C" fn read(
+        _: *mut ffi::archive,
+        data: *mut std::ffi::c_void,
+        block: *mut *const std::ffi::c_void,
+    ) -> isize {
+        // SAFETY: `data` is the `Input` the archive was opened with. It outlives the archive, and
+        // is used by nothing else while libarchive runs.
+        let input = unsafe { &mut *data.cast::<Self>() };
+        let read = loop {
+            match input.file.read(&mut input.block) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                read => break read,
+            }
+        };
+        match read {
+            Ok(n) => {
+                // SAFETY: libarchive passes a valid place for the pointer.
+                unsafe { block.write(input.block.as_ptr().cast()) };
+                isize::try_from(n).unwrap_or(-1)
+            }
+            Err(e) => {
+                input.failed = Some(e);
+                -1
+            }
+        }
+    }
+
+    unsafe extern "C" fn seek(
+        _: *mut ffi::archive,
+        data: *mut std::ffi::c_void,
+        offset: i64,
+        whence: c_int,
+    ) -> i64 {
+        // SAFETY: as in `read`.
+        let input = unsafe { &mut *data.cast::<Self>() };
+        let to = match whence {
+            1 => SeekFrom::Current(offset),
+            2 => SeekFrom::End(offset),
+            _ => SeekFrom::Start(u64::try_from(offset).unwrap_or(0)),
+        };
+        match input.file.seek(to) {
+            Ok(at) => i64::try_from(at).unwrap_or_else(|_| i64::from(ffi::ARCHIVE_FATAL)),
+            Err(e) => {
+                input.failed = Some(e);
+                i64::from(ffi::ARCHIVE_FATAL)
+            }
+        }
+    }
 }
 
 /// What an entry is, as far as extraction cares.
@@ -65,6 +126,8 @@ struct Header {
 /// An open `struct archive`, freed on drop.
 struct Reader<'a> {
     raw: *mut ffi::archive,
+    /// What `raw` reads, from `Box::into_raw`; freed after it.
+    input: *mut Input,
     /// Compressed bytes consumed so far, for progress (updated as data is read).
     position: Arc<AtomicU64>,
     /// A header has been read (errors before that mean "not this format").
@@ -79,6 +142,8 @@ impl Drop for Reader<'_> {
         // Its status is ignored: the handle is gone either way, and nothing is left to do.
         // SAFETY: `raw` came from archive_read_new and is freed exactly once, here.
         unsafe { ffi::archive_read_free(self.raw) };
+        // SAFETY: `input` came from Box::into_raw, and `raw`, the only other user, is gone.
+        drop(unsafe { Box::from_raw(self.input) });
     }
 }
 
@@ -87,6 +152,7 @@ impl<'a> Reader<'a> {
         volumes: &[PathBuf],
         decode_legacy: &'a dyn Fn(&[u8]) -> String,
     ) -> Result<Self, ArchiveError> {
+        let input = Box::new(Input::new(volumes.to_vec())?);
         // SAFETY: no preconditions; null is handled below.
         let raw = unsafe { ffi::archive_read_new() };
         if raw.is_null() {
@@ -99,6 +165,7 @@ impl<'a> Reader<'a> {
         }
         let mut reader = Self {
             raw,
+            input: Box::into_raw(input),
             position: Arc::default(),
             started: false,
             fatal: false,
@@ -117,20 +184,20 @@ impl<'a> Reader<'a> {
                 });
             }
         }
-        let encoded = volumes
-            .iter()
-            .map(|path| {
-                filename(path).ok_or_else(|| ArchiveError::Open {
-                    path: path.clone(),
-                    source: io::Error::new(io::ErrorKind::InvalidInput, "NUL in archive path"),
-                })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut names: Vec<_> = encoded.iter().map(|path| path.as_ptr()).collect();
-        names.push(std::ptr::null());
-        // SAFETY: The array and each string are NUL-terminated and live through the call.
-        // libarchive copies the names when opening.
-        let status = unsafe { open_filenames(raw, names.as_mut_ptr(), BLOCK_SIZE) };
+        // Lets it pass over content instead of reading it.
+        // SAFETY: `raw` is an unopened read handle.
+        unsafe { ffi::archive_read_set_seek_callback(raw, Input::seek) };
+        // SAFETY: as above. `input` lives until after `raw` is freed; there is nothing to do as it
+        // is opened or closed, so those callbacks are null.
+        let status = unsafe {
+            ffi::archive_read_open(
+                raw,
+                reader.input.cast(),
+                std::ptr::null(),
+                Input::read,
+                std::ptr::null(),
+            )
+        };
         if status != ffi::ARCHIVE_OK && status != ffi::ARCHIVE_WARN {
             reader.fatal |= status == ffi::ARCHIVE_FATAL;
             return Err(reader.classify(status, true));
@@ -140,6 +207,13 @@ impl<'a> Reader<'a> {
 
     /// The current error as reported by libarchive.
     fn error(&self, code: c_int) -> LibarchiveError {
+        // SAFETY: `input` is valid, and libarchive, its only other user, isn't running.
+        if let Some(failed) = unsafe { &(*self.input).failed } {
+            return LibarchiveError {
+                code,
+                message: failed.to_string(),
+            };
+        }
         // SAFETY: `raw` is valid; the string (if any) is NUL-terminated and owned by the handle.
         let text = unsafe { ffi::archive_error_string(self.raw) };
         let message = if text.is_null() {
@@ -155,6 +229,14 @@ impl<'a> Reader<'a> {
         LibarchiveError { code, message }
     }
 
+    /// Whether libarchive can tell encrypted entries of this format. Asked after an entry was read.
+    fn knows_encryption(&self) -> bool {
+        /// `ARCHIVE_READ_FORMAT_ENCRYPTION_UNSUPPORTED`
+        const UNSUPPORTED: c_int = -2;
+        // SAFETY: `raw` is valid and not in the fatal state (checked first).
+        !self.fatal && unsafe { ffi::archive_read_has_encrypted_entries(self.raw) } != UNSUPPORTED
+    }
+
     /// Turns a failed open / header read into the most specific error.
     fn classify(&self, code: c_int, opening: bool) -> ArchiveError {
         let source = self.error(code);
@@ -162,7 +244,7 @@ impl<'a> Reader<'a> {
         let encrypted =
             !self.fatal && unsafe { ffi::archive_read_has_encrypted_entries(self.raw) } > 0;
         if encrypted || source.message.to_ascii_lowercase().contains("encrypt") {
-            ArchiveError::Encrypted
+            ArchiveError::Locked { format: FORMAT }
         } else if opening {
             ArchiveError::NotSystemFormat {
                 format: FORMAT,
@@ -422,7 +504,9 @@ pub(super) fn extract(
     let volumes = rar_volumes(archive);
     let total = size(archive).unwrap_or(0);
     let mut reader = Reader::open(&volumes, opts.decode_legacy)?;
-    let sums = rar_sums::read(&volumes);
+    let stated = rar_sums::read(&volumes);
+    let locked = matches!(stated, Stated::Locked);
+    let sums = stated.sums();
     let known = sums.as_ref().map(|sums| |size, crc| sums.has(size, crc));
     let dest = places.dest;
     let reads_through = reads_through(&volumes);
@@ -472,8 +556,10 @@ pub(super) fn extract(
                 summary.dirs += 1;
             }
             EntryType::File => {
-                if header.encrypted {
-                    return Err(ArchiveError::Encrypted);
+                // Of an archive with both kinds of files, only a DLL that knows encryption can say
+                // which this is.
+                if header.encrypted || (locked && !reader.knows_encryption()) {
+                    return Err(ArchiveError::Locked { format: FORMAT });
                 }
                 let position = Arc::clone(&reader.position);
                 let mut on_bytes = |_: u64| {

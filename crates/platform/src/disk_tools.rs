@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Semantic contracts for native volume maintenance. No formatting or partition operations.
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 use parking_lot::Mutex;

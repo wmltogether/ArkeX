@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 macOS: video thumbnails and native Quick Look playback with GPU-backed frame sharing, playback controls and orientation-aware scaling

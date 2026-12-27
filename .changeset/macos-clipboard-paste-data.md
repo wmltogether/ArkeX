@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 ArkeX on macOS can paste clipboard images (PNG and TIFF, saved as PNG) and plain text as new files in the current folder or a target subfolder, with collision-safe naming and undo support.

@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 macOS: Use Trigram candidates to speed up selective filename searches, including Unicode names and pinyin, while preserving existing matching and ranking.

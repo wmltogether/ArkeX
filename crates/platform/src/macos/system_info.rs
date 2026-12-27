@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The macOS facts shown in the System Information panel. The fields mirror what neofetch
 //! prints on macOS by default: OS, Host, Kernel, Uptime, Packages, Shell, Resolution, DE, WM,
 //! WM Theme, Terminal, CPU, GPU and Memory. Values come from native queries and the same system

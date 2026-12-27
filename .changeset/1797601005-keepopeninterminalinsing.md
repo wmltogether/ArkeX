@@ -1,5 +1,6 @@
 ---
 default: patch
+area: menu
 ---
 
 Keep Open in Terminal in single-file menus without an access key so Cut retains its menu key

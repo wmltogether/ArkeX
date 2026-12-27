@@ -1,5 +1,6 @@
 ---
 default: patch
+area: tabs
 ---
 
 Address-bar Tab completion uses the local filesystem separator or a remote URL slash, preserving literal backslashes in POSIX filenames.

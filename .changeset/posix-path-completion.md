@@ -1,5 +1,6 @@
 ---
 default: patch
+area: files
 ---
 
 On macOS, address bar suggestions handle POSIX paths and preserve backslashes in file and folder names.

@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 Added an "Open in ArkeX" macOS Finder Service for selected folders.

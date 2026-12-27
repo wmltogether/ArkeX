@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 Added macOS menu bar items and shortcuts for Hide (⌘H), Quit (⌘Q), and Minimize (⌘M).

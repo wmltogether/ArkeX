@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Images, plain text, and local file URLs on the macOS general pasteboard.
 
 use std::ffi::CString;
@@ -29,6 +33,7 @@ mod tests;
 
 const HAS_FILES: u64 = 1 << 32;
 const HAS_DATA: u64 = 1 << 33;
+const HAS_PATHS: u64 = 1 << 34;
 const MAX_CLIPBOARD_BYTES: usize = arke_core::filetype::MAX_THUMBNAIL_SOURCE as usize;
 const MAX_IMAGE_DIMENSION: u32 = 16_384;
 const MAX_IMAGE_PIXELS: u64 = 64 * 1024 * 1024;
@@ -95,6 +100,11 @@ impl FileClipboard {
     /// Whether the observed pasteboard offers file URLs. Does not ask AppKit for data.
     pub fn has_files(&self) -> bool {
         self.snapshot() & HAS_FILES != 0
+    }
+
+    /// Whether files have stable paths that a Finder alias can reference. No payload is read.
+    pub fn has_paths(&self) -> bool {
+        self.snapshot() & HAS_PATHS != 0
     }
 
     /// Whether the observed pasteboard offers an image or plain text without file URLs.
@@ -372,6 +382,11 @@ impl FileClipboard {
         state.observed = Some(generation);
         let flags = if has_files {
             HAS_FILES
+                | if matches!(state.ownership, Ownership::Deferred { .. }) {
+                    0
+                } else {
+                    HAS_PATHS
+                }
         } else if has_data {
             HAS_DATA
         } else {

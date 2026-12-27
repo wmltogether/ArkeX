@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Settings › About and updates: the version, the settings file, updates, What's New, the setup
 //! guide, reporting a problem, and removing Arke. The page's own state is the update route's box,
 //! the report's scrolling and the removal's confirmation.
@@ -7,7 +11,7 @@ use std::borrow::Cow;
 use gpui::{AnyElement, ClickEvent, Context, Entity, Focusable as _, Window, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{card, icon_col, readable, set, sub_row_with, switch, text_button};
+use super::rows::{card, readable, set, sub_row_from, switch, text_button, under_title};
 use super::{Page, SettingsEvent, SettingsPanel};
 use crate::assets::Icon;
 use crate::text_input::{InputEvent, TextInput};
@@ -44,6 +48,9 @@ pub(super) fn update(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElemen
     super::super::update_page::update_card(
         p.s,
         p.panel.expanded.contains("update"),
+        p.panel
+            .expanded
+            .contains(super::super::update_page::HOW_AUTOMATIC),
         p.panel.shell.as_ref(),
         p.ui,
         cx,
@@ -158,33 +165,25 @@ impl SettingsPanel {
 pub(super) fn update_route(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
     let page = p.panel;
     let focused = page.route_input.focus_handle(cx).is_focused(p.window);
-    // With an icon like the other rows of the group (the update card's own copy has none).
-    div()
-        .min_h(super::rows::card_min_h())
-        .px(theme::s_16())
-        .py(theme::s_12())
-        .flex()
-        .items_center()
-        .gap(theme::s_16())
-        .child(super::rows::row_icon(Icon::Globe, theme::text_muted()))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(super::super::update_page::route_row(
-                    &p.s.update_route,
-                    (&page.route_input, focused),
-                )),
-        )
-        .into_any_element()
+    super::super::update_page::route_row(&p.s.update_route, (&page.route_input, focused))
+}
+
+/// Where the rows under the update card start: in line with what it shows open, with its title
+/// closed.
+fn under_update(p: &Page<'_>) -> gpui::Pixels {
+    if p.panel.expanded.contains("update") {
+        theme::s_16()
+    } else {
+        under_title()
+    }
 }
 
 /// "What's new in this version": a link under the update card, in its box.
-pub(super) fn whats_new(_: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+pub(super) fn whats_new(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
     let title = t!("whats_new.link");
     let lit = super::search::note(&title, None);
     let line = div()
-        .pl(theme::s_16() + icon_col() + theme::s_16())
+        .pl(under_update(p))
         .pr(theme::s_16())
         .pb(theme::s_12())
         .when(cfg!(target_os = "macos"), |line| {
@@ -221,7 +220,8 @@ pub(super) fn setup_guide(_: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyE
 }
 
 pub(super) fn whats_new_auto(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
-    sub_row_with(
+    sub_row_from(
+        under_update(p),
         t!("whats_new.auto"),
         Some(t!("whats_new.auto_desc")),
         switch("whats-new-auto", p.s.whats_new_auto, |st| {
@@ -317,7 +317,8 @@ fn about_star() -> AnyElement {
         .into_any_element()
 }
 
-/// The license line under the version, with links to the source code and the license texts.
+/// The copyright and the license line under the version, with links to the source code and the
+/// license texts: the "Appropriate Legal Notices" of the AGPL.
 fn about_legal() -> AnyElement {
     div()
         .pt(theme::s_4())
@@ -327,6 +328,12 @@ fn about_legal() -> AnyElement {
         .gap_x(theme::s_12())
         .text_size(theme::fs_12())
         .text_color(theme::text_muted())
+        .child(
+            div()
+                .debug_selector(|| "about-copyright".to_owned())
+                .w_full()
+                .child(readable(crate::build_info::COPYRIGHT)),
+        )
         .child(
             div()
                 .debug_selector(|| "about-legal".to_owned())
@@ -343,35 +350,44 @@ fn about_legal() -> AnyElement {
         .child(
             crate::components::Link::new("about-licenses", t!("settings.licenses").into_owned())
                 .key_stop()
-                .on_click(|_, _, _| open_licenses()),
+                .on_click(|_, _, cx| open_licenses(cx)),
         )
         .into_any_element()
 }
 
-/// Writes the bundled licenses to the local data directory and opens them on a worker.
-fn open_licenses() {
-    crate::explorer::spawn_thread("open-licenses", || {
-        let Some(dir) = crate::paths::local_dir() else {
-            return;
-        };
-        let path = dir.join("THIRD_PARTY_LICENSES.txt");
+/// "Licenses": writes the embedded license texts and notices to the local data folder as a `.txt`
+/// and opens it. Written on a background thread.
+fn open_licenses(cx: &mut gpui::App) {
+    let written = cx.background_spawn(async {
+        let dir = crate::paths::local_dir()?;
+        let path = dir.join("LICENSES.txt");
         let written = std::fs::create_dir_all(&dir)
             .and_then(|()| std::fs::write(&path, crate::build_info::licenses_text()));
-        match written {
-            Ok(()) => {
-                #[cfg(target_os = "macos")]
-                if let Err(err) = crate::platform::open_local_file(&path) {
-                    log::warn!("opening bundled licenses: {err}");
-                }
-                #[cfg(not(target_os = "macos"))]
-                let _ = std::process::Command::new("rundll32.exe")
-                    .arg("url.dll,FileProtocolHandler")
-                    .arg(&path)
-                    .spawn();
-            }
-            Err(err) => log::warn!("writing {}: {err}", path.display()),
+        if let Err(err) = written {
+            log::warn!("writing {}: {err}", path.display());
+            return None;
         }
+        // Windows' own way needs no window's thread.
+        #[cfg(windows)]
+        let _ = std::process::Command::new("rundll32.exe")
+            .arg("url.dll,FileProtocolHandler")
+            .arg(&path)
+            .spawn();
+        #[cfg(target_os = "macos")]
+        if let Err(err) = crate::platform::open_local_file(&path) {
+            log::warn!("opening bundled licenses: {err}");
+        }
+        Some(path)
     });
+    #[cfg(any(windows, target_os = "macos"))]
+    written.detach();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    cx.spawn(async move |cx| {
+        if let Some(path) = written.await {
+            cx.update(|cx| cx.open_with_system(&path));
+        }
+    })
+    .detach();
 }
 
 impl SettingsPanel {

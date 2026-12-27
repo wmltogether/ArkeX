@@ -1,5 +1,6 @@
 ---
 default: patch
+area: sidebar
 ---
 
 Home shows the notices of what is done from it, such as a drive that couldn't be ejected from its card, which used to stay hidden behind it

@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 macOS: Load application icons and image previews through Quick Look and Metal, including HEIC, AVIF and first-page PDF previews

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 use super::*;
 
 fn private_board(test: impl FnOnce(&NSPasteboard, &FileClipboard)) {
@@ -464,13 +468,23 @@ fn cooperating_file_writer_is_consumed_without_reading_deferred_data() {
             cut: true,
         };
         let sequence = clipboard.write_on(board, &files).unwrap();
+        assert!(clipboard.has_paths());
         let other = FileClipboard::new();
         other.adopt_on(board, sequence, true).unwrap();
         assert!(other.has_files());
+        assert!(!other.has_paths(), "deferred files cannot be alias targets");
+        other.refresh_on(board);
+        assert!(!other.has_paths(), "refresh must retain deferred ownership");
         other.consume_on(board, sequence);
         assert!(!other.has_files());
         assert!(other.read_on(board).unwrap().is_none());
         board.clearContents();
         assert!(other.adopt_on(board, sequence, true).is_err());
+        clipboard.write_on(board, &files).unwrap();
+        other.refresh_on(board);
+        assert!(
+            other.has_paths(),
+            "a new stable local write releases deferred ownership"
+        );
     });
 }

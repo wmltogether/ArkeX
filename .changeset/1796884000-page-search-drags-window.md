@@ -1,5 +1,6 @@
 ---
 default: patch
+area: tabs
 ---
 
 Dragging the search box in the title bar moves the window on Home, the Recycle Bin and Settings too, as it does on a folder

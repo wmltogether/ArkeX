@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Recording changes: the folder watches, and stat'ing changed paths (from a watch or the
 //! journal) into the delta.
 
@@ -438,7 +442,8 @@ impl Shared {
                 pending.extend(change);
             }
             // Too many at once (e.g. replaying a long absence): a rebuild is faster. As many as
-            // would make a merge due twice over, so a larger index takes more.
+            // would make a merge due twice over, so a larger index takes more; no number is while
+            // a rebuild runs or soon after it, so what it leaves to catch up on is recorded.
             let too_many = (pending.len() > limit).then_some(pending.len());
             if too_many.is_some() {
                 pending.clear();
@@ -818,7 +823,7 @@ impl Shared {
             })
             .collect();
         // In this order everywhere: the delta's lock, the changes kept by path, the log's.
-        let mut current = self.delta.write();
+        let mut current = self.delta_mut();
         let replay = self.replay.lock();
         // Kept by path while the next index is made (its ids are others), and before any.
         let mut delta = current
@@ -937,7 +942,7 @@ impl Shared {
     fn record_part(&self, part: &[Change], fill: bool, told: &mut Vec<Told>) -> Vec<Change> {
         let mut no_folder = Vec::new();
         // In this order everywhere: the delta's lock, the changes kept by path, the log's.
-        let mut current = self.delta.write();
+        let mut current = self.delta_mut();
         let mut replay = self.replay.lock();
         let Some(delta) = current.as_mut().map(Arc::make_mut) else {
             // No index yet (a first build): only kept for the one it makes.
@@ -1020,7 +1025,7 @@ impl Shared {
         if self.building.load(Ordering::Acquire) || self.merging.load(Ordering::Acquire) {
             return;
         }
-        let mut current = self.delta.write();
+        let mut current = self.delta_mut();
         let Some(delta) = current.as_mut() else {
             return;
         };
@@ -1341,7 +1346,7 @@ impl Shared {
         if !gone.is_empty() {
             // Taken out with what was below them, noted for the log and kept by path for an index
             // being made; not if the delta was made again meanwhile (its ids are others).
-            let mut current = self.delta.write();
+            let mut current = self.delta_mut();
             if let Some(delta) = current
                 .as_mut()
                 .filter(|d| d.version().0 == epoch)

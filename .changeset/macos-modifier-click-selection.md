@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 File lists, search results, and Trash on macOS use Finder-style modifier-click selection: Command+click toggles items and keeps marquee selections, Shift+click extends ranges, Command+Shift+click adds ranges to the existing selection, and Command+double-click opens folders in a new tab.

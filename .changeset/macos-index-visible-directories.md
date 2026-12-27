@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS This Mac search now reconciles nested items when a directory becomes visible, is hidden, or is moved

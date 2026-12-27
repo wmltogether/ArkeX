@@ -1,5 +1,6 @@
 ---
 default: patch
+area: network
 ---
 
 Items an SFTP or WebDAV server or a phone lists with a name that isn't one (empty, `..`, or with `/` or `\`) are left out, and deleting a folder on a server only ever goes into the folder itself

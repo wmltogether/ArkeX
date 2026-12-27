@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! ImageCaptureCore client transactions adapted to mtp-rs's existing protocol engine. The
 //! daemon owns the physical session and transaction IDs; only client-local framing is synthesized.
 

@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 macOS: Collect APFS directory metadata in batches for browsing and search indexing, while preserving native visibility, permissions and partial-read errors.

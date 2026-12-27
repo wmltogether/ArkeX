@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 The macOS sidebar toggle sits next to the window controls and replaces the toolbar's ArkeX mark.

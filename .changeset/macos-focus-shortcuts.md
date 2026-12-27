@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 On macOS, Command-L focuses the path bar and Command-F focuses the active pane or page search box, with matching Command shortcut hints.

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Remembered remote credentials in macOS Keychain Services.
 //!
 //! Stores one generic password item (`kSecClassGenericPassword`) per normalized remote identity:

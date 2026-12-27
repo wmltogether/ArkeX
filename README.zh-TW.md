@@ -96,3 +96,8 @@ cd ArkeX
 ## 授權
 
 ArkeX 是 Arke 的修改版本，依照 [AGPL-3.0](LICENSE) 散布。著作權與再散布聲明見 [NOTICE](NOTICE)。第三方聲明與授權全文分別見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 與 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
+
+你可以 fork 並修改 Arke。公開發佈修改版時，請保留版權聲明、註明是修改版，並換上自己的名稱和標誌：見
+[NOTICE](NOTICE) 和 [TRADEMARK.md](TRADEMARK.md)。
+
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

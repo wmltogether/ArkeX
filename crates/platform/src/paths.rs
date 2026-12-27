@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! ArkeX profile paths. Windows uses AppData or a portable directory beside the executable.
 //! macOS stores settings in Application Support and rebuildable files in Caches.
 //! Linux separates XDG configuration, machine-local state and rebuildable caches.

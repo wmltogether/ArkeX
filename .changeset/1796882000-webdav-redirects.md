@@ -1,5 +1,6 @@
 ---
 default: patch
+area: network
 ---
 
 WebDAV locations follow a server's redirects themselves, within the same server only, and never from https to http

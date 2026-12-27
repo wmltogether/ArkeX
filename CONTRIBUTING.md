@@ -96,9 +96,12 @@ Use the [vendor patch workflow](third_party/README.md) for GPUI changes and reco
 changes in the [changeset format](.changeset/README.md):
 
 ```sh
-cargo xtask change patch "Describe the user-visible fix" --zh-TW "修正說明" --zh-CN "修复说明"
+cargo xtask change patch "Describe the user-visible fix" --area files --issues 312 --zh-TW "修正說明" --zh-CN "修复说明"
 cargo xtask status
 ```
+
+`patch` is a fix, `minor` a feature, `major` a breaking change; `--area` selects the notes
+section, and `--behavior` marks behavior changes.
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org), with a
 subject under 72 characters. Enable the local hook with `git config core.hooksPath .githooks`.

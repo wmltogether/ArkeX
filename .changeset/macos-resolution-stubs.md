@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Exclude system-root path resolution stubs from file listings, recursive indexing and archives while preserving ordinary same-name directories and valid security-prefixed paths.

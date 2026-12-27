@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS file timestamps, date groups and date-based names use the local time zone, including daylight saving changes.

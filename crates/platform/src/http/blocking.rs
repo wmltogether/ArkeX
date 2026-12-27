@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! HTTPS GETs for update checks and downloads, and the macOS/Linux WebDAV HTTP agent.
 //! Pure Rust (ureq with rustls); the certificates come from the system store through
 //! `rustls-platform-verifier`, and the proxy is the one the environment names

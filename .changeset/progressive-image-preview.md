@@ -1,5 +1,6 @@
 ---
 default: patch
+area: preview
 ---
 
 Show a cached image thumbnail while the preview loads a higher-resolution image, preserving the original dimensions and dropping results from earlier selections.

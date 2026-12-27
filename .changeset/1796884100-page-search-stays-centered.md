@@ -1,5 +1,6 @@
 ---
 default: patch
+area: tabs
 ---
 
 Maximizing or resizing the window on Home, the Recycle Bin or Settings keeps the title bar's search box centered, instead of where it was before

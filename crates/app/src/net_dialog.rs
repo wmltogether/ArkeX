@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Network location dialogs, drawn by Arke in place of the Windows credential prompt and Map
 //! Network Drive wizard.
 //!
@@ -199,8 +203,8 @@ pub(crate) struct NetDialog {
     leaving: bool,
     error: Option<SharedString>,
     pending_key: Option<PendingKey>,
-    /// Origin of a server (WebDAV over plain http, FTP) waiting for the user to allow an
-    /// unencrypted connection.
+    /// Origin of a server waiting for the user to allow an unencrypted connection (WebDAV over
+    /// plain http, FTP), or its old kind of signature (SFTP, #2465).
     pending_insecure: Option<String>,
     /// The location's origin and the other server it sent the sign-in check on to, waiting for
     /// the user to allow it (#381).
@@ -786,7 +790,7 @@ impl NetDialog {
                     Ok(outcome) => {
                         this.clear_password(cx);
                         // Remember the consent only once it led to a working sign-in.
-                        if url.scheme.is_unencrypted() && this.remotes.insecure_allowed(&url) {
+                        if this.remotes.insecure_allowed(&url) {
                             let origin = url.origin();
                             crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
                                 s.update(|st| st.set_insecure_http(&origin, true), cx);
@@ -825,7 +829,7 @@ impl NetDialog {
                     Err(RemoteError::HostKeyChanged(key)) => {
                         this.pending_key = Some(PendingKey { key, changed: true });
                     }
-                    Err(RemoteError::Insecure) => {
+                    Err(RemoteError::Insecure | RemoteError::OldHostKey) => {
                         this.pending_insecure = Some(url.origin());
                     }
                     Err(RemoteError::Elsewhere(server)) => {
@@ -1378,52 +1382,18 @@ impl NetDialog {
             .filter(|p| !p.as_os_str().is_empty())
             .map(PathBuf::from);
         let request = crate::shell::PickRequest {
+            folders: false,
             title: t!("net.key_pick_title").into_owned(),
             filter_name: t!("net.key_pick_filter").into_owned(),
             patterns: "*.*".to_owned(),
             folder,
         };
-        #[cfg(all(target_os = "macos", not(test)))]
-        {
-            let owner = window.window_handle();
-            cx.spawn(async move |this, cx| {
-                match crate::platform::pick_file(&request, owner, cx).await {
-                    Ok(Some(path)) => {
-                        let _ = this.update(cx, |this, cx| {
-                            this.key_file.update(cx, |input, cx| {
-                                input.set_text(path.to_string_lossy().into_owned(), cx);
-                            });
-                            cx.notify();
-                        });
-                    }
-                    Ok(None) => {}
-                    Err(err) => log::warn!("file dialog failed: {err}"),
-                }
-            })
-            .detach();
-        }
-        #[cfg(any(not(target_os = "macos"), test))]
-        {
-            let shell = Arc::clone(&self.shell);
-            let owner = crate::explorer::Explorer::owner_from(window);
-            let (tx, rx) = flume::bounded(1);
-            crate::explorer::spawn_thread("pick-key-file", move || {
-                let _ = tx.send(shell.pick_file(&request, owner));
+        crate::pick_file::pick_file(&self.shell, request, window, cx, |this, path, cx| {
+            this.key_file.update(cx, |input, cx| {
+                input.set_text(path.to_string_lossy().into_owned(), cx);
             });
-            cx.spawn(async move |this, cx| match rx.recv_async().await {
-                Ok(Ok(Some(path))) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.key_file.update(cx, |input, cx| {
-                            input.set_text(path.to_string_lossy().into_owned(), cx);
-                        });
-                        cx.notify();
-                    });
-                }
-                Ok(Err(err)) => log::warn!("file dialog failed: {err}"),
-                _ => {}
-            })
-            .detach();
-        }
+            cx.notify();
+        });
     }
 
     /// SFTP's sign-in method: password or key file.
@@ -1494,7 +1464,7 @@ impl NetDialog {
                                     None => field(&self.port, window, cx),
                                 },
                             )
-                            .w(crate::theme::scaled_px(80.)),
+                            .w(crate::theme::width_for_text(80.)),
                         ),
                 )
                 .child(labeled(
@@ -1545,16 +1515,18 @@ impl NetDialog {
             ))
     }
 
-    /// Plain http with a password, or FTP: say what that means before the user allows it.
+    /// Plain http with a password, FTP, or an SFTP server with an old signature: say what that
+    /// means before the user allows it.
     fn render_insecure(&self) -> Option<gpui::Div> {
         let origin = self.pending_insecure.as_ref()?;
-        // FTP sends the files in the open too, not only the password.
-        let body = if RemoteUrl::from_path(std::path::Path::new(origin))
-            .is_some_and(|url| url.scheme.is_ftp())
-        {
-            t!("net.insecure_ftp_body").into_owned()
-        } else {
-            t!("net.insecure_body").into_owned()
+        let scheme = RemoteUrl::from_path(std::path::Path::new(origin)).map(|url| url.scheme);
+        let (title, body) = match scheme {
+            Some(Scheme::Sftp) => (t!("net.old_key_title"), t!("net.old_key_body")),
+            // FTP sends the files in the open too, not only the password.
+            Some(scheme) if scheme.is_ftp() => {
+                (t!("net.insecure_title"), t!("net.insecure_ftp_body"))
+            }
+            _ => (t!("net.insecure_title"), t!("net.insecure_body")),
         };
         Some(
             div()
@@ -1564,12 +1536,8 @@ impl NetDialog {
                 .gap(theme::s_4())
                 .rounded(theme::r_8())
                 .bg(theme::danger_surface())
-                .child(warning(
-                    "net-insecure-title",
-                    t!("net.insecure_title").into_owned(),
-                    true,
-                ))
-                .child(warning_body("net-insecure-body", body)),
+                .child(warning("net-insecure-title", title.into_owned(), true))
+                .child(warning_body("net-insecure-body", body.into_owned())),
         )
     }
 

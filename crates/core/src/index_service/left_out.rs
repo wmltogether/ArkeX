@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Roots the last build couldn't list (#1499): which and why, when to look at them again, and how
 //! long rebuilds wait after one that saved nothing, so that no root can keep the whole index from
 //! being built, or have it built over and over.
@@ -100,7 +104,7 @@ impl Shared {
             return;
         }
         if failure == Some(RootFailure::Denied) {
-            let mut current = self.delta.write();
+            let mut current = self.delta_mut();
             if let Some(delta) = current.as_mut().map(Arc::make_mut)
                 && let Some(id) = delta.find(root)
             {

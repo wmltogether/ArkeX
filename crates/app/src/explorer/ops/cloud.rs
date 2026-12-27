@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! One-shot cloud downloads finish when the provider accepts or rejects each request.
 
 use std::sync::atomic::Ordering;
@@ -168,7 +172,7 @@ impl Explorer {
                         );
                     }
                     Ok(_) => {}
-                    Err(error) => this.show_op_failure(VERB, &error, None, None, cx),
+                    Err(error) => this.show_op_failure(VERB, &error, None, None, Some(job), cx),
                 }
                 if this.current_cloud_scan(revision) {
                     this.invalidate_cloud_actions();

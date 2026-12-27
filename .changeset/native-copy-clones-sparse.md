@@ -1,5 +1,6 @@
 ---
 default: minor
+area: files
 ---
 
 macOS uses opportunistic native clones with sparse fallback; Linux preserves sparse extents alongside its existing reflink and kernel-copy paths

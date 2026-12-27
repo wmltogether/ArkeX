@@ -1,5 +1,6 @@
 ---
 default: patch
+area: tabs
 ---
 
 Keep macOS native window controls and platform capabilities separate from the Linux preview, preserve file permissions when renaming, and refresh folders opened through aliases or renamed with different letter casing.

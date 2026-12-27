@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: use the system dotfile rule even with older settings, distinguish snapshot and volume storage usage, and correct indexing-service and folder-history descriptions

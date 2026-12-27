@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 macOS: Open in Terminal is available in folder menus and the command palette, using the selected local directory with the system Terminal application.

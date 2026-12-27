@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Version, channel and update source of this build (baked in by `build.rs` from env vars).
 
 /// Full version: `0.2.0`, `0.2.0-rc.1`, `0.2.0-nightly.20261110`
@@ -8,6 +12,11 @@ pub(crate) const COMMIT: &str = env!("ARKE_COMMIT");
 pub(crate) const RELEASES_REPO: &str = env!("ARKE_RELEASES_REPO");
 /// Where ArkeX's source code is published (Settings › About › Source code).
 pub(crate) const SOURCE_URL: &str = concat!(env!("ARKE_GITHUB_WEB"), "/", env!("ARKE_SOURCE_REPO"));
+/// Whose Arke is, in Settings › About; the same words in every language (NOTICE, section 7(b)).
+pub(crate) const COPYRIGHT: &str = "Copyright (C) 2026 Koimsurai";
+/// Arke's own notice and license, first in Settings › About › Licenses.
+const NOTICE: &str = include_str!("../../../NOTICE");
+const LICENSE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/LICENSE.z"));
 
 pub(crate) fn releases_url(repo: &str) -> String {
     format!("{}/{repo}/releases", env!("ARKE_GITHUB_WEB"))
@@ -34,13 +43,14 @@ pub(crate) const THIRD_PARTY_NOTICES: &str = include_str!("../../../THIRD_PARTY_
 /// Full upstream copyright and license notice for the statically linked libarchive 3.8.11 release.
 const LIBARCHIVE_COPYING: &str = include_str!("../../../third_party/libarchive/COPYING");
 
-/// What Settings › About › Licenses shows: the notices, vendored C library notices, then every
-/// crate's license text.
+/// What Settings › About › Licenses shows: Arke's notice and license, the third-party notices,
+/// vendored C library notices, then every crate's license text.
 pub(crate) fn licenses_text() -> String {
+    let license = crate::texts::unpack(LICENSE);
     let licenses = crate::texts::unpack(THIRD_PARTY_LICENSES);
     let copying = LIBARCHIVE_COPYING.trim_end();
     format!(
-        "{THIRD_PARTY_NOTICES}\n\n## libarchive 3.8.11 (third_party/libarchive/COPYING)\n\n```text\n{copying}\n```\n\n{licenses}"
+        "{NOTICE}\n\n{license}\n\n{THIRD_PARTY_NOTICES}\n\n## libarchive 3.8.11 (third_party/libarchive/COPYING)\n\n```text\n{copying}\n```\n\n{licenses}"
     )
 }
 
@@ -100,13 +110,23 @@ mod license_tests {
     #[test]
     fn the_licenses_page_names_the_pinyin_data() {
         let text = super::licenses_text();
-        assert!(text.starts_with("# Third-party notices"), "notices first");
+        assert!(text.contains("# Third-party notices"));
         assert!(text.contains("Unicode CLDR pinyin readings"));
         assert!(text.contains("UNICODE LICENSE V3"));
         assert!(text.contains("## libarchive (3.8.11)"));
         assert!(text.contains("Copyright by Tim Kientzle"));
         assert!(text.contains("Redistribution and use in source and binary forms"));
         assert!(text.contains("# Third-party licenses"), "then the crates'");
+    }
+
+    #[test]
+    fn arkes_own_notice_and_license_come_first() {
+        let text = super::licenses_text();
+        let at = |what: &str| text.find(what).unwrap_or_else(|| panic!("no {what:?}"));
+        assert!(text.starts_with("Arke\n"));
+        assert!(at(super::COPYRIGHT) < at("GNU AFFERO GENERAL PUBLIC LICENSE"));
+        assert!(at("Additional terms under section 7") < at("GNU AFFERO GENERAL PUBLIC LICENSE"));
+        assert!(at("GNU AFFERO GENERAL PUBLIC LICENSE") < at("# Third-party notices"));
     }
 
     #[test]

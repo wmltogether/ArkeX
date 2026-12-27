@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS “This Mac” search checks folder visibility with fewer filesystem requests when indexing deeply nested folders.

@@ -1,5 +1,6 @@
 ---
 default: patch
+area: sidebar
 ---
 
 Archive opening from Home and startup now follows the extension setting, and delayed opening results stay with their original tab and pane.

@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 Text fields on macOS support Option (⌥) shortcuts to move, select, and delete by word.

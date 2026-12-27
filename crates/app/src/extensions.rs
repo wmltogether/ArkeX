@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Bundled extensions known to the normal application process.
 //!
 //! Each extension package owns its manifest, locale table and target matchers in a compile-time
@@ -350,7 +354,7 @@ pub(crate) fn default_open_contribution(
     if let Some(store) = SettingsStore::try_global(cx) {
         return default_open_contribution_in(&store.read(cx).settings, path);
     }
-    default_open_for(registry(), &Settings::default(), path)
+    default_open_contribution_in(&Settings::default(), path)
 }
 
 /// The contribution chosen for ordinary open/double-click under explicit settings.
@@ -358,6 +362,9 @@ pub(crate) fn default_open_contribution_in(
     settings: &Settings,
     path: &Path,
 ) -> Option<(&'static BundledExtension, &'static Contribution)> {
+    if settings.archives_as_folders && crate::explorer::enter::as_folder(path).is_some() {
+        return None;
+    }
     default_open_for(registry(), settings, path)
 }
 
@@ -574,6 +581,19 @@ mod tests {
 
     fn archive(path: &str) -> PathBuf {
         PathBuf::from(path)
+    }
+
+    #[test]
+    fn default_contribution_selection_honors_archive_folder_preference() {
+        let path = archive("/fixture/pack.zip");
+        let mut settings = Settings::default();
+        assert!(default_open_contribution_in(&settings, &path).is_some());
+        settings.archives_as_folders = true;
+        assert!(default_open_contribution_in(&settings, &path).is_none());
+        assert!(
+            !matching_contributions_in(&settings, &path).is_empty(),
+            "explicit extension actions remain available"
+        );
     }
 
     #[test]

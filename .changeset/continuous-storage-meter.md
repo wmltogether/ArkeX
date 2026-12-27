@@ -1,5 +1,6 @@
 ---
 default: patch
+area: settings
 ---
 
 Draw storage usage as a continuous stacked bar with square internal joins and rounded outer corners, making small usage segments easier to distinguish from interactive controls

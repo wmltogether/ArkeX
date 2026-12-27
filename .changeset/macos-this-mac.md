@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 The macOS sidebar and search use “This Mac” for the local computer.

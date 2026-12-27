@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests: folder sizes and sorting by size or type.
 
 use super::*;
@@ -312,7 +316,18 @@ mod macos {
             None
         );
         assert_eq!(*log.listings.lock(), [Path::new("/")]);
-        assert!(log.stats.lock().iter().all(|p| p == Path::new("/")));
+        // Preview and VCS status may stat `/` or `/Users` (and `.git` / `.svn/wc.db` markers),
+        // never listing or scanning children under `/Users`.
+        let stats = log.stats.lock().clone();
+        assert!(
+            stats.iter().all(|p| matches!(
+                p.to_str(),
+                Some(
+                    "/" | "/Users" | "/.git" | "/.svn/wc.db" | "/Users/.git" | "/Users/.svn/wc.db"
+                )
+            )),
+            "unexpected stats: {stats:?}"
+        );
         assert!(log.scans.lock().is_empty());
         cx.simulate_keystrokes("space");
         wait_until_app(cx, &view, "explicit Quick Look", |v, cx| {

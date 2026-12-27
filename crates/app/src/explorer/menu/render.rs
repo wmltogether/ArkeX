@@ -1,8 +1,13 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Drawing an open menu: the element in the menu's own window that keeps its keys, one popup
 //! window per level, and the rows, buttons and pins of a level.
 
 use std::rc::Rc;
 
+use arke_core::tags::TagColor;
 use gpui::{
     AnimationExt, AnyElement, AnyWindowHandle, App, ClickEvent, Context, ElementId, HighlightStyle,
     InteractiveElement, IntoElement, MouseDownEvent, ParentElement, Pixels, SharedString,
@@ -16,6 +21,7 @@ use super::{ContextMenu, LEVEL_STRIDE, LevelPopup, MenuCommand, MenuEntry, MenuI
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::explorer::Explorer;
+use crate::explorer::view::tag_marks::tag_mark;
 use crate::media::MenuIcon;
 use crate::settings::SettingsStore;
 use crate::shell::Access;
@@ -50,7 +56,7 @@ pub(crate) fn access_text(label: SharedString, access: Option<Access>, cues: Cue
 
 /// The widest a menu gets, whatever its rows say.
 pub(crate) fn widest() -> Pixels {
-    crate::theme::scaled_px(420.)
+    crate::theme::width_for_text(420.)
 }
 
 /// The room at each side of an icon button's label, and at each end of their row inside its margin:
@@ -61,9 +67,62 @@ pub(crate) fn action_room() -> Pixels {
     theme::s_4()
 }
 
-/// Action labels use the measured row width, so localized text never truncates inside a wider panel.
-pub(crate) fn action_label(text: AnyElement) -> gpui::Div {
-    div().whitespace_nowrap().child(text)
+/// How many buttons the icon row takes on its one line (#2350): as many icons as the narrowest menu
+/// has room for with the room a row has beside its own, so that they fit whatever the other rows
+/// say, and in every language.
+pub(crate) fn icon_row_holds() -> usize {
+    let row = theme::menu_min_w() - (theme::s_4() + action_room()) * 2.;
+    let button = theme::icon() + theme::s_8() * 2.;
+    ((row + theme::s_2()) / (button + theme::s_2())).floor() as usize
+}
+
+/// The label `label` of one of `count` icon buttons, drawn as `text`; their labels have `letters`
+/// in all. The buttons must still fit in the widest menu, so each label has the share of the room
+/// its length is of them all, and ends in an ellipsis past that: only in a very wide font.
+pub(crate) fn action_label(
+    text: AnyElement,
+    label: &str,
+    letters: usize,
+    count: usize,
+) -> gpui::Div {
+    // Each label's room, and the row's margin and room at its ends.
+    let rooms = action_room() * 2. * count as f32 + (theme::s_4() + action_room()) * 2.;
+    let gaps = theme::s_2() * count.saturating_sub(1) as f32;
+    let share = label.chars().count() as f32 / letters.max(1) as f32;
+    div()
+        .max_w((widest() - rooms - gaps) * share)
+        .truncate()
+        .child(text)
+}
+
+/// The `name` of button `ix` of the icon row's `count`, which have none under them (#2350), while
+/// the keyboard is on it: over the rows beside the icon row, as a tooltip is, so nothing moves. It
+/// is as far along the row as its button, so it never leaves the menu.
+pub(crate) fn action_name(
+    name: &SharedString,
+    (ix, count): (usize, usize),
+    on_top: bool,
+) -> gpui::Deferred {
+    let before = (ix * 2 + 1) as f32;
+    let after = (count * 2) as f32 - before;
+    gpui::deferred(
+        div()
+            .debug_selector(|| "menu-action-name".to_owned())
+            .absolute()
+            .left_0()
+            .right_0()
+            .map(|d| {
+                if on_top {
+                    d.top(gpui::relative(1.))
+                } else {
+                    d.bottom(gpui::relative(1.))
+                }
+            })
+            .flex()
+            .child(div().flex_basis(px(0.)).flex_grow(before))
+            .child(crate::workspace::tooltip_text(name))
+            .child(div().flex_basis(px(0.)).flex_grow(after)),
+    )
 }
 
 /// Whether a row keeps its plain words, without its key: outside Windows, a key that isn't a
@@ -82,7 +141,7 @@ fn hides_trailing_key(access: Access, cues: Cues, locale: &str) -> bool {
 /// superscript, with no box. It is laid over the button, so the button keeps its size and nothing
 /// moves when it comes and goes. Its place is set against the icon (a box the icon's size): the
 /// gap after it plus the widest letter (about 10 px) fit in the space beside the icon even in the
-/// narrowest button, about 45 px with five in a 240 px menu, so it never reaches the next button.
+/// narrowest button, about 36 px with six in a 240 px menu, and the space before the next one's.
 fn key_badge(key: char, enabled: bool, command: MenuCommand) -> AnyElement {
     div()
         .debug_selector(move || format!("menu-action-key-{command:?}"))
@@ -98,72 +157,6 @@ fn key_badge(key: char, enabled: bool, command: MenuCommand) -> AnyElement {
         })
         .child(key.to_string())
         .into_any_element()
-}
-
-/// Keep every localized action label inside its hit target with equal side padding.
-fn actions_min_width(menu: &ContextMenu, level: usize, window: &Window) -> Pixels {
-    let entries = menu.level(level);
-    let labels = || {
-        entries
-            .iter()
-            .filter_map(|entry| match entry {
-                MenuEntry::Actions(items) => Some(items.iter().map(|item| &item.label)),
-                _ => None,
-            })
-            .flatten()
-    };
-    let look = theme::look();
-    let mut geometry = menu.geometry.borrow_mut();
-    if let Some(cached) = geometry.action_widths.get(&level)
-        && cached.look == look
-        && cached.labels.iter().eq(labels())
-    {
-        return cached.width;
-    }
-    let width = entries
-        .iter()
-        .filter_map(|entry| {
-            let MenuEntry::Actions(items) = entry else {
-                return None;
-            };
-            let labels = items
-                .iter()
-                .map(|item| {
-                    let run = gpui::TextRun {
-                        len: item.label.len(),
-                        font: theme::ui_font_at(gpui::FontWeight::NORMAL),
-                        color: gpui::Hsla::default(),
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    };
-                    window
-                        .text_system()
-                        .shape_line(item.label.clone(), theme::fs_12(), &[run], None)
-                        .width
-                        .max(theme::icon())
-                        // Each unbroken label rounds separately during layout.
-                        .ceil()
-                        + theme::s_12() * 2.
-                })
-                .sum::<Pixels>();
-            Some(
-                labels
-                    + theme::s_8() * items.len().saturating_sub(1) as f32
-                    + (theme::s_4() + action_room()) * 2.,
-            )
-        })
-        .max()
-        .unwrap_or_default();
-    geometry.action_widths.insert(
-        level,
-        super::ActionWidth {
-            look,
-            labels: labels().cloned().collect(),
-            width,
-        },
-    );
-    width
 }
 
 impl Explorer {
@@ -223,6 +216,7 @@ impl Explorer {
                     log::info!("menu closes: {:?} button pressed in its window", e.button);
                     this.close_menu(window, cx);
                 }))
+                .children(Self::render_menu_tag_input(menu, cx))
                 .into_any_element(),
         )
     }
@@ -410,6 +404,32 @@ impl Explorer {
         ))
     }
 
+    /// The steps of the menu coming up, for the log (#1945): its first frame, its window placed
+    /// and shown, which happens after that, and the first frame with the other programs' items.
+    fn log_menu_drawn(menu: &ContextMenu, level: usize, cx: &Context<Self>) {
+        if level == 0 && !menu.drawn.replace(true) {
+            menu.mark("drawn for the first time");
+        }
+        if level == 0 && menu.popups.first().is_some_and(|p| p.state.on_screen()) {
+            menu.mark_once("on screen");
+        }
+        if menu.whole_request.is_some() {
+            menu.mark_once("drawn with the other programs' items");
+        }
+        menu.moved_seen(|| cx.background_executor().now());
+    }
+
+    /// What `menu` says of pinning is on the screen, and isn't said again in a later one.
+    fn pin_hint_drawn(menu: &ContextMenu, cx: &mut Context<Self>) {
+        if !menu.pin_hint_shown.replace(true) {
+            cx.defer(|cx| {
+                SettingsStore::global(cx).update(cx, |s, cx| {
+                    s.update(|st| st.pin_hint_seen = true, cx);
+                });
+            });
+        }
+    }
+
     /// One menu level: frame and rows. Row and frame bounds are recorded in `geometry` after paint
     /// for submenu alignment.
     fn render_menu_panel(
@@ -421,40 +441,14 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let entries = menu.level(level);
-        let actions_width = actions_min_width(menu, level, window);
-        if level == 0 && !menu.drawn.replace(true) {
-            menu.mark("drawn for the first time");
-        }
-        // The steps after it, for the log (#1945): its window placed and shown, which happens
-        // after the first frame, and the first frame with the other programs' items.
-        if level == 0 && menu.popups.first().is_some_and(|p| p.state.on_screen()) {
-            menu.mark_once("on screen");
-        }
-        if menu.whole_request.is_some() {
-            menu.mark_once("drawn with the other programs' items");
-        }
-        menu.moved_seen(|| cx.background_executor().now());
+        Self::log_menu_drawn(menu, level, cx);
         // "More options" showing its one-time line: it doesn't come back.
-        if level == 1
-            && menu.pin_hint
-            && menu.open.first() == menu.shell_slot.as_ref()
-            && !menu.pin_hint_shown.replace(true)
-        {
-            cx.defer(|cx| {
-                SettingsStore::global(cx).update(cx, |s, cx| {
-                    s.update(|st| st.pin_hint_seen = true, cx);
-                });
-            });
+        if level == 1 && menu.pin_hint && menu.open.first() == menu.shell_slot.as_ref() {
+            Self::pin_hint_drawn(menu, cx);
         }
         // The strip about pinning, for the items in the main menu: it doesn't come back.
         let tip = (level == 0 && menu.pin_tip).then(|| {
-            if !menu.pin_hint_shown.replace(true) {
-                cx.defer(|cx| {
-                    SettingsStore::global(cx).update(cx, |s, cx| {
-                        s.update(|st| st.pin_hint_seen = true, cx);
-                    });
-                });
-            }
+            Self::pin_hint_drawn(menu, cx);
             Self::pin_tip_strip(menu, cx)
         });
         let current = level == menu.open.len();
@@ -482,6 +476,16 @@ impl Explorer {
         } else {
             (None, footer)
         };
+        // The tags: a box to type in above them, and the colors for a new one below.
+        let tags = menu.tag_level() == Some(level);
+        let header = if tags {
+            Some(Self::render_menu_tag_box(menu, cx))
+        } else {
+            header.map(IntoElement::into_any_element)
+        };
+        let colors = tags
+            .then(|| Self::render_menu_tag_colors(menu, window, cx))
+            .flatten();
         let geometry = Rc::clone(&menu.geometry);
         // A level taller than the screen is capped at `max_h`: its rows scroll, and the icon
         // buttons above or below them stay in view. One that fits lays out as a plain stack.
@@ -491,9 +495,10 @@ impl Explorer {
             .role(gpui::Role::Menu)
             .when(level == 0, |d| d.aria_label(t!("a11y.context_menu")))
             .occlude()
-            .min_w(crate::theme::scaled_px(240.).max(actions_width))
-            .max_w(widest().max(actions_width))
+            .min_w(theme::menu_min_w())
+            .max_w(widest())
             .max_h(max_h)
+            .when(tags, |d| d.w(super::tags::width()))
             .flex()
             .flex_col()
             .py(theme::s_4())
@@ -525,16 +530,56 @@ impl Explorer {
                 div()
                     .id(("context-menu-rows", level))
                     .min_h_0()
+                    .when(tags, |d| d.max_h(super::tags::rows_height()))
                     .overflow_y_scroll()
                     .track_scroll(&menu.scroll(level))
                     .children(rows),
             )
+            .children(colors)
             .children(footer)
     }
 
+    /// The icon of an icon row's button in a box of its size, which the key is placed against. Every
+    /// button has one (`decorate`), its program's own for another program's command.
+    fn action_icon(menu: &ContextMenu, item: &MenuItem) -> gpui::Div {
+        let (enabled, command) = (item.enabled, item.command);
+        // With no name under the icon to underline a letter of, every letter is beside it.
+        let access = item.access.map(|access| {
+            if menu.icons_only {
+                let key = access.key.to_uppercase().next();
+                let key = key.unwrap_or(access.key);
+                Access { key, at: None }
+            } else {
+                access
+            }
+        });
+        div()
+            .relative()
+            .flex_none()
+            .size(theme::icon())
+            .children(item.icon.as_ref().map(|icon| {
+                img(icon.shown())
+                    .size(theme::icon())
+                    .when(!enabled, |icon| icon.opacity(0.35))
+            }))
+            .children(item.glyph.map(|glyph| {
+                svg()
+                    .path(glyph.path())
+                    .size(theme::icon())
+                    .text_color(if enabled {
+                        theme::text()
+                    } else {
+                        theme::text_disabled()
+                    })
+            }))
+            .children(button_key(access, menu.cues).map(|key| key_badge(key, enabled, command)))
+    }
+
     /// The row of icon buttons, at the top or the bottom of the level (#671): icon above label,
-    /// label-sized widths with shared padding. Resting on one closes an adjacent submenu,
-    /// as resting on any row without a submenu does (#549).
+    /// equal widths; the icon alone, with its name while the pointer rests on it or the keys are on
+    /// it, once the user put another command there (`ContextMenu::icons_only`). Resting on one
+    /// closes a submenu left open by the row beside it, as resting on any row without a submenu
+    /// does (#549).
     fn render_action_row(
         menu: &ContextMenu,
         level: usize,
@@ -543,26 +588,30 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // Above the rows it stays where it is when some come in.
-        let place = if menu.icon_row_on_top(level) {
-            0
-        } else {
-            usize::MAX
-        };
+        let on_top = menu.icon_row_on_top(level);
+        let place = if on_top { 0 } else { usize::MAX };
+        let count = items.len();
+        let letters: usize = items.iter().map(|item| item.label.chars().count()).sum();
+        let named = !menu.icons_only;
+        let name = lit
+            .filter(|_| !named && menu.keyboard)
+            .and_then(|ix| Some(action_name(&items.get(ix)?.label, (ix, count), on_top)));
         div()
+            .relative()
             .mx(theme::s_4())
             .px(action_room())
             .flex()
-            .gap(theme::s_8())
+            .gap(theme::s_2())
             .children(items.iter().enumerate().map(|(ix, item)| {
                 let command = item.command;
                 let enabled = item.enabled;
+                let soon = menu.item_runs_soon(item);
                 div()
                     .id(("menu-action", ix))
                     .debug_selector(move || format!("menu-action-{command:?}"))
-                    .a11y_menu_item(item.label.clone(), enabled, false, lit == Some(ix))
-                    .flex_auto()
-                    .px(theme::s_12())
-                    .whitespace_nowrap()
+                    .a11y_menu_item(item.label.clone(), enabled, item.checked, lit == Some(ix))
+                    .flex_1()
+                    .px(action_room())
                     .py(theme::s_6())
                     .flex()
                     .flex_col()
@@ -590,42 +639,38 @@ impl Explorer {
                             ))
                     })
                     .when(!enabled, |d| d.text_color(theme::text_disabled()))
-                    // The keyboard's highlight, as on a row.
-                    .when(lit == Some(ix), |d| {
+                    // One that is on, which a row has a check for.
+                    .when(item.checked, |d| d.bg(theme::wash()))
+                    // The keyboard's highlight, as on a row, and one picked before it was read.
+                    .when(lit == Some(ix) || soon, |d| {
                         d.bg(theme::menu_selected()).text_color(theme::text())
+                    })
+                    .when(!named, |d| {
+                        d.tooltip(crate::workspace::tooltip(item.label.clone()))
                     })
                     .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                         if *hovered {
                             this.hover_row(level, ix, false, cx);
                         }
                     }))
-                    // The icon in a box of its size, which the key is placed against. Every
-                    // icon button has one (`decorate`).
-                    .children(item.glyph.map(|glyph| {
-                        div()
-                            .relative()
-                            .flex_none()
-                            .size(theme::icon())
-                            .child(svg().path(glyph.path()).size(theme::icon()).text_color(
-                                if enabled {
-                                    theme::text()
-                                } else {
-                                    theme::text_disabled()
-                                },
-                            ))
-                            .children(
-                                button_key(item.access, menu.cues)
-                                    .map(|key| key_badge(key, enabled, command)),
+                    .child(Self::action_icon(menu, item))
+                    .when(named, |d| {
+                        d.child(
+                            action_label(
+                                access_text(
+                                    item.label.clone(),
+                                    button_text_access(item.access),
+                                    menu.cues,
+                                ),
+                                &item.label,
+                                letters,
+                                count,
                             )
-                    }))
-                    .child(action_label(
-                        access_text(
-                            item.label.clone(),
-                            button_text_access(item.access),
-                            menu.cues,
-                        ),
-                    ).debug_selector(move || format!("menu-action-label-{command:?}")))
+                            .debug_selector(move || format!("menu-action-label-{command:?}")),
+                        )
+                    })
             }))
+            .children(name)
             .into_any_element()
     }
 
@@ -693,36 +738,21 @@ impl Explorer {
     }
 
     /// Pin on Windows menu rows: shown while the row is under the pointer or the keys, and at
-    /// rest only where [`pin_at_rest`] says (accent when pinned). `flash`: shown for a moment,
-    /// once, to say where it is.
+    /// rest only where [`pin_at_rest`] says (accent when pinned). `main`: on a row of the main
+    /// menu, in one of the user's submenus too. `flash`: shown for a moment, once, to say where it
+    /// is.
     fn pin_button(
         key: usize,
-        level: usize,
+        main: bool,
         highlighted: bool,
-        pin: String,
-        pinned: &[String],
+        (pin, verb, on): (String, Option<String>, bool),
         group: SharedString,
         flash: Option<u64>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let on = pinned.contains(&pin);
         let flashing = !on && flash.is_some();
-        let hidden = !pin_at_rest(on, level) && !highlighted && !flashing;
-        let button = div()
-            .id(("menu-pin", key))
-            .a11y_button(if on {
-                t!("menu.unpin_command")
-            } else {
-                t!("menu.pin_command")
-            })
-            .flex_none()
-            .size(crate::theme::scaled_px(22.))
-            .mr(-theme::s_4())
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(theme::r_4())
-            .cursor_pointer()
+        let hidden = !pin_at_rest(on, main) && !highlighted && !flashing;
+        let button = pin_look(("menu-pin", key), on)
             .when(hidden, |d| {
                 d.invisible()
                     .group_hover(group.clone(), gpui::Styled::visible)
@@ -730,27 +760,12 @@ impl Explorer {
             .when(flashing, |d| {
                 d.group_hover(group.clone(), |s| gpui::Styled::opacity(s, 1.))
             })
-            .hover(|s| s.bg(theme::wash_strong()))
-            .tooltip(crate::workspace::tooltip(if on {
-                t!("menu.unpin_command")
-            } else {
-                t!("menu.pin_command")
-            }))
-            .child(svg().path(Icon::Pin.path()).size(theme::icon_sm())
-                .text_color(if highlighted {
-                    theme::text_muted()
-                } else if on {
-                    theme::signal()
-                } else {
-                    theme::text_muted()
-                })
-                .group_hover(group, |style| style.text_color(theme::text_muted())))
             // Handled here so the row doesn't run its command or close the menu.
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    this.toggle_shell_pin(&pin, cx);
+                    this.toggle_row_pin(&pin, verb.as_deref(), cx);
                 }),
             );
         match flash.filter(|_| !on) {
@@ -808,8 +823,12 @@ impl Explorer {
             command,
             glyph,
             pin,
+            tag,
         }) = RowParts::of(entry)
         else {
+            if level == 0 && menu.is_idle_line(ix) {
+                return div().into_any_element();
+            }
             return div()
                 // A screen reader tells the groups apart by the line, as the eye does.
                 .id(("menu-line", level * LEVEL_STRIDE + ix))
@@ -823,6 +842,12 @@ impl Explorer {
         let key = level * LEVEL_STRIDE + ix;
         let geometry = Rc::clone(&menu.geometry);
         let popups = menu.group.clone();
+        let mark = marks.then(|| match tag {
+            Some(color) => mark_box().child(tag_mark(color, theme::scaled_px(9.))),
+            None => row_mark(icon, glyph, checked, enabled),
+        });
+        let end = (tag.is_some() && checked).then(check);
+        let has = super::tags::is_tags(entry).then(|| menu.tag_colors());
         // Chevrons point left when this level's submenu opens to the left, and in a level that
         // itself opened to the left.
         let chevron_left = menu
@@ -831,17 +856,20 @@ impl Explorer {
             .or_else(|| menu.popups.get(level))
             .is_some_and(|p| p.state.opens_left());
         let group: SharedString = format!("menu-row-{key}").into();
-        let mark = marks.then(|| row_mark(icon, glyph, checked, enabled));
         // The first time the items are expanded, the pin of the first row flashes once.
         let flash = (level == 0 && menu.pin_flash && menu.flash_row(pinned) == Some(ix))
             .then_some(menu.serial);
         let pin_button = pin.map(|pin| {
+            let verb = match entry {
+                MenuEntry::Item(item) => item.verb.clone(),
+                _ => None,
+            };
+            let on = pinned.contains(&pin) && !menu.pins_another(&pin, verb.as_deref());
             Self::pin_button(
                 key,
-                level,
+                menu.is_main_level(level),
                 highlighted,
-                pin,
-                pinned,
+                (pin, verb, on),
                 group.clone(),
                 flash,
                 cx,
@@ -945,6 +973,8 @@ impl Explorer {
                     .child(s)
             }))
             .children(pin_button)
+            .children(end)
+            .children(has)
             // Chevron points left when the submenu opens to the left.
             .when(submenu, |d| d.child(submenu_chevron(chevron_left)))
             .into_any_element()
@@ -982,6 +1012,8 @@ struct RowParts {
     glyph: Option<Icon>,
     /// Windows menu items: pin key (row shows a pin on the right).
     pin: Option<String>,
+    /// A tag's row: its color.
+    tag: Option<TagColor>,
 }
 
 /// Name of the menu level the keys move in: the context menu, or the submenu open innermost.
@@ -1019,7 +1051,7 @@ fn menu_a11y_items(menu: &ContextMenu) -> Vec<AnyElement> {
                         .a11y_menu_item(
                             item.label.clone(),
                             item.enabled,
-                            false,
+                            item.checked,
                             menu.highlighted == Some(ix) && menu.action == ax,
                         )
                         .when_some(
@@ -1086,6 +1118,7 @@ impl RowParts {
                 command: Some(it.command),
                 glyph: it.glyph,
                 pin: it.pin.clone(),
+                tag: it.tag,
             }),
             MenuEntry::Submenu {
                 label,
@@ -1108,6 +1141,7 @@ impl RowParts {
                 command: None,
                 glyph: *glyph,
                 pin: pin.clone(),
+                tag: None,
             }),
         }
     }
@@ -1126,21 +1160,33 @@ fn row_mark(
     } else {
         theme::text_disabled()
     };
-    let mark = |glyph: Icon| {
-        svg()
-            .path(glyph.path())
-            .size(theme::icon())
-            .text_color(foreground)
-    };
+    mark_box()
+        .children(icon.map(|icon| img(icon.shown()).size(theme::icon())))
+        .children(glyph.filter(|_| !checked).map(|glyph| {
+            svg()
+                .path(glyph.path())
+                .size(theme::icon())
+                .text_color(foreground)
+        }))
+        .when(checked, |d| d.child(check()))
+}
+
+/// The room for a row's icon, bookmark or check.
+fn mark_box() -> gpui::Div {
     div()
         .size(theme::icon())
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .children(icon.map(|icon| img(icon.shown()).size(theme::icon())))
-        .children(glyph.filter(|_| !checked).map(mark))
-        .when(checked, |d| d.child(mark(Icon::Check)))
+}
+
+fn check() -> gpui::Svg {
+    svg()
+        .path(Icon::Check.path())
+        .flex_none()
+        .size(theme::icon())
+        .text_color(theme::text_muted())
 }
 
 /// Chevron at the right of submenu rows; points left when the submenu opens to the left.
@@ -1157,13 +1203,42 @@ pub(crate) fn submenu_chevron(left: bool) -> gpui::Svg {
         })
 }
 
+/// The pin of a row, `on` when its command is pinned: how it looks and what it is called, in the
+/// menus and where Settings arranges them. What a click does is the caller's.
+pub(crate) fn pin_look(id: impl Into<gpui::ElementId>, on: bool) -> gpui::Stateful<gpui::Div> {
+    let (name, color) = if on {
+        (t!("menu.unpin_command"), theme::signal())
+    } else {
+        (t!("menu.pin_command"), theme::text_muted())
+    };
+    div()
+        .id(id)
+        .a11y_button(name.clone())
+        .flex_none()
+        .size(crate::theme::scaled_px(22.))
+        .mr(-theme::s_4())
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(theme::r_4())
+        .cursor_pointer()
+        .hover(|s| s.bg(theme::wash_strong()))
+        .tooltip(crate::workspace::tooltip(name))
+        .child(
+            svg()
+                .path(Icon::Pin.path())
+                .size(theme::icon_sm())
+                .text_color(color),
+        )
+}
+
 /// Whether a row's pin is drawn while the row is neither under the pointer nor under the keys:
 /// only a pinned command's, in "More options" and the submenus below it, where the lit pin says
-/// which commands are pinned. In the main menu, where pinned commands sit as rows of their own,
-/// a pin shows only on the row the pointer or the keys are on: lit on every pinned row, they
-/// made a column of pins down the menu (#822).
-const fn pin_at_rest(on: bool, level: usize) -> bool {
-    on && level > 0
+/// which commands are pinned. In the `main` menu and the user's submenus in it, where pinned
+/// commands sit as rows of their own, a pin shows only on the row the pointer or the keys are on:
+/// lit on every pinned row, they made a column of pins down the menu (#822).
+const fn pin_at_rest(on: bool, main: bool) -> bool {
+    on && !main
 }
 
 #[cfg(test)]
@@ -1173,12 +1248,11 @@ mod tests {
     #[test]
     fn pins_of_the_main_menu_show_only_on_the_row_in_use() {
         // The main menu: pinned or not, a pin waits for the pointer or the keys (#822).
-        assert!(!pin_at_rest(true, 0));
-        assert!(!pin_at_rest(false, 0));
+        assert!(!pin_at_rest(true, true));
+        assert!(!pin_at_rest(false, true));
         // "More options": a pinned command keeps its lit pin, the others show theirs on hover.
-        assert!(pin_at_rest(true, 1));
-        assert!(pin_at_rest(true, 2));
-        assert!(!pin_at_rest(false, 1));
+        assert!(pin_at_rest(true, false));
+        assert!(!pin_at_rest(false, false));
     }
 
     /// A key after a Western label waits for the keyboard outside Windows; one under a letter of

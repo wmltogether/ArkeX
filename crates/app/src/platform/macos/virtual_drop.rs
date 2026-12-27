@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -32,6 +36,18 @@ impl VirtualDrop {
     )]
     pub(crate) fn feedback(&mut self) -> Option<crate::platform::unported::Feedback> {
         None
+    }
+
+    #[expect(
+        clippy::unused_self,
+        reason = "matches Windows VirtualDrop::goes_straight_in method signature"
+    )]
+    pub(crate) fn goes_straight_in(&self, _dest: &Path) -> bool {
+        false
+    }
+
+    pub(crate) fn extract_into(self, dest: &Path, progress: &OpProgress) -> Extraction {
+        self.extract(dest, progress)
     }
 
     pub(crate) fn extract(self, stage: &Path, progress: &OpProgress) -> Extraction {

@@ -1,5 +1,6 @@
 ---
 default: patch
+area: tabs
 ---
 
 macOS and Linux: Move volume maintenance into a compact Disk Tools tab in Properties, run supported actions directly with inline results, and place uppercase filesystem names below the volume title

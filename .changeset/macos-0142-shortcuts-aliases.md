@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS UI shortcuts, drag modifiers, tooltips, and accessibility hints now use native Command/Option/Control conventions across text menus, Quick Look, path bar, filter chips, menu/layout editors, tab switching (`⌘1`–`⌘9`), and settings copy; suffixless Finder folder aliases resolve off the UI thread; and macOS diagnostics report live open file descriptor and thread counts.

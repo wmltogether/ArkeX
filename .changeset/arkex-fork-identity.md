@@ -1,5 +1,6 @@
 ---
 default: minor
+area: tabs
 ---
 
 ArkeX runs as arkex.exe and keeps its settings, installer, and Windows integrations separate from Arke.

@@ -1,8 +1,9 @@
 ---
 default: patch
+area: macos
 ---
 
-macOS: Report a failed source cleanup after a cross-volume move instead of marking the move complete. Keep the complete destination and identify the recovery path for remaining source items.
+macOS: Report a failed source cleanup after a cross-volume move instead of marking the move complete; Keep the complete destination and identify the recovery path for remaining source items.
 
 <!-- zh-TW -->
 macOS：跨卷移動後若清理來源失敗，會回報錯誤而非標記為完成，並保留完整目的地副本及指出剩餘來源項目的復原路徑。

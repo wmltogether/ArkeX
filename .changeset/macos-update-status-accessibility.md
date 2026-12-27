@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Make the DMG update status focusable and announce status changes to screen readers

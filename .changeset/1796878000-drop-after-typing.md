@@ -1,5 +1,6 @@
 ---
 default: patch
+area: files
 ---
 
 Files dragged in from another program, such as out of a zip folder in File Explorer, are no longer ignored when dropped right after typing in ArkeX (for example naming a new folder)

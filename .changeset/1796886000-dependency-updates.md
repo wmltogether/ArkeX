@@ -1,5 +1,6 @@
 ---
 default: patch
+area: network
 ---
 
 Updated the libraries SFTP sign-in uses to their latest fixes

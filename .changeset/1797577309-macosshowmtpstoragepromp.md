@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: reduce the initial MTP storage delay with direct USB first and faster ImageCaptureCore fallback when supported

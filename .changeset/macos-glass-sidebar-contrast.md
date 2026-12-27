@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 Liquid Glass keeps the sidebar and toolbar search readable over bright and dark backgrounds on macOS.

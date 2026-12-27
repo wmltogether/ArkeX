@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Finder Shelf requests continue past unreadable batches and large inboxes, while accepted batches remain until Shelf is saved.

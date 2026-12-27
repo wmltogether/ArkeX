@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for the Properties window (`properties.rs`): what it shows for one item, several
 //! items, folders and drives, and that every change applies at once and reports failures.
 
@@ -750,6 +754,37 @@ fn windows_own_dialogs_are_one_button_away(cx: &mut TestAppContext) {
     );
 }
 
+/// A folder says whether it is shared on the network, and "Share..." opens Windows' window for
+/// it (#2141); files, several items and places without sharing have no such row.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn a_folder_is_shared_through_windows(app: &mut TestAppContext) {
+    let fs = file_fs();
+    let shell = Arc::new(FakeShell::default());
+    let none_here = |app: &mut TestAppContext, items: &[(&str, bool)]| {
+        let (view, cx) = props(app, &fs, &shell, items);
+        ready(cx, &view);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("props-share").is_none(), "{items:?}");
+    };
+    none_here(app, &[(r"C:\p\sub", false)]);
+    *shell.network_shares.lock() = Some(Vec::new());
+    none_here(app, &[(r"C:\p\a.txt", false)]);
+    none_here(app, &[(r"C:\p\sub", false), (r"C:\p\a.txt", false)]);
+
+    let (view, cx) = props(app, &fs, &shell, &[(r"C:\p\sub", false)]);
+    ready(cx, &view);
+    assert_eq!(info(cx, "Network sharing").as_deref(), Some("Not shared"));
+    click(cx, "props-share");
+    wait_screen(cx, "shared", |cx| {
+        info(cx, "Network sharing").as_deref() == Some("Shared")
+    });
+    assert_eq!(
+        *shell.network_shares.lock(),
+        Some(vec![PathBuf::from(r"C:\p\sub")])
+    );
+}
+
 #[gpui::test]
 fn the_program_can_be_changed(cx: &mut TestAppContext) {
     let folder = if cfg!(windows) { r"C:\p" } else { "/p" };
@@ -1183,8 +1218,8 @@ fn alt_enter_dispatches_to_native_properties(cx: &mut TestAppContext) {
         vec![vec![PathBuf::from(r"C:\p\a.txt")]]
     );
 
-    // The list still has the focus; a second request dispatches again.
-    cx.simulate_keystrokes("alt-enter");
+    // The list still has the focus; a second request dispatches again, including with AltGr.
+    cx.simulate_keystrokes("ctrl-alt-enter");
     wait_shell_in(cx, "second native properties call", || {
         shell.native_properties.lock().len() == 2
     });

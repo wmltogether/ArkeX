@@ -1,5 +1,6 @@
 ---
 default: patch
+area: files
 ---
 
 Extracting stops with "disk full" before it would leave the drive without room, and an item that holds more than its archive says stops there

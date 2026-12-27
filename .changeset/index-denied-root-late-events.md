@@ -1,5 +1,6 @@
 ---
 default: patch
+area: search
 ---
 
 Search no longer restores files from a denied root through late watcher or stat results

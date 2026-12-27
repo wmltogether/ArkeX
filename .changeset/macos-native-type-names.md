@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 macOS: The Type column now uses localized file type names from macOS when available.

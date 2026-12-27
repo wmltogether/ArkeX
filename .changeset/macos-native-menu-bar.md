@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 macOS: Use the native menu bar to manage files, change views, navigate between folders and windows, and ask Finder to empty the Trash after confirmation.

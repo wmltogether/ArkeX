@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! System queries the rest of Arke makes, one implementation per operating system with the same
 //! signatures (no trait object: tests don't replace these). Grouped as in the port plan. Where
 //! Arke isn't ported, the stand-ins of `unported/sys.rs` take these names (on Linux through
@@ -10,11 +14,23 @@ pub(crate) use super::port::sys::current_user_sid;
 #[cfg(windows)]
 pub(crate) use arke_indexd::sec::current_user_sid;
 
+/// What tells this computer from the others on its network: its name on Windows, the id made when
+/// the system was installed elsewhere. `None` when there is none.
+pub(crate) fn computer_id() -> Option<String> {
+    let id = if cfg!(windows) {
+        std::env::var("COMPUTERNAME").ok()
+    } else {
+        std::fs::read_to_string("/etc/machine-id").ok()
+    };
+    id.map(|id| id.trim().to_owned())
+        .filter(|id| !id.is_empty())
+}
+
 // The whole-computer search service (arke-indexd, `arke --indexd`; Windows: the USN journal and
 // MFT, Linux: fanotify): whether it is installed and its version, its journal of the drives'
 // changes and file tables, whose profile folders it lists without contents, and who to install
 // it for (Windows: the user's SID, Linux: their uid)
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) use super::port::sys::search_service_user;
 #[cfg(not(any(windows, target_os = "linux")))]
 pub(crate) use super::port::sys::{
@@ -55,6 +71,12 @@ pub(crate) use super::windows::text::{
     decode as decode_code_page, encode as encode_code_page,
     resolve_indirect as resolve_indirect_string,
 };
+
+// The encoding of the system's language, for bytes that say none (`None`: UTF-8, or not known)
+#[cfg(not(windows))]
+pub(crate) use super::port::sys::ansi_encoding;
+#[cfg(windows)]
+pub(crate) use super::windows::text::ansi_encoding;
 
 // Locale
 #[cfg(not(windows))]
@@ -171,6 +193,12 @@ pub(crate) use super::windows::process::owns_foreground;
 pub(crate) use super::port::sys::{label_app_window, take_taskbar_identity};
 #[cfg(windows)]
 pub(crate) use super::windows::{label_app_window, take_taskbar_identity};
+// Whether Shift is held as Arke starts: Shift+click on its taskbar button starts another copy,
+// which is to open a new window, as File Explorer's does (#1833)
+#[cfg(not(windows))]
+pub(crate) use super::unported::sys::shift_down;
+#[cfg(windows)]
+pub(crate) use arke_platform::windows::takeover::shift_down;
 
 // Process and system
 // Whether the system is shutting down, and whether the network connection is metered
@@ -179,18 +207,21 @@ pub(crate) use super::port::sys::open_in_explorer;
 /// The macOS version string, for problem reports.
 #[cfg(target_os = "macos")]
 pub(crate) use super::port::sys::os_version;
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(windows))]
 pub(crate) use super::port::sys::run_elevated;
 /// The Windows version, for bug reports; Linux gives its os-release instead (report_page.rs).
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 pub(crate) use super::port::sys::windows_version;
 #[cfg(not(windows))]
-pub(crate) use super::port::sys::{background_work_ok, clock, lower_io_priority};
+pub(crate) use super::port::sys::{
+    background_work_ok, clock, elevation_declined, lower_io_priority,
+};
 #[cfg(not(windows))]
 pub(crate) use super::port::sys::{connection_metered, shutting_down};
 #[cfg(windows)]
 pub(crate) use super::windows::{
-    background_work_ok, clock, lower_io_priority, open_in_explorer, run_elevated, windows_version,
+    background_work_ok, clock, elevation_declined, lower_io_priority, open_in_explorer,
+    run_elevated, windows_version,
 };
 #[cfg(windows)]
 pub(crate) use super::windows::{connection_metered, shutting_down};
@@ -226,7 +257,7 @@ pub(crate) use super::windows::is_network_path;
 #[cfg(not(windows))]
 pub(crate) use super::port::sys::SystemNetProbe;
 #[cfg(windows)]
-pub(crate) use super::windows::net::WinNetProbe as SystemNetProbe;
+pub(crate) use super::windows::net::{WinNetProbe as SystemNetProbe, is_windows_share};
 
 // File operations: the settings for the fast paths, and drops that stand for virtual files
 #[cfg(not(windows))]
@@ -264,6 +295,10 @@ pub(crate) use super::windows::shell_drop::bring_over_clipboard;
 // shell's `eject` or `unlock-bde` verb on the drive
 #[cfg(windows)]
 pub(crate) use super::windows::eject::run_shell_verb;
+// The menu host's side of a double-click on a disc drive: its default command, unless that opens
+// it (#2316)
+#[cfg(windows)]
+pub(crate) use super::windows::eject::run_drive_default;
 // The virtual files of the drop being handled (`None`: nothing to read), and setting a thread up
 // to read and write them, or the clipboard's
 #[cfg(not(windows))]
@@ -286,6 +321,13 @@ pub(crate) use super::windows::{
 pub(crate) use super::port::sys::{drop_allows, show_drop_effect};
 #[cfg(windows)]
 pub(crate) use super::windows::{drop_allows, show_drop_effect};
+// Drags from other programs: whether a drop where the cursor is can start before the files are
+// there (while a drag move is handled), and asking for them in the background as it is dropped
+// (`None`: they are there, or this drop can't wait)
+#[cfg(not(windows))]
+pub(crate) use super::port::sys::{files_after_drop, let_drop_wait};
+#[cfg(windows)]
+pub(crate) use super::windows::late_drop::{files_after_drop, let_drop_wait};
 // Drags from other programs: whether the one under way is made with the right button, whose drop
 // asks what to do (false with no such drag)
 #[cfg(not(windows))]
@@ -454,10 +496,10 @@ pub(crate) use super::port::sys::{
 pub(crate) use super::port::sys::{end_with_arke, without_console};
 #[cfg(windows)]
 pub(crate) use super::windows::process::{
-    Crash, allow_foreground, as_background_helper, attach_parent_console, cap_working_set,
-    end_with_arke, gpu_memory, has_visible_window, keep_stdio_private, lift_working_set_cap,
-    memory_use, on_crash, private_working_set, process_running, resource_counts,
-    set_background_priority, set_memory_priority_low, set_thread_background_priority,
+    Crash, allow_foreground, attach_parent_console, cap_working_set, end_with_arke, gpu_memory,
+    has_visible_window, keep_stdio_private, lift_working_set_cap, memory_use, on_crash,
+    private_working_set, process_running, resource_counts, set_background_priority,
+    set_memory_priority_low, set_thread_background_priority, start_background_helper,
     trim_working_set, wait_for_process, without_any_console, without_console,
 };
 /// The private working set and the video memory this process uses, for the problem report's
@@ -549,13 +591,13 @@ pub(crate) use super::port::sys::set_recent_files_recording;
 pub(crate) const fn set_recent_files_recording(_enabled: bool) {}
 
 // What the system calls a file type, and the icon it registered for it
-#[cfg(not(windows))]
-pub(crate) use super::port::sys::registered_type_name;
 #[cfg(not(any(windows, target_os = "macos")))]
 pub(crate) use super::port::sys::{has_thumbnail_handler, registered_default_icon};
+#[cfg(not(windows))]
+pub(crate) use super::port::sys::{registered_type_name, runs_with_dropped_files};
 #[cfg(windows)]
 pub(crate) use super::windows::dragimage::{
-    has_thumbnail_handler, registered_default_icon, registered_type_name,
+    has_thumbnail_handler, registered_default_icon, registered_type_name, runs_with_dropped_files,
 };
 
 #[cfg(all(target_os = "macos", not(test)))]

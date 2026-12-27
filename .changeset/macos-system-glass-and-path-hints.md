@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 Let macOS Liquid Glass inherit the window appearance and show through a lighter chrome backing, retain custom tints and the search field's readable surface, and show platform-appropriate path examples in every language.

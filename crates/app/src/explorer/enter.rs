@@ -1,5 +1,18 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Archive file opening follows the enabled extension, then the main browser. Explicit
 //! folder navigation always stays in the browser; external applications use Open with.
+//!
+//! Going into archives (#515). An archive that is opened, by whichever way a file opens, becomes a
+//! folder in ArkeX when the system has its own file manager for the type or nothing at all
+//! (`Shell::opens_as_folder`), or ArkeX itself; a program the user chose for the type gets the file
+//! instead, unless Settings has them all go in (#2069). "Open as a folder" in the menus goes in
+//! either way, and so does a path that leads through the archive.
+//!
+//! What the default program is comes from the system, so it is asked on the thread the file would
+//! have been handed over on: the UI thread only looks at the name.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -88,6 +101,11 @@ pub(super) enum DeferredArchiveOpen {
     Tabs { folders: Vec<PathBuf>, how: EnterIn },
 }
 
+/// Whether opening the archive `path` goes into it rather than to a program. Background thread.
+pub(crate) fn opens_here(shell: &dyn Shell, path: &Path) -> bool {
+    crate::prefs::archives_as_folders() || shell.opens_with_arke(path)
+}
+
 impl Explorer {
     /// Ctrl+Enter, a middle click, "Open in new tab" and the like on files: the archives among
     /// them that Arke goes into, and the shortcuts to a folder (#875, resolved as opening one
@@ -113,7 +131,7 @@ impl Explorer {
             let folders: Vec<PathBuf> = candidates
                 .into_iter()
                 .filter_map(|path| match as_folder(&path) {
-                    Some(folder) => Some(folder),
+                    Some(folder) => opens_here(&*shell, &path).then_some(folder),
                     None => folder_shortcut_target(&*shell, &path),
                 })
                 .collect();
@@ -168,6 +186,9 @@ impl Explorer {
     }
 
     fn open_archive_extension(&self, folder: &Path, cx: &mut gpui::App) -> bool {
+        if crate::prefs::archives_as_folders() {
+            return false;
+        }
         let Some(place) = ArchivePath::from_path(folder).filter(ArchivePath::is_root) else {
             return false;
         };
@@ -273,7 +294,8 @@ impl Explorer {
         if self.dir_service.current_gen() != generation {
             return;
         }
-        if crate::extensions::claims_default_open(cx, &path) {
+        if !crate::prefs::archives_as_folders() && crate::extensions::claims_default_open(cx, &path)
+        {
             self.arrived_at_plain_file(path, cx);
             return;
         }

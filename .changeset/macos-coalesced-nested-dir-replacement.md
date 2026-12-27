@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS This Mac search results now stay up to date when a folder replacement notification arrives for a folder whose nested directory names stay the same

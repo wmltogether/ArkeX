@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 Let native macOS materials show through the sidebar, title bar and inactive search field, and give context menus the system menu material matching the app theme while preserving solid and reduced-transparency appearances

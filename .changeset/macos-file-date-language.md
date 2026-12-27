@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 Format macOS file dates in ArkeX's selected language and refresh cached dates when the language changes, including already-open Properties and previews.

@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 On macOS, open files in their default apps and show files and folders in Finder.

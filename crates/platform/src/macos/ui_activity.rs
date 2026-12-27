@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Main run-loop progress for UI stall diagnostics. A mark spans one observed dispatch phase,
 //! not necessarily one message or task. Work outside the common run-loop modes is not identified.
 

@@ -9,6 +9,7 @@ it that way. [CONTRIBUTING.md](../CONTRIBUTING.md) has the ground rules for the 
 | Crate | What it holds | Depends on |
 | --- | --- | --- |
 | `arke-formats` | File formats Arke reads: Office Open XML, Markdown, EXIF, text encodings, highlighting, design files' thumbnails | nothing of Arke |
+| `arke-channel` | The channels threads talk over, under the name `flume`: that crate's, compiled once instead of for each type of message | nothing of Arke |
 | `arke-lang` | The one list of Arke's languages: each one's own name, the system locales it stands for, how its menus put access keys, its plural forms (app, platform and xtask) | nothing of Arke |
 | `arke-notes` | The changeset format and the changelogs (app and xtask) | nothing of Arke |
 | `arke-core` | The directory model, sorting, filtering, the index, archives, `wide()` | formats |
@@ -46,8 +47,9 @@ and are discarded after their owner closes. Session resources and worker joins o
 the library guard nor the auxiliary host process.
 
 The archive extension uses the shared detected `ArchiveTree`, extraction and transactional ZIP
-change engine. Ordinary archive opening waits for persisted settings: an enabled extension opens
-its independent window, otherwise the main window browses the archive. Explicit Open with keeps
+change engine. Ordinary archive opening waits for persisted settings: Open archives as folders
+selects the main browser; otherwise an enabled extension opens its independent window, falling
+back to the browser when disabled. Explicit Open with keeps
 external application intent; explicit archive locations and Open as folder keep navigation intent.
 The integration API reveals ordinary files in their parent instead of executing them.
 ZIP deletion/replacement has no undo; reversible additions and moves use the shared inverse
@@ -193,7 +195,7 @@ it can't be used; the others take `wash` under the pointer and `wash_strong` whi
   sizes come from the theme; controls come from the components (a function named like a control draws one, or
   is on the list of those that stay local, with its reason); no source names one particular
   third-party program.
-- **CI:** the portable crates (`arke-core`, `arke-formats`, `arke-lang`, `arke-notes`, `arke-remote`,
+- **CI:** the portable crates (`arke-channel`, `arke-core`, `arke-formats`, `arke-lang`, `arke-notes`, `arke-remote`,
   `arke-platform`, and `arke-ui` with GPUI's Linux platform) and the app are also checked on
   Linux, so Windows-only code can't slip into shared code unnoticed. Linux runs the native
   preview platform adapter; the portable crates, video host and app
@@ -204,6 +206,12 @@ it can't be used; the others take `wash` under the pointer and `wash_strong` whi
 ## POSIX operations
 
 `arke_platform::posix` owns local clock conversion on Linux and macOS. The app presents those values through `platform::posix` and the existing Shell methods. Local filename validation belongs to `arke_core::path`. Native service registration, filesystem visibility, peer credentials and window ownership stay in the corresponding target modules. The index daemon shares typed protocol exchanges through `proto` while each client verifies its own endpoint and peer.
+
+Custom-command templates and the macOS launcher share literal POSIX word quoting through this
+boundary. No shell expands the generated arguments. Unsupported non-Unicode paths fail before
+launch or UTF-8 list-file creation. Executables use the requested working directory and an owned
+background waiter; application handoff reports Launch Services acceptance separately from merely
+starting its helper.
 
 Native volume maintenance uses the neutral `arke_platform::disk_tools` identity, action and
 error contracts through Shell. macOS owns diskutil plist conversion and Disk Utility launch;

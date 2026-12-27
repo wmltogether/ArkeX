@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -53,6 +57,7 @@ pub(crate) fn application_request(title: String) -> PickRequest {
         filter_name: String::new(),
         patterns: "*.app".to_owned(),
         folder: Some(PathBuf::from("/Applications")),
+        folders: false,
     }
 }
 
@@ -113,7 +118,7 @@ fn begin_open_sheet(
     owner: &NSWindow,
     request: &PickRequest,
 ) -> io::Result<flume::Receiver<io::Result<Option<PathBuf>>>> {
-    let unrestricted = patterns_unrestricted(&request.patterns);
+    let unrestricted = request.folders || patterns_unrestricted(&request.patterns);
     let types = if unrestricted {
         None
     } else {
@@ -128,8 +133,8 @@ fn begin_open_sheet(
     let panel: Option<Retained<NSOpenPanel>> = unsafe { msg_send![class!(NSOpenPanel), openPanel] };
     let panel = panel.ok_or_else(|| io::Error::other("macOS could not create the open panel"))?;
     panel.setMessage(Some(&NSString::from_str(&request.title)));
-    panel.setCanChooseFiles(true);
-    panel.setCanChooseDirectories(false);
+    panel.setCanChooseFiles(!request.folders);
+    panel.setCanChooseDirectories(request.folders);
     panel.setTreatsFilePackagesAsDirectories(false);
     panel.setAllowsMultipleSelection(false);
     panel.setCanCreateDirectories(false);

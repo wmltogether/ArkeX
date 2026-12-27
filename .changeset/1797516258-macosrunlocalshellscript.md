@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 macOS: run local shell scripts from the context menu after reviewing a confirmation and optional highlighted preview

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Search box scope: **this folder** (live filter), **subfolders** (background walk),
 //! **this PC** (index).
 //!
@@ -17,7 +21,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -199,6 +203,8 @@ pub(super) fn panel_heading(
     label: impl Into<SharedString>,
     trailing: Option<AnyElement>,
 ) -> impl IntoElement {
+    let label = label.into();
+    let id = SharedString::from(format!("panel-heading-{label}"));
     div()
         .flex()
         .items_center()
@@ -210,7 +216,7 @@ pub(super) fn panel_heading(
                 .text_size(theme::fs_12())
                 .font_weight(theme::FW_STRONG)
                 .text_color(theme::text_muted())
-                .child(label.into()),
+                .child(crate::a11y::readable(id, label)),
         )
         .children(trailing)
 }
@@ -374,8 +380,12 @@ impl Explorer {
         }
     }
 
-    /// The scope searched right now: `Here` while a chosen scope waits for something to search.
+    /// The scope searched right now: `Here` while a chosen scope waits for something to search,
+    /// and for the shelf's list, which the box narrows as it does a folder's.
     pub(crate) const fn active_scope(&self) -> Scope {
+        if self.shows_shelf() {
+            return Scope::Here;
+        }
         match (self.search.mode, self.search.global) {
             (false, _) => Scope::Here,
             (true, false) => Scope::Subfolders,
@@ -386,7 +396,11 @@ impl Explorer {
     /// Change scope: keep the typed text and rerun for the new scope. With nothing typed yet,
     /// subfolders and this PC wait for the first character and the list stays the folder's, as
     /// File Explorer's search box does: the keyboard goes on from the box to the files (#795).
+    /// The shelf's list has no other scope: what is on the shelf is all there is to search.
     pub(crate) fn set_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        if self.shows_shelf() {
+            return;
+        }
         let waited = self.search.waiting.take();
         if scope != Scope::Here && !self.search.mode && self.nothing_to_search() {
             self.search.waiting = Some(scope);
@@ -464,12 +478,17 @@ impl Explorer {
     /// The folder "Search in this folder" searches, as its path below the folder shown
     /// (`src\ui`), or its name when it isn't below it.
     pub(crate) fn search_in_name(&self) -> Option<String> {
-        let dir = self.search.within.as_ref()?;
+        let dir = self.search.within.as_deref()?;
+        Some(self.name_from_here(dir))
+    }
+
+    /// `dir` as its path below the folder shown, or its name when it isn't below it.
+    fn name_from_here(&self, dir: &Path) -> String {
         let below = self
-            .current_path()
+            .display_path()
             .and_then(|here| dir.strip_prefix(here).ok())
             .filter(|rel| !rel.as_os_str().is_empty());
-        Some(below.map_or_else(
+        below.map_or_else(
             || {
                 if let Some(name) = self.place_name(dir) {
                     return name;
@@ -477,7 +496,7 @@ impl Explorer {
                 arke_core::path::shown_name(dir)
             },
             |rel| rel.display().to_string(),
-        ))
+        )
     }
 
     /// Keep focus in the box after a scope change (without selecting all, so typing doesn't
@@ -500,8 +519,11 @@ impl Explorer {
     }
 
     /// Keyboard focus into the panel, on the selected scope (Alt+Down, or Enter in the empty
-    /// box).
+    /// box). The shelf's list has no panel.
     pub(super) fn enter_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.shows_shelf() {
+            return;
+        }
         let at = PanelItem::Scope(self.scope());
         self.focus_panel(at, window, cx);
     }
@@ -744,6 +766,13 @@ impl Explorer {
     /// where it is: the cursor and the selection on their hits, the scroll position, the header's
     /// order, and similar results listed or not. Its results that are the same change nothing.
     fn query_pc(&mut self, ask: Ask, cx: &mut Context<Self>) {
+        let why = match ask {
+            Ask::Typed => Fresh::Query,
+            Ask::Changed => Fresh::Changed,
+        };
+        if self.search_tagged(why, cx) {
+            return;
+        }
         self.watch_global(cx);
         self.join_open_searches(cx);
         self.pc_query.cancel();
@@ -1016,7 +1045,8 @@ impl Explorer {
     /// incomplete ([`index_building`]) and nothing has been found yet (a search that finished
     /// empty would otherwise read as "no matches").
     pub(crate) fn shows_building_state(&self, cx: &App) -> bool {
-        index_building(cx)
+        !self.searches_tags()
+            && index_building(cx)
             && self
                 .search
                 .results
@@ -1027,7 +1057,8 @@ impl Explorer {
     /// Placeholder for "this PC" when there's nothing to list yet (off, no text, still indexing);
     /// `None` once there are results.
     pub(super) fn computer_placeholder(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !Self::computer_enabled(cx) {
+        // What has a tag is known without the index.
+        if !Self::computer_enabled(cx) && !self.searches_tags() {
             return Some(Self::computer_off_state(cx));
         }
         if iq::has_content_term(&self.query) {
@@ -1110,6 +1141,9 @@ impl Explorer {
 
     /// No match in this folder: offer buttons to widen the scope directly.
     pub(crate) fn widen_buttons(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.shows_shelf() {
+            return None;
+        }
         let targets: &[(Scope, &'static str, Cow<'static, str>)] = match self.scope() {
             Scope::Here => &[
                 (
@@ -1173,16 +1207,25 @@ impl Explorer {
 
     /// While search results show in place of the folder (subfolders or this PC, with something
     /// typed): where they come from, which the tab and the path bar name (#562). The folder
-    /// searched is named as its tab would be.
+    /// searched is named as its tab would be. A tab in the background is named for the search it
+    /// was given back too, before it runs; one whose folder couldn't be opened is named for that.
     pub(crate) fn search_place(&self) -> Option<String> {
-        if !self.search.mode || self.query.trim().is_empty() {
+        let (scope, within) = if let Some(kept) = &self.search.kept {
+            if kept.scope == Scope::Here || self.failed.is_some() {
+                return None;
+            }
+            (kept.scope, kept.within.as_deref())
+        } else if !self.search.mode || self.shows_shelf() || self.query.trim().is_empty() {
             return None;
-        }
-        Some(match self.scope() {
+        } else {
+            (self.scope(), self.search.within.as_deref())
+        };
+        Some(match scope {
             Scope::Computer => Scope::Computer.label().into_owned(),
-            Scope::Here | Scope::Subfolders => self
-                .search_in_name()
-                .unwrap_or_else(|| self.folder_title().to_string()),
+            Scope::Here | Scope::Subfolders => within.map_or_else(
+                || self.folder_title().to_string(),
+                |dir| self.name_from_here(dir),
+            ),
         })
     }
 
@@ -1203,8 +1246,11 @@ impl Explorer {
     }
 
     /// The name of the folder this pane shows ([`Self::path_label`]: a drive's full path, a known
-    /// folder's own name wherever it was moved).
+    /// folder's own name wherever it was moved), or the shelf's.
     pub(super) fn folder_label(&self) -> Option<String> {
+        if self.shows_shelf() {
+            return Some(t!("shelf.title").into_owned());
+        }
         self.display_path().map(|path| self.path_label(path))
     }
 
@@ -1304,7 +1350,7 @@ impl Explorer {
                 .when(!always, |d| d.child(self.scope_chip_label()))
                 // In the path box a long folder name is cut short, so the query keeps its room.
                 .when(always, |d| {
-                    d.max_w(crate::theme::scaled_px(160.))
+                    d.max_w(crate::theme::width_for_text(160.))
                         .child(
                             div()
                                 .min_w_0()
@@ -1417,13 +1463,10 @@ impl Explorer {
     /// segment is too narrow to hold its name and "Ctrl+Shift+F" side by side. A scope whose key
     /// was cleared leaves its place empty, so the others stay under their segments.
     fn scope_keys_row(keys: [Option<String>; 3]) -> AnyElement {
-        let cells = keys.map(|key| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .justify_center()
-                .children(key.map(crate::components::Keycap::new))
+        let cells = keys.into_iter().enumerate().map(|(ix, key)| {
+            div().flex_1().min_w_0().flex().justify_center().children(
+                key.map(|key| crate::components::Keycap::new(key).readable(("scope-key", ix))),
+            )
         });
         // The track's padding and gap, so each key is centered under its segment.
         div()
@@ -1437,6 +1480,10 @@ impl Explorer {
 
     /// The search panel below the focused box (floats over the content): where to search, what
     /// that scope does (index status for "this PC"), the filters, and a keyboard hint.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "renders the scope strip options, status, filters and keyboard hint in one layout"
+    )]
     pub(super) fn render_scope_strip(
         &self,
         box_width: Pixels,
@@ -1459,6 +1506,16 @@ impl Explorer {
                 cx,
             )
         });
+        let hint = match current {
+            Scope::Here => t!("scope.here_hint").to_string(),
+            Scope::Subfolders => self.search_in_name().map_or_else(
+                || t!("scope.subfolders_hint").to_string(),
+                |name| t!("scope.search_in_hint", name = name).to_string(),
+            ),
+            Scope::Computer => {
+                index_status_text(cx).unwrap_or_else(|| t!("scope.computer_off").into_owned())
+            }
+        };
         let status = div()
             .min_h(theme::s_24())
             .flex()
@@ -1466,16 +1523,12 @@ impl Explorer {
             .gap(theme::s_8())
             .text_size(theme::fs_12())
             .text_color(theme::text_subtle())
-            .child(div().flex_1().min_w_0().child(match current {
-                Scope::Here => t!("scope.here_hint").to_string(),
-                Scope::Subfolders => self.search_in_name().map_or_else(
-                    || t!("scope.subfolders_hint").to_string(),
-                    |name| t!("scope.search_in_hint", name = name).to_string(),
-                ),
-                Scope::Computer => {
-                    index_status_text(cx).unwrap_or_else(|| t!("scope.computer_off").into_owned())
-                }
-            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(crate::a11y::readable("scope-hint", hint)),
+            )
             .when(current == Scope::Computer, |d| {
                 d.children(index_controls(cursor, cx))
             });
@@ -1484,19 +1537,22 @@ impl Explorer {
             .justify_end()
             .text_size(theme::fs_12())
             .text_color(theme::text_subtle())
-            .child(if keyboard {
-                t!("scope.keys_hint").into_owned()
-            } else {
-                t!(
-                    "scope.open_hint",
-                    key = if cfg!(target_os = "macos") {
-                        "⌥↓"
-                    } else {
-                        "Alt+↓"
-                    }
-                )
-                .into_owned()
-            });
+            .child(crate::a11y::readable(
+                "scope-keys-hint",
+                if keyboard {
+                    t!("scope.keys_hint").into_owned()
+                } else {
+                    t!(
+                        "scope.open_hint",
+                        key = if cfg!(target_os = "macos") {
+                            "⌥↓"
+                        } else {
+                            "Alt+↓"
+                        }
+                    )
+                    .into_owned()
+                },
+            ));
         let panel = div()
             .id("search-panel")
             .key_context(PANEL_CONTEXT)

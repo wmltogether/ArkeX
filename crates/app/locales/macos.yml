@@ -11,6 +11,8 @@ macos.settings.about:
   fr: "À propos"
   ko: "정보"
   th: "เกี่ยวกับ"
+  sk: "O aplikácii"
+  cs: "O aplikaci"
 
   vi: "Giới thiệu"
   it: "Informazioni"
@@ -28,6 +30,8 @@ macos.settings.about_tagline:
   fr: Un gestionnaire de fichiers rapide et moderne pour macOS
   ko: macOS용 빠르고 현대적인 파일 탐색기
   th: "ตัวจัดการไฟล์ที่รวดเร็วและทันสมัยสำหรับ macOS"
+  sk: "Rýchly a moderný správca súborov pre macOS"
+  cs: "Rychlý a moderní správce souborů pro macOS"
 
   vi: "Trình quản lý tệp nhanh, hiện đại cho macOS"
   it: "Un gestore di file veloce e moderno per macOS"
@@ -45,6 +49,8 @@ macos.settings.theme_desc:
   fr: "Clair, sombre ou comme macOS"
   ko: "라이트, 다크 또는 macOS 설정 따르기"
   th: "สว่าง มืด หรือตาม macOS"
+  sk: "Svetlý, tmavý alebo podľa macOS"
+  cs: "Světlý, tmavý nebo podle macOS"
 
   vi: "Sáng, tối hoặc theo macOS"
   it: "Chiaro, scuro o come macOS"
@@ -62,6 +68,8 @@ macos.settings.reset_all_message:
   fr: "Les réglages d’apparence, de navigation et d’onglets reviennent à leurs valeurs par défaut. ArkeX conserve vos favoris, le menu contextuel, les raccourcis et les exclusions de recherche."
   ko: "모양, 탐색 및 탭 설정을 기본값으로 되돌립니다. 즐겨찾기, 바로 가기 메뉴, 단축키 및 검색 제외 항목은 유지합니다."
   th: "คืนค่ารูปลักษณ์ การเรียกดู และแท็บเป็นค่าเริ่มต้น ArkeX จะเก็บรายการโปรด เมนูบริบท ปุ่มลัด และข้อยกเว้นการค้นหาไว้"
+  sk: "Nastavenia vzhľadu, prehliadania a kariet sa vrátia na predvolené hodnoty. ArkeX zachová vaše obľúbené, kontextovú ponuku, skratky a výnimky vyhľadávania."
+  cs: "Nastavení vzhledu, procházení a karet se vrátí na výchozí hodnoty. ArkeX zachová vaše oblíbené, kontextovou nabídku, zkratky a výjimky vyhledávání."
 
   vi: "Giao diện, cách duyệt và cài đặt thẻ sẽ về mặc định. ArkeX giữ lại mục yêu thích, menu ngữ cảnh, phím tắt và các mục loại trừ tìm kiếm."
   it: "Le impostazioni di aspetto, navigazione e schede tornano ai valori predefiniti. ArkeX conserva preferiti, menu contestuale, scorciatoie ed esclusioni dalla ricerca."
@@ -79,6 +87,8 @@ macos.onboarding.settings_desc:
   fr: "Choisissez une apparence et une disposition inspirée de votre gestionnaire de fichiers habituel."
   ko: "모양과 익숙한 파일 관리자를 바탕으로 한 배치를 선택합니다."
   th: "เลือกรูปลักษณ์และเค้าโครงตามตัวจัดการไฟล์ที่คุณคุ้นเคย"
+  sk: "Vyberte si vzhľad a rozloženie podľa správcu súborov, ktorého poznáte."
+  cs: "Vyberte si vzhled a rozložení podle správce souborů, který znáte."
 
   vi: "Chọn giao diện và bố cục dựa trên trình quản lý tệp bạn quen dùng."
   it: "Scegli aspetto e disposizione in base al gestore di file che conosci."
@@ -96,6 +106,8 @@ macos.op.recycle:
   fr: "Placer dans la corbeille"
   ko: "휴지통으로 이동"
   th: "ย้ายไปถังขยะ"
+  sk: "Presunúť do koša"
+  cs: "Přesunout do koše"
 
   vi: "Chuyển vào Thùng rác"
   it: "Sposta nel Cestino"
@@ -113,6 +125,8 @@ macos.menu.open_in_explorer:
   fr: "Ouvrir dans le Finder"
   ko: "Finder에서 열기"
   th: "เปิดใน Finder"
+  sk: "Otvoriť vo Finderi"
+  cs: "Otevřít ve Finderu"
 
   vi: "Mở trong Finder"
   it: "Apri nel Finder"
@@ -130,6 +144,8 @@ macos.menu.reveal_in_explorer:
   fr: "Afficher dans le Finder"
   ko: "Finder에서 보기"
   th: "แสดงใน Finder"
+  sk: "Zobraziť vo Finderi"
+  cs: "Zobrazit ve Finderu"
 
   vi: "Hiển thị trong Finder"
   it: "Mostra nel Finder"
@@ -147,6 +163,8 @@ macos.error.reveal_failed:
   fr: "Impossible d'ouvrir le Finder : %{error}"
   ko: "Finder를 열 수 없습니다: %{error}"
   th: "เปิด Finder ไม่ได้: %{error}"
+  sk: "Finder sa nepodarilo otvoriť: %{error}"
+  cs: "Finder se nepodařilo otevřít: %{error}"
 
   vi: "Không thể mở Finder: %{error}"
   it: "Impossibile aprire il Finder: %{error}"
@@ -164,6 +182,8 @@ macos.filter.computer_placeholder:
   fr: "Rechercher dans ce Mac"
   ko: "이 Mac 검색"
   th: "ค้นหา Mac เครื่องนี้"
+  sk: "Hľadať na tomto Macu"
+  cs: "Hledat na tomto Macu"
 
   vi: "Tìm kiếm trên máy Mac này"
   it: "Cerca in questo Mac"
@@ -181,6 +201,8 @@ macos.scope.computer:
   fr: "Ce Mac"
   ko: "이 Mac"
   th: "Mac เครื่องนี้"
+  sk: "Tento Mac"
+  cs: "Tento Mac"
 
   vi: "Máy Mac này"
   it: "Questo Mac"
@@ -198,6 +220,8 @@ macos.scope.computer_off:
   fr: "La recherche dans ce Mac est désactivée"
   ko: "이 Mac 검색이 꺼져 있습니다"
   th: "ปิดการค้นหา Mac เครื่องนี้อยู่"
+  sk: "Vyhľadávanie na tomto Macu je vypnuté"
+  cs: "Hledání na tomto Macu je vypnuté"
 
   vi: "Tìm kiếm trên máy Mac này đang tắt"
   it: "La ricerca in questo Mac è disattivata"
@@ -215,6 +239,8 @@ macos.scope.computer_prompt:
   fr: "Saisissez un nom pour rechercher dans ce Mac"
   ko: "이름을 입력하여 이 Mac 검색"
   th: "พิมพ์ชื่อเพื่อค้นหา Mac เครื่องนี้"
+  sk: "Zadajte názov na vyhľadávanie na tomto Macu"
+  cs: "Zadejte název pro hledání na tomto Macu"
 
   vi: "Nhập tên để tìm kiếm trên máy Mac này"
   it: "Digita un nome per cercare in questo Mac"
@@ -232,6 +258,8 @@ macos.scope.widen_computer:
   fr: "Rechercher dans ce Mac"
   ko: "이 Mac 검색"
   th: "ค้นหา Mac เครื่องนี้"
+  sk: "Hľadať na tomto Macu"
+  cs: "Hledat na tomto Macu"
 
   vi: "Tìm kiếm trên máy Mac này"
   it: "Cerca in questo Mac"
@@ -249,6 +277,8 @@ macos.scope.contents_unavailable:
   fr: "Ce Mac ne peut pas rechercher dans les fichiers"
   ko: "이 Mac에서는 파일 내용을 검색할 수 없습니다"
   th: "Mac เครื่องนี้ไม่สามารถค้นหาภายในไฟล์ได้"
+  sk: "Tento Mac nedokáže hľadať vo vnútri súborov"
+  cs: "Tento Mac nedokáže hledat uvnitř souborů"
 
   vi: "Máy Mac này không thể tìm kiếm bên trong tệp"
   it: "Questo Mac non può cercare nei file"
@@ -266,6 +296,8 @@ macos.filter.contents_unavailable:
   fr: "Indisponible sur ce Mac : l’index ne connaît que les noms"
   ko: "이 Mac에서는 사용할 수 없습니다. 인덱스에는 이름만 있습니다"
   th: "ใช้ไม่ได้กับ Mac เครื่องนี้: ดัชนีมีเฉพาะชื่อ"
+  sk: "Nedostupné pre Tento Mac: index pozná len názvy"
+  cs: "Nedostupné pro Tento Mac: index zná jen názvy"
 
   vi: "Không khả dụng cho Máy Mac này: chỉ mục chỉ chứa tên"
   it: "Non disponibile per Questo Mac: l’indice conosce solo i nomi"
@@ -283,6 +315,8 @@ macos.search.index_updating:
   fr: "Ce Mac : %{count} éléments · mise à jour"
   ko: "이 Mac: 항목 %{count}개 · 업데이트하는 중"
   th: "Mac เครื่องนี้: %{count} รายการ · กำลังอัปเดต"
+  sk: "Tento Mac: %{count} položiek · aktualizuje sa"
+  cs: "Tento Mac: %{count} položek · aktualizuje se"
 
   vi: "Máy Mac này: %{count} mục · đang cập nhật"
   it: "Questo Mac: %{count} elementi · aggiornamento"
@@ -300,6 +334,8 @@ macos.search.index_ready:
   fr: "Ce Mac : %{count} éléments"
   ko: "이 Mac: 항목 %{count}개"
   th: "Mac เครื่องนี้: %{count} รายการ"
+  sk: "Tento Mac: %{count} položiek"
+  cs: "Tento Mac: %{count} položek"
 
   vi: "Máy Mac này: %{count} mục"
   it: "Questo Mac: %{count} elementi"
@@ -317,6 +353,8 @@ macos.search.index_live:
   fr: "Ce Mac : %{count} éléments · en direct"
   ko: "이 Mac: 항목 %{count}개 · 실시간"
   th: "Mac เครื่องนี้: %{count} รายการ · อัปเดตแบบสด"
+  sk: "Tento Mac: %{count} položiek · naživo"
+  cs: "Tento Mac: %{count} položek · živě"
 
   vi: "Máy Mac này: %{count} mục · trực tiếp"
   it: "Questo Mac: %{count} elementi · in tempo reale"
@@ -334,6 +372,8 @@ macos.settings.sidebar_follow:
   fr: "Ouvrir Ce Mac sur le dossier actuel"
   ko: "이 Mac를 현재 폴더까지 펼치기"
   th: "เปิด Mac เครื่องนี้ไปยังโฟลเดอร์ปัจจุบัน"
+  sk: "Otvoriť Tento Mac v aktuálnom priečinku"
+  cs: "Otevřít Tento Mac v aktuální složce"
 
   vi: "Mở Máy Mac này tại thư mục hiện tại"
   it: "Apri Questo Mac nella cartella attuale"
@@ -351,6 +391,8 @@ macos.settings.global_search:
   fr: "Rechercher dans ce Mac"
   ko: "이 Mac 검색"
   th: "ค้นหา Mac เครื่องนี้"
+  sk: "Hľadať na tomto Macu"
+  cs: "Hledat na tomto Macu"
 
   vi: "Tìm kiếm trên máy Mac này"
   it: "Cerca in questo Mac"
@@ -368,6 +410,8 @@ macos.settings.search_history_desc:
   fr: "Les fichiers que vous ouvrez souvent apparaissent en premier ; l'historique reste sur ce Mac"
   ko: "자주 여는 파일이 먼저 표시됩니다. 기록은 이 Mac에만 저장됩니다"
   th: "ไฟล์ที่เปิดบ่อยจะแสดงก่อน ประวัติจะอยู่บน Mac เครื่องนี้"
+  sk: "Často otvárané súbory sú prvé; história zostáva na tomto Macu"
+  cs: "Často otevírané soubory jsou první; historie zůstává na tomto Macu"
 
   vi: "Tệp thường mở xuất hiện trước; lịch sử được lưu trên máy Mac này"
   it: "I file aperti più spesso vengono prima; la cronologia resta su questo Mac"
@@ -385,6 +429,8 @@ macos.settings.index_status_off:
   fr: "La recherche dans ce Mac est désactivée : aucun index n'est conservé"
   ko: "이 Mac 검색이 꺼져 있어 인덱스를 유지하지 않습니다"
   th: "ปิดการค้นหา Mac เครื่องนี้อยู่ จึงไม่เก็บดัชนี"
+  sk: "Vyhľadávanie na tomto Macu je vypnuté, takže sa neuchováva žiadny index"
+  cs: "Hledání na tomto Macu je vypnuté, takže se neuchovává žádný index"
 
   vi: "Tìm kiếm trên Máy Mac này đang tắt nên không lưu chỉ mục"
   it: "La ricerca in Questo Mac è disattivata, quindi non viene conservato alcun indice"
@@ -402,6 +448,8 @@ macos.sidebar.this_pc:
   fr: "Ce Mac"
   ko: "이 Mac"
   th: "Mac เครื่องนี้"
+  sk: "Tento Mac"
+  cs: "Tento Mac"
 
   vi: "Máy Mac này"
   it: "Questo Mac"
@@ -419,6 +467,8 @@ macos.cmd.focus_computer_search:
   fr: "Rechercher dans ce Mac"
   ko: "이 Mac 검색"
   th: "ค้นหา Mac เครื่องนี้"
+  sk: "Hľadať na tomto Macu"
+  cs: "Hledat na tomto Macu"
 
   vi: "Tìm kiếm trên máy Mac này"
   it: "Cerca in questo Mac"
@@ -436,6 +486,8 @@ macos.cmd.global_search:
   fr: "Mettre Arke au premier plan et rechercher dans ce Mac"
   ko: "Arke를 앞으로 가져와 이 Mac 검색"
   th: "นำ ArkeX ขึ้นมาด้านหน้าแล้วค้นหา Mac เครื่องนี้"
+  sk: "Preniesť Arke do popredia a hľadať na tomto Macu"
+  cs: "Přenést Arke do popředí a hledat na tomto Macu"
 
   vi: "Đưa Arke ra trước và tìm kiếm trên máy Mac này"
   it: "Porta Arke in primo piano e cerca in questo Mac"
@@ -453,6 +505,8 @@ macos.backup.export:
   fr: "Exporter…"
   ko: "내보내기…"
   th: "ส่งออก…"
+  sk: "Exportovať…"
+  cs: "Exportovat…"
 
   vi: "Xuất…"
   it: "Esporta…"
@@ -470,6 +524,8 @@ macos.settings.checkboxes_desc:
   fr: "Sélectionnez plusieurs éléments sans maintenir ⌘"
   ko: "⌘ 키를 누르지 않고 여러 항목 선택"
   th: "เลือกหลายรายการโดยไม่ต้องกด ⌘ ค้างไว้"
+  sk: "Vyberajte viac položiek bez držania ⌘"
+  cs: "Vybírejte více položek bez přidržení ⌘"
 
   vi: "Chọn nhiều mục mà không cần giữ ⌘"
   it: "Seleziona più elementi senza tenere premuto ⌘"
@@ -487,6 +543,8 @@ macos.settings.single_click_desc:
   fr: "⌘+clic ou ⇧+clic pour sélectionner"
   ko: "⌘+클릭 또는 ⇧+클릭으로 선택"
   th: "คลิกพร้อมกด ⌘ หรือ ⇧ เพื่อเลือก"
+  sk: "Na výber použite ⌘+kliknutie alebo ⇧+kliknutie"
+  cs: "Výběr pomocí ⌘+kliknutí nebo ⇧+kliknutí"
 
   vi: "⌘+nhấp hoặc ⇧+nhấp để chọn"
   it: "⌘+clic o ⇧+clic per selezionare"
@@ -504,6 +562,8 @@ macos.nav.up:
   fr: "Monter d'un niveau (⌥↑)"
   ko: "위로 (⌥↑)"
   th: "ขึ้น (⌥↑)"
+  sk: "Nahor (⌥↑)"
+  cs: "Nahoru (⌥↑)"
 
   vi: "Lên trên (⌥↑)"
   it: "Livello superiore (⌥↑)"
@@ -521,6 +581,8 @@ finder_service.skipped_one:
   fr: "1 élément indisponible ou non-dossier provenant du Finder a été ignoré"
   ko: "Finder에서 사용할 수 없거나 폴더가 아닌 항목 1개를 건너뛰었습니다"
   th: "ข้าม 1 รายการจาก Finder ที่ใช้ไม่ได้หรือไม่ใช่โฟลเดอร์"
+  sk: "Preskočená 1 nedostupná položka alebo položka z Findera, ktorá nie je priečinok"
+  cs: "Přeskočena 1 nedostupná položka nebo položka z Finderu, která není složka"
 
   vi: "Đã bỏ qua 1 mục không khả dụng hoặc không phải thư mục từ Finder"
   it: "Ignorato 1 elemento del Finder non disponibile o che non è una cartella"
@@ -538,6 +600,8 @@ finder_service.skipped_other:
   fr: "%{count} éléments indisponibles ou non-dossiers provenant du Finder ont été ignorés"
   ko: "Finder에서 사용할 수 없거나 폴더가 아닌 항목 %{count}개를 건너뛰었습니다"
   th: "ข้าม %{count} รายการจาก Finder ที่ใช้ไม่ได้หรือไม่ใช่โฟลเดอร์"
+  sk: "Preskočených %{count} nedostupných položiek alebo položiek z Findera, ktoré nie sú priečinky"
+  cs: "Přeskočeno %{count} nedostupných položek nebo položek z Finderu, které nejsou složky"
 
   vi: "Đã bỏ qua %{count} mục không khả dụng hoặc không phải thư mục từ Finder"
   it: "Ignorati %{count} elementi del Finder non disponibili o che non sono cartelle"
@@ -555,6 +619,8 @@ finder_service.none_valid:
   fr: "Impossible d'ouvrir les dossiers sélectionnés depuis le Finder"
   ko: "Finder에서 선택한 폴더를 열 수 없습니다"
   th: "ไม่สามารถเปิดโฟลเดอร์ที่เลือกจาก Finder ได้"
+  sk: "Nepodarilo sa otvoriť žiadny vybraný priečinok z Findera"
+  cs: "Nepodařilo se otevřít žádnou vybranou složku z Finderu"
 
   vi: "Không thể mở thư mục đã chọn nào từ Finder"
   it: "Impossibile aprire le cartelle selezionate nel Finder"
@@ -572,6 +638,8 @@ macos.settings.service_desc:
   fr: "Continuez à suivre les modifications quand ArkeX est fermé. Gérez l’autorisation d’arrière-plan de votre compte dans les éléments d’ouverture."
   ko: "ArkeX가 닫혀 있을 때도 변경 사항을 추적합니다. 계정의 백그라운드 권한은 로그인 항목에서 관리하세요."
   th: "ติดตามการเปลี่ยนแปลงต่อเมื่อปิด ArkeX จัดการสิทธิ์เบื้องหลังสำหรับบัญชีของคุณได้ในรายการเข้าสู่ระบบ"
+  sk: "Sledujte zmeny aj keď je ArkeX zatvorený. Povolenia na pozadí pre svoj účet spravujte v Položkách prihlásenia."
+  cs: "Sledujte změny i když je ArkeX zavřený. Oprávnění na pozadí pro svůj účet spravujte v Položkách přihlášení."
 
   vi: "Tiếp tục theo dõi thay đổi khi ArkeX đóng. Quản lý quyền chạy nền cho tài khoản trong Mục đăng nhập."
   it: "Continua a rilevare le modifiche quando ArkeX è chiuso. Gestisci l’autorizzazione in background del tuo account in Elementi login."
@@ -589,6 +657,8 @@ macos.settings.service_install:
   fr: "Activer"
   ko: "활성화"
   th: "เปิดใช้"
+  sk: "Zapnúť"
+  cs: "Zapnout"
 
   vi: "Bật"
   it: "Abilita"
@@ -606,6 +676,8 @@ macos.settings.service_remove:
   fr: "Désactiver"
   ko: "비활성화"
   th: "ปิดใช้"
+  sk: "Vypnúť"
+  cs: "Vypnout"
 
   vi: "Tắt"
   it: "Disabilita"
@@ -623,6 +695,8 @@ macos.search.service_busy:
   fr: "Application des modifications…"
   ko: "변경 사항 적용 중…"
   th: "กำลังใช้การเปลี่ยนแปลง…"
+  sk: "Používajú sa zmeny…"
+  cs: "Používají se změny…"
 
   vi: "Đang áp dụng thay đổi…"
   it: "Applicazione delle modifiche…"
@@ -640,6 +714,8 @@ macos.search.service_install:
   fr: "Activez le service en arrière-plan pour suivre les modifications quand ArkeX est fermé. Gérez l’autorisation dans les éléments d’ouverture."
   ko: "백그라운드 서비스를 활성화하면 ArkeX가 닫혀 있을 때도 변경 사항을 추적합니다. 권한은 로그인 항목에서 관리하세요."
   th: "เปิดใช้บริการเบื้องหลังเพื่อติดตามการเปลี่ยนแปลงเมื่อปิด ArkeX จัดการสิทธิ์ได้ในรายการเข้าสู่ระบบ"
+  sk: "Zapnite službu na pozadí na sledovanie zmien aj pri zatvorenom ArkeX. Povolenia spravujte v Položkách prihlásenia."
+  cs: "Zapněte službu na pozadí pro sledování změn i při zavřeném ArkeX. Oprávnění spravujte v Položkách přihlášení."
 
   vi: "Bật dịch vụ nền để tiếp tục theo dõi thay đổi khi ArkeX đóng. Quản lý quyền trong Mục đăng nhập."
   it: "Abilita il servizio in background per rilevare le modifiche quando ArkeX è chiuso. Gestisci l’autorizzazione in Elementi login."
@@ -657,6 +733,8 @@ macos.search.service_live:
   fr: "Mise à jour en direct. Cliquez pour désactiver le service en arrière-plan."
   ko: "실시간으로 업데이트하는 중입니다. 클릭하면 백그라운드 서비스가 비활성화됩니다."
   th: "กำลังอัปเดตแบบสด คลิกเพื่อปิดบริการเบื้องหลัง"
+  sk: "Aktualizuje sa naživo. Kliknutím vypnete službu na pozadí."
+  cs: "Aktualizuje se živě. Kliknutím vypnete službu na pozadí."
 
   vi: "Đang cập nhật trực tiếp. Nhấp để tắt dịch vụ nền."
   it: "Aggiornamento in tempo reale. Fai clic per disabilitare il servizio in background."
@@ -674,6 +752,8 @@ macos.search.service_building:
   fr: "Création de l’index ; les mises à jour en direct commenceront ensuite. Cliquez pour désactiver le service en arrière-plan."
   ko: "색인 생성 중입니다. 완료되면 실시간 업데이트가 시작됩니다. 클릭하면 백그라운드 서비스가 비활성화됩니다."
   th: "กำลังสร้างดัชนี จะอัปเดตแบบสดเมื่อพร้อม คลิกเพื่อปิดบริการเบื้องหลัง"
+  sk: "Vytvára sa index; živé aktualizácie sa spustia po dokončení. Kliknutím vypnete službu na pozadí."
+  cs: "Vytváří se index; živé aktualizace se spustí po dokončení. Kliknutím vypnete službu na pozadí."
 
   vi: "Đang tạo chỉ mục; cập nhật trực tiếp sẽ bắt đầu khi hoàn tất. Nhấp để tắt dịch vụ nền."
   it: "Creazione dell’indice; gli aggiornamenti in tempo reale inizieranno quando sarà pronto. Fai clic per disabilitare il servizio in background."
@@ -691,6 +771,8 @@ macos.search.service_offline:
   fr: "Le service en arrière-plan n’est pas connecté ; mises à jour normales pour l’instant. Cliquez pour le désactiver."
   ko: "백그라운드 서비스에 연결되어 있지 않아 현재 일반 업데이트를 사용합니다. 클릭하면 비활성화됩니다."
   th: "บริการเบื้องหลังไม่ได้เชื่อมต่อ ขณะนี้ใช้การอัปเดตปกติ คลิกเพื่อปิดบริการ"
+  sk: "Služba na pozadí nie je pripojená; zatiaľ sa používajú bežné aktualizácie. Kliknutím vypnete službu na pozadí."
+  cs: "Služba na pozadí není připojená; zatím se používají běžné aktualizace. Kliknutím vypnete službu na pozadí."
 
   vi: "Dịch vụ nền chưa kết nối; tạm dùng cách cập nhật thông thường. Nhấp để tắt dịch vụ."
   it: "Il servizio in background non è connesso; per ora vengono usati gli aggiornamenti normali. Fai clic per disabilitarlo."
@@ -708,6 +790,8 @@ macos.settings.copy_path_style_desc:
   fr: Format du chemin copié dans le presse-papiers
   ko: 경로를 클립보드에 복사하는 형식
   th: รูปแบบเส้นทางเมื่อคัดลอกไปยังคลิปบอร์ด
+  sk: "Ako príkaz Kopírovať cestu zapisuje cestu do schránky"
+  cs: "Jak příkaz Kopírovat cestu zapisuje cestu do schránky"
 
   vi: "Cách Sao chép đường dẫn ghi đường dẫn vào bảng nhớ tạm"
   it: "Come Copia percorso scrive il percorso negli appunti"
@@ -725,6 +809,8 @@ macos.settings.copy_path_quoted:
   fr: Entre guillemets (/a/b)
   ko: 따옴표 포함 (/a/b)
   th: ใส่เครื่องหมายอัญประกาศ (/a/b)
+  sk: "V úvodzovkách (/a/b)"
+  cs: "V uvozovkách (/a/b)"
 
   vi: "Trong dấu ngoặc kép (/a/b)"
   it: "Tra virgolette (/a/b)"
@@ -742,6 +828,8 @@ macos.settings.copy_path_plain:
   fr: Sans guillemets (/a/b)
   ko: 따옴표 없음 (/a/b)
   th: ไม่ใส่เครื่องหมายอัญประกาศ (/a/b)
+  sk: "Obyčajne (/a/b)"
+  cs: "Obyčejně (/a/b)"
 
   vi: "Văn bản thuần (/a/b)"
   it: "Semplice (/a/b)"
@@ -759,6 +847,8 @@ macos.net.remember:
   fr: "Mémoriser mes identifiants (conservés dans le Trousseau)"
   ko: "내 자격 증명 기억(키체인에 보관)"
   th: "จดจำข้อมูลประจำตัวของฉัน (เก็บโดยพวงกุญแจ)"
+  sk: "Zapamätať moje prihlasovacie údaje (uložené v Kľúčenke)"
+  cs: "Zapamatovat moje přihlašovací údaje (uložené v Klíčence)"
 
   vi: "Ghi nhớ thông tin đăng nhập (lưu trong Chuỗi khóa)"
   it: "Ricorda le mie credenziali (nel Portachiavi)"
@@ -776,6 +866,8 @@ macos.net.remember_locked:
   fr: "Connecté pour cette session, mais les identifiants n'ont pas été enregistrés (le Trousseau est verrouillé)"
   ko: "이 세션에 로그인했지만 자격 증명을 저장하지 못했습니다(키체인이 잠겨 있음)"
   th: "ลงชื่อเข้าใช้สำหรับเซสชันนี้แล้ว แต่ไม่ได้บันทึกข้อมูลประจำตัว (พวงกุญแจถูกล็อก)"
+  sk: "Prihlásenie pre túto reláciu prebehlo, ale prihlasovacie údaje sa neuložili (Kľúčenka je zamknutá)"
+  cs: "Přihlášení pro tuto relaci proběhlo, ale přihlašovací údaje nebyly uloženy (Klíčenka je zamčená)"
 
   vi: "Đã đăng nhập cho phiên này nhưng chưa lưu thông tin đăng nhập (Chuỗi khóa bị khóa)"
   it: "Accesso effettuato per questa sessione, ma le credenziali non sono state salvate (il Portachiavi è bloccato)"
@@ -793,6 +885,8 @@ macos.net.remember_unavailable:
   fr: "Connecté pour cette session, mais les identifiants n'ont pas été enregistrés (le Trousseau est indisponible)"
   ko: "이 세션에 로그인했지만 자격 증명을 저장하지 못했습니다(키체인을 사용할 수 없음)"
   th: "ลงชื่อเข้าใช้สำหรับเซสชันนี้แล้ว แต่ไม่ได้บันทึกข้อมูลประจำตัว (พวงกุญแจไม่พร้อมใช้งาน)"
+  sk: "Prihlásenie pre túto reláciu prebehlo, ale prihlasovacie údaje sa neuložili (Kľúčenka nie je dostupná)"
+  cs: "Přihlášení pro tuto relaci proběhlo, ale přihlašovací údaje nebyly uloženy (Klíčenka není dostupná)"
 
   vi: "Đã đăng nhập cho phiên này nhưng chưa lưu thông tin đăng nhập (Chuỗi khóa không khả dụng)"
   it: "Accesso effettuato per questa sessione, ma le credenziali non sono state salvate (il Portachiavi non è disponibile)"
@@ -810,6 +904,8 @@ macos.settings.home_recent_files_desc:
   fr: "Fichiers ouverts dans ArkeX. La désactivation masque la liste et arrête d'enregistrer les nouvelles ouvertures sans effacer l'historique enregistré ; retirer un élément laisse le fichier intact."
   ko: "ArkeX에서 연 파일입니다. 끄면 목록을 숨기고 새 항목 기록을 중단하지만 저장된 기록은 지우지 않으며, 항목을 제거해도 원본 파일은 그대로 유지됩니다."
   th: "ไฟล์ที่เปิดใน ArkeX การปิดจะซ่อนรายการและหยุดบันทึกการเปิดใหม่โดยไม่ล้างประวัติที่บันทึกไว้ การลบรายการจะไม่กระทบไฟล์ต้นฉบับ"
+  sk: "Súbory otvorené v ArkeX. Vypnutím zoznam skryjete a prestanete zaznamenávať nové otvorenia bez vymazania uloženej histórie; odstránením položky zostane súbor nedotknutý."
+  cs: "Soubory otevřené v ArkeX. Vypnutím seznam skryjete a přestanete zaznamenávat nová otevření bez smazání uložené historie; odebráním položky zůstane soubor nedotčený."
 
   vi: "Tệp đã mở trong ArkeX. Tắt mục này sẽ ẩn danh sách và ngừng ghi nhận lần mở mới, không xóa lịch sử đã lưu; xóa một mục khỏi danh sách không ảnh hưởng tệp."
   it: "File aperti in ArkeX. Disattivando questa opzione si nasconde l’elenco e si smette di registrare nuove aperture senza cancellare la cronologia salvata; rimuovere una voce lascia intatto il file."
@@ -827,6 +923,8 @@ macos.menu.ctrl_click:
   fr: ⌘clic
   ko: ⌘클릭
   th: ⌘คลิก
+  sk: "⌘kliknutie"
+  cs: "⌘kliknutí"
 
   vi: "⌘+nhấp"
   it: "⌘+clic"
@@ -844,6 +942,8 @@ macos.settings.external_roots:
   fr: "Dossiers de recherche supplémentaires"
   ko: "추가 검색 폴더"
   th: "โฟลเดอร์ค้นหาเพิ่มเติม"
+  sk: "Ďalšie vyhľadávané priečinky"
+  cs: "Další prohledávané složky"
 
   vi: "Thư mục tìm kiếm bổ sung"
   it: "Cartelle di ricerca aggiuntive"
@@ -861,6 +961,8 @@ macos.settings.external_desc:
   fr: "Choisissez des dossiers hors de votre dossier personnel, y compris sur les volumes montés. Les résultats réseau peuvent tarder à se mettre à jour."
   ko: "홈 폴더 밖이나 마운트된 드라이브에서 폴더를 선택하세요. 네트워크 변경 사항은 늦게 반영될 수 있습니다."
   th: "เลือกโฟลเดอร์นอกโฟลเดอร์บ้าน รวมถึงไดรฟ์ที่เมาท์อยู่ ผลลัพธ์จากเครือข่ายอาจอัปเดตช้า"
+  sk: "Vyberte priečinky mimo domovského priečinka vrátane pripojených diskov. Sieťové výsledky sa môžu oproti zmenám oneskoriť."
+  cs: "Vyberte složky mimo domovskou složku včetně připojených disků. Síťové výsledky se mohou oproti změnám zpozdit."
 
   vi: "Chọn thư mục ngoài thư mục chính, kể cả ổ đĩa đã gắn. Kết quả mạng có thể cập nhật chậm hơn thay đổi thực tế."
   it: "Scegli cartelle esterne alla cartella Inizio, anche su dischi montati. I risultati di rete potrebbero riflettere le modifiche in ritardo."
@@ -878,6 +980,8 @@ macos.settings.external_add:
   fr: "Ajouter un dossier…"
   ko: "폴더 추가…"
   th: "เพิ่มโฟลเดอร์…"
+  sk: "Pridať priečinok…"
+  cs: "Přidat složku…"
 
   vi: "Thêm thư mục…"
   it: "Aggiungi cartella…"
@@ -895,6 +999,8 @@ macos.settings.external_exclude:
   fr: "Exclure un sous-dossier…"
   ko: "하위 폴더 제외…"
   th: "ยกเว้นโฟลเดอร์ย่อย…"
+  sk: "Vylúčiť podpriečinok…"
+  cs: "Vyloučit podsložku…"
 
   vi: "Loại trừ thư mục con…"
   it: "Escludi sottocartella…"
@@ -912,6 +1018,8 @@ macos.settings.external_offline:
   fr: "Indisponible. Reconnectez le disque."
   ko: "사용할 수 없습니다. 드라이브를 다시 연결하세요."
   th: "ไม่พร้อมใช้งาน โปรดเชื่อมต่อไดรฟ์อีกครั้ง"
+  sk: "Nedostupné. Znova pripojte disk."
+  cs: "Nedostupné. Znovu připojte disk."
 
   vi: "Không khả dụng. Hãy kết nối lại ổ đĩa."
   it: "Non disponibile. Ricollega il disco."
@@ -929,6 +1037,8 @@ macos.settings.external_changed:
   fr: "Identité non vérifiée. Retirez le dossier puis ajoutez-le à nouveau."
   ko: "확인할 수 없습니다. 폴더를 제거한 후 다시 추가하세요."
   th: "ยืนยันตัวตนไม่ได้ โปรดเอาโฟลเดอร์ออกแล้วเพิ่มอีกครั้ง"
+  sk: "Identita nebola overená. Odstráňte a znova pridajte priečinok."
+  cs: "Identita nebyla ověřena. Odeberte a znovu přidejte složku."
 
   vi: "Chưa xác minh danh tính. Hãy xóa rồi thêm lại thư mục."
   it: "Identità non verificata. Rimuovi e aggiungi di nuovo la cartella."
@@ -946,6 +1056,8 @@ macos.settings.external_partial:
   fr: " · Couverture incomplète"
   ko: " · 일부만 포함"
   th: " · ครอบคลุมไม่ครบ"
+  sk: " · Neúplné pokrytie"
+  cs: " · Neúplné pokrytí"
 
   vi: " · Phạm vi bao phủ chưa đầy đủ"
   it: " · Copertura incompleta"
@@ -963,6 +1075,8 @@ macos.settings.external_error:
   fr: "Indexation impossible. Vérifiez les droits, le nom et les chevauchements de dossiers."
   ko: "색인을 생성할 수 없습니다. 접근 권한, 이름 및 검색 폴더 중복을 확인하세요."
   th: "สร้างดัชนีไม่ได้ ตรวจสอบสิทธิ์ ชื่อ และโฟลเดอร์ค้นหาที่ซ้อนกัน"
+  sk: "Tento priečinok nemožno indexovať. Skontrolujte prístup, názov priečinka a prekrývajúce sa vyhľadávané priečinky."
+  cs: "Tuto složku nelze indexovat. Zkontrolujte přístup, název složky a překrývající se prohledávané složky."
 
   vi: "Không thể lập chỉ mục thư mục này. Hãy kiểm tra quyền truy cập, tên thư mục và các thư mục tìm kiếm chồng lấn."
   it: "Impossibile indicizzare questa cartella. Verifica l’accesso, il nome della cartella e le sovrapposizioni tra le cartelle di ricerca."
@@ -985,6 +1099,8 @@ system_info.title:
   it: "Informazioni di sistema"
   pl: "Informacje o systemie"
   uk: "Системна інформація"
+  sk: "Informácie o systéme"
+  cs: "Informace o systému"
 system_info.os:
   en: OS
   zh-TW: 作業系統
@@ -1001,6 +1117,8 @@ system_info.os:
   it: "Sistema operativo"
   pl: "System operacyjny"
   uk: "Операційна система"
+  sk: "OS"
+  cs: "OS"
 system_info.host:
   en: Host
   zh-TW: 主機
@@ -1017,6 +1135,8 @@ system_info.host:
   it: "Host"
   pl: "Host"
   uk: "Хост"
+  sk: "Hostiteľ"
+  cs: "Hostitel"
 system_info.kernel:
   en: Kernel
   zh-TW: 核心
@@ -1033,6 +1153,8 @@ system_info.kernel:
   it: "Kernel"
   pl: "Jądro"
   uk: "Ядро"
+  sk: "Jadro"
+  cs: "Jádro"
 system_info.uptime:
   en: Uptime
   zh-TW: 開機時間
@@ -1049,6 +1171,8 @@ system_info.uptime:
   it: "Tempo di attività"
   pl: "Czas działania"
   uk: "Час роботи"
+  sk: "Čas prevádzky"
+  cs: "Doba běhu"
 system_info.packages:
   en: Packages
   zh-TW: 套件
@@ -1065,6 +1189,8 @@ system_info.packages:
   it: "Pacchetti"
   pl: "Pakiety"
   uk: "Пакети"
+  sk: "Balíky"
+  cs: "Balíčky"
 system_info.shell:
   en: Shell
   zh-TW: Shell
@@ -1081,6 +1207,8 @@ system_info.shell:
   it: "Shell"
   pl: "Powłoka"
   uk: "Оболонка"
+  sk: "Shell"
+  cs: "Shell"
 system_info.resolution:
   en: Resolution
   zh-TW: 解析度
@@ -1097,6 +1225,8 @@ system_info.resolution:
   it: "Risoluzione"
   pl: "Rozdzielczość"
   uk: "Роздільність"
+  sk: "Rozlíšenie"
+  cs: "Rozlišení"
 system_info.de:
   en: Desktop environment
   zh-TW: 桌面環境
@@ -1113,6 +1243,8 @@ system_info.de:
   it: "Ambiente desktop"
   pl: "Środowisko graficzne"
   uk: "Стільничне середовище"
+  sk: "Pracovné prostredie"
+  cs: "Pracovní prostředí"
 system_info.wm:
   en: Window manager
   zh-TW: 視窗管理程式
@@ -1129,6 +1261,8 @@ system_info.wm:
   it: "Gestore delle finestre"
   pl: "Menedżer okien"
   uk: "Менеджер вікон"
+  sk: "Správca okien"
+  cs: "Správce oken"
 system_info.wm_theme:
   en: WM theme
   zh-TW: 視窗主題
@@ -1145,6 +1279,8 @@ system_info.wm_theme:
   it: "Tema del gestore delle finestre"
   pl: "Motyw menedżera okien"
   uk: "Тема менеджера вікон"
+  sk: "Téma správcu okien"
+  cs: "Motiv správce oken"
 system_info.terminal:
   en: Terminal
   zh-TW: 終端機
@@ -1161,6 +1297,8 @@ system_info.terminal:
   it: "Terminale"
   pl: "Terminal"
   uk: "Термінал"
+  sk: "Terminál"
+  cs: "Terminál"
 system_info.cpu:
   en: CPU
   zh-TW: 處理器
@@ -1177,6 +1315,8 @@ system_info.cpu:
   it: "CPU"
   pl: "CPU"
   uk: "ЦП"
+  sk: "Procesor"
+  cs: "Procesor"
 system_info.gpu:
   en: GPU
   zh-TW: 顯示卡
@@ -1193,6 +1333,8 @@ system_info.gpu:
   it: "GPU"
   pl: "GPU"
   uk: "ГП"
+  sk: "Grafika"
+  cs: "Grafika"
 system_info.memory:
   en: Memory
   zh-TW: 記憶體
@@ -1209,6 +1351,8 @@ system_info.memory:
   it: "Memoria"
   pl: "Pamięć"
   uk: "Пам’ять"
+  sk: "Pamäť"
+  cs: "Paměť"
 system_info.days_one:
   en: "%{count} day"
   zh-TW: "%{count} 天"
@@ -1225,6 +1369,8 @@ system_info.days_one:
   it: "%{count} giorno"
   pl: "%{count} dzień"
   uk: "%{count} день"
+  sk: "%{count} deň"
+  cs: "%{count} den"
 system_info.days_other:
   en: "%{count} days"
   zh-TW: "%{count} 天"
@@ -1241,6 +1387,8 @@ system_info.days_other:
   it: "%{count} giorni"
   pl: "%{count} dni"
   uk: "%{count} днів"
+  sk: "%{count} dní"
+  cs: "%{count} dní"
 system_info.hours_one:
   en: "%{count} hour"
   zh-TW: "%{count} 小時"
@@ -1257,6 +1405,8 @@ system_info.hours_one:
   it: "%{count} ora"
   pl: "%{count} godzina"
   uk: "%{count} година"
+  sk: "%{count} hodina"
+  cs: "%{count} hodina"
 system_info.hours_other:
   en: "%{count} hours"
   zh-TW: "%{count} 小時"
@@ -1273,6 +1423,8 @@ system_info.hours_other:
   it: "%{count} ore"
   pl: "%{count} godzin"
   uk: "%{count} годин"
+  sk: "%{count} hodín"
+  cs: "%{count} hodin"
 system_info.minutes_one:
   en: "%{count} min"
   zh-TW: "%{count} 分鐘"
@@ -1289,6 +1441,8 @@ system_info.minutes_one:
   it: "%{count} min"
   pl: "%{count} min"
   uk: "%{count} хв"
+  sk: "%{count} min"
+  cs: "%{count} min"
 system_info.minutes_other:
   en: "%{count} mins"
   zh-TW: "%{count} 分鐘"
@@ -1305,3 +1459,5 @@ system_info.minutes_other:
   it: "%{count} min"
   pl: "%{count} min"
   uk: "%{count} хв"
+  sk: "%{count} min"
+  cs: "%{count} min"

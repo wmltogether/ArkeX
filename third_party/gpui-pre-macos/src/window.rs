@@ -1560,6 +1560,22 @@ impl PlatformWindow for MacWindow {
             .detach();
     }
 
+    fn set_min_size(&self, min: Size<Pixels>) {
+        let this = self.0.lock();
+        let window = this.native_window;
+        let closed = this.closed.clone();
+        this.foreground_executor
+            .spawn(async move {
+                if_window_not_closed(closed, || unsafe {
+                    let _: () = msg_send![window, setContentMinSize: NSSize {
+                        width: min.width.as_f32() as f64,
+                        height: min.height.as_f32() as f64,
+                    }];
+                })
+            })
+            .detach();
+    }
+
     fn merge_all_windows(&self) {
         let native_window = self.0.lock().native_window;
         extern "C" fn merge_windows_async(context: *mut std::ffi::c_void) {

@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Remove benchmark leftovers from finished processes while preserving files owned by running processes

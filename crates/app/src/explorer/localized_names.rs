@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The localized names of the folders listed (#370), read in the background once a listing is
 //! complete: only folders Windows would read a `desktop.ini` for (`localized::may_have_name`),
 //! so most folders cost nothing and the list never waits. The names go onto the listing's
@@ -120,19 +124,25 @@ impl Explorer {
         // The known folders here (Desktop, Downloads...), wherever the user put them, have the
         // name the sidebar gives them whether or not they have a `desktop.ini` (#1820).
         let known: HashMap<Arc<str>, Arc<str>> = self.known.names_in(&at.0).into_iter().collect();
+        let dos_attributes = self.services.shell.properties_capabilities().dos_attributes;
         // A folder that was a known folder's default place and is not any more is an ordinary one,
         // even with the `desktop.ini` Windows left in it.
-        let candidates: Vec<Arc<str>> = model
-            .entries
-            .iter()
-            .filter(|e| e.is_dir_like() && crate::localized::may_have_name(e.attributes))
-            .filter(|e| !self.known.is_vacated(&at.0.join(&*e.name)))
-            .map(|e| Arc::clone(&e.name))
-            .collect();
+        let candidates: Vec<Arc<str>> = if dos_attributes {
+            model
+                .entries
+                .iter()
+                .filter(|e| e.is_dir_like() && crate::localized::may_have_name(e.attributes))
+                .filter(|e| !self.known.is_vacated(&at.0.join(&*e.name)))
+                .map(|e| Arc::clone(&e.name))
+                .collect()
+        } else {
+            Vec::new()
+        };
         // The folder itself, once after it is entered (a refresh asks nothing more): its parent
         // may never have been listed, as when it was typed in or restored with the tabs. A known
         // folder has its name already.
-        let own = self.localized.entered.as_ref() != Some(&at.0)
+        let own = dos_attributes
+            && self.localized.entered.as_ref() != Some(&at.0)
             && self.known.name_of(&at.0).is_none()
             && !self.known.is_vacated(&at.0);
         // A refresh of the same folder: the names it had stay on meanwhile.

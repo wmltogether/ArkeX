@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Background search checks skip already replayed history, reducing idle polling work as the event log grows.

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! ArkeX marks for the window chrome and About page.
 //!
 //! PNGs preserve the full palette when GPUI draws the marks.
@@ -28,6 +32,11 @@ pub(crate) fn sidebar_mark() -> impl IntoElement {
         .ml(theme::s_4())
         .mr(theme::s_8())
         .child(img(SMALL.clone()).size(theme::icon()))
+}
+
+/// The mark in a drawn Arke window, `size` wide (the welcome page's pictures).
+pub(crate) fn drawn_mark(size: gpui::Pixels) -> impl IntoElement {
+    img(LARGE.clone()).size(size).flex_none()
 }
 
 /// About page mark, shown next to the app name and version. 62 px: the drawing sits within its

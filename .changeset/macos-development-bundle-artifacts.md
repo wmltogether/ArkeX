@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS development builds snapshot the application before building its archive extension and reject simulated UI test artifacts, preventing context menus from being placed off screen after overlapping test builds.

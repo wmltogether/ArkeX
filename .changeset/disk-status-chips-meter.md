@@ -1,5 +1,6 @@
 ---
 default: patch
+area: network
 ---
 
 Show filesystem and volume status as colored chips, and refine the storage meter with a rounded track, separated fills and a softer shared-storage color

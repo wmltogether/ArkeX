@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 macOS: Create shortcuts using native Finder aliases, with numbered names and per-item failure reporting

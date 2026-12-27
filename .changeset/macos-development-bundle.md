@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 The ArkeX macOS development build can browse local folders in tabs and save settings in the user's Library.

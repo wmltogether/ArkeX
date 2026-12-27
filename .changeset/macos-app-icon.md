@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 The macOS app has a new orange icon with a white wing, and the About page now correctly identifies macOS.

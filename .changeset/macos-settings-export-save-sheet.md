@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 On macOS, exporting settings opens a native Save sheet starting in Downloads so you can choose where to save the `.json` backup.

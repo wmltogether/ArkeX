@@ -1,5 +1,6 @@
 ---
 default: patch
+area: tabs
 ---
 
 When a drive can't be ejected because a program is using it, the notice offers Retry and "Eject with Windows", which lets Windows ask whether to force it, as File Explorer's Eject does

@@ -1,5 +1,6 @@
 ---
 default: patch
+area: views
 ---
 
 Linux: direct manually installed DEB, RPM and Arch packages to release-package downloads instead of promising an unconfigured update repository

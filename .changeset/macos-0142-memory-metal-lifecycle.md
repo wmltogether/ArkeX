@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS now responds to kernel memory-pressure notifications by evicting off-screen and minimized-window caches, returning unused heap pages to the system, and isolating Metal atlas image pages (with exact-size dedicated textures above 512 px) and reused path buffers.

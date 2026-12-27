@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Internal host mode for bundled dynamic-library extensions.
 //!
 //! The host knows nothing about archives, Git, video or preview layouts. It initializes one GPUI
@@ -2985,7 +2989,7 @@ mod tests {
         let copy = crate::commands::find("copy").unwrap();
         let default = crate::commands::keys_of(copy, &overrides)[0].clone();
         assert_eq!(host_shortcut(&key(&default), &overrides), Some("copy"));
-        crate::commands::assign(&mut overrides, "copy", "alt-k", false);
+        crate::commands::assign(&mut overrides, "copy", Some(0), "alt-k", false);
         assert_eq!(host_shortcut(&key("alt-k"), &overrides), Some("copy"));
         assert_eq!(host_shortcut(&key(&default), &overrides), None);
         if cfg!(target_os = "macos") {

@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Enable file-list image thumbnails, show native application bundle and document-type icons at Retina sizes, and preview applications without scanning their contents.

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 use std::io;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -652,6 +656,56 @@ fn command(paths: &[impl AsRef<Path>], destination: Destination<'_>) -> io::Resu
     Ok(open)
 }
 
+/// Runs a custom command directly without invoking a shell, starting in `dir`.
+///
+/// `.app` bundles launch through `/usr/bin/open -a`; other programs are resolved either directly
+/// (when containing a path separator) or via `PATH`. Executables return after spawning, with a
+/// worker waiting for their exit; bundles return after Launch Services accepts the request.
+pub fn run_command(
+    program: &Path,
+    args: &std::ffi::OsStr,
+    dir: &Path,
+) -> Result<(), PlatformError> {
+    let text = args.to_str().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "command arguments are not valid Unicode",
+        )
+    })?;
+    let words = crate::posix::command_line::words(text)?;
+    if program
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    {
+        let mut launch = Command::new("/usr/bin/open");
+        launch.arg("-a").arg(program).current_dir(dir);
+        if !words.is_empty() {
+            launch.arg("--args").args(words);
+        }
+        return run(launch);
+    }
+    let mut cmd = Command::new(program);
+    cmd.args(words).current_dir(dir);
+    cmd.stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    let (started, result) = std::sync::mpsc::sync_channel(1);
+    // Create the waiter first: a thread-creation failure must not leave an unowned child.
+    std::thread::Builder::new()
+        .name("custom-command".into())
+        .spawn(move || match cmd.spawn() {
+            Ok(mut child) => {
+                let _ = started.send(Ok(()));
+                let _ = child.wait();
+            }
+            Err(error) => {
+                let _ = started.send(Err(error));
+            }
+        })?;
+    result.recv().map_err(io::Error::other)??;
+    Ok(())
+}
+
 fn run(mut launch: Command) -> Result<(), PlatformError> {
     let result = launch.output()?;
     if result.status.success() {
@@ -670,6 +724,67 @@ fn run(mut launch: Command) -> Result<(), PlatformError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_command_rejects_a_vanished_working_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let gone = root.path().join("gone");
+        std::fs::create_dir(&gone).unwrap();
+        std::fs::remove_dir(&gone).unwrap();
+        let output = root.path().join("should-not-exist");
+        let args = crate::posix::command_line::quote(output.to_str().unwrap());
+        let result = run_command(Path::new("/usr/bin/touch"), args.as_ref(), &gone);
+        assert!(
+            matches!(result, Err(PlatformError::Io(error)) if error.kind() == io::ErrorKind::NotFound)
+        );
+        assert!(!output.exists());
+    }
+
+    #[test]
+    fn custom_command_reports_launch_services_rejection() {
+        let root = tempfile::tempdir().unwrap();
+        let invalid = root.path().join("Invalid.app");
+        std::fs::create_dir(&invalid).unwrap();
+        assert!(run_command(&invalid, std::ffi::OsStr::new(""), root.path()).is_err());
+    }
+
+    #[test]
+    fn custom_command_returns_after_start_and_reaps_the_child() {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::time::{Duration, Instant};
+
+        let root = tempfile::tempdir().unwrap();
+        let program = root.path().join("child");
+        let pid_file = root.path().join("pid");
+        let release = root.path().join("release");
+        std::fs::write(&program, b"#!/bin/sh\nprintf '%s' \"$$\" > \"$1.part\"\n/bin/mv \"$1.part\" \"$1\"\nwhile [ ! -f \"$2\" ]; do /bin/sleep 0.02; done\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let args = format!(
+            "{} {}",
+            crate::posix::command_line::quote(pid_file.to_str().unwrap()),
+            crate::posix::command_line::quote(release.to_str().unwrap())
+        );
+        run_command(&program, args.as_ref(), root.path()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !pid_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let pid: libc::pid_t = std::fs::read_to_string(pid_file).unwrap().parse().unwrap();
+        std::fs::write(release, b"release").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // SAFETY: Signal zero only probes the PID published by the owned fixture.
+        while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut status = 0;
+        // SAFETY: The PID belongs to this fixture and status points to writable storage.
+        let waited = unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) };
+        assert_eq!(waited, -1, "the launcher must reap its child");
+        assert_eq!(
+            io::Error::last_os_error().raw_os_error(),
+            Some(libc::ECHILD)
+        );
+    }
 
     #[test]
     fn directory_packages_follow_native_workspace_classification() {
@@ -1361,5 +1476,19 @@ mod tests {
         let default_app = default_application_path(&doc).expect("text file has a default app");
         assert!(is_application_bundle_path(&default_app), "{default_app:?}");
         assert!(default_application_name(&doc).is_some());
+    }
+
+    #[test]
+    fn custom_command_resolves_bare_programs_and_reports_missing_ones() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(run_command(Path::new("true"), std::ffi::OsStr::new(""), root.path()).is_ok());
+        assert!(matches!(
+            run_command(Path::new("definitely-missing-arkex-binary-12345"), std::ffi::OsStr::new(""), root.path()),
+            Err(PlatformError::Io(error)) if error.kind() == io::ErrorKind::NotFound
+        ));
+        assert!(matches!(
+            run_command(Path::new("true"), std::ffi::OsStr::new("\"unterminated"), root.path()),
+            Err(PlatformError::Io(error)) if error.kind() == io::ErrorKind::InvalidInput
+        ));
     }
 }

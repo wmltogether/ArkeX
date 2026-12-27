@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Image previews validate the resolved Finder alias target before requesting a local thumbnail.

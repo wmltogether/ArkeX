@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Archive commands use the shared tree, extraction and transactional ZIP-change engine.
 
 use super::{ArchiverSession, ExportJob, JobOutcome, ROOT_ID, decode_name, unique_folder};
@@ -595,6 +599,7 @@ impl ArchiverSession {
                 local_time: &self.local_time,
                 password: self.password.as_deref(),
                 workers: 1,
+                taken: None,
             },
         ) {
             Ok(Some(_)) => true,
@@ -786,6 +791,7 @@ impl ArchiverSession {
                 password: password.as_deref(),
                 workers: std::thread::available_parallelism()
                     .map_or(1, std::num::NonZeroUsize::get),
+                taken: None,
             };
             if let Some((open, cut)) = materialize {
                 let placements: Vec<_> = ids
@@ -994,6 +1000,7 @@ impl ArchiverSession {
                 local_time: &self.local_time,
                 password: self.password.as_deref(),
                 workers: 1,
+                taken: None,
             },
         );
         match result {

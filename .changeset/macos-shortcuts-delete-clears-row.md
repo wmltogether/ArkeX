@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Pressing Delete on a focused row in Settings › Keyboard shortcuts now clears the command's keys while still letting Backspace be recorded as a shortcut

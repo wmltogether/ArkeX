@@ -64,6 +64,8 @@ minisign-verify.workspace = true
 raw-window-handle = "0.6"
 libloading.workspace = true
 image.workspace = true
+# The small pictures kept as workspaces' icons, in their JSON file (`workspace_icon.rs`)
+base64.workspace = true
 parking_lot.workspace = true
 percent-encoding.workspace = true
 thiserror.workspace = true

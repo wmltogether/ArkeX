@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 On macOS, indexed folder searches preserve native paths and retry folders that could not be read while indexing.

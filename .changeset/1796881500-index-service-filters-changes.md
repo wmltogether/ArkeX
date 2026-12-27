@@ -1,5 +1,6 @@
 ---
 default: patch
+area: search
 ---
 
 The background index service leaves out the same folders from its live changes as from its first listing, and sends only your own profile when it can't tell where profiles are

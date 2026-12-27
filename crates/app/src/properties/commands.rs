@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! What the window does when asked: the attribute check boxes, the quick actions, the checksum
 //! and closing. Renaming is in `rename.rs`.
 
@@ -323,6 +327,25 @@ impl Properties {
             }
             Err(error) => self.app_error = Some(error),
         }
+    }
+
+    /// "Share...": Windows' window for choosing who the folder is shared with on the network;
+    /// once it is closed, whether it is shared is read again.
+    pub(super) fn share_on_network(&self, window: &Window) {
+        let Some(row) = self.single() else {
+            return;
+        };
+        let path = row.path.clone();
+        let shell = Arc::clone(&self.services.shell);
+        let tx = self.tx.clone();
+        let owner = Explorer::owner_from(window);
+        spawn_thread("properties-share", move || {
+            let result = shell
+                .share_on_network(&path, owner)
+                .map(|()| shell.network_shared(&path))
+                .map_err(|e| e.to_string());
+            let _ = tx.send(Msg::Shared(result));
+        });
     }
 
     pub(super) fn windows_properties(&self, window: &Window) {

@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Online-only cloud files resolve directly to their type icons instead of waking the cloud-thumbnail worker or retrying periodically when non-hydrating cloud thumbnails are unavailable

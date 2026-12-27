@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Restore screen reader labels and Tab navigation in the System Information window

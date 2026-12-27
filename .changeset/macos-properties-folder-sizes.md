@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Calculate folder sizes only in Properties so browsing and selecting folders no longer scan their contents for totals

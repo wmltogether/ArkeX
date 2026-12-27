@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 macOS: add System Information to the ArkeX app menu, opening a Liquid Glass panel with the system details neofetch shows

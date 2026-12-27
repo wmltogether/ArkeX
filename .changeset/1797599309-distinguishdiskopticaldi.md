@@ -1,5 +1,6 @@
 ---
 default: minor
+area: files
 ---
 
 Distinguish disk, optical disc and memory card volume icons, with cached native media detection on macOS

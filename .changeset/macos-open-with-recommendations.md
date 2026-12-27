@@ -1,8 +1,9 @@
 ---
 default: patch
+area: macos
 ---
 
-macOS: Omit applications in dot-hidden directories and unavailable application bundles from Open With recommendations. Choosing another application remains available.
+macOS: Omit applications in dot-hidden directories and unavailable application bundles from Open With recommendations; Choosing another application remains available.
 
 <!-- zh-TW -->
 macOS：在「打開方式」推薦清單中略過隱藏目錄中的工具程式及已不存在的應用程式，仍可選擇其他應用程式。

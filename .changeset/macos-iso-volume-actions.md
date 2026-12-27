@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: allow ejecting mounted ISO volumes without a filesystem UUID, and show native disk tools only for volumes with supported maintenance actions.

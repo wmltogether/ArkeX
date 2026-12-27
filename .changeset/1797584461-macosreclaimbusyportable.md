@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: reclaim busy portable-device USB interfaces before falling back to ImageCaptureCore

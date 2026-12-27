@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The bundled archive previewer extension.
 //!
 //! The archive engine stays in `arke-core`; this library owns only previewer state and behavior.
@@ -491,6 +495,7 @@ impl ArchiverSession {
                 local_time: &self.local_time,
                 password: self.password.as_deref(),
                 workers: 1,
+                taken: None,
             },
         );
         match result {

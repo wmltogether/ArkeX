@@ -1,5 +1,10 @@
-//! Computer-wide search is off by default. macOS builds a fresh in-memory index of the user's
-//! home directory when enabled, skipping hidden files and directories.
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
+//! Global search ("this PC" scope): the index is built only when enabled in settings (off by
+//! default). macOS builds a fresh in-memory index of the user's home directory when enabled,
+//! skipping hidden files and directories.
 //!
 //! - Windows indexes local fixed drives (no network or removable drives), stored at
 //!   `%LOCALAPPDATA%\ArkeX\index.bin`.
@@ -1141,6 +1146,7 @@ impl NotSearchable {
 
 pub(crate) struct PublishedHits {
     pub(crate) hits: Vec<IndexHit>,
+    pub(crate) total: Option<usize>,
     pub(crate) revision: u64,
 }
 
@@ -1152,6 +1158,9 @@ pub(crate) fn still_published(revision: u64) -> bool {
 /// ([`indexed_tree`] reads them too): what the integration API (`api.rs`) answers `search` from,
 /// on a thread that isn't the UI thread's and has no GPUI context. The best `limit` exact matches
 /// in the order the This PC search lists them (similar names are left out). Blocks.
+///
+/// With them, how many items match in all: `None` when that can't be told (a query with a
+/// folder's name in it that has more matches than asked for).
 pub(crate) fn search_published(
     query: &str,
     limit: usize,
@@ -1176,6 +1185,7 @@ pub(crate) fn search_published(
     if query.is_empty() {
         return Ok(PublishedHits {
             hits: Vec::new(),
+            total: Some(0),
             revision,
         });
     }
@@ -1184,10 +1194,30 @@ pub(crate) fn search_published(
         net: &net,
         history: crate::search_history::published_for_search(),
     };
-    query_indexes(&indexes, query, limit, false, BestBy::Match, cancel)
+    // One more than asked for tells whether there are more; only then are they counted.
+    let mut hits = query_indexes(&indexes, query, limit + 1, false, BestBy::Match, cancel)
         .filter(|_| still_published(revision))
-        .map(|found| PublishedHits {
-            hits: found.exact,
+        .map(|found| found.exact)
+        .ok_or(NotSearchable::Cancelled)?;
+    if hits.len() <= limit {
+        let total = hits.len();
+        return Ok(PublishedHits {
+            hits,
+            total: Some(total),
+            revision,
+        });
+    }
+    hits.truncate(limit);
+    let clock = crate::platform::sys::clock();
+    let total = net
+        .iter()
+        .map(|service| service.count_until(query, clock, NameMatch::Exact, false, cancel))
+        .chain([local.count_until(query, clock, NameMatch::Exact, false, cancel)])
+        .sum::<Option<usize>>();
+    still_published(revision)
+        .then_some(PublishedHits {
+            hits,
+            total,
             revision,
         })
         .ok_or(NotSearchable::Cancelled)

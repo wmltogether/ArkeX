@@ -1,5 +1,6 @@
 ---
 default: patch
+area: menu
 ---
 
 macOS: use native translucent material for context menus, show actual Command shortcuts, use translucent theme-accent hover highlights and theme-aware shortcut labels, and give localized quick-action labels enough room; retain upstream's New Folder action

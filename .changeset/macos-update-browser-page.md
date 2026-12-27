@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Available updates open their release page in the default browser so you can download the DMG yourself.

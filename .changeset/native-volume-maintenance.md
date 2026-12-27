@@ -1,5 +1,6 @@
 ---
 default: minor
+area: files
 ---
 
 macOS and Linux: Volume Properties offers native mount, unmount, filesystem check and repair where supported, plus a system disk manager entry

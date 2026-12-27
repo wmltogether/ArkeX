@@ -1,8 +1,14 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Native macOS system services: memory accounting, OS version, I/O priority, Low Power Mode,
 //! and an async-signal-safe crash-log hook that preserves native `.ips` crash reports.
 
-use std::ffi::{CStr, c_int, c_void};
+use std::ffi::{CStr, CString, c_int, c_void};
 use std::io;
+use std::os::unix::ffi::OsStrExt as _;
+use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
 
@@ -15,6 +21,12 @@ const IOPOL_THROTTLE: c_int = 3;
 
 /// Defer background index rebuilds when available physical memory falls below 256 MiB.
 const BACKGROUND_MEMORY_FLOOR: usize = 256 << 20;
+
+/// Returns the effective user ID of the current process.
+pub fn current_uid() -> u32 {
+    // SAFETY: `geteuid` has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
+}
 
 /// Plays the user's system alert sound without overriding system sound preferences.
 pub fn beep() {
@@ -550,6 +562,164 @@ fn module_at(address: usize) -> String {
     format!("{name}+0x{:X}", address.wrapping_sub(info.dli_fbase.addr()))
 }
 
+/// Returns whether creating a new file or folder in `folder` is refused by POSIX permissions.
+/// Call on a background thread.
+pub fn refuses_new(folder: &Path) -> Option<io::Error> {
+    let c_path = CString::new(folder.as_os_str().as_bytes()).ok()?;
+    // SAFETY: `c_path` is NUL-terminated.
+    let rc = unsafe { libc::access(c_path.as_ptr(), libc::W_OK | libc::X_OK) };
+    if rc == 0 {
+        return None;
+    }
+    let err = io::Error::last_os_error();
+    matches!(
+        err.raw_os_error(),
+        Some(libc::EACCES | libc::EROFS | libc::EPERM)
+    )
+    .then_some(err)
+}
+
+/// Returns whether the user's `~/.Trash` contains any visible items. Call on a background thread.
+pub fn trash_holds_any() -> bool {
+    let Some(home) = crate::paths::home_dir() else {
+        return false;
+    };
+    let Ok(entries) = std::fs::read_dir(home.join(".Trash")) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name() != ".DS_Store" {
+            return true;
+        }
+    }
+    false
+}
+
+/// Lists available upright normal-width weights for `family` using CoreText, as `(css_weight, style_name)`
+/// sorted ascending by weight. Safe to call on a background thread.
+pub fn font_weights(family: &str) -> Vec<(u16, String)> {
+    use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
+    use std::collections::BTreeMap;
+
+    #[link(name = "CoreText", kind = "framework")]
+    unsafe extern "C" {
+        static kCTFontFamilyNameAttribute: &'static CFString;
+        static kCTFontStyleNameAttribute: &'static CFString;
+        static kCTFontTraitsAttribute: &'static CFString;
+        static kCTFontWeightTrait: &'static CFString;
+        static kCTFontSymbolicTrait: &'static CFString;
+        fn CTFontDescriptorCreateWithAttributes(
+            attributes: &CFDictionary<CFString, CFType>,
+        ) -> *const CFType;
+        fn CTFontDescriptorCreateMatchingFontDescriptors(
+            descriptor: &CFType,
+            mandatory_attributes: *const c_void,
+        ) -> *const CFArray<CFType>;
+        fn CTFontDescriptorCopyAttribute(
+            descriptor: &CFType,
+            attribute: &CFString,
+        ) -> *const CFType;
+    }
+
+    const ITALIC: u32 = 1 << 0;
+    const EXPANDED: u32 = 1 << 5;
+    const CONDENSED: u32 = 1 << 6;
+
+    if family.is_empty() {
+        return Vec::new();
+    }
+    let family_cf = CFString::from_str(family);
+    // SAFETY: CoreText attribute keys are immutable framework constants.
+    let attrs = CFDictionary::<CFString, CFType>::from_slices(
+        &[unsafe { kCTFontFamilyNameAttribute }],
+        &[family_cf.as_ref()],
+    );
+    // SAFETY: `attrs` is a valid CFDictionary; Create rule transfers ownership to `CFRetained`.
+    let query_ptr = unsafe { CTFontDescriptorCreateWithAttributes(&attrs) }.cast_mut();
+    let Some(query_ptr) = std::ptr::NonNull::new(query_ptr) else {
+        return Vec::new();
+    };
+    // SAFETY: Non-null return from a Create-rule CoreText API.
+    let query: CFRetained<CFType> = unsafe { CFRetained::from_raw(query_ptr) };
+    // SAFETY: `query` is a valid CTFontDescriptor; Create rule transfers ownership.
+    let Some(matches_ptr) = std::ptr::NonNull::new(
+        unsafe { CTFontDescriptorCreateMatchingFontDescriptors(&query, std::ptr::null()) }
+            .cast_mut(),
+    ) else {
+        return Vec::new();
+    };
+    // SAFETY: Non-null return from a Create-rule CoreText API.
+    let matches: CFRetained<CFArray<CFType>> = unsafe { CFRetained::from_raw(matches_ptr) };
+
+    let mut by_weight: BTreeMap<u16, String> = BTreeMap::new();
+    for ix in 0..matches.len() {
+        let Some(desc) = matches.get(ix) else {
+            continue;
+        };
+        // SAFETY: `desc` is a valid CTFontDescriptor; Copy rule transfers ownership.
+        let traits_ptr = unsafe { CTFontDescriptorCopyAttribute(&desc, kCTFontTraitsAttribute) };
+        let Some(traits_ptr) = std::ptr::NonNull::new(traits_ptr.cast_mut()) else {
+            continue;
+        };
+        // SAFETY: Non-null return from a Copy-rule CoreText API.
+        let traits_type: CFRetained<CFType> = unsafe { CFRetained::from_raw(traits_ptr) };
+        let Ok(traits) = traits_type.downcast::<CFDictionary>() else {
+            continue;
+        };
+        // SAFETY: CoreText traits dictionaries use CFString keys and CFType values.
+        let traits: &CFDictionary<CFString, CFType> = unsafe { traits.cast_unchecked() };
+        // SAFETY: CoreText dictionary keys are immutable CFString framework constants.
+        let symbolic = traits
+            .get(unsafe { kCTFontSymbolicTrait })
+            .and_then(|v| v.downcast::<CFNumber>().ok())
+            .and_then(|n| n.as_i64())
+            .map_or(0u32, |v| v as u32);
+        if symbolic & (ITALIC | EXPANDED | CONDENSED) != 0 {
+            continue;
+        }
+        // SAFETY: CoreText dictionary keys are immutable CFString framework constants.
+        let Some(weight_f) = traits
+            .get(unsafe { kCTFontWeightTrait })
+            .and_then(|v| v.downcast::<CFNumber>().ok())
+            .and_then(|n| n.as_f64())
+        else {
+            continue;
+        };
+        let css = coretext_weight_to_css(weight_f);
+        // SAFETY: `desc` is a valid CTFontDescriptor; Copy rule transfers ownership.
+        let style_ptr = unsafe { CTFontDescriptorCopyAttribute(&desc, kCTFontStyleNameAttribute) };
+        let style_name = std::ptr::NonNull::new(style_ptr.cast_mut())
+            // SAFETY: Non-null return from a Copy-rule CoreText API.
+            .map(|ptr| unsafe { CFRetained::<CFType>::from_raw(ptr) })
+            .and_then(|v| v.downcast::<CFString>().ok())
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| css.to_string());
+        by_weight.entry(css).or_insert(style_name);
+    }
+    by_weight.into_iter().collect()
+}
+
+/// Maps CoreText's `kCTFontWeightTrait` (`-1.0..=1.0`) to the nearest standard CSS weight
+/// (`100..=900`).
+fn coretext_weight_to_css(weight: f64) -> u16 {
+    const STOPS: [(f64, u16); 9] = [
+        (-0.80, 100),
+        (-0.60, 200),
+        (-0.40, 300),
+        (0.00, 400),
+        (0.23, 500),
+        (0.30, 600),
+        (0.40, 700),
+        (0.56, 800),
+        (0.62, 900),
+    ];
+    STOPS
+        .iter()
+        .min_by(|(a, _), (b, _)| (weight - a).abs().total_cmp(&(weight - b).abs()))
+        .map_or(400, |(_, css)| *css)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -647,6 +817,14 @@ mod tests {
 
         // Runs on a worker thread so this test thread's default I/O policy stays untouched.
         std::thread::spawn(lower_io_priority).join().unwrap();
+
+        let weights = font_weights("Helvetica");
+        assert!(
+            weights.iter().any(|(w, _)| *w == 400) && weights.iter().any(|(w, _)| *w == 700),
+            "expected Helvetica weights, got {weights:?}"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        assert!(refuses_new(dir.path()).is_none());
     }
 
     fn wait_bounded(mut child: std::process::Child, label: &str) -> std::process::ExitStatus {

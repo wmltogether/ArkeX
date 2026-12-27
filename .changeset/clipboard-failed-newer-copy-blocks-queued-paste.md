@@ -1,5 +1,6 @@
 ---
 default: patch
+area: files
 ---
 
 Clipboard: A paste waiting on rapid copies no longer runs with stale clipboard contents if the newest copy fails while an older skipped copy finishes after it

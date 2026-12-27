@@ -1,5 +1,6 @@
 ---
 default: patch
+area: menu
 ---
 
 Show the configured New Folder shortcut in its menu and empty folders; provide menu guidance when the shortcut is unbound

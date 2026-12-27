@@ -1,5 +1,6 @@
 ---
 default: minor
+area: files
 ---
 
 Open and extract RAR archives with bundled libarchive, and extract standalone gzip files.

@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS shortcut hints use ⌘, ⌥, ⇧ and ⌃ for Command, Option, Shift and Control.

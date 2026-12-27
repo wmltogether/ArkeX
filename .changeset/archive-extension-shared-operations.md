@@ -1,5 +1,6 @@
 ---
 default: minor
+area: network
 ---
 
 The independent archive extension now supports password prompts, multiple selection, more archive formats, clipboard copying and ZIP editing through the shared archive engine.

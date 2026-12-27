@@ -101,3 +101,9 @@ Le script compile et lance ArkeX. Pour ouvrir un dossier précis, passez son che
 ## Licence
 
 ArkeX est une version modifiée d’Arke distribuée sous [AGPL-3.0](LICENSE). Les mentions de droits d’auteur et de redistribution figurent dans [NOTICE](NOTICE). Les mentions et licences des tiers se trouvent dans [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) et [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+Vous pouvez forker et modifier Arke. Si vous publiez une version modifiée, conservez la mention de
+copyright, indiquez qu'elle est modifiée et donnez-lui un nom et un logo qui lui sont propres : voir
+[NOTICE](NOTICE) et [TRADEMARK.md](TRADEMARK.md).
+
+Copyright © 2026 Koimsurai ([NOTICE](NOTICE))

@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS can still check for a compatible update when GitHub rate-limits the Releases API.

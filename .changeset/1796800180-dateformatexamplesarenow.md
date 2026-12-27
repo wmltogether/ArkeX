@@ -1,5 +1,6 @@
 ---
 default: patch
+area: views
 ---
 
 The date format setting shows the time now as an example, written the way your PC writes dates, instead of a fixed date

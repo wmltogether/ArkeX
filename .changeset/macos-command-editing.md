@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 Text fields on macOS support Command-A, Command-C, Command-V, Command-X, and Command-Z.

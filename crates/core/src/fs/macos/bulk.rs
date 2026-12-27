@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! APFS metadata enumeration through Darwin's public, packed attribute protocol.
 
 use std::ffi::CStr;
@@ -21,6 +25,7 @@ const REQUIRED: u32 = libc::ATTR_CMN_NAME
     | libc::ATTR_CMN_OBJTYPE
     | libc::ATTR_CMN_CRTIME
     | libc::ATTR_CMN_MODTIME
+    | libc::ATTR_CMN_CHGTIME
     | libc::ATTR_CMN_FNDRINFO
     | libc::ATTR_CMN_ACCESSMASK
     | libc::ATTR_CMN_FLAGS;
@@ -244,6 +249,7 @@ fn decode_entry(record: &[u8]) -> io::Result<Entry> {
     let object_type = u32::from_ne_bytes(take(&mut fields)?);
     let created = time(&mut fields)?;
     let modified = time(&mut fields)?;
+    let changed = time(&mut fields)?;
     let finder: [u8; 32] = take(&mut fields)?;
     let mode = u32::from_ne_bytes(take(&mut fields)?);
     let flags = u32::from_ne_bytes(take(&mut fields)?);
@@ -289,6 +295,7 @@ fn decode_entry(record: &[u8]) -> io::Result<Entry> {
     }
     let mut entry = Entry::new(name, kind, size, Some(modified), attributes)
         .with_created(Some(created))
+        .with_changed(Some(changed))
         .with_mode(mode);
     entry.allocated_size = Some(allocated.ok_or_else(invalid_record)?);
     entry.finder_visibility_known = true;

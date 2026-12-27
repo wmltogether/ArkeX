@@ -1,5 +1,6 @@
 ---
 default: minor
+area: tabs
 ---
 
 ArkeX checks its configured GitHub Releases repository for updates on macOS and Windows.

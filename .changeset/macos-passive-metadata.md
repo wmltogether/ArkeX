@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Read Finder visibility as metadata so passive listings do not request extra access to Desktop, Documents or Downloads.

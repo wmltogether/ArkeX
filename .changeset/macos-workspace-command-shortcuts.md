@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: Use Command for the command palette, closing tabs and reopening closed tabs, and show the correct Select All shortcut

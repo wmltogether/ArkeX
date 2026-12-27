@@ -1,5 +1,6 @@
 ---
 default: patch
+area: files
 ---
 
 A downloaded update has its signature checked again right before it is installed, also when it waited for a restart

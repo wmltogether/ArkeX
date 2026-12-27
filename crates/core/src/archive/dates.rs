@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! The modification dates archives keep, given to what is extracted (#1544).
 //!
 //! A file gets its date while it is still open from being written (`write_new_file`), which costs
@@ -5,7 +9,7 @@
 //! the whole archive is out, and only those the extraction made: one that was there is the user's.
 
 use std::collections::HashMap;
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -144,37 +148,26 @@ pub(super) fn set_file(file: &File, modified: Option<SystemTime>) {
 /// file's.
 pub(super) fn set_folders(dest: &Path, folders: &[(PathBuf, SystemTime)]) {
     for (rel, time) in folders {
-        if let Ok(folder) = open_folder(&dest.join(rel)) {
-            let _ = folder.set_modified(*time);
+        #[cfg(unix)]
+        {
+            if let Ok(folder) = open_folder(&dest.join(rel)) {
+                let _ = folder.set_modified(*time);
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = crate::fs::set_modified(&dest.join(rel), *time);
         }
     }
-}
-
-#[cfg(windows)]
-fn open_folder(path: &Path) -> std::io::Result<File> {
-    use std::os::windows::fs::OpenOptionsExt;
-    /// Only the dates are written.
-    const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
-    /// What opening a folder takes.
-    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-    fs::OpenOptions::new()
-        .access_mode(FILE_WRITE_ATTRIBUTES)
-        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
-        .open(path)
 }
 
 #[cfg(unix)]
 fn open_folder(path: &Path) -> std::io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt as _;
-    fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
         .open(path)
-}
-
-#[cfg(not(any(windows, unix)))]
-fn open_folder(_path: &Path) -> std::io::Result<File> {
-    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(test)]
@@ -197,6 +190,7 @@ mod tests {
     #[test]
     fn folder_dates_reject_symlinks_files_and_fifos() {
         use std::ffi::CString;
+        use std::fs;
         use std::os::unix::ffi::OsStrExt as _;
         use std::os::unix::fs::symlink;
         let dest = tempfile::tempdir().unwrap();

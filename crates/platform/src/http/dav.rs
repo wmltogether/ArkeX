@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Blocking WebDAV HTTP for macOS and Linux over ureq. Uses the system certificate trust
 //! and environment proxy settings; it does not resolve macOS system proxies or PAC scripts.
 //! Plain HTTP is allowed only when the protocol layer permits it for the location.

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Native volume maintenance on UDisks2. Its service owns authorization and filesystem tools.
 use super::{BLOCK, DRIVE, FILESYSTEM, NAME, Objects, Props, mount_points, object, objects, text};
 use crate::disk_tools::{self, Action, Details, Error, SpaceUsage, Volume};

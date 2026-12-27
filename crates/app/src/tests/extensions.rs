@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! GPUI tests for bundled extension enablement and metadata-driven UI.
 
 use super::screen::Screen;
@@ -425,6 +429,90 @@ fn home_recent_archive_uses_extension_then_browser_without_association_lookup(
         loaded(&world.root("pack.zip").to_string_lossy()),
     );
     assert!(world.shell.opened.lock().is_empty());
+    assert!(take_launches(cx).is_empty());
+}
+
+#[gpui::test]
+fn archive_folder_setting_overrides_extensions_for_items_paths_and_tabs(cx: &mut TestAppContext) {
+    let world = super::archive_out::World::new();
+    let archive = world.path("pack.zip");
+    let root = world.root("pack.zip");
+    let (ws, view, cx) = world.window(cx, world.dir.path());
+    record_launches(cx);
+    super::favorites::change(cx, |s| s.archives_as_folders = true);
+    click_drawn(cx, "name:pack.zip");
+    cx.simulate_keystrokes("enter");
+    wait_until(
+        cx,
+        &view,
+        "item opens inline",
+        loaded(&root.to_string_lossy()),
+    );
+    super::archive_out::go(&view, cx, world.dir.path());
+    typed_path(cx, &archive);
+    wait_until(
+        cx,
+        &view,
+        "typed archive opens inline",
+        loaded(&root.to_string_lossy()),
+    );
+    super::archive_out::go(&view, cx, world.dir.path());
+    middle_click_drawn(cx, "name:pack.zip");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !ws.update(cx, |ws, cx| tab_paths(ws, cx).contains(&Some(root.clone()))) {
+        assert!(Instant::now() < deadline, "archive tab did not open inline");
+        cx.run_until_parked();
+    }
+    assert!(take_launches(cx).is_empty());
+}
+
+#[gpui::test]
+fn archive_folder_setting_overrides_extensions_from_home(cx: &mut TestAppContext) {
+    let world = super::archive_out::World::new();
+    world.shell.recent.lock().push(crate::home::RecentFile {
+        path: world.path("pack.zip"),
+        used: std::time::SystemTime::now(),
+    });
+    let (_ws, view, cx) = world.window(cx, world.dir.path());
+    record_launches(cx);
+    super::favorites::change(cx, |s| s.archives_as_folders = true);
+    open_home(cx, false);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while cx.debug_bounds("home-recent pack.zip").is_none() {
+        cx.run_until_parked();
+        assert!(Instant::now() < deadline, "recent archive was not drawn");
+    }
+    cx.simulate_keystrokes("end enter");
+    wait_until(
+        cx,
+        &view,
+        "Home honors the archive folder setting",
+        loaded(&world.root("pack.zip").to_string_lossy()),
+    );
+    assert!(take_launches(cx).is_empty());
+}
+
+#[gpui::test]
+fn delayed_archive_answers_recheck_the_archive_folder_setting(cx: &mut TestAppContext) {
+    use crate::explorer::AppEvent;
+    let world = super::archive_out::World::new();
+    let root = world.root("pack.zip");
+    let (_ws, view, cx) = world.window(cx, world.dir.path());
+    record_launches(cx);
+    view.update(cx, |v, _| {
+        v.queue_event_for_test(AppEvent::ArchiveOpens {
+            generation: v.listing_generation_for_test(),
+            path: world.path("pack.zip"),
+            folder: Some(root.clone()),
+        });
+    });
+    super::favorites::change(cx, |s| s.archives_as_folders = true);
+    wait_until(
+        cx,
+        &view,
+        "late answer uses the current folder preference",
+        loaded(&root.to_string_lossy()),
+    );
     assert!(take_launches(cx).is_empty());
 }
 

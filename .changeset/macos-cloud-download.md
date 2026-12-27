@@ -1,5 +1,6 @@
 ---
 default: minor
+area: macos
 ---
 
 macOS: Request a one-time download of online-only iCloud Drive files from the context menu

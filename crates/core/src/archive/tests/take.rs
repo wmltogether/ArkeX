@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 //! Taking single items out of an archive (`extract_items`, `read_item`): only what was asked for,
 //! in one pass, under the rules of extracting everything.
 
@@ -383,6 +387,49 @@ fn cancelling_leaves_no_part_of_a_file() {
         let item = tree.find("b.txt").unwrap();
         assert_eq!(read_item(&path, &tree, item, 9, &options).unwrap(), None);
     }
+}
+
+/// A protected RAR takes no password, given or not (#2639): the bundled reader can't decrypt, and
+/// asking again would never end. Its names still list.
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_protected_rar_is_said_to_stay_locked() {
+    let sb = Sandbox::new("take-locked-rar");
+    let rar = sb.0.join("x.rar");
+    let blocks = [rar_sums::build::locked_file("a.txt", &[7; 16])];
+    fs::write(&rar, rar_sums::build::archive(false, &blocks)).unwrap();
+    let cancel = AtomicBool::new(false);
+    for password in [None, Some("secret")] {
+        let options = ExtractOptions {
+            password,
+            ..opts(&cancel, &|_| {})
+        };
+        let err = extract(&rar, &sb.0.join("out"), ArchiveKind::Rar, &options).unwrap_err();
+        assert!(
+            matches!(err, ArchiveError::Locked { format: "RAR" }),
+            "{password:?}: {err:?}"
+        );
+        assert!(!sb.0.join("out").join("a.txt").exists());
+    }
+}
+
+/// A RAR whose content doesn't come out as its checksum says may still be fine: it is said to be
+/// unreadable here, not damaged (#2347).
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[test]
+fn a_rar_read_wrongly_is_not_said_to_be_damaged() {
+    let sb = Sandbox::new("take-unread-rar");
+    let rar = sb.0.join("x.rar");
+    let blocks = [rar_sums::build::file("a.txt", b"first", Some(7))];
+    fs::write(&rar, rar_sums::build::archive(false, &blocks)).unwrap();
+    let cancel = AtomicBool::new(false);
+    let options = opts(&cancel, &|_| {});
+    let err = extract(&rar, &sb.0.join("out"), ArchiveKind::Rar, &options).unwrap_err();
+    assert!(
+        matches!(err, ArchiveError::Unreadable { format: "RAR", .. }),
+        "{err:?}"
+    );
+    assert!(!sb.0.join("out").join("a.txt").exists());
 }
 
 /// Single RAR files extracted by the bundled reader.

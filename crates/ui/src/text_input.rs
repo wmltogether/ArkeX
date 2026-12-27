@@ -111,6 +111,9 @@ pub fn bind_keys(cx: &mut App) {
     let ctx = Some(CONTEXT);
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, ctx),
+        // The same in a Windows edit box, and what some input methods send (#2565). With Ctrl as
+        // well it does nothing there, so it is left alone here.
+        KeyBinding::new("shift-backspace", Backspace, ctx),
         KeyBinding::new("delete", Delete, ctx),
         KeyBinding::new("left", Left, ctx),
         KeyBinding::new("right", Right, ctx),
@@ -131,6 +134,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-v", Paste, ctx),
         KeyBinding::new("ctrl-c", Copy, ctx),
         KeyBinding::new("ctrl-x", Cut, ctx),
+        // The older keys of a Windows edit box (#1425).
+        KeyBinding::new("shift-insert", Paste, ctx),
+        KeyBinding::new("ctrl-insert", Copy, ctx),
+        // Also with nothing selected: past the box it is the list's key, which deletes files for
+        // good (#2742).
+        KeyBinding::new("shift-delete", Cut, ctx),
         KeyBinding::new("ctrl-z", Undo, ctx),
         KeyBinding::new("home", Home, ctx),
         KeyBinding::new("end", End, ctx),
@@ -149,6 +158,11 @@ pub fn bind_keys(cx: &mut App) {
     ]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([
+        KeyBinding::new("ctrl-b", Left, ctx),
+        KeyBinding::new("ctrl-f", Right, ctx),
+        KeyBinding::new("ctrl-e", End, ctx),
+        KeyBinding::new("ctrl-h", Backspace, ctx),
+        KeyBinding::new("ctrl-d", Delete, ctx),
         KeyBinding::new("alt-left", WordLeft, ctx),
         KeyBinding::new("alt-right", WordRightEnd, ctx),
         KeyBinding::new("alt-shift-left", SelectWordLeft, ctx),
@@ -161,6 +175,34 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-x", Cut, ctx),
         KeyBinding::new("cmd-z", Undo, ctx),
     ]);
+}
+
+/// Text entry and bindings owned by this widget, for popups that fence background shortcuts.
+pub fn uses_keystroke(key: &gpui::Keystroke, cx: &App) -> bool {
+    let mods = key.modifiers;
+    let printable = key
+        .key_char
+        .as_ref()
+        .is_some_and(|text| text.chars().any(|ch| !ch.is_control()))
+        || key.key.chars().count() == 1
+        || key.key == "space";
+    let plain = !mods.control && !mods.alt;
+    let alt_gr = mods.control && mods.alt;
+    if !mods.platform && !mods.function && printable && (plain || alt_gr)
+        || crate::platform::is_text_composition_keystroke(key)
+    {
+        return true;
+    }
+    let mut context = gpui::KeyContext::default();
+    context.add(CONTEXT);
+    let keymap = cx.key_bindings();
+    let (bindings, _) = keymap
+        .borrow()
+        .bindings_for_input(std::slice::from_ref(key), &[context]);
+    bindings.iter().any(|binding| {
+        matches!(binding.predicate().as_deref(),
+        Some(gpui::KeyBindingContextPredicate::Identifier(name)) if name.as_ref() == CONTEXT)
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1193,12 +1235,8 @@ impl TextInput {
         else {
             return start;
         };
-        if position.y < bounds.top() {
-            return start;
-        }
-        if position.y > bounds.bottom() {
-            return (self.content.len(), CaretSide::default());
-        }
+        // One line: only how far along it the pointer is counts, so a drag that leaves the box
+        // above or below keeps its place, as in a Windows edit box (#2633).
         let (offset, side) = offset_for_x(line, position.x - bounds.left() + self.scroll_x);
         // `line` is from the last frame. If the text changed since (Tab completing the path during
         // a drag), the offset may be past the end or inside a character of the new text.
@@ -2679,7 +2717,7 @@ impl TextInput {
             .id("text-input-menu")
             .role(gpui::Role::Menu)
             .occlude()
-            .min_w(crate::theme::scaled_px(220.))
+            .min_w(crate::theme::width_for_text(220.))
             .py(theme::s_4())
             .rounded(theme::r_12())
             .bg(theme::menu_surface())
@@ -3572,6 +3610,37 @@ mod stale_layout_tests {
         // After the release, moving does not extend the selection any more.
         cx.simulate_mouse_move(left, None, gpui::Modifiers::none());
         assert_eq!(range(cx), 5..11);
+    }
+
+    /// Dragged out above or below, the selection of a one-line field stays where the pointer is
+    /// along the text, as in a Windows edit box, instead of jumping to its start or end (#2633).
+    #[gpui::test]
+    fn dragging_above_or_below_the_field_keeps_the_place_in_the_text(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            let mut input = TextInput::new("", cx);
+            input.set_text("hello world", cx);
+            input
+        });
+        cx.run_until_parked();
+        let (bounds, line) = input.update(cx, |input, _| {
+            (
+                input.last_bounds.expect("drawn"),
+                input.last_layout.clone().expect("drawn"),
+            )
+        });
+        let at = |ix: usize, y| point(bounds.left() + line.x_for_index(ix), y);
+        cx.simulate_mouse_down(
+            at(2, bounds.center().y),
+            MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        for y in [bounds.top() - px(40.), bounds.bottom() + px(40.)] {
+            cx.simulate_mouse_move(at(8, y), Some(MouseButton::Left), gpui::Modifiers::none());
+            let range = input.update(cx, |input, _| input.selected_range.clone());
+            assert_eq!(range, 2..8, "the pointer at {y:?}");
+        }
     }
 }
 

@@ -1,3 +1,7 @@
+// Copyright (C) 2026 Koimsurai
+// SPDX-License-Identifier: AGPL-3.0-only
+// Additional terms under section 7 of the license: see NOTICE.
+
 use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt as _;
@@ -63,6 +67,7 @@ fn production_listings_match_scalar_metadata_across_batches() {
         assert_eq!(entry.size, scalar.size, "{}", entry.name);
         assert_eq!(entry.modified, scalar.modified, "{}", entry.name);
         assert_eq!(entry.created, scalar.created, "{}", entry.name);
+        assert_eq!(entry.changed, scalar.changed, "{}", entry.name);
         assert_eq!(entry.mode, scalar.mode, "{}", entry.name);
         assert_eq!(entry.attributes, scalar.attributes, "{}", entry.name);
         assert_eq!(
@@ -96,13 +101,13 @@ fn invalid_and_denied_records_do_not_become_missing_entries() {
         decode_entry(&denied).unwrap_err().kind(),
         io::ErrorKind::InvalidData
     );
-    let mut record = [0_u8; 124];
+    let mut record = [0_u8; 140];
     record[..4].copy_from_slice(&(REQUIRED | libc::ATTR_CMN_RETURNED_ATTRS).to_ne_bytes());
     record[12..16].copy_from_slice(&FILE.to_ne_bytes());
-    record[20..24].copy_from_slice(&100_i32.to_ne_bytes());
+    record[20..24].copy_from_slice(&116_i32.to_ne_bytes());
     record[24..28].copy_from_slice(&2_u32.to_ne_bytes());
     record[28..32].copy_from_slice(&1_u32.to_ne_bytes());
-    record[120] = b'a';
+    record[136] = b'a';
     assert_eq!(&*decode_entry(&record).unwrap().name, "a");
     for offset in [i32::MIN, -1, 0, i32::MAX] {
         record[20..24].copy_from_slice(&offset.to_ne_bytes());

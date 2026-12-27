@@ -1,5 +1,6 @@
 ---
 default: patch
+area: macos
 ---
 
 macOS: keep sidebar and title-bar text readable over busy backgrounds in both light and dark Liquid Glass modes, and give search fields a stronger independent surface
